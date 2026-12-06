@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
@@ -118,6 +119,12 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 private const val PLAYER_TAG = "CinePulsePlayer"
+
+object PipPlaybackBridge {
+    @Volatile var onTogglePlayPause: (() -> Unit)? = null
+    @Volatile var onSeekBy: ((Long) -> Unit)? = null
+    @Volatile var onPlaybackStateChanged: ((Boolean) -> Unit)? = null
+}
 
 /**
  * Chrome-like TLS 1.2 cipher suite specification that avoids Android Conscrypt's default
@@ -740,6 +747,7 @@ fun CinePulseVideoPlayer(
 
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                PipPlaybackBridge.onPlaybackStateChanged?.invoke(playing)
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -825,20 +833,62 @@ fun CinePulseVideoPlayer(
             }
         }
         exoPlayer.addListener(listener)
+        PipPlaybackBridge.onTogglePlayPause = {
+            if (exoPlayer.isPlaying) {
+                exoPlayer.pause()
+            } else {
+                if (exoPlayer.playbackState == Player.STATE_ENDED) {
+                    exoPlayer.seekTo(0L)
+                }
+                exoPlayer.play()
+            }
+        }
+        PipPlaybackBridge.onSeekBy = { deltaMs ->
+            val dur = exoPlayer.duration
+            val rawTarget = (exoPlayer.currentPosition + deltaMs).coerceAtLeast(0L)
+            val clamped = if (dur > 0L) rawTarget.coerceAtMost(dur) else rawTarget
+            exoPlayer.seekTo(clamped)
+        }
+        PipPlaybackBridge.onPlaybackStateChanged?.invoke(exoPlayer.isPlaying || exoPlayer.playWhenReady)
 
         val lifecycleObserver = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE && !latestIsInPipMode) {
-                val pos = exoPlayer.currentPosition
-                val dur = exoPlayer.duration
-                if (dur > 0L && pos > 0L) {
-                    latestOnProgressUpdate(pos, dur, true)
+            var ctxRef: Context = context
+            while (ctxRef is android.content.ContextWrapper && ctxRef !is android.app.Activity) {
+                ctxRef = ctxRef.baseContext
+            }
+            val hostActivity = ctxRef as? android.app.Activity
+            val inAndroidPip = latestIsInPipMode ||
+                (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
+                    hostActivity?.isInPictureInPictureMode == true)
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    // Save playback position on pause, NEVER pause here so PiP plays continuously
+                    val pos = exoPlayer.currentPosition
+                    val dur = exoPlayer.duration
+                    if (dur > 0L && pos > 0L) {
+                        latestOnProgressUpdate(pos, dur, true)
+                    }
                 }
-                exoPlayer.pause()
+                Lifecycle.Event.ON_STOP -> {
+                    val pos = exoPlayer.currentPosition
+                    val dur = exoPlayer.duration
+                    if (dur > 0L && pos > 0L) {
+                        latestOnProgressUpdate(pos, dur, true)
+                    }
+                    // Only pause when actually stopped outside PiP (user dismissed PiP or backgrounded)
+                    if (!inAndroidPip) {
+                        exoPlayer.pause()
+                    }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
 
         onDispose {
+            PipPlaybackBridge.onTogglePlayPause = null
+            PipPlaybackBridge.onSeekBy = null
+            PipPlaybackBridge.onPlaybackStateChanged?.invoke(false)
             val pos = exoPlayer.currentPosition
             val dur = exoPlayer.duration
             if (pos > 0L) {
@@ -1480,11 +1530,11 @@ private fun ChromiumFallbackVideoView(
         val observer = LifecycleEventObserver { _, event ->
             val wv = holderRef[0] ?: return@LifecycleEventObserver
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> {
+                Lifecycle.Event.ON_STOP -> {
                     wv.evaluateJavascript("var v=document.getElementById('v');if(v){v.pause();}", null)
                     wv.onPause()
                 }
-                Lifecycle.Event.ON_RESUME -> wv.onResume()
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> wv.onResume()
                 else -> Unit
             }
         }
@@ -1606,8 +1656,8 @@ private fun YouTubeEmbedPlayerView(
         val observer = LifecycleEventObserver { _, event ->
             val wv = holderRef[0] ?: return@LifecycleEventObserver
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> wv.onPause()
-                Lifecycle.Event.ON_RESUME -> wv.onResume()
+                Lifecycle.Event.ON_STOP -> wv.onPause()
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> wv.onResume()
                 else -> Unit
             }
         }

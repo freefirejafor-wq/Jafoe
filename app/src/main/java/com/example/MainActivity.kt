@@ -1,11 +1,19 @@
 package com.example
 
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.Icon as AndroidIcon
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -72,6 +80,7 @@ import com.example.ui.components.CineNovaLaunchSplash
 import com.example.ui.components.CinedorNavDestination
 import com.example.ui.components.CinedorPremium3DNavBar
 import com.example.ui.components.MaintenanceOverlayScreen
+import com.example.ui.components.PipPlaybackBridge
 import com.example.ui.components.RemoteUpdateDialog
 import com.example.ui.components.SecretControlBottomSheet
 import com.example.ui.screens.DetailPlayerScreen
@@ -99,8 +108,27 @@ import java.util.concurrent.TimeUnit
 class MainActivity : ComponentActivity() {
     private var isInPipModeState by mutableStateOf(false)
     private var canAutoEnterPip: Boolean = false
+    private var isPipMediaPlaying: Boolean = false
+    private var pipReceiverRegistered: Boolean = false
+
+    private val pipControlReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_PIP_CONTROL) return
+            when (intent.getIntExtra(EXTRA_PIP_CMD, -1)) {
+                CMD_PIP_REWIND -> PipPlaybackBridge.onSeekBy?.invoke(-10_000L)
+                CMD_PIP_TOGGLE_PLAY -> PipPlaybackBridge.onTogglePlayPause?.invoke()
+                CMD_PIP_FORWARD -> PipPlaybackBridge.onSeekBy?.invoke(10_000L)
+            }
+        }
+    }
 
     companion object {
+        private const val ACTION_PIP_CONTROL = "com.example.ACTION_PIP_CONTROL"
+        private const val EXTRA_PIP_CMD = "extra_pip_cmd"
+        private const val CMD_PIP_REWIND = 1
+        private const val CMD_PIP_TOGGLE_PLAY = 2
+        private const val CMD_PIP_FORWARD = 3
+
         @Volatile
         private var sharedImageLoader: ImageLoader? = null
 
@@ -172,14 +200,71 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun buildPipActions(): List<RemoteAction> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return emptyList()
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        fun makeAction(cmd: Int, iconRes: Int, title: String): RemoteAction {
+            val intent = Intent(ACTION_PIP_CONTROL)
+                .setPackage(packageName)
+                .putExtra(EXTRA_PIP_CMD, cmd)
+            val pi = PendingIntent.getBroadcast(this, cmd, intent, piFlags)
+            return RemoteAction(
+                AndroidIcon.createWithResource(this, iconRes),
+                title,
+                title,
+                pi
+            )
+        }
+        val playPauseAction = if (isPipMediaPlaying) {
+            makeAction(CMD_PIP_TOGGLE_PLAY, android.R.drawable.ic_media_pause, "Pause")
+        } else {
+            makeAction(CMD_PIP_TOGGLE_PLAY, android.R.drawable.ic_media_play, "Play")
+        }
+        return listOf(
+            makeAction(CMD_PIP_REWIND, android.R.drawable.ic_media_rew, "Rewind 10s"),
+            playPauseAction,
+            makeAction(CMD_PIP_FORWARD, android.R.drawable.ic_media_ff, "Forward 10s")
+        )
+    }
+
+    private fun buildPipParams(autoEnter: Boolean = canAutoEnterPip): PictureInPictureParams? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .setActions(buildPipActions())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnter)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    private fun refreshPipParams() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || isInPipModeState) {
+            runCatching {
+                buildPipParams(autoEnter = canAutoEnterPip)?.let { setPictureInPictureParams(it) }
+            }
+        }
+    }
+
+    private fun updateAutoPipConfig(enabled: Boolean) {
+        canAutoEnterPip = enabled
+        refreshPipParams()
+    }
+
     fun tryEnterPipMode(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
-        return runCatching {
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(16, 9))
-                .build()
+        val params = buildPipParams(autoEnter = canAutoEnterPip) ?: return false
+        // Mark PiP active BEFORE enterPictureInPictureMode so ON_PAUSE never pauses playback
+        isInPipModeState = true
+        val entered = runCatching {
             enterPictureInPictureMode(params)
         }.getOrDefault(false)
+        if (!entered) {
+            isInPipModeState = false
+        }
+        return entered
     }
 
     override fun onPictureInPictureModeChanged(
@@ -188,6 +273,9 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipModeState = isInPictureInPictureMode
+        if (isInPictureInPictureMode) {
+            refreshPipParams()
+        }
     }
 
     override fun onUserLeaveHint() {
@@ -200,6 +288,26 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !pipReceiverRegistered) {
+            runCatching {
+                ContextCompat.registerReceiver(
+                    this,
+                    pipControlReceiver,
+                    IntentFilter(ACTION_PIP_CONTROL),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                pipReceiverRegistered = true
+            }
+        }
+        PipPlaybackBridge.onPlaybackStateChanged = { playing ->
+            runOnUiThread {
+                if (isPipMediaPlaying != playing) {
+                    isPipMediaPlaying = playing
+                    refreshPipParams()
+                }
+            }
+        }
+
         val loader = getOrCreateImageLoader(applicationContext)
         Coil.setImageLoader(loader)
 
@@ -211,13 +319,22 @@ class MainActivity : ComponentActivity() {
             CinePulseTheme {
                 CinedorMainShell(
                     isInPipMode = isInPipModeState,
-                    onCanAutoPipChanged = { canAutoEnterPip = it },
+                    onCanAutoPipChanged = { updateAutoPipConfig(it) },
                     onEnterPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         { tryEnterPipMode() }
                     } else null
                 )
             }
         }
+    }
+
+    override fun onDestroy() {
+        PipPlaybackBridge.onPlaybackStateChanged = null
+        if (pipReceiverRegistered) {
+            runCatching { unregisterReceiver(pipControlReceiver) }
+            pipReceiverRegistered = false
+        }
+        super.onDestroy()
     }
 }
 

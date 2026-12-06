@@ -639,19 +639,19 @@ internal fun CinedorPlayerControlsOverlay(
             }
         }
 
-        // Main Modern Apple TV+ / Netflix Cinema Controls Overlay
+        // Main Flagship Cinema Controls Overlay (Apple TV+ / Infuse / Netflix 2025 Style)
         AnimatedVisibility(
             visible = effectiveControlsVisible,
-            enter = fadeIn(tween(170)),
-            exit = fadeOut(tween(210)),
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(200)),
             modifier = Modifier.fillMaxSize()
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.24f))
+                    .background(Color.Black.copy(alpha = 0.28f))
             ) {
-                // TOP BAR: Clean Borderless Cinema Chrome (Back + Title + Minimal Actions)
+                // 1. ULTRA-CLEAN MINIMAL TOP BAR (Zero Crowded Icons)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -659,58 +659,84 @@ internal fun CinedorPlayerControlsOverlay(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.Black.copy(alpha = 0.78f),
-                                    Color.Black.copy(alpha = 0.30f),
+                                    Color.Black.copy(alpha = 0.82f),
+                                    Color.Black.copy(alpha = 0.28f),
                                     Color.Transparent
                                 )
                             )
                         )
                         .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
                         .padding(
-                            start = if (isFullscreen) 14.dp else 4.dp,
-                            end = if (isFullscreen) 14.dp else 6.dp,
-                            top = if (isFullscreen) 10.dp else 4.dp,
-                            bottom = 14.dp
+                            start = if (isFullscreen) 14.dp else 6.dp,
+                            end = if (isFullscreen) 14.dp else 10.dp,
+                            top = if (isFullscreen) 12.dp else 8.dp,
+                            bottom = 16.dp
                         ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // Clean Back Button
                     IconButton(
                         onClick = {
                             interactionTick++
                             onBack()
                         },
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.34f))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                             .testTag("detail_back_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                             contentDescription = if (isFullscreen) "Exit fullscreen" else "Back",
                             tint = PureWhite,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
 
-                    // Clean Title + Sleep Timer Badge
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    // Title + Subtle Quality Tag (Never cramped)
                     Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp),
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (title.isNotBlank()) {
+                        if (isFullscreen && title.isNotBlank()) {
                             Text(
                                 text = title,
                                 style = MaterialTheme.typography.titleSmall.copy(
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = if (isFullscreen) 15.5.sp else 13.5.sp
+                                    fontSize = 15.5.sp
                                 ),
                                 color = PureWhite,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
+                        }
+
+                        val qualBadge = selectedStream.quality.trim()
+                        if (qualBadge.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color.White.copy(alpha = 0.14f),
+                                onClick = {
+                                    interactionTick++
+                                    settingsDrawerOpen = true
+                                }
+                            ) {
+                                Text(
+                                    text = qualBadge,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp
+                                    ),
+                                    color = PureWhite,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
                         }
 
                         if (sleepRemainingSec > 0) {
@@ -721,7 +747,7 @@ internal fun CinedorPlayerControlsOverlay(
                                     interactionTick++
                                     settingsDrawerOpen = true
                                 },
-                                modifier = Modifier.border(0.75.dp, CinemaGold.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                                modifier = Modifier.border(0.65.dp, CinemaGold.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp),
@@ -732,7 +758,7 @@ internal fun CinedorPlayerControlsOverlay(
                                         imageVector = CinedorIcons.Bedtime,
                                         contentDescription = "Sleep timer active",
                                         tint = CinemaGold,
-                                        modifier = Modifier.size(12.dp)
+                                        modifier = Modifier.size(11.dp)
                                     )
                                     Text(
                                         text = formatSleepTimer(sleepRemainingSec),
@@ -748,83 +774,53 @@ internal fun CinedorPlayerControlsOverlay(
                         }
                     }
 
-                    // Top-Right Minimal Borderless Actions (Brightness, Mute, CC/Speed/Bangla in FS, PiP, Lock, Settings)
+                    // Unified Frosted Glass Action Capsule on Right (Sleek Apple TV+ / iOS Dock)
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(if (isFullscreen) 6.dp else 2.dp),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.44f))
+                            .border(0.65.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Quick Brightness Slider Toggle
-                        GlassTopIconButton(
-                            icon = brightnessIconFor(brightnessLevel),
-                            contentDescription = "Adjust brightness",
-                            active = pinnedBrightnessSlider,
-                            onClick = {
-                                interactionTick++
-                                pinnedBrightnessSlider = !pinnedBrightnessSlider
-                                if (pinnedBrightnessSlider) {
-                                    activeHudType = GestureHudType.BRIGHTNESS
-                                } else if (activeHudType == GestureHudType.BRIGHTNESS) {
-                                    activeHudType = null
-                                }
-                            },
-                            testTag = "player_brightness_button"
-                        )
-
-                        // Quick Mute / Unmute Sound button
-                        GlassTopIconButton(
-                            icon = volumeIconFor(volumeLevel),
-                            contentDescription = if (volumeLevel <= 0.01f) "Unmute" else "Mute",
-                            active = volumeLevel <= 0.01f,
-                            onClick = {
-                                interactionTick++
-                                val cur = readNormalizedVolume(audioManager)
-                                if (cur > 0.01f) {
-                                    lastNonZeroVolume = cur
-                                    volumeLevel = 0f
-                                    applyNormalizedVolume(audioManager, 0f)
-                                } else {
-                                    val restore = lastNonZeroVolume.coerceIn(0.35f, 1f)
-                                    volumeLevel = restore
-                                    applyNormalizedVolume(audioManager, restore)
-                                }
-                                activeHudType = GestureHudType.VOLUME
-                                hudHideTick++
-                            },
-                            testTag = "player_mute_button"
-                        )
-
                         if (isFullscreen) {
-                            GlassTopPillButton(
-                                icon = CinedorIcons.Speed,
-                                label = if (playbackSpeed == 1.0f) "1.0x" else "${playbackSpeed}x",
-                                active = playbackSpeed != 1.0f,
+                            GlassTopIconButton(
+                                icon = brightnessIconFor(brightnessLevel),
+                                contentDescription = "Adjust brightness",
+                                active = pinnedBrightnessSlider,
                                 onClick = {
                                     interactionTick++
-                                    settingsDrawerOpen = true
+                                    pinnedBrightnessSlider = !pinnedBrightnessSlider
+                                    if (pinnedBrightnessSlider) {
+                                        activeHudType = GestureHudType.BRIGHTNESS
+                                    } else if (activeHudType == GestureHudType.BRIGHTNESS) {
+                                        activeHudType = null
+                                    }
                                 },
-                                testTag = "player_speed_button"
+                                testTag = "player_brightness_button"
                             )
 
-                            GlassTopPillButton(
-                                icon = CinedorIcons.ClosedCaption,
-                                label = if (isTranslatingBangla) "বাংলা…" else "CC",
-                                active = selectedCaption != null || isTranslatingBangla,
+                            GlassTopIconButton(
+                                icon = volumeIconFor(volumeLevel),
+                                contentDescription = if (volumeLevel <= 0.01f) "Unmute" else "Mute",
+                                active = volumeLevel <= 0.01f,
                                 onClick = {
                                     interactionTick++
-                                    settingsDrawerOpen = true
+                                    val cur = readNormalizedVolume(audioManager)
+                                    if (cur > 0.01f) {
+                                        lastNonZeroVolume = cur
+                                        volumeLevel = 0f
+                                        applyNormalizedVolume(audioManager, 0f)
+                                    } else {
+                                        val restore = lastNonZeroVolume.coerceIn(0.35f, 1f)
+                                        volumeLevel = restore
+                                        applyNormalizedVolume(audioManager, restore)
+                                    }
+                                    activeHudType = GestureHudType.VOLUME
+                                    hudHideTick++
                                 },
-                                testTag = "player_caption_button"
-                            )
-
-                            GlassTopPillButton(
-                                icon = CinedorIcons.Translate,
-                                label = if (isTranslatingBangla) "বাংলা…" else "→ বাংলা",
-                                active = BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(selectedCaption ?: CaptionTrack("", "", "", "")) || streamDialogueTranslateEnabled,
-                                onClick = {
-                                    interactionTick++
-                                    onTranslateMovieToBangla()
-                                },
-                                testTag = "player_translate_bangla_button"
+                                testTag = "player_mute_button"
                             )
                         }
 
@@ -870,13 +866,13 @@ internal fun CinedorPlayerControlsOverlay(
                     }
                 }
 
-                // CENTER TRANSPORT: Ultra-Clean Apple TV+ / Netflix Transport (-10s • Play/Pause • +10s)
+                // 2. SLEEK TRANSLUCENT CINEMA GLASS CENTER TRANSPORT (-10s • Play/Pause • +10s)
                 if (!isBuffering || !isPlaying) {
-                    val sideBtnSize = if (isFullscreen) 50.dp else 42.dp
-                    val centerBtnSize = if (isFullscreen) 64.dp else 52.dp
+                    val sideBtnSize = if (isFullscreen) 48.dp else 40.dp
+                    val centerBtnSize = if (isFullscreen) 68.dp else 56.dp
                     Row(
                         modifier = Modifier.align(Alignment.Center),
-                        horizontalArrangement = Arrangement.spacedBy(if (isFullscreen) 46.dp else 30.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (isFullscreen) 52.dp else 32.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
@@ -887,22 +883,40 @@ internal fun CinedorPlayerControlsOverlay(
                             modifier = Modifier
                                 .size(sideBtnSize)
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.32f))
+                                .background(Color.Black.copy(alpha = 0.28f))
                                 .testTag("player_rewind_10")
                         ) {
                             Icon(
                                 imageVector = CinedorIcons.Replay10,
                                 contentDescription = "Rewind 10 seconds",
-                                tint = PureWhite,
-                                modifier = Modifier.size(if (isFullscreen) 28.dp else 24.dp)
+                                tint = PureWhite.copy(alpha = 0.94f),
+                                modifier = Modifier.size(if (isFullscreen) 30.dp else 25.dp)
                             )
                         }
 
+                        // Frosted Dark Cinema Glass Orb with luminous hairline specular border
                         Box(
                             modifier = Modifier
                                 .size(centerBtnSize)
                                 .clip(CircleShape)
-                                .background(PureWhite.copy(alpha = 0.94f))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color(0xB8202026),
+                                            Color(0xCC0D0D11)
+                                        )
+                                    )
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    brush = Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.36f),
+                                            Color.White.copy(alpha = 0.10f)
+                                        )
+                                    ),
+                                    shape = CircleShape
+                                )
                                 .clickable {
                                     interactionTick++
                                     onTogglePlayPause()
@@ -913,7 +927,7 @@ internal fun CinedorPlayerControlsOverlay(
                             Icon(
                                 imageVector = if (isPlaying) CinedorIcons.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
-                                tint = OnPureWhite,
+                                tint = PureWhite,
                                 modifier = Modifier.size(if (isFullscreen) 36.dp else 30.dp)
                             )
                         }
@@ -926,20 +940,20 @@ internal fun CinedorPlayerControlsOverlay(
                             modifier = Modifier
                                 .size(sideBtnSize)
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.32f))
+                                .background(Color.Black.copy(alpha = 0.28f))
                                 .testTag("player_forward_10")
                         ) {
                             Icon(
                                 imageVector = CinedorIcons.Forward10,
                                 contentDescription = "Forward 10 seconds",
-                                tint = PureWhite,
-                                modifier = Modifier.size(if (isFullscreen) 28.dp else 24.dp)
+                                tint = PureWhite.copy(alpha = 0.94f),
+                                modifier = Modifier.size(if (isFullscreen) 30.dp else 25.dp)
                             )
                         }
                     }
                 }
 
-                // BOTTOM CONTROL DECK: Flagship Two-Row Layout (Full-Width Cinema Red Seekbar + Clean Time/Action Row)
+                // 3. ULTRA-CLEAN CINEMA BOTTOM DECK (No Redundant Play Icon • Refined Scrubber • Crisp Chips)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -948,168 +962,302 @@ internal fun CinedorPlayerControlsOverlay(
                             Brush.verticalGradient(
                                 colors = listOf(
                                     Color.Transparent,
-                                    Color.Black.copy(alpha = 0.56f),
+                                    Color.Black.copy(alpha = 0.50f),
                                     Color.Black.copy(alpha = 0.90f)
                                 )
                             )
                         )
                         .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
                         .padding(
-                            start = if (isFullscreen) 20.dp else 12.dp,
-                            end = if (isFullscreen) 16.dp else 8.dp,
+                            start = if (isFullscreen) 20.dp else 14.dp,
+                            end = if (isFullscreen) 20.dp else 10.dp,
                             top = 12.dp,
-                            bottom = if (isFullscreen) 12.dp else 6.dp
+                            bottom = if (isFullscreen) 14.dp else 6.dp
                         )
                 ) {
-                    // Row 1: Full-width Cinema Red Seekbar (zero crowding with timestamps)
-                    SleekVideoSeekBar(
-                        positionMs = effectivePos,
-                        bufferedMs = bufferedPositionMs,
-                        durationMs = safeDuration,
-                        isScrubbing = isScrubbing,
-                        onScrubStart = { targetMs ->
-                            isScrubbing = true
-                            scrubPositionMs = targetMs
-                            interactionTick++
-                        },
-                        onScrubMove = { targetMs ->
-                            scrubPositionMs = targetMs
-                        },
-                        onScrubEnd = { targetMs ->
-                            isScrubbing = false
-                            onSeekTo(targetMs)
-                            interactionTick++
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(26.dp)
-                    )
-
-                    // Row 2: Crisp Tabular Timestamps + Minimal Action Controls
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                    if (isFullscreen) {
+                        // Fullscreen Row 1: Timestamp • Full-width Cinema Red Scrubber • Duration
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            IconButton(
-                                onClick = {
-                                    interactionTick++
-                                    onTogglePlayPause()
-                                },
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .testTag("player_play_pause")
-                            ) {
-                                Icon(
-                                    imageVector = if (isPlaying) CinedorIcons.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (isPlaying) "Pause" else "Play",
-                                    tint = PureWhite,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
                             Text(
                                 text = formatPlayerTime(effectivePos),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     fontFeatureSettings = "tnum"
                                 ),
-                                color = PureWhite,
-                                maxLines = 1
+                                color = PureWhite
+                            )
+                            SleekVideoSeekBar(
+                                positionMs = effectivePos,
+                                bufferedMs = bufferedPositionMs,
+                                durationMs = safeDuration,
+                                isScrubbing = isScrubbing,
+                                onScrubStart = { targetMs ->
+                                    isScrubbing = true
+                                    scrubPositionMs = targetMs
+                                    interactionTick++
+                                },
+                                onScrubMove = { targetMs -> scrubPositionMs = targetMs },
+                                onScrubEnd = { targetMs ->
+                                    isScrubbing = false
+                                    onSeekTo(targetMs)
+                                    interactionTick++
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(26.dp)
                             )
                             Text(
-                                text = "/ ${formatPlayerTime(safeDuration)}",
+                                text = formatPlayerTime(safeDuration),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Medium,
                                     fontFeatureSettings = "tnum"
                                 ),
-                                color = Color.White.copy(alpha = 0.62f),
-                                maxLines = 1
+                                color = Color.White.copy(alpha = 0.65f)
                             )
                         }
 
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // Fullscreen Row 2: Sleek Centered Utility Pills (Speed • CC • বাংলা • Next Ep • Fit • Exit FS)
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            if (hasNextEpisode && isFullscreen) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = PureWhite,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GlassTopPillButton(
+                                    icon = CinedorIcons.Speed,
+                                    label = if (playbackSpeed == 1.0f) "1.0x" else "${playbackSpeed}x",
+                                    active = playbackSpeed != 1.0f,
                                     onClick = {
                                         interactionTick++
-                                        onNextEpisode()
+                                        settingsDrawerOpen = true
                                     },
-                                    modifier = Modifier
-                                        .padding(end = 6.dp)
-                                        .testTag("player_next_episode_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    testTag = "player_speed_button"
+                                )
+                                GlassTopPillButton(
+                                    icon = CinedorIcons.ClosedCaption,
+                                    label = if (isTranslatingBangla) "বাংলা…" else "Subtitles",
+                                    active = selectedCaption != null || isTranslatingBangla,
+                                    onClick = {
+                                        interactionTick++
+                                        settingsDrawerOpen = true
+                                    },
+                                    testTag = "player_caption_button"
+                                )
+                                GlassTopPillButton(
+                                    icon = CinedorIcons.Translate,
+                                    label = if (isTranslatingBangla) "বাংলা…" else "→ বাংলা",
+                                    active = BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(
+                                        selectedCaption ?: CaptionTrack("", "", "", "")
+                                    ) || streamDialogueTranslateEnabled,
+                                    onClick = {
+                                        interactionTick++
+                                        onTranslateMovieToBangla()
+                                    },
+                                    testTag = "player_translate_bangla_button"
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (hasNextEpisode) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = PureWhite,
+                                        onClick = {
+                                            interactionTick++
+                                            onNextEpisode()
+                                        },
+                                        modifier = Modifier.testTag("player_next_episode_button")
                                     ) {
-                                        Text(
-                                            text = "Next Ep",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = OnPureWhite
-                                        )
-                                        Icon(
-                                            imageVector = CinedorIcons.SkipNext,
-                                            contentDescription = "Next episode",
-                                            tint = OnPureWhite,
-                                            modifier = Modifier.size(14.dp)
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                text = "Next Ep",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = OnPureWhite
+                                            )
+                                            Icon(
+                                                imageVector = CinedorIcons.SkipNext,
+                                                contentDescription = "Next episode",
+                                                tint = OnPureWhite,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
                                     }
                                 }
-                            }
 
-                            IconButton(
-                                onClick = {
-                                    interactionTick++
-                                    val nextIdx = (resizeOption.ordinal + 1) % VideoResizeOption.entries.size
-                                    val nextMode = VideoResizeOption.entries[nextIdx]
-                                    statusToastText = "Display: ${nextMode.label}"
-                                    statusToastTick++
-                                    onSelectResize(nextMode)
-                                },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("player_resize_button")
-                            ) {
-                                Icon(
-                                    imageVector = CinedorIcons.AspectRatio,
-                                    contentDescription = "Change aspect ratio",
-                                    tint = PureWhite,
-                                    modifier = Modifier.size(19.dp)
+                                GlassTopPillButton(
+                                    icon = CinedorIcons.AspectRatio,
+                                    label = resizeOption.label,
+                                    active = resizeOption != VideoResizeOption.FIT,
+                                    onClick = {
+                                        interactionTick++
+                                        val nextIdx = (resizeOption.ordinal + 1) % VideoResizeOption.entries.size
+                                        val nextMode = VideoResizeOption.entries[nextIdx]
+                                        statusToastText = "Display: ${nextMode.label}"
+                                        statusToastTick++
+                                        onSelectResize(nextMode)
+                                    },
+                                    testTag = "player_resize_button"
                                 )
-                            }
 
-                            IconButton(
-                                onClick = {
-                                    interactionTick++
-                                    pinnedBrightnessSlider = false
-                                    onToggleFullscreen()
-                                },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("player_fullscreen_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (isFullscreen) CinedorIcons.FullscreenExit else CinedorIcons.Fullscreen,
-                                    contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
-                                    tint = PureWhite,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                IconButton(
+                                    onClick = {
+                                        interactionTick++
+                                        pinnedBrightnessSlider = false
+                                        onToggleFullscreen()
+                                    },
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.42f))
+                                        .border(0.65.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                        .testTag("player_fullscreen_button")
+                                ) {
+                                    Icon(
+                                        imageVector = CinedorIcons.FullscreenExit,
+                                        contentDescription = "Exit fullscreen",
+                                        tint = PureWhite,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
                         }
+                    } else {
+                        // Portrait Row 1: Crisp Timestamps (left) + Quick CC / Fit / Fullscreen (right)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = formatPlayerTime(effectivePos),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = PureWhite,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "/ ${formatPlayerTime(safeDuration)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = Color.White.copy(alpha = 0.60f),
+                                    maxLines = 1
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (selectedCaption != null) PureWhite else Color.White.copy(alpha = 0.14f),
+                                    onClick = {
+                                        interactionTick++
+                                        settingsDrawerOpen = true
+                                    },
+                                    modifier = Modifier.testTag("player_caption_button")
+                                ) {
+                                    Text(
+                                        text = if (isTranslatingBangla) "বাংলা…" else "CC",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp
+                                        ),
+                                        color = if (selectedCaption != null) OnPureWhite else PureWhite,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        interactionTick++
+                                        val nextIdx = (resizeOption.ordinal + 1) % VideoResizeOption.entries.size
+                                        val nextMode = VideoResizeOption.entries[nextIdx]
+                                        statusToastText = "Display: ${nextMode.label}"
+                                        statusToastTick++
+                                        onSelectResize(nextMode)
+                                    },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("player_resize_button")
+                                ) {
+                                    Icon(
+                                        imageVector = CinedorIcons.AspectRatio,
+                                        contentDescription = "Change aspect ratio",
+                                        tint = PureWhite,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        interactionTick++
+                                        pinnedBrightnessSlider = false
+                                        onToggleFullscreen()
+                                    },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("player_fullscreen_button")
+                                ) {
+                                    Icon(
+                                        imageVector = CinedorIcons.Fullscreen,
+                                        contentDescription = "Enter fullscreen",
+                                        tint = PureWhite,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Portrait Row 2: Edge-to-Edge Ultra-Slim Cinema Red Scrubber
+                        SleekVideoSeekBar(
+                            positionMs = effectivePos,
+                            bufferedMs = bufferedPositionMs,
+                            durationMs = safeDuration,
+                            isScrubbing = isScrubbing,
+                            onScrubStart = { targetMs ->
+                                isScrubbing = true
+                                scrubPositionMs = targetMs
+                                interactionTick++
+                            },
+                            onScrubMove = { targetMs -> scrubPositionMs = targetMs },
+                            onScrubEnd = { targetMs ->
+                                isScrubbing = false
+                                onSeekTo(targetMs)
+                                interactionTick++
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(22.dp)
+                        )
                     }
                 }
             }
@@ -1143,9 +1291,13 @@ internal fun CinedorPlayerControlsOverlay(
                 .padding(start = if (isFullscreen) 18.dp else 10.dp)
         )
 
-        // Modern Vertical Edge Volume Slider (Right Edge — visible on swipe or mute toggle)
+        // Modern Vertical Edge Volume Slider (Right Edge — visible on swipe, mute toggle, or fullscreen controls)
+        val showVolumeVerticalHud = !settingsDrawerOpen && !isLocked && (
+            activeHudType == GestureHudType.VOLUME ||
+                (isFullscreen && effectiveControlsVisible)
+            )
         VerticalEdgeMeterHud(
-            visible = activeHudType == GestureHudType.VOLUME && !settingsDrawerOpen && !isLocked,
+            visible = showVolumeVerticalHud,
             type = GestureHudType.VOLUME,
             level = volumeLevel,
             isFullscreen = isFullscreen,
@@ -1350,14 +1502,14 @@ private fun SleekVideoSeekBar(
                 .fillMaxHeight()
         ) {
             val centerY = size.height / 2f
-            val trackHeight = if (isScrubbing) 5.dp.toPx() else 3.2.dp.toPx()
-            val thumbRadius = if (isScrubbing) 8.dp.toPx() else 5.8.dp.toPx()
+            val trackHeight = if (isScrubbing) 5.dp.toPx() else 2.8.dp.toPx()
+            val thumbRadius = if (isScrubbing) 7.5.dp.toPx() else 4.6.dp.toPx()
             val trackTop = centerY - trackHeight / 2f
             val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
 
             // Unplayed track
             drawRoundRect(
-                color = Color.White.copy(alpha = 0.24f),
+                color = Color.White.copy(alpha = 0.22f),
                 topLeft = Offset(0f, trackTop),
                 size = Size(size.width, trackHeight),
                 cornerRadius = corner
@@ -1367,7 +1519,7 @@ private fun SleekVideoSeekBar(
             val bufWidth = (size.width * bufferedFraction).coerceIn(0f, size.width)
             if (bufWidth > 0f) {
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.44f),
+                    color = Color.White.copy(alpha = 0.42f),
                     topLeft = Offset(0f, trackTop),
                     size = Size(bufWidth, trackHeight),
                     cornerRadius = corner
@@ -1385,21 +1537,18 @@ private fun SleekVideoSeekBar(
                 )
             }
 
-            // Crisp cinema scrubber thumb
+            // Minimal refined scrubber dot (Apple TV+ / Netflix style)
             val thumbX = playedWidth.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius))
-            drawCircle(
-                color = CinemaRed.copy(alpha = if (isScrubbing) 0.35f else 0.18f),
-                radius = thumbRadius * if (isScrubbing) 1.75f else 1.35f,
-                center = Offset(thumbX, centerY)
-            )
+            if (isScrubbing) {
+                drawCircle(
+                    color = CinemaRed.copy(alpha = 0.28f),
+                    radius = thumbRadius * 1.65f,
+                    center = Offset(thumbX, centerY)
+                )
+            }
             drawCircle(
                 color = Color.White,
                 radius = thumbRadius,
-                center = Offset(thumbX, centerY)
-            )
-            drawCircle(
-                color = ObsidianBackground.copy(alpha = 0.2f),
-                radius = thumbRadius * 0.35f,
                 center = Offset(thumbX, centerY)
             )
         }
