@@ -1024,26 +1024,30 @@ class CinePulseApiClient(
             val cleanQuery = query.trim()
             if (cleanQuery.isBlank()) return@supervisorScope emptyList()
             val directSuggestDef = async {
-                runCatching { movieBoxDirect.suggest(cleanQuery, lang, safeMode) }.getOrDefault(emptyList())
+                withTimeoutOrNull(2200L) {
+                    runCatching { movieBoxDirect.suggest(cleanQuery, lang, safeMode) }.getOrDefault(emptyList())
+                }.orEmpty()
             }
             val workerSuggestDef = async {
                 if (!isApiKeyConfigured || source == ContentSource.MOVIEBOX) {
                     emptyList()
                 } else {
-                    runCatching {
-                        val (body, _) = getJson("/api/v1/suggest", mapOf("q" to cleanQuery, "source" to source.apiValue))
-                        CinePulseJsonParser.parseSuggestions(body, safeMode)
-                    }.getOrDefault(emptyList())
+                    withTimeoutOrNull(2000L) {
+                        runCatching {
+                            val (body, _) = getJson("/api/v1/suggest", mapOf("q" to cleanQuery, "source" to source.apiValue))
+                            CinePulseJsonParser.parseSuggestions(body, safeMode)
+                        }.getOrDefault(emptyList())
+                    }.orEmpty()
                 }
             }
-            val directRes = withTimeoutOrNull(1600L) { directSuggestDef.await() }.orEmpty()
-            val workerRes = withTimeoutOrNull(1400L) { workerSuggestDef.await() }.orEmpty()
+            val directRes = directSuggestDef.await()
+            val workerRes = workerSuggestDef.await()
             val merged = (directRes + workerRes).distinctBy { it.lowercase().trim() }
             if (merged.isNotEmpty()) {
                 merged
             } else {
                 // Fall back to fast title search if dedicated suggest endpoint returns empty
-                withTimeoutOrNull(1500L) {
+                withTimeoutOrNull(2400L) {
                     runCatching {
                         movieBoxDirect.search(cleanQuery, 1, lang, safeMode).map { it.title }
                     }.getOrDefault(emptyList())
@@ -1052,11 +1056,42 @@ class CinePulseApiClient(
         }
 
     /**
-     * Fast live-as-you-type search recommendation fetch (~300-1400ms total):
-     * never blocks on the 7.5s full multi-server timeout while user is typing.
+     * Fast live-as-you-type search recommendation fetch:
+     * runs all sources in TRUE parallel (each with its own timeout inside async)
+     * so total latency is bounded by the single timeout, never the sum.
      */
     suspend fun resolveDirectYouTubeItem(rawUrl: String): MediaItem? =
         youTubeFeed.resolveDirectYouTubeUrl(rawUrl)
+
+    suspend fun quickSuggestPrimaryMovies(
+        query: String,
+        safeMode: Boolean,
+        lang: String = "en"
+    ): List<MediaItem> = withTimeoutOrNull(3000L) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.length < 2) return@withTimeoutOrNull emptyList()
+        runCatching { movieBoxDirect.search(cleanQuery, 1, lang, safeMode) }.getOrDefault(emptyList())
+    }.orEmpty()
+
+    suspend fun quickSuggestSecondaryMovies(
+        query: String,
+        safeMode: Boolean
+    ): List<MediaItem> = supervisorScope {
+        val cleanQuery = query.trim()
+        if (cleanQuery.length < 2) return@supervisorScope emptyList()
+        val mlbdDef = async {
+            withTimeoutOrNull(3000L) {
+                runCatching { movieLinkBdDirect.search(cleanQuery, 1, safeMode) }.getOrDefault(emptyList())
+            }.orEmpty()
+        }
+        val ytDef = async {
+            withTimeoutOrNull(2800L) {
+                runCatching { youTubeFeed.searchYouTube(cleanQuery, maxResults = 6) }.getOrDefault(emptyList())
+            }.orEmpty()
+        }
+        (mlbdDef.await() + ytDef.await())
+            .distinctBy { "${it.source.lowercase()}:${it.id}" }
+    }
 
     suspend fun quickSuggestMovies(
         query: String,
@@ -1066,17 +1101,23 @@ class CinePulseApiClient(
         val cleanQuery = query.trim()
         if (cleanQuery.length < 2) return@supervisorScope emptyList()
         val mbDef = async {
-            runCatching { movieBoxDirect.search(cleanQuery, 1, lang, safeMode) }.getOrDefault(emptyList())
+            withTimeoutOrNull(2800L) {
+                runCatching { movieBoxDirect.search(cleanQuery, 1, lang, safeMode) }.getOrDefault(emptyList())
+            }.orEmpty()
         }
         val mlbdDef = async {
-            runCatching { movieLinkBdDirect.search(cleanQuery, 1, safeMode) }.getOrDefault(emptyList())
+            withTimeoutOrNull(2800L) {
+                runCatching { movieLinkBdDirect.search(cleanQuery, 1, safeMode) }.getOrDefault(emptyList())
+            }.orEmpty()
         }
         val ytDef = async {
-            runCatching { youTubeFeed.searchYouTube(cleanQuery, maxResults = 6) }.getOrDefault(emptyList())
+            withTimeoutOrNull(2600L) {
+                runCatching { youTubeFeed.searchYouTube(cleanQuery, maxResults = 6) }.getOrDefault(emptyList())
+            }.orEmpty()
         }
-        val mbList = withTimeoutOrNull(1800L) { mbDef.await() }.orEmpty()
-        val mlbdList = withTimeoutOrNull(if (mbList.isNotEmpty()) 900L else 1900L) { mlbdDef.await() }.orEmpty()
-        val ytMatched = withTimeoutOrNull(1800L) { ytDef.await() }.orEmpty()
+        val mbList = mbDef.await()
+        val mlbdList = mlbdDef.await()
+        val ytMatched = ytDef.await()
         (interleaveDualSite(mbList, mlbdList) + ytMatched)
             .distinctBy { "${it.source.lowercase()}:${it.id}" }
     }

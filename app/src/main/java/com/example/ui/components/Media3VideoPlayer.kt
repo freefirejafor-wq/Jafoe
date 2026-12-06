@@ -875,6 +875,7 @@ fun CinePulseVideoPlayer(
     }
 
     // Independent Sleep Timer (survives caption/quality switches)
+    var playerControlsShown by remember { mutableStateOf(true) }
     val latestExoPlayer by rememberUpdatedState(exoPlayer)
     val latestWebView by rememberUpdatedState(webViewRef)
     LaunchedEffect(sleepTimerMinutes) {
@@ -983,7 +984,9 @@ fun CinePulseVideoPlayer(
                             setApplyEmbeddedStyles(false)
                             setApplyEmbeddedFontSizes(false)
                             setStyle(banglaCaptionStyle)
-                            setBottomPaddingFraction(0.08f)
+                            setBottomPaddingFraction(
+                                if (playerControlsShown && !isInPipMode) (if (isFullscreen) 0.24f else 0.30f) else 0.08f
+                            )
                             setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleScale)
                             visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
                         }
@@ -1006,7 +1009,9 @@ fun CinePulseVideoPlayer(
                         setApplyEmbeddedStyles(false)
                         setApplyEmbeddedFontSizes(false)
                         setStyle(banglaCaptionStyle)
-                        setBottomPaddingFraction(0.08f)
+                        setBottomPaddingFraction(
+                            if (playerControlsShown && !isInPipMode) (if (isFullscreen) 0.24f else 0.30f) else 0.08f
+                        )
                         setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleScale)
                         visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
                     }
@@ -1181,6 +1186,7 @@ fun CinePulseVideoPlayer(
                 onToggleStreamDialogueTranslate = onToggleStreamDialogueTranslate,
                 onTranslateMovieToBangla = onTranslateMovieToBangla,
                 onEnterPip = onEnterPip,
+                onControlsVisibilityChanged = { playerControlsShown = it },
                 modifier = Modifier.fillMaxSize()
             )
         } else if (isYouTubeMode && !isInPipMode) {
@@ -1360,7 +1366,14 @@ fun CinePulseVideoPlayer(
                     isFullscreen = isFullscreen,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = if (isFullscreen) 56.dp else 44.dp)
+                        .padding(
+                            bottom = when {
+                                playerControlsShown && isFullscreen -> 92.dp
+                                playerControlsShown -> 78.dp
+                                isFullscreen -> 32.dp
+                                else -> 16.dp
+                            }
+                        )
                 )
             }
         }

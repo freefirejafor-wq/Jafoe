@@ -223,8 +223,8 @@ class YouTubeFeedClient {
         MediaItem(
             id = "yt_$videoId",
             title = title,
-            posterUrl = "https://i.ytimg.com/vi/$videoId/mqdefault.jpg",
-            backdropUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+            posterUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+            backdropUrl = "https://i.ytimg.com/vi/$videoId/sddefault.jpg",
             mediaType = MediaCategoryType.MOVIE,
             source = "youtube",
             languageBadge = "YouTube",
@@ -509,8 +509,8 @@ class YouTubeFeedClient {
                         val cleanTitle = title.trim()
                         val cleanId = videoId.trim()
                         if (cleanId.isNotBlank() && cleanTitle.isNotBlank() && !cleanTitle.contains("#shorts", ignoreCase = true)) {
-                            val cleanThumb = "https://i.ytimg.com/vi/$cleanId/mqdefault.jpg"
-                            val hqFallback = thumb.ifBlank { "https://i.ytimg.com/vi/$cleanId/hqdefault.jpg" }
+                            val cleanThumb = "https://i.ytimg.com/vi/$cleanId/hqdefault.jpg"
+                            val hqFallback = thumb.ifBlank { "https://i.ytimg.com/vi/$cleanId/sddefault.jpg" }
                             out.add(
                                 MediaItem(
                                     id = "yt_$cleanId",

@@ -765,52 +765,72 @@ class CinePulseViewModel(
         if (trimmed.length < 2) return
 
         suggestJob = viewModelScope.launch {
-            delay(180)
+            delay(140)
             val prefs = preferences.value
-            val (remoteNames, remoteMovies) = supervisorScope {
-                val namesDef = async {
-                    withTimeoutOrNull(2200L) {
-                        runCatching {
-                            apiClient.suggest(trimmed, prefs.source, prefs.safeMode, prefs.language.code)
-                        }.getOrDefault(emptyList())
-                    }.orEmpty()
+            val accumulatedNames = mutableListOf<String>().apply { addAll(localNames) }
+            val accumulatedMovies = mutableListOf<MediaItem>().apply { addAll(localMovies) }
+
+            fun publishProgress(stillLoading: Boolean) {
+                if (_exploreState.value.query.trim() != trimmed || _exploreState.value.hasSubmittedSearch) {
+                    return
                 }
-                val moviesDef = async {
-                    withTimeoutOrNull(2600L) {
-                        runCatching {
-                            apiClient.quickSuggestMovies(trimmed, prefs.safeMode, prefs.language.code)
-                        }.getOrDefault(emptyList())
-                    }.orEmpty()
+                val qLower = trimmed.lowercase()
+                val mergedMovies = accumulatedMovies
+                    .filter { it.title.isNotBlank() }
+                    .distinctBy { it.title.lowercase().trim() }
+                    .sortedWith(
+                        compareByDescending<MediaItem> { it.title.lowercase().startsWith(qLower) }
+                            .thenByDescending { it.title.lowercase().contains(qLower) }
+                            .thenByDescending { it.posterUrl.isNotBlank() }
+                    )
+                    .take(8)
+                val mergedNames = rankNameSuggestions(
+                    accumulatedNames + mergedMovies.map { it.title },
+                    trimmed
+                )
+                _exploreState.update {
+                    it.copy(
+                        suggestions = mergedNames,
+                        suggestedMovies = mergedMovies,
+                        isSuggestLoading = stillLoading
+                    )
                 }
-                namesDef.await() to moviesDef.await()
             }
 
-            if (_exploreState.value.query.trim() != trimmed || _exploreState.value.hasSubmittedSearch) {
-                return@launch
+            supervisorScope {
+                val namesJob = launch {
+                    val fetchedNames = runCatching {
+                        apiClient.suggest(trimmed, prefs.source, prefs.safeMode, prefs.language.code)
+                    }.getOrDefault(emptyList())
+                    if (fetchedNames.isNotEmpty()) {
+                        accumulatedNames.addAll(0, fetchedNames)
+                        publishProgress(stillLoading = true)
+                    }
+                }
+                val primaryMoviesJob = launch {
+                    val fetchedPrimary = runCatching {
+                        apiClient.quickSuggestPrimaryMovies(trimmed, prefs.safeMode, prefs.language.code)
+                    }.getOrDefault(emptyList())
+                    if (fetchedPrimary.isNotEmpty()) {
+                        accumulatedMovies.addAll(0, fetchedPrimary)
+                        publishProgress(stillLoading = true)
+                    }
+                }
+                val secondaryMoviesJob = launch {
+                    val fetchedSecondary = runCatching {
+                        apiClient.quickSuggestSecondaryMovies(trimmed, prefs.safeMode)
+                    }.getOrDefault(emptyList())
+                    if (fetchedSecondary.isNotEmpty()) {
+                        accumulatedMovies.addAll(fetchedSecondary)
+                        publishProgress(stillLoading = true)
+                    }
+                }
+                namesJob.join()
+                primaryMoviesJob.join()
+                secondaryMoviesJob.join()
             }
 
-            val mergedMovies = (remoteMovies + localMovies)
-                .filter { it.title.isNotBlank() }
-                .distinctBy { it.title.lowercase().trim() }
-                .sortedWith(
-                    compareByDescending<MediaItem> { it.title.lowercase().startsWith(trimmed.lowercase()) }
-                        .thenByDescending { it.title.lowercase().contains(trimmed.lowercase()) }
-                        .thenByDescending { it.posterUrl.isNotBlank() }
-                )
-                .take(8)
-
-            val mergedNames = rankNameSuggestions(
-                remoteNames + mergedMovies.map { it.title } + localNames,
-                trimmed
-            )
-
-            _exploreState.update {
-                it.copy(
-                    suggestions = mergedNames,
-                    suggestedMovies = mergedMovies,
-                    isSuggestLoading = false
-                )
-            }
+            publishProgress(stillLoading = false)
         }
     }
 

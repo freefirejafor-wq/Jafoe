@@ -431,7 +431,14 @@ fun ExploreScreen(
         }
 
         // 2. Scrollable Body
+        val bodyListState = rememberLazyListState()
+        LaunchedEffect(state.query, state.hasSubmittedSearch) {
+            if (state.query.isNotBlank() && !state.hasSubmittedSearch) {
+                bodyListState.scrollToItem(0)
+            }
+        }
         LazyColumn(
+            state = bodyListState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 88.dp)
         ) {

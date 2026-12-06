@@ -114,8 +114,8 @@ fun CinedorPosterImage(
     title: String = "",
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
-    targetWidthPx: Int = 260,
-    targetHeightPx: Int = 390,
+    targetWidthPx: Int = 520,
+    targetHeightPx: Int = 780,
     showTitleOnError: Boolean = true
 ) {
     val context = LocalContext.current
@@ -137,12 +137,12 @@ fun CinedorPosterImage(
                     .memoryCacheKey(activeUrl)
                     .diskCacheKey(activeUrl)
                     .size(targetWidthPx, targetHeightPx)
-                    .precision(Precision.INEXACT)
-                    .allowRgb565(true)
+                    .precision(Precision.AUTOMATIC)
+                    .allowRgb565(false)
                     .allowHardware(true)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
-                    .crossfade(90)
+                    .crossfade(120)
                     .build()
             }
             AsyncImage(

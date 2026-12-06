@@ -15,7 +15,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -107,8 +111,123 @@ internal fun formatSleepTimer(remainingSeconds: Int): String {
 }
 
 /**
- * Sleek top-center glassmorphic horizontal pill shown during swipe-to-adjust Brightness or Sound,
- * working cleanly in both Portrait inline player and Fullscreen Landscape.
+ * Flagship Apple TV+ / Netflix / iOS Control Center inspired vertical edge glass slider
+ * for Brightness (Left edge) and Volume (Right edge). Supports both gesture swipe updates
+ * and direct touch/drag scrubbing on the bar itself.
+ */
+@Composable
+internal fun VerticalEdgeMeterHud(
+    visible: Boolean,
+    type: GestureHudType,
+    level: Float,
+    isFullscreen: Boolean,
+    onLevelChange: (Float) -> Unit,
+    onInteractionFinished: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val clamped = level.coerceIn(0f, 1f)
+    val animatedLevel by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "vertical_hud_level"
+    )
+    val isBrightness = type == GestureHudType.BRIGHTNESS
+    val fillColor = if (isBrightness) CinemaGold else PureWhite
+    val icon = if (isBrightness) brightnessIconFor(clamped) else volumeIconFor(clamped)
+    val percentText = "${(clamped * 100f).roundToInt()}%"
+    val contentDesc = if (isBrightness) "Brightness $percentText" else "Sound $percentText"
+    val trackHeightDp = if (isFullscreen) 132.dp else 92.dp
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(110)) + scaleIn(initialScale = 0.92f, animationSpec = tween(140)),
+        exit = fadeOut(tween(200)) + scaleOut(targetScale = 0.94f, animationSpec = tween(180)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .width(if (isFullscreen) 46.dp else 40.dp)
+                .clip(RoundedCornerShape(23.dp))
+                .background(Color(0xDE0B0B0E))
+                .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(23.dp))
+                .padding(vertical = if (isFullscreen) 11.dp else 8.dp, horizontal = 6.dp)
+                .testTag(if (isBrightness) "player_brightness_hud" else "player_volume_hud"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (isFullscreen) 8.dp else 6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDesc,
+                tint = fillColor,
+                modifier = Modifier.size(if (isFullscreen) 19.dp else 17.dp)
+            )
+
+            // Interactive vertical frosted capsule bar (touch & drag up/down directly)
+            Box(
+                modifier = Modifier
+                    .width(if (isFullscreen) 10.dp else 8.dp)
+                    .height(trackHeightDp)
+                    .pointerInput(isBrightness) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val h = size.height.toFloat().coerceAtLeast(1f)
+                            val minVal = if (isBrightness) 0.01f else 0f
+                            onLevelChange((1f - (down.position.y / h)).coerceIn(minVal, 1f))
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (change.changedToUpIgnoreConsumed() || !change.pressed) break
+                                    change.consume()
+                                    onLevelChange((1f - (change.position.y / h)).coerceIn(minVal, 1f))
+                                }
+                            } finally {
+                                onInteractionFinished()
+                            }
+                        }
+                    }
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val radius = CornerRadius(size.width / 2f, size.width / 2f)
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.18f),
+                        topLeft = Offset.Zero,
+                        size = size,
+                        cornerRadius = radius
+                    )
+                    val fillHeight = (size.height * animatedLevel).coerceIn(0f, size.height)
+                    if (fillHeight > 0.5f) {
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(PureWhite, fillColor),
+                                startY = size.height - fillHeight,
+                                endY = size.height
+                            ),
+                            topLeft = Offset(0f, size.height - fillHeight),
+                            size = Size(size.width, fillHeight),
+                            cornerRadius = radius
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "${(clamped * 100f).roundToInt()}",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (isFullscreen) 10.5.sp else 9.5.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = PureWhite.copy(alpha = 0.90f),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * Legacy top pill alias kept for compatibility.
  */
 @Composable
 internal fun SmartTopPillMeterHud(
@@ -118,88 +237,14 @@ internal fun SmartTopPillMeterHud(
     isFullscreen: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val clamped = level.coerceIn(0f, 1f)
-    val animatedLevel by animateFloatAsState(
-        targetValue = clamped,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "hud_meter_level"
-    )
-    val isBrightness = type == GestureHudType.BRIGHTNESS
-    val accentColor = if (isBrightness) CinemaGold else PureWhite
-    val icon = if (isBrightness) brightnessIconFor(clamped) else volumeIconFor(clamped)
-    val percentText = "${(clamped * 100f).roundToInt()}%"
-    val contentDesc = if (isBrightness) "Brightness $percentText" else "Sound $percentText"
-
-    AnimatedVisibility(
+    VerticalEdgeMeterHud(
         visible = visible,
-        enter = fadeIn(tween(90)) + scaleIn(initialScale = 0.94f, animationSpec = tween(120)),
-        exit = fadeOut(tween(200)) + scaleOut(targetScale = 0.95f, animationSpec = tween(180)),
+        type = type,
+        level = level,
+        isFullscreen = isFullscreen,
+        onLevelChange = {},
         modifier = modifier
-    ) {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xE00C0C0F))
-                .border(
-                    width = 0.75.dp,
-                    color = Color.White.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(14.dp)
-                )
-                .padding(
-                    horizontal = if (isFullscreen) 18.dp else 15.dp,
-                    vertical = if (isFullscreen) 12.dp else 10.dp
-                )
-                .testTag(if (isBrightness) "player_brightness_hud" else "player_volume_hud"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDesc,
-                tint = Color.White,
-                modifier = Modifier.size(if (isFullscreen) 23.dp else 21.dp)
-            )
-
-            // Crisp horizontal rounded bar matching reference pill HUD
-            Canvas(
-                modifier = Modifier
-                    .width(if (isFullscreen) 172.dp else 132.dp)
-                    .height(if (isFullscreen) 9.dp else 8.dp)
-            ) {
-                val radius = CornerRadius(size.height / 2f, size.height / 2f)
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.22f),
-                    topLeft = Offset.Zero,
-                    size = size,
-                    cornerRadius = radius
-                )
-                val fillWidth = (size.width * animatedLevel).coerceIn(0f, size.width)
-                if (fillWidth > 0.5f) {
-                    drawRoundRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(Color.White, Color.White, accentColor.copy(alpha = 0.92f)),
-                            startX = 0f,
-                            endX = fillWidth.coerceAtLeast(1f)
-                        ),
-                        topLeft = Offset.Zero,
-                        size = Size(fillWidth, size.height),
-                        cornerRadius = radius
-                    )
-                }
-            }
-
-            Text(
-                text = percentText,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = if (isFullscreen) 12.sp else 11.sp,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = Color.White.copy(alpha = 0.92f),
-                modifier = Modifier.width(34.dp)
-            )
-        }
-    }
+    )
 }
 
 /**

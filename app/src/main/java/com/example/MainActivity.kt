@@ -151,21 +151,21 @@ class MainActivity : ComponentActivity() {
 
                 ImageLoader.Builder(appCtx)
                     .okHttpClient(imageOkHttp)
-                    .allowRgb565(true)
+                    .allowRgb565(false)
                     .allowHardware(true)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            .maxSizePercent(0.32)
+                            .maxSizePercent(0.35)
                             .build()
                     }
                     .diskCache {
                         DiskCache.Builder()
                             .directory(appCtx.cacheDir.resolve("cinedor_image_cache"))
-                            .maxSizeBytes(220L * 1024L * 1024L)
+                            .maxSizeBytes(260L * 1024L * 1024L)
                             .build()
                     }
                     .respectCacheHeaders(false)
-                    .crossfade(70)
+                    .crossfade(120)
                     .build()
                     .also { sharedImageLoader = it }
             }

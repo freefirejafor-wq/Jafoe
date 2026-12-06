@@ -75,7 +75,6 @@ import com.example.data.remote.RemoteAppConfig
 import com.example.ui.components.ApiErrorOrKeyCard
 import com.example.ui.components.CategoryBannerChip
 import com.example.ui.components.CineNovaBrandMark
-import com.example.ui.components.ContinueWatchingCard
 import com.example.ui.components.EmptyLibraryCard
 import com.example.ui.components.HeroBannerCarousel
 import com.example.ui.components.HeroLoadingSkeleton
@@ -167,9 +166,9 @@ fun HomeScreen(
                         .data(heroUrl)
                         .memoryCacheKey(heroUrl)
                         .diskCacheKey(heroUrl)
-                        .size(840, 560)
-                        .precision(Precision.INEXACT)
-                        .allowRgb565(true)
+                        .size(1280, 960)
+                        .precision(Precision.AUTOMATIC)
+                        .allowRgb565(false)
                         .allowHardware(true)
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
@@ -188,9 +187,9 @@ fun HomeScreen(
                         .data(url)
                         .memoryCacheKey(url)
                         .diskCacheKey(url)
-                        .size(260, 390)
-                        .precision(Precision.INEXACT)
-                        .allowRgb565(true)
+                        .size(520, 780)
+                        .precision(Precision.AUTOMATIC)
+                        .allowRgb565(false)
                         .allowHardware(true)
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
@@ -497,25 +496,6 @@ fun HomeScreen(
                                         onDismiss = onDismissNotice
                                     )
                                     Spacer(modifier = Modifier.height(14.dp))
-                                }
-                            }
-
-                            if (history.isNotEmpty()) {
-                                item(key = "continue_watching_shelf") {
-                                    SectionHeaderRow(title = stringResource(R.string.continue_watching))
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        items(history.take(10), key = { "cw_${it.id}" }) { entry ->
-                                            ContinueWatchingCard(
-                                                history = entry,
-                                                onClick = { onResumeHistory(entry) }
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(22.dp))
                                 }
                             }
 
@@ -835,7 +815,7 @@ private fun FloatingHomeTopBar(
     modifier: Modifier = Modifier
 ) {
     val isScrolled by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 90 }
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36 }
     }
 
     val tickerTitles = remember(successFeed) {
@@ -856,21 +836,17 @@ private fun FloatingHomeTopBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(
+            .then(
                 if (isScrolled || !isFullHomeWithHero) {
-                    Brush.verticalGradient(
-                        listOf(
-                            ObsidianBackground.copy(alpha = 0.98f),
-                            ObsidianBackground.copy(alpha = 0.92f),
-                            ObsidianBackground.copy(alpha = 0.0f)
-                        )
-                    )
+                    Modifier.background(ObsidianBackground.copy(alpha = 0.97f))
                 } else {
-                    Brush.verticalGradient(
-                        listOf(
-                            ObsidianBackground.copy(alpha = 0.84f),
-                            ObsidianBackground.copy(alpha = 0.42f),
-                            Color.Transparent
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            listOf(
+                                ObsidianBackground.copy(alpha = 0.88f),
+                                ObsidianBackground.copy(alpha = 0.45f),
+                                Color.Transparent
+                            )
                         )
                     )
                 }

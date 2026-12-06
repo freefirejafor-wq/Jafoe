@@ -303,8 +303,8 @@ fun DetailPlayerScreen(
                     primaryUrl = item.backdropUrl.ifBlank { item.posterUrl },
                     fallbackUrl = item.posterUrl,
                     title = item.title,
-                    targetWidthPx = 720,
-                    targetHeightPx = 420,
+                    targetWidthPx = 1280,
+                    targetHeightPx = 720,
                     showTitleOnError = false,
                     modifier = Modifier.fillMaxSize()
                 )

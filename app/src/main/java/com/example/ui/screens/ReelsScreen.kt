@@ -331,8 +331,8 @@ private fun ShortsDiscoveryHub(
                             CinedorPosterImage(
                                 primaryUrl = reel.posterUrl,
                                 title = reel.title,
-                                targetWidthPx = 420,
-                                targetHeightPx = 640,
+                                targetWidthPx = 720,
+                                targetHeightPx = 1080,
                                 modifier = Modifier.fillMaxSize()
                             )
 
