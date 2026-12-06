@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.CaptionTrack
 import com.example.data.model.StreamOption
 import com.example.data.remote.BanglaSubtitleEngine
+import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.ObsidianBackground
