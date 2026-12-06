@@ -59,26 +59,20 @@ import com.example.data.local.WatchHistoryItem
 import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaItem
 import com.example.data.model.SportsMatch
-import com.example.ui.theme.CinemaCoral
 import com.example.ui.theme.CinemaGold
-import com.example.ui.theme.CinemaGradientColors
-import com.example.ui.theme.CinemaPeach
-import com.example.ui.theme.CinemaTintedSurface
+import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassHairline
-import com.example.ui.theme.GlassPillSurface
 import com.example.ui.theme.GlassSoftRim
-import com.example.ui.theme.HotBadgeRed
-import com.example.ui.theme.LiveEmerald
-import com.example.ui.theme.LiveEmeraldContainer
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceVariant
+import com.example.ui.theme.OnPureWhite
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RankBronze
 import com.example.ui.theme.RankGold
 import com.example.ui.theme.RankSilver
-import com.example.ui.theme.ScrimDark
 import com.example.ui.theme.ScrimDeep
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -188,7 +182,7 @@ fun CinedorPosterImage(
                     Icon(
                         imageVector = CinedorIcons.Movie,
                         contentDescription = null,
-                        tint = CinemaPeach.copy(alpha = 0.72f),
+                        tint = TextMuted,
                         modifier = Modifier.size(26.dp)
                     )
                     if (showTitleOnError && title.isNotBlank()) {
@@ -219,7 +213,7 @@ fun PosterCard(
     rankNumber: Int? = null,
     cardWidth: Dp? = 122.dp
 ) {
-    val posterShape = RoundedCornerShape(14.dp)
+    val posterShape = RoundedCornerShape(10.dp)
     val badgeText = remember(item.languageBadge, item.qualityBadge) {
         formatShortPosterBadge(item.languageBadge.ifBlank { item.qualityBadge })
     }
@@ -227,7 +221,7 @@ fun PosterCard(
 
     Column(
         modifier = sizeMod
-            .clip(RoundedCornerShape(14.dp))
+            .clip(posterShape)
             .clickable(onClick = onClick)
             .testTag("poster_card_${item.id}")
     ) {
@@ -237,7 +231,7 @@ fun PosterCard(
                 .aspectRatio(0.67f)
                 .clip(posterShape)
                 .background(ObsidianCard)
-                .border(0.75.dp, GlassSoftRim, posterShape)
+                .border(0.5.dp, GlassSoftRim, posterShape)
         ) {
             CinedorPosterImage(
                 primaryUrl = item.posterUrl,
@@ -255,7 +249,7 @@ fun PosterCard(
                         .align(Alignment.BottomCenter)
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, ObsidianBackground.copy(alpha = 0.85f))
+                                listOf(Color.Transparent, ObsidianBackground.copy(alpha = 0.88f))
                             )
                         )
                 )
@@ -267,18 +261,19 @@ fun PosterCard(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(5.dp))
                         .background(ScrimDeep)
-                        .border(0.6.dp, GlassHairline, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .border(0.5.dp, GlassHairline, RoundedCornerShape(5.dp))
+                        .padding(horizontal = 5.5.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = badgeText,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.Bold,
-                            fontSize = 9.5.sp
+                            fontSize = 9.sp,
+                            letterSpacing = 0.3.sp
                         ),
-                        color = CinemaPeach,
+                        color = PureWhite,
                         maxLines = 1
                     )
                 }
@@ -295,25 +290,25 @@ fun PosterCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(7.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
                         .background(
                             if (rankNumber <= 3) rankColor else ScrimDeep
                         )
                         .border(
-                            width = 0.75.dp,
-                            color = if (rankNumber <= 3) Color.White.copy(alpha = 0.35f) else GlassHairline,
-                            shape = RoundedCornerShape(8.dp)
+                            width = 0.5.dp,
+                            color = if (rankNumber <= 3) Color.White.copy(alpha = 0.3f) else GlassHairline,
+                            shape = RoundedCornerShape(6.dp)
                         )
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                        .padding(horizontal = 6.5.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = "#$rankNumber",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 11.sp
+                            fontSize = 10.5.sp
                         ),
-                        color = if (rankNumber <= 3) ObsidianBackground else TextPrimary
+                        color = if (rankNumber <= 3) OnPureWhite else PureWhite
                     )
                 }
             }
@@ -371,10 +366,11 @@ fun ContinueWatchingCard(
         }
     }
 
+    val cardShape = RoundedCornerShape(10.dp)
     Column(
         modifier = modifier
-            .width(196.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .width(204.dp)
+            .clip(cardShape)
             .clickable(onClick = onClick)
             .testTag("continue_watching_${history.id}")
     ) {
@@ -382,9 +378,9 @@ fun ContinueWatchingCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(cardShape)
                 .background(ObsidianCard)
-                .border(0.75.dp, GlassSoftRim, RoundedCornerShape(14.dp))
+                .border(0.5.dp, GlassSoftRim, cardShape)
         ) {
             CinedorPosterImage(
                 primaryUrl = history.posterUrl,
@@ -398,7 +394,7 @@ fun ContinueWatchingCard(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Transparent, ObsidianBackground.copy(alpha = 0.82f))
+                            listOf(Color.Transparent, ObsidianBackground.copy(alpha = 0.84f))
                         )
                     )
             )
@@ -407,14 +403,13 @@ fun ContinueWatchingCard(
                     .align(Alignment.Center)
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(GlassPillSurface)
-                    .border(0.8.dp, GlassHairline, CircleShape),
+                    .background(PureWhite.copy(alpha = 0.92f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = "Resume",
-                    tint = TextPrimary,
+                    tint = OnPureWhite,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -422,7 +417,7 @@ fun ContinueWatchingCard(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(7.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(5.dp))
                     .background(ScrimDeep)
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
@@ -432,30 +427,33 @@ fun ContinueWatchingCard(
                         fontWeight = FontWeight.Bold,
                         fontSize = 9.5.sp
                     ),
-                    color = TextPrimary
+                    color = PureWhite
                 )
             }
             Text(
                 text = remainingMin,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                color = CinemaPeach,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                color = PureWhite.copy(alpha = 0.90f),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(horizontal = 8.dp, vertical = 8.dp)
             )
-            // Sleek progress bar
+            // Signature Netflix Cinema Red progress bar
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
                     .height(3.dp)
-                    .background(Color.White.copy(alpha = 0.22f))
+                    .background(Color.White.copy(alpha = 0.24f))
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(history.progressFraction.coerceIn(0.04f, 1f))
                         .height(3.dp)
-                        .background(Brush.horizontalGradient(CinemaGradientColors))
+                        .background(CinemaRed)
                 )
             }
         }
@@ -493,15 +491,16 @@ fun SportsMatchCard(
     val hasStream = match.streamUrl.isNotBlank() || match.streamOptions.isNotEmpty()
     val sizeMod = if (cardWidth != null) modifier.width(cardWidth) else modifier
 
+    val cardShape = RoundedCornerShape(12.dp)
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = cardShape,
         color = ObsidianCard,
         modifier = sizeMod
-            .clip(RoundedCornerShape(16.dp))
+            .clip(cardShape)
             .border(
-                width = 0.85.dp,
-                color = if (match.isLive) LiveEmerald.copy(alpha = 0.45f) else GlassSoftRim,
-                shape = RoundedCornerShape(16.dp)
+                width = 0.75.dp,
+                color = if (match.isLive) CinemaRed.copy(alpha = 0.50f) else GlassSoftRim,
+                shape = cardShape
             )
             .clickable(onClick = onClick)
             .testTag("sports_card_${match.id}")
@@ -523,11 +522,11 @@ fun SportsMatchCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 Row(
                     modifier = Modifier
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(6.dp))
                         .background(
-                            if (match.isLive) LiveEmeraldContainer else ObsidianSurfaceVariant
+                            if (match.isLive) CinemaRed.copy(alpha = 0.16f) else ObsidianSurfaceVariant
                         )
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -536,7 +535,7 @@ fun SportsMatchCard(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(LiveEmerald)
+                                .background(CinemaRed)
                         )
                     }
                     Text(
@@ -545,7 +544,7 @@ fun SportsMatchCard(
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 9.5.sp
                         ),
-                        color = if (match.isLive) LiveEmerald else TextSecondary,
+                        color = if (match.isLive) CinemaRed else TextSecondary,
                         maxLines = 1
                     )
                 }
@@ -569,7 +568,7 @@ fun SportsMatchCard(
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 15.sp
                     ),
-                    color = if (match.isLive) CinemaPeach else TextPrimary,
+                    color = PureWhite,
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
                 SportsTeamBadge(
@@ -579,24 +578,24 @@ fun SportsMatchCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(11.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(
-                        if (hasStream) CinemaTintedSurface else ObsidianSurfaceVariant.copy(alpha = 0.65f)
+                        if (hasStream) PureWhite else ObsidianSurfaceVariant
                     )
-                    .padding(vertical = 7.dp),
+                    .padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = if (hasStream) Icons.Rounded.PlayArrow else CinedorIcons.NotificationsNone,
                     contentDescription = null,
-                    tint = if (hasStream) CinemaPeach else TextSecondary,
-                    modifier = Modifier.size(15.dp)
+                    tint = if (hasStream) OnPureWhite else TextSecondary,
+                    modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
@@ -606,7 +605,7 @@ fun SportsMatchCard(
                         else -> stringResource(R.string.notify_me)
                     },
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = if (hasStream) CinemaPeach else TextSecondary
+                    color = if (hasStream) OnPureWhite else TextSecondary
                 )
             }
         }
@@ -666,12 +665,13 @@ fun CategoryBannerChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val chipShape = RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
-            .size(width = 148.dp, height = 74.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Brush.linearGradient(accentColors))
-            .border(0.8.dp, GlassSoftRim, RoundedCornerShape(16.dp))
+            .size(width = 148.dp, height = 72.dp)
+            .clip(chipShape)
+            .background(ObsidianCard)
+            .border(0.6.dp, GlassSoftRim, chipShape)
             .clickable(onClick = onClick)
     ) {
         if (!previewImageUrl.isNullOrBlank()) {
@@ -683,15 +683,15 @@ fun CategoryBannerChip(
                 showTitleOnError = false,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .size(width = 66.dp, height = 74.dp)
+                    .size(width = 72.dp, height = 72.dp)
             )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.horizontalGradient(
-                            0.0f to accentColors.first(),
-                            0.55f to accentColors.last().copy(alpha = 0.85f),
+                            0.0f to ObsidianCard,
+                            0.52f to ObsidianCard.copy(alpha = 0.88f),
                             1.0f to Color.Transparent
                         )
                     )
@@ -700,15 +700,15 @@ fun CategoryBannerChip(
         Text(
             text = label,
             style = MaterialTheme.typography.titleSmall.copy(
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 13.5.sp
             ),
-            color = TextPrimary,
+            color = PureWhite,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = 13.dp, end = 52.dp)
+                .padding(start = 13.dp, end = 54.dp)
         )
     }
 }
@@ -726,10 +726,11 @@ fun UpcomingReleaseCard(
     val dateLabel = remember(item.releaseDate, item.year) {
         item.releaseDate.ifBlank { item.year.ifBlank { "Coming Soon" } }
     }
+    val posterShape = RoundedCornerShape(10.dp)
 
     Column(
         modifier = sizeMod
-            .clip(RoundedCornerShape(14.dp))
+            .clip(posterShape)
             .clickable(onClick = onClick)
             .testTag("upcoming_card_${item.id}")
     ) {
@@ -737,9 +738,9 @@ fun UpcomingReleaseCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(0.67f)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(posterShape)
                 .background(ObsidianCard)
-                .border(0.75.dp, GlassSoftRim, RoundedCornerShape(14.dp))
+                .border(0.5.dp, GlassSoftRim, posterShape)
         ) {
             CinedorPosterImage(
                 primaryUrl = item.posterUrl,
@@ -752,17 +753,17 @@ fun UpcomingReleaseCard(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .background(
-                        Brush.verticalGradient(listOf(Color.Transparent, ObsidianBackground.copy(alpha = 0.9f)))
+                        Brush.verticalGradient(listOf(Color.Transparent, ObsidianBackground.copy(alpha = 0.92f)))
                     )
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = dateLabel,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         fontSize = 10.sp
                     ),
-                    color = CinemaPeach,
+                    color = PureWhite,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -779,18 +780,18 @@ fun UpcomingReleaseCard(
             overflow = TextOverflow.Ellipsis
         )
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(5.dp))
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(36.dp)
-                .clip(CircleShape)
-                .background(if (isReminded) CinemaTintedSurface else ObsidianCard)
+                .height(34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (isReminded) PureWhite else ObsidianCard)
                 .border(
-                    width = 0.75.dp,
-                    color = if (isReminded) CinemaCoral.copy(alpha = 0.65f) else GlassSoftRim,
-                    shape = CircleShape
+                    width = 0.6.dp,
+                    color = if (isReminded) PureWhite else GlassSoftRim,
+                    shape = RoundedCornerShape(8.dp)
                 )
                 .clickable(onClick = onToggleReminder)
                 .padding(horizontal = 8.dp),
@@ -800,14 +801,14 @@ fun UpcomingReleaseCard(
             Icon(
                 imageVector = if (isReminded) Icons.Rounded.Check else CinedorIcons.NotificationsNone,
                 contentDescription = null,
-                tint = if (isReminded) CinemaPeach else TextSecondary,
+                tint = if (isReminded) OnPureWhite else TextSecondary,
                 modifier = Modifier.size(14.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = stringResource(if (isReminded) R.string.reminded else R.string.notify_me),
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = if (isReminded) CinemaPeach else TextSecondary,
+                color = if (isReminded) OnPureWhite else TextSecondary,
                 maxLines = 1
             )
         }
@@ -828,53 +829,39 @@ fun SectionHeaderRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                letterSpacing = (-0.3).sp
+            ),
+            color = PureWhite,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(3.5.dp)
-                    .height(18.dp)
-                    .clip(CircleShape)
-                    .background(Brush.verticalGradient(CinemaGradientColors))
-            )
-            Spacer(modifier = Modifier.width(9.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.5.sp,
-                    letterSpacing = (-0.2).sp
-                ),
-                color = TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        )
         if (actionLabel != null && onActionClick != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(ObsidianCard)
-                    .border(0.75.dp, GlassSoftRim, CircleShape)
+                    .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onActionClick)
-                    .padding(start = 11.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+                    .padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
             ) {
                 Text(
                     text = actionLabel,
                     style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium
                     ),
                     color = TextSecondary
                 )
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = CinemaPeach,
-                    modifier = Modifier.size(16.dp)
+                    tint = TextSecondary,
+                    modifier = Modifier.size(17.dp)
                 )
             }
         }
@@ -889,15 +876,15 @@ fun ApiErrorOrKeyCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = ObsidianCard,
         modifier = modifier
             .fillMaxWidth()
             .padding(16.dp)
             .border(
-                1.dp,
-                if (isApiKeyMissing) CinemaGold.copy(alpha = 0.55f) else GlassHairline,
-                RoundedCornerShape(20.dp)
+                0.75.dp,
+                if (isApiKeyMissing) CinemaGold.copy(alpha = 0.45f) else GlassSoftRim,
+                RoundedCornerShape(16.dp)
             )
     ) {
         Column(
@@ -906,25 +893,23 @@ fun ApiErrorOrKeyCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(54.dp)
+                    .size(50.dp)
                     .clip(CircleShape)
-                    .background(
-                        (if (isApiKeyMissing) CinemaGold else CinemaCoral).copy(alpha = 0.16f)
-                    ),
+                    .background(ObsidianSurfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (isApiKeyMissing) CinedorIcons.Key else Icons.Rounded.Refresh,
                     contentDescription = null,
-                    tint = if (isApiKeyMissing) CinemaGold else CinemaCoral,
-                    modifier = Modifier.size(26.dp)
+                    tint = if (isApiKeyMissing) CinemaGold else PureWhite,
+                    modifier = Modifier.size(24.dp)
                 )
             }
             Spacer(modifier = Modifier.height(14.dp))
             Text(
                 text = if (isApiKeyMissing) stringResource(R.string.api_key_missing_title) else "Unable to Load Content",
                 style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary
+                color = PureWhite
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
@@ -934,30 +919,30 @@ fun ApiErrorOrKeyCard(
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(18.dp))
-            Box(
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = PureWhite,
                 modifier = Modifier
-                    .height(46.dp)
-                    .clip(CircleShape)
-                    .background(Brush.horizontalGradient(CinemaGradientColors))
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onRetry)
-                    .padding(horizontal = 24.dp)
-                    .testTag("retry_api_button"),
-                contentAlignment = Alignment.Center
+                    .testTag("retry_api_button")
             ) {
                 Row(
+                    modifier = Modifier.padding(horizontal = 24.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = null,
-                        tint = TextPrimary,
+                        tint = OnPureWhite,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = stringResource(R.string.retry),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                        color = TextPrimary
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = OnPureWhite
                     )
                 }
             }
@@ -973,34 +958,34 @@ fun EmptyLibraryCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(14.dp),
         color = ObsidianCard,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 10.dp)
-            .border(0.9.dp, GlassSoftRim, RoundedCornerShape(18.dp))
+            .border(0.6.dp, GlassSoftRim, RoundedCornerShape(14.dp))
             .animateContentSize()
     ) {
         Column(
-            modifier = Modifier.padding(26.dp),
+            modifier = Modifier.padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
-                    .size(54.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(CinemaTintedSurface),
+                    .background(ObsidianSurfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = CinemaPeach,
-                    modifier = Modifier.size(28.dp)
+                    tint = PureWhite,
+                    modifier = Modifier.size(24.dp)
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
-            Text(text = title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            Text(text = title, style = MaterialTheme.typography.titleMedium, color = PureWhite)
             Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = subtitle,

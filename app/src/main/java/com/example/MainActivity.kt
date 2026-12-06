@@ -15,7 +15,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -82,12 +81,11 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryProfileScreen
 import com.example.ui.screens.ReelsScreen
 import com.example.ui.theme.CinePulseTheme
-import com.example.ui.theme.CinemaCoral
-import com.example.ui.theme.CinemaPeach
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.viewmodel.CinePulseViewModel
@@ -427,7 +425,7 @@ fun CinedorMainShell(
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarHostState,
-                    modifier = Modifier.padding(bottom = if (useNavRail) 12.dp else 92.dp)
+                    modifier = Modifier.padding(bottom = if (useNavRail) 12.dp else 72.dp)
                 )
             },
             contentWindowInsets = WindowInsets(0, 0, 0, 0)
@@ -457,8 +455,8 @@ fun CinedorMainShell(
                                     },
                                     label = { Text(tabLabel) },
                                     colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = CinemaPeach,
-                                        selectedTextColor = TextPrimary,
+                                        selectedIconColor = PureWhite,
+                                        selectedTextColor = PureWhite,
                                         indicatorColor = ObsidianCard,
                                         unselectedIconColor = TextMuted,
                                         unselectedTextColor = TextMuted
@@ -473,9 +471,8 @@ fun CinedorMainShell(
                         AnimatedContent(
                             targetState = currentTab,
                             transitionSpec = {
-                                (fadeIn(animationSpec = tween(220)) +
-                                    slideInVertically(animationSpec = tween(220)) { it / 28 })
-                                    .togetherWith(fadeOut(animationSpec = tween(150)))
+                                fadeIn(animationSpec = tween(180))
+                                    .togetherWith(fadeOut(animationSpec = tween(120)))
                             },
                             label = "MainTabTransition"
                         ) { activeTab ->

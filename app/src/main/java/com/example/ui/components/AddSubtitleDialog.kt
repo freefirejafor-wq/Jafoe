@@ -50,16 +50,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.example.ui.theme.CinemaCoral
-import com.example.ui.theme.CinemaGradientColors
-import com.example.ui.theme.CinemaPeach
-import com.example.ui.theme.CinemaTintedSurface
+import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
+import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassSoftRim
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.OnPureWhite
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -136,7 +136,7 @@ fun AddSubtitleDialog(
                         Icon(
                             imageVector = CinedorIcons.ClosedCaption,
                             contentDescription = null,
-                            tint = CinemaPeach,
+                            tint = PureWhite,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
@@ -189,8 +189,8 @@ fun AddSubtitleDialog(
                         onCheckedChange = { translateToBangla = it },
                         modifier = Modifier.testTag("add_subtitle_auto_bangla_switch"),
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = ObsidianBackground,
-                            checkedTrackColor = CinemaCoral,
+                            checkedThumbColor = PureWhite,
+                            checkedTrackColor = CinemaRed,
                             uncheckedThumbColor = TextSecondary,
                             uncheckedTrackColor = ObsidianSurface
                         )
@@ -213,13 +213,8 @@ fun AddSubtitleDialog(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(if (active) CinemaTintedSurface else ObsidianCard)
-                                .border(
-                                    0.75.dp,
-                                    if (active) CinemaCoral.copy(alpha = 0.65f) else ObsidianCard,
-                                    RoundedCornerShape(9.dp)
-                                )
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (active) PureWhite else ObsidianCard)
                                 .clickable {
                                     selectedTab = idx
                                     inputError = null
@@ -233,7 +228,7 @@ fun AddSubtitleDialog(
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 ),
-                                color = if (active) CinemaPeach else TextSecondary,
+                                color = if (active) OnPureWhite else TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -251,9 +246,9 @@ fun AddSubtitleDialog(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
-                                .clip(CircleShape)
-                                .background(Brush.horizontalGradient(CinemaGradientColors))
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(PureWhite)
                                 .clickable {
                                     filePickerLauncher.launch(arrayOf("*/*"))
                                 }
@@ -267,13 +262,13 @@ fun AddSubtitleDialog(
                                 Icon(
                                     imageVector = CinedorIcons.FolderCopy,
                                     contentDescription = null,
-                                    tint = TextPrimary,
+                                    tint = OnPureWhite,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
                                     text = "Select File (.SRT / .VTT / .ASS)",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = TextPrimary
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = OnPureWhite
                                 )
                             }
                         }
@@ -303,7 +298,7 @@ fun AddSubtitleDialog(
                                 },
                                 singleLine = true,
                                 textStyle = TextStyle(color = TextPrimary, fontSize = 13.5.sp),
-                                cursorBrush = SolidColor(CinemaPeach),
+                                cursorBrush = SolidColor(PureWhite),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("add_subtitle_url_input")
@@ -330,7 +325,7 @@ fun AddSubtitleDialog(
                                 onValueChange = { subtitleLabel = it },
                                 singleLine = true,
                                 textStyle = TextStyle(color = TextPrimary, fontSize = 13.5.sp),
-                                cursorBrush = SolidColor(CinemaPeach),
+                                cursorBrush = SolidColor(PureWhite),
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -339,7 +334,7 @@ fun AddSubtitleDialog(
                             Text(
                                 text = inputError!!,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CinemaCoral
+                                color = ErrorRed
                             )
                         }
 
@@ -347,9 +342,8 @@ fun AddSubtitleDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(46.dp)
-                                .clip(CircleShape)
-                                .background(CinemaTintedSurface)
-                                .border(0.85.dp, CinemaCoral.copy(alpha = 0.6f), CircleShape)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(PureWhite)
                                 .clickable {
                                     val clean = subtitleUrl.trim()
                                     if (!clean.startsWith("http://", true) && !clean.startsWith("https://", true)) {
@@ -369,7 +363,7 @@ fun AddSubtitleDialog(
                             Text(
                                 text = "Load & Translate URL",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = CinemaPeach
+                                color = OnPureWhite
                             )
                         }
                     }
@@ -404,7 +398,7 @@ fun AddSubtitleDialog(
                                 minLines = 4,
                                 maxLines = 6,
                                 textStyle = TextStyle(color = TextPrimary, fontSize = 13.5.sp),
-                                cursorBrush = SolidColor(CinemaPeach),
+                                cursorBrush = SolidColor(PureWhite),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("add_subtitle_text_input")
@@ -431,7 +425,7 @@ fun AddSubtitleDialog(
                                 onValueChange = { subtitleLabel = it },
                                 singleLine = true,
                                 textStyle = TextStyle(color = TextPrimary, fontSize = 13.5.sp),
-                                cursorBrush = SolidColor(CinemaPeach),
+                                cursorBrush = SolidColor(PureWhite),
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -440,7 +434,7 @@ fun AddSubtitleDialog(
                             Text(
                                 text = inputError!!,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CinemaCoral
+                                color = ErrorRed
                             )
                         }
 
@@ -448,8 +442,8 @@ fun AddSubtitleDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(46.dp)
-                                .clip(CircleShape)
-                                .background(Brush.horizontalGradient(CinemaGradientColors))
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(PureWhite)
                                 .clickable {
                                     val cleanText = subtitleText.trim()
                                     if (cleanText.isBlank()) {
@@ -475,13 +469,13 @@ fun AddSubtitleDialog(
                                 Icon(
                                     imageVector = CinedorIcons.Translate,
                                     contentDescription = null,
-                                    tint = TextPrimary,
+                                    tint = OnPureWhite,
                                     modifier = Modifier.size(17.dp)
                                 )
                                 Text(
                                     text = if (translateToBangla) "বাংলা সাবটাইটেল তৈরি করুন" else "Load Dialogue Subtitle",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = TextPrimary
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = OnPureWhite
                                 )
                             }
                         }

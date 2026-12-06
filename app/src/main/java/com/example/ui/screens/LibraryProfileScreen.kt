@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -68,11 +67,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,13 +86,12 @@ import com.example.data.local.WatchlistItem
 import com.example.data.model.ContentLanguage
 import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaItem
+import com.example.ui.components.CineNovaBrandMark
 import com.example.ui.components.CinedorPosterImage
 import com.example.ui.components.EmptyLibraryCard
 import com.example.ui.components.PosterCard
 import com.example.ui.components.openExternalHttpsUrl
-import com.example.ui.theme.CinemaCoral
-import com.example.ui.theme.CinemaPeach
-import com.example.ui.theme.CinemaTintedSurface
+import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassSoftRim
 import com.example.ui.theme.HotBadgeRed
@@ -106,6 +102,8 @@ import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceVariant
+import com.example.ui.theme.OnPureWhite
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.ScrimDeep
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -160,41 +158,22 @@ fun LibraryProfileScreen(
             .background(ObsidianBackground)
             .statusBarsPadding()
             .testTag("me_profile_screen"),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Profile Hero Card + 3 Quick-Stat Tiles
         item(key = "me_top_brand") {
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = ObsidianCard,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .border(
-                        width = 0.95.dp,
-                        brush = Brush.linearGradient(
-                            listOf(
-                                CinemaCoral.copy(alpha = 0.45f),
-                                GlassSoftRim,
-                                Color.White.copy(alpha = 0.06f)
-                            )
-                        ),
-                        shape = RoundedCornerShape(24.dp)
-                    )
+                    .border(0.7.dp, GlassSoftRim, RoundedCornerShape(16.dp))
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    CinemaTintedSurface.copy(alpha = 0.85f),
-                                    ObsidianCard,
-                                    ObsidianSurface
-                                )
-                            )
-                        )
                         .padding(18.dp)
                 ) {
                     Row(
@@ -206,14 +185,10 @@ fun LibraryProfileScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.cinenova_logo),
-                                contentDescription = appName,
-                                contentScale = ContentScale.Crop,
+                            CineNovaBrandMark(
+                                size = 48.dp,
+                                cornerRadius = 12.dp,
                                 modifier = Modifier
-                                    .size(50.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .border(1.dp, CinemaCoral.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null
@@ -233,15 +208,16 @@ fun LibraryProfileScreen(
                                 Text(
                                     text = appName,
                                     style = MaterialTheme.typography.titleLarge.copy(
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 20.sp
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 20.sp,
+                                        letterSpacing = (-0.3).sp
                                     ),
-                                    color = TextPrimary
+                                    color = PureWhite
                                 )
                                 Text(
                                     text = "${stringResource(R.string.app_tagline)} • v${BuildConfig.VERSION_NAME}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = CinemaPeach
+                                    color = TextSecondary
                                 )
                             }
                         }
@@ -249,17 +225,17 @@ fun LibraryProfileScreen(
                         IconButton(
                             onClick = { activeSheet = MeSheetType.SETTINGS },
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(40.dp)
                                 .clip(CircleShape)
-                                .background(ObsidianSurfaceVariant.copy(alpha = 0.78f))
-                                .border(0.7.dp, GlassSoftRim, CircleShape)
+                                .background(ObsidianSurfaceVariant)
+                                .border(0.6.dp, GlassSoftRim, CircleShape)
                                 .testTag("me_top_settings_icon")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Settings,
                                 contentDescription = stringResource(R.string.me_settings),
-                                tint = TextPrimary,
-                                modifier = Modifier.size(20.dp)
+                                tint = PureWhite,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -273,14 +249,14 @@ fun LibraryProfileScreen(
                         ProfileStatTile(
                             value = watchlist.size.toString(),
                             label = stringResource(R.string.my_list),
-                            accent = CinemaPeach,
+                            accent = PureWhite,
                             onClick = { activeSheet = MeSheetType.MY_LIST },
                             modifier = Modifier.weight(1f)
                         )
                         ProfileStatTile(
                             value = history.size.toString(),
                             label = stringResource(R.string.me_watched),
-                            accent = TextPrimary,
+                            accent = PureWhite,
                             onClick = { activeSheet = MeSheetType.HISTORY },
                             modifier = Modifier.weight(1f)
                         )
@@ -389,7 +365,7 @@ fun LibraryProfileScreen(
                         title = stringResource(R.string.me_reminders),
                         trailingText = if (reminders.isEmpty()) "0" else null,
                         badgeCount = reminders.size.takeIf { it > 0 },
-                        badgeColor = CinemaCoral,
+                        badgeColor = CinemaRed,
                         onClick = { activeSheet = MeSheetType.REMINDERS },
                         testTag = "me_reminders_row"
                     )
@@ -502,8 +478,8 @@ fun LibraryProfileScreen(
                             checked = preferences.safeMode,
                             onCheckedChange = onUpdateSafeMode,
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = CinemaCoral,
+                                checkedThumbColor = PureWhite,
+                                checkedTrackColor = CinemaRed,
                                 uncheckedThumbColor = TextSecondary,
                                 uncheckedTrackColor = ObsidianSurfaceVariant
                             ),
@@ -593,7 +569,7 @@ fun LibraryProfileScreen(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.5.sp
                     ),
-                    color = CinemaPeach,
+                    color = PureWhite,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable {
@@ -713,11 +689,11 @@ fun LibraryProfileScreen(
                                     Icon(
                                         imageVector = CinedorIcons.DeleteSweep,
                                         contentDescription = null,
-                                        tint = CinemaPeach,
+                                        tint = PureWhite,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Clear All", color = CinemaPeach)
+                                    Text("Clear All", color = PureWhite)
                                 }
                             }
                         }
@@ -784,7 +760,7 @@ fun LibraryProfileScreen(
                                                 Spacer(modifier = Modifier.height(8.dp))
                                                 LinearProgressIndicator(
                                                     progress = { h.progressFraction.coerceAtLeast(0.04f) },
-                                                    color = CinemaCoral,
+                                                    color = CinemaRed,
                                                     trackColor = ObsidianSurfaceVariant,
                                                     strokeCap = StrokeCap.Round,
                                                     modifier = Modifier
@@ -796,7 +772,7 @@ fun LibraryProfileScreen(
                                                 activeSheet = MeSheetType.NONE
                                                 onResumeHistory(h)
                                             }) {
-                                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = CinemaPeach)
+                                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = PureWhite)
                                             }
                                             IconButton(onClick = { onRemoveHistory(h.id) }) {
                                                 Icon(CinedorIcons.DeleteOutline, contentDescription = "Remove", tint = TextMuted)
@@ -865,7 +841,7 @@ fun LibraryProfileScreen(
                                                 Text(
                                                     text = rem.releaseDate.ifBlank { "Upcoming Release" },
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = CinemaPeach
+                                                    color = TextSecondary
                                                 )
                                             }
                                             IconButton(onClick = { onRemoveReminder(rem) }) {
@@ -912,8 +888,8 @@ fun LibraryProfileScreen(
                                         label = { Text(lang.label) },
                                         shape = CircleShape,
                                         colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = CinemaTintedSurface,
-                                            selectedLabelColor = CinemaPeach,
+                                            selectedContainerColor = PureWhite,
+                                            selectedLabelColor = OnPureWhite,
                                             containerColor = ObsidianCard,
                                             labelColor = TextSecondary
                                         ),
@@ -921,7 +897,7 @@ fun LibraryProfileScreen(
                                             enabled = true,
                                             selected = selected,
                                             borderColor = ObsidianBorder,
-                                            selectedBorderColor = CinemaCoral
+                                            selectedBorderColor = PureWhite
                                         )
                                     )
                                 }
@@ -947,8 +923,8 @@ fun LibraryProfileScreen(
                                         label = { Text(q) },
                                         shape = CircleShape,
                                         colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = CinemaTintedSurface,
-                                            selectedLabelColor = CinemaPeach,
+                                            selectedContainerColor = PureWhite,
+                                            selectedLabelColor = OnPureWhite,
                                             containerColor = ObsidianCard,
                                             labelColor = TextSecondary
                                         ),
@@ -956,7 +932,7 @@ fun LibraryProfileScreen(
                                             enabled = true,
                                             selected = selected,
                                             borderColor = ObsidianBorder,
-                                            selectedBorderColor = CinemaCoral
+                                            selectedBorderColor = PureWhite
                                         )
                                     )
                                 }
@@ -980,7 +956,7 @@ fun LibraryProfileScreen(
                                 Text(
                                     text = "${(preferences.subtitleScale * 100f).roundToInt()}%",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = CinemaPeach
+                                    color = PureWhite
                                 )
                             }
                             Slider(
@@ -988,8 +964,8 @@ fun LibraryProfileScreen(
                                 onValueChange = onUpdateSubtitleScale,
                                 valueRange = 0.75f..1.5f,
                                 colors = SliderDefaults.colors(
-                                    thumbColor = CinemaPeach,
-                                    activeTrackColor = CinemaCoral,
+                                    thumbColor = PureWhite,
+                                    activeTrackColor = CinemaRed,
                                     inactiveTrackColor = ObsidianSurfaceVariant
                                 )
                             )
@@ -1062,8 +1038,8 @@ private fun SettingsToggleRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = CinemaCoral,
+                checkedThumbColor = PureWhite,
+                checkedTrackColor = CinemaRed,
                 uncheckedThumbColor = TextSecondary,
                 uncheckedTrackColor = ObsidianSurfaceVariant
             )
@@ -1115,7 +1091,7 @@ private fun WatchHistoryLandscapeCard(
             }
             LinearProgressIndicator(
                 progress = { entry.progressFraction.coerceAtLeast(0.06f) },
-                color = CinemaCoral,
+                color = CinemaRed,
                 trackColor = Color.White.copy(alpha = 0.25f),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1175,7 +1151,7 @@ private fun CleanMeRow(
     title: String,
     trailingText: String? = null,
     badgeCount: Int? = null,
-    badgeColor: Color = CinemaCoral,
+    badgeColor: Color = CinemaRed,
     statusPill: String? = null,
     statusPillBg: Color = LiveEmeraldContainer,
     statusPillFg: Color = LiveEmerald,
@@ -1240,7 +1216,7 @@ private fun CleanMeRow(
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp
                         ),
-                        color = ObsidianBackground
+                        color = PureWhite
                     )
                 }
             }

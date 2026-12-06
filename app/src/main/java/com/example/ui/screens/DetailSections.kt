@@ -76,11 +76,8 @@ import com.example.data.model.StreamOption
 import com.example.data.remote.BanglaSubtitleEngine
 import com.example.data.remote.CinePulseJsonParser
 import com.example.ui.components.CinedorPosterImage
-import com.example.ui.theme.CinemaCoral
 import com.example.ui.theme.CinemaGold
-import com.example.ui.theme.CinemaGradientColors
-import com.example.ui.theme.CinemaPeach
-import com.example.ui.theme.CinemaTintedSurface
+import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassSoftRim
@@ -91,6 +88,8 @@ import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceVariant
+import com.example.ui.theme.OnPureWhite
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -157,7 +156,7 @@ internal fun DetailHeaderMetaSection(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = "Toggle info",
-                    tint = CinemaPeach,
+                    tint = TextSecondary,
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -230,7 +229,7 @@ internal fun DetailHeaderMetaSection(
                     Text(
                         text = displayItem.genres.joinToString(" • "),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = CinemaPeach
+                        color = PureWhite
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                 }
@@ -496,7 +495,7 @@ internal fun DetailResourcesSection(
                                     text = {
                                         Text(
                                             text = opt.label,
-                                            color = if (state.selectedStream?.url == opt.url) CinemaPeach else TextPrimary
+                                            color = if (state.selectedStream?.url == opt.url) PureWhite else TextSecondary
                                         )
                                     },
                                     onClick = {
@@ -569,19 +568,19 @@ internal fun DetailResourcesSection(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(CinemaTintedSurface)
-                            .border(0.75.dp, CinemaCoral.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                            .background(ObsidianCard)
+                            .border(0.75.dp, GlassHairline, RoundedCornerShape(10.dp))
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         CircularProgressIndicator(
-                            color = CinemaPeach,
+                            color = PureWhite,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = state.subtitleStatusMessage ?: "বাংলা সাবটাইটেল অনুবাদ হচ্ছে…",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = CinemaPeach
+                            color = PureWhite
                         )
                     }
                 } else if (!state.subtitleStatusMessage.isNullOrBlank()) {
@@ -602,8 +601,8 @@ internal fun DetailResourcesSection(
                         onClick = onOpenAddSubtitle,
                         label = { Text("+ Add Subtitle", style = MaterialTheme.typography.labelMedium) },
                         colors = FilterChipDefaults.filterChipColors(
-                            containerColor = CinemaTintedSurface,
-                            labelColor = CinemaPeach
+                            containerColor = ObsidianSurfaceVariant,
+                            labelColor = PureWhite
                         ),
                         modifier = Modifier.testTag("detail_add_subtitle_chip")
                     )
@@ -620,7 +619,7 @@ internal fun DetailResourcesSection(
                                 Icon(
                                     imageVector = CinedorIcons.Translate,
                                     contentDescription = null,
-                                    tint = ObsidianBackground,
+                                    tint = OnPureWhite,
                                     modifier = Modifier.size(15.dp)
                                 )
                             },
@@ -631,8 +630,8 @@ internal fun DetailResourcesSection(
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
-                                containerColor = CinemaPeach,
-                                labelColor = ObsidianBackground
+                                containerColor = PureWhite,
+                                labelColor = OnPureWhite
                             ),
                             modifier = Modifier.testTag("detail_translate_bangla_chip")
                         )
@@ -651,12 +650,12 @@ internal fun DetailResourcesSection(
                         },
                         label = {
                             Text(
-                                text = "ওরার ভাষা → বাংলা",
+                                text = "সংলাপ অনুবাদ → বাংলা",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = LiveEmerald.copy(alpha = 0.2f),
+                            selectedContainerColor = LiveEmerald.copy(alpha = 0.18f),
                             selectedLabelColor = LiveEmerald,
                             containerColor = ObsidianCard,
                             labelColor = TextSecondary
@@ -674,8 +673,8 @@ internal fun DetailResourcesSection(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = CinemaTintedSurface,
-                            selectedLabelColor = CinemaPeach,
+                            selectedContainerColor = PureWhite,
+                            selectedLabelColor = OnPureWhite,
                             containerColor = ObsidianCard,
                             labelColor = TextSecondary
                         ),
@@ -686,6 +685,12 @@ internal fun DetailResourcesSection(
                         selected = state.selectedCaption == null,
                         onClick = { onSelectCaption(null) },
                         label = { Text("Off", style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PureWhite,
+                            selectedLabelColor = OnPureWhite,
+                            containerColor = ObsidianCard,
+                            labelColor = TextSecondary
+                        ),
                         modifier = Modifier.testTag("detail_subtitle_off_chip")
                     )
 
@@ -695,8 +700,8 @@ internal fun DetailResourcesSection(
                             onClick = { onSelectCaption(track) },
                             label = { Text(track.label, style = MaterialTheme.typography.labelMedium) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = CinemaTintedSurface,
-                                selectedLabelColor = CinemaPeach,
+                                selectedContainerColor = PureWhite,
+                                selectedLabelColor = OnPureWhite,
                                 containerColor = ObsidianCard,
                                 labelColor = TextSecondary
                             )
@@ -744,7 +749,7 @@ internal fun DetailResourcesSection(
                     Text(
                         text = listOfNotNull(activeDub.label, qualTag, state.selectedStream?.format).joinToString(" • "),
                         style = MaterialTheme.typography.labelSmall,
-                        color = CinemaPeach,
+                        color = TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -753,10 +758,11 @@ internal fun DetailResourcesSection(
                     Text(
                         text = "Switch",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = CinemaPeach,
+                        color = PureWhite,
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(CinemaTintedSurface)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(ObsidianSurfaceVariant)
+                            .border(0.6.dp, GlassSoftRim, RoundedCornerShape(8.dp))
                             .clickable(onClick = onOpenQualitySheet)
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     )
@@ -771,12 +777,12 @@ internal fun DetailResourcesSection(
                 item {
                     Box(
                         modifier = Modifier
-                            .size(width = 56.dp, height = 48.dp)
+                            .size(width = 56.dp, height = 46.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (allEpisodesExpanded) CinemaTintedSurface else ObsidianCard)
+                            .background(if (allEpisodesExpanded) PureWhite else ObsidianCard)
                             .border(
-                                0.85.dp,
-                                if (allEpisodesExpanded) CinemaCoral else GlassSoftRim,
+                                0.7.dp,
+                                if (allEpisodesExpanded) PureWhite else GlassSoftRim,
                                 RoundedCornerShape(10.dp)
                             )
                             .clickable(onClick = onToggleAllEpisodes)
@@ -786,7 +792,7 @@ internal fun DetailResourcesSection(
                         Text(
                             text = if (allEpisodesExpanded) "Hide" else "All",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (allEpisodesExpanded) CinemaPeach else TextPrimary
+                            color = if (allEpisodesExpanded) OnPureWhite else TextPrimary
                         )
                     }
                 }
@@ -796,12 +802,12 @@ internal fun DetailResourcesSection(
                     val epDownloaded = downloads.any { it.id == epDownloadId && it.status == DownloadStatus.COMPLETED }
                     Box(
                         modifier = Modifier
-                            .size(width = 52.dp, height = 48.dp)
+                            .size(width = 50.dp, height = 46.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) CinemaTintedSurface else ObsidianCard)
+                            .background(if (selected) PureWhite else ObsidianCard)
                             .border(
-                                0.9.dp,
-                                if (selected) CinemaCoral else GlassSoftRim,
+                                0.7.dp,
+                                if (selected) PureWhite else GlassSoftRim,
                                 RoundedCornerShape(10.dp)
                             )
                             .clickable { onSelectEpisode(ep.season, ep.episode) }
@@ -813,7 +819,7 @@ internal fun DetailResourcesSection(
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium
                             ),
-                            color = if (selected) CinemaPeach else TextPrimary
+                            color = if (selected) OnPureWhite else TextPrimary
                         )
                         if (epDownloaded) {
                             Box(
@@ -839,9 +845,9 @@ internal fun DetailResourcesSection(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 12.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(ObsidianSurface)
-                        .border(0.85.dp, GlassSoftRim, RoundedCornerShape(14.dp))
+                        .border(0.7.dp, GlassSoftRim, RoundedCornerShape(12.dp))
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -857,10 +863,10 @@ internal fun DetailResourcesSection(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) CinemaTintedSurface else ObsidianCard)
+                                    .background(if (selected) ObsidianSurfaceVariant else ObsidianCard)
                                     .border(
-                                        0.8.dp,
-                                        if (selected) CinemaCoral.copy(alpha = 0.7f) else GlassSoftRim,
+                                        0.75.dp,
+                                        if (selected) PureWhite.copy(alpha = 0.55f) else GlassSoftRim,
                                         RoundedCornerShape(10.dp)
                                     )
                                     .clickable {
@@ -889,7 +895,7 @@ internal fun DetailResourcesSection(
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
                                         ),
-                                        color = if (selected) CinemaPeach else TextPrimary,
+                                        color = if (selected) PureWhite else TextPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -907,7 +913,7 @@ internal fun DetailResourcesSection(
                                     Icon(
                                         imageVector = Icons.Rounded.PlayArrow,
                                         contentDescription = "Playing",
-                                        tint = CinemaPeach,
+                                        tint = CinemaRed,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -926,10 +932,10 @@ internal fun DetailResourcesSection(
                                             .weight(1f)
                                             .height(44.dp)
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(if (selected) CinemaTintedSurface else ObsidianCard)
+                                            .background(if (selected) PureWhite else ObsidianCard)
                                             .border(
-                                                0.8.dp,
-                                                if (selected) CinemaCoral else GlassSoftRim,
+                                                0.7.dp,
+                                                if (selected) PureWhite else GlassSoftRim,
                                                 RoundedCornerShape(8.dp)
                                             )
                                             .clickable {
@@ -943,7 +949,7 @@ internal fun DetailResourcesSection(
                                             style = MaterialTheme.typography.labelLarge.copy(
                                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                             ),
-                                            color = if (selected) CinemaPeach else TextPrimary
+                                            color = if (selected) OnPureWhite else TextPrimary
                                         )
                                     }
                                 }
@@ -984,20 +990,17 @@ internal fun DetailBottomTabsHeader(
                     text = stringResource(R.string.detail_related),
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = if (selectedBottomTab == 0) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 16.5.sp
+                        fontSize = 16.sp
                     ),
-                    color = if (selectedBottomTab == 0) TextPrimary else TextSecondary
+                    color = if (selectedBottomTab == 0) PureWhite else TextSecondary
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Box(
                     modifier = Modifier
-                        .width(56.dp)
-                        .height(3.dp)
+                        .width(48.dp)
+                        .height(2.5.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (selectedBottomTab == 0) Brush.horizontalGradient(CinemaGradientColors)
-                            else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
-                        )
+                        .background(if (selectedBottomTab == 0) CinemaRed else Color.Transparent)
                 )
             }
 
@@ -1013,15 +1016,15 @@ internal fun DetailBottomTabsHeader(
                         text = "${stringResource(R.string.detail_comments)} ($countLabel)",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = if (selectedBottomTab == 1) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 16.5.sp
+                            fontSize = 16.sp
                         ),
-                        color = if (selectedBottomTab == 1) TextPrimary else TextSecondary
+                        color = if (selectedBottomTab == 1) PureWhite else TextSecondary
                     )
                     if (totalCommentCount > 0) {
                         Box(
                             modifier = Modifier
                                 .padding(start = 4.dp, top = 2.dp)
-                                .size(6.dp)
+                                .size(5.dp)
                                 .clip(CircleShape)
                                 .background(HotBadgeRed)
                         )
@@ -1030,13 +1033,10 @@ internal fun DetailBottomTabsHeader(
                 Spacer(modifier = Modifier.height(6.dp))
                 Box(
                     modifier = Modifier
-                        .width(66.dp)
-                        .height(3.dp)
+                        .width(56.dp)
+                        .height(2.5.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (selectedBottomTab == 1) Brush.horizontalGradient(CinemaGradientColors)
-                            else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
-                        )
+                        .background(if (selectedBottomTab == 1) CinemaRed else Color.Transparent)
                 )
             }
         }
@@ -1056,23 +1056,18 @@ internal fun FloatingDownloadCta(
     val floatingIsCompleted = currentDownloadRecord?.status == DownloadStatus.COMPLETED &&
         currentDownloadRecord.localFilePath.isNotBlank()
 
-    Box(
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = PureWhite,
+        shadowElevation = 14.dp,
         modifier = modifier
             .padding(bottom = 16.dp)
-            .shadow(
-                elevation = 18.dp,
-                shape = CircleShape,
-                ambientColor = CinemaCoral,
-                spotColor = CinemaPeach
-            )
-            .clip(CircleShape)
-            .background(Brush.horizontalGradient(CinemaGradientColors))
-            .border(1.dp, Color.White.copy(alpha = 0.42f), CircleShape)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 28.dp, vertical = 13.dp)
             .testTag("detail_floating_download_button")
     ) {
         Row(
+            modifier = Modifier.padding(horizontal = 26.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1081,51 +1076,51 @@ internal fun FloatingDownloadCta(
                     Icon(
                         imageVector = CinedorIcons.OfflinePin,
                         contentDescription = "Offline saved",
-                        tint = TextPrimary,
+                        tint = OnPureWhite,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = "Offline Mode",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = TextPrimary
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = OnPureWhite
                     )
                 }
                 floatingIsDownloading -> {
                     CircularProgressIndicator(
-                        color = TextPrimary,
+                        color = OnPureWhite,
                         strokeWidth = 2.2.dp,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = "Downloading ${currentDownloadRecord?.progressPercent ?: 0}%",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = TextPrimary
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = OnPureWhite
                     )
                 }
                 floatingIsCompleted -> {
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
                         contentDescription = "Play offline",
-                        tint = TextPrimary,
+                        tint = OnPureWhite,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = "Play Offline",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = TextPrimary
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = OnPureWhite
                     )
                 }
                 else -> {
                     Icon(
                         imageVector = CinedorIcons.DownloadForOffline,
                         contentDescription = "Download video",
-                        tint = TextPrimary,
+                        tint = OnPureWhite,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = stringResource(R.string.detail_download),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = TextPrimary
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = OnPureWhite
                     )
                 }
             }
@@ -1142,11 +1137,11 @@ private fun ResourceSelectorChip(
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = if (highlighted) CinemaTintedSurface else ObsidianCard,
+        color = if (highlighted) ObsidianSurfaceVariant else ObsidianCard,
         modifier = Modifier
             .border(
-                0.85.dp,
-                if (highlighted) CinemaCoral.copy(alpha = 0.65f) else GlassHairline,
+                0.75.dp,
+                if (highlighted) PureWhite.copy(alpha = 0.50f) else GlassSoftRim,
                 RoundedCornerShape(10.dp)
             )
             .clickable(onClick = onClick)
@@ -1163,7 +1158,7 @@ private fun ResourceSelectorChip(
                     fontSize = 13.sp,
                     fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium
                 ),
-                color = if (highlighted) CinemaPeach else TextPrimary,
+                color = if (highlighted) PureWhite else TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 160.dp)
@@ -1171,7 +1166,7 @@ private fun ResourceSelectorChip(
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
-                tint = if (highlighted) CinemaPeach else TextSecondary,
+                tint = if (highlighted) PureWhite else TextSecondary,
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -1187,16 +1182,16 @@ private fun DetailActionPill(
     testTag: String
 ) {
     Surface(
-        shape = CircleShape,
-        color = if (active) CinemaTintedSurface else ObsidianCard,
+        shape = RoundedCornerShape(10.dp),
+        color = if (active) PureWhite else ObsidianCard,
         modifier = Modifier
             .height(38.dp)
             .border(
-                0.8.dp,
-                if (active) CinemaCoral.copy(alpha = 0.65f) else GlassSoftRim,
-                CircleShape
+                0.7.dp,
+                if (active) PureWhite else GlassSoftRim,
+                RoundedCornerShape(10.dp)
             )
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
@@ -1208,7 +1203,7 @@ private fun DetailActionPill(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) CinemaPeach else TextPrimary,
+                tint = if (active) OnPureWhite else PureWhite,
                 modifier = Modifier.size(16.dp)
             )
             Text(
@@ -1217,7 +1212,7 @@ private fun DetailActionPill(
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                     fontSize = 13.sp
                 ),
-                color = if (active) CinemaPeach else TextPrimary
+                color = if (active) OnPureWhite else PureWhite
             )
         }
     }
@@ -1226,12 +1221,12 @@ private fun DetailActionPill(
 @Composable
 internal fun CommentCard(comment: CommentItem) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         color = ObsidianCard,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 5.dp)
-            .border(0.75.dp, GlassSoftRim, RoundedCornerShape(14.dp))
+            .border(0.65.dp, GlassSoftRim, RoundedCornerShape(12.dp))
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -1256,7 +1251,7 @@ internal fun CommentCard(comment: CommentItem) {
                     Text(
                         text = comment.author.take(1).uppercase().ifBlank { "C" },
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = CinemaPeach
+                        color = PureWhite
                     )
                 }
             }

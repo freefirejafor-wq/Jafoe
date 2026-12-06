@@ -1,10 +1,8 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,12 +20,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,9 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -50,18 +45,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.ui.theme.CinemaCoral
-import com.example.ui.theme.CinemaGradientColors
-import com.example.ui.theme.CinemaPeach
-import com.example.ui.theme.CinemaTintedSurface
+import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
-import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassNavSurface
-import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.ObsidianBackground
-import com.example.ui.theme.ObsidianCard
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextPrimary
 
 enum class CinedorNavDestination(val labelRes: Int, val tag: String) {
     HOME(R.string.nav_home, "nav_home"),
@@ -72,10 +61,10 @@ enum class CinedorNavDestination(val labelRes: Int, val tag: String) {
 }
 
 /**
- * CineNova Velvet Aurora Studio Floating Dock:
- * - Sleek frosted glass capsule with luminous hairline top border & Aurora aura
- * - Animated capsule glow + top light-bar indicator on active tab
- * - Center Shorts prism button with Aurora gradient fill
+ * Ultra-Clean Docked Bottom Navigation Bar (Netflix / Apple TV+ Style):
+ * - Slim full-width translucent OLED dock with crisp 0.6dp top hairline
+ * - Zero floating box, zero neon glows, zero oversized center buttons
+ * - Crisp Pure White active icon & label with razor-thin Cinema Red top micro-indicator
  */
 @Composable
 fun CinedorPremium3DNavBar(
@@ -88,56 +77,26 @@ fun CinedorPremium3DNavBar(
     @Suppress("UNUSED_VARIABLE")
     val unusedThumb = shortsThumbUrl
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        ObsidianBackground.copy(alpha = 0.72f),
-                        ObsidianBackground.copy(alpha = 0.98f)
-                    )
-                )
-            )
-            .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
+            .background(GlassNavSurface)
     ) {
+        HorizontalDivider(
+            thickness = 0.6.dp,
+            color = Color.White.copy(alpha = 0.09f)
+        )
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(68.dp)
-                .shadow(
-                    elevation = 28.dp,
-                    shape = RoundedCornerShape(34.dp),
-                    ambientColor = CinemaCoral.copy(alpha = 0.24f),
-                    spotColor = Color.Black
-                )
-                .clip(RoundedCornerShape(34.dp))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            ObsidianCard.copy(alpha = 0.96f),
-                            GlassNavSurface
-                        )
-                    )
-                )
-                .border(
-                    width = 0.95.dp,
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            GlassHairline,
-                            Color.White.copy(alpha = 0.05f)
-                        )
-                    ),
-                    shape = RoundedCornerShape(34.dp)
-                )
-                .padding(horizontal = 8.dp),
+                .navigationBarsPadding()
+                .height(60.dp)
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            NavSlotItem(
+            DockedNavItem(
                 destination = CinedorNavDestination.HOME,
                 selectedIcon = Icons.Rounded.Home,
                 unselectedIcon = Icons.Outlined.Home,
@@ -147,7 +106,7 @@ fun CinedorPremium3DNavBar(
                 modifier = Modifier.weight(1f)
             )
 
-            NavSlotItem(
+            DockedNavItem(
                 destination = CinedorNavDestination.EXPLORE,
                 selectedIcon = CinedorIcons.Explore,
                 unselectedIcon = CinedorIcons.ExploreOutlined,
@@ -157,13 +116,17 @@ fun CinedorPremium3DNavBar(
                 modifier = Modifier.weight(1f)
             )
 
-            ShortsCenterSlot(
+            DockedNavItem(
+                destination = CinedorNavDestination.REELS,
+                selectedIcon = CinedorIcons.PlayCircle,
+                unselectedIcon = CinedorIcons.PlayCircleOutlined,
                 selected = currentDestination == CinedorNavDestination.REELS,
+                badgeCount = 0,
                 onClick = { onSelectDestination(CinedorNavDestination.REELS) },
                 modifier = Modifier.weight(1f)
             )
 
-            NavSlotItem(
+            DockedNavItem(
                 destination = CinedorNavDestination.DOWNLOADS,
                 selectedIcon = CinedorIcons.DownloadForOffline,
                 unselectedIcon = CinedorIcons.DownloadForOfflineOutlined,
@@ -173,7 +136,7 @@ fun CinedorPremium3DNavBar(
                 modifier = Modifier.weight(1f)
             )
 
-            NavSlotItem(
+            DockedNavItem(
                 destination = CinedorNavDestination.ME,
                 selectedIcon = Icons.Rounded.Person,
                 unselectedIcon = Icons.Outlined.Person,
@@ -187,7 +150,7 @@ fun CinedorPremium3DNavBar(
 }
 
 @Composable
-private fun NavSlotItem(
+private fun DockedNavItem(
     destination: CinedorNavDestination,
     selectedIcon: ImageVector,
     unselectedIcon: ImageVector,
@@ -197,79 +160,54 @@ private fun NavSlotItem(
     modifier: Modifier = Modifier
 ) {
     val label = stringResource(destination.labelRes)
-    val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.1f else 1.0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "nav_scale_${destination.name}"
-    )
     val indicatorWidth by animateDpAsState(
-        targetValue = if (selected) 22.dp else 0.dp,
+        targetValue = if (selected) 20.dp else 0.dp,
+        animationSpec = tween(200),
         label = "nav_bar_${destination.name}"
     )
     val tintColor by animateColorAsState(
-        targetValue = if (selected) CinemaPeach else TextMuted,
+        targetValue = if (selected) PureWhite else TextMuted,
+        animationSpec = tween(180),
         label = "nav_tint_${destination.name}"
-    )
-    val labelColor by animateColorAsState(
-        targetValue = if (selected) TextPrimary else TextMuted,
-        label = "nav_label_${destination.name}"
     )
 
     Column(
         modifier = modifier
-            .height(54.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(
-                if (selected) CinemaTintedSurface.copy(alpha = 0.72f) else Color.Transparent
-            )
-            .then(
-                if (selected) {
-                    Modifier.border(
-                        width = 0.75.dp,
-                        color = CinemaCoral.copy(alpha = 0.36f),
-                        shape = RoundedCornerShape(24.dp)
-                    )
-                } else {
-                    Modifier
-                }
-            )
+            .height(60.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(bounded = true, color = CinemaPeach),
+                indication = ripple(bounded = false, radius = 34.dp, color = PureWhite.copy(alpha = 0.2f)),
                 onClick = onClick
             )
-            .padding(vertical = 3.dp)
             .testTag(destination.tag),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        verticalArrangement = Arrangement.Top
     ) {
+        // Subtle 2dp Cinema Red top hairline indicator
         Box(
             modifier = Modifier
                 .width(indicatorWidth)
-                .height(2.5.dp)
+                .height(2.dp)
                 .clip(CircleShape)
-                .background(Brush.horizontalGradient(CinemaGradientColors))
+                .background(CinemaRed)
         )
-        Spacer(modifier = Modifier.height(3.dp))
+
+        Spacer(modifier = Modifier.height(8.dp))
+
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = if (selected) selectedIcon else unselectedIcon,
                 contentDescription = label,
                 tint = tintColor,
-                modifier = Modifier
-                    .size(21.dp)
-                    .scale(iconScale)
+                modifier = Modifier.size(22.dp)
             )
             if (badgeCount > 0) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = 8.dp, y = (-3).dp)
+                        .offset(x = 7.dp, y = (-4).dp)
                         .clip(CircleShape)
-                        .background(LiveEmerald)
+                        .background(CinemaRed)
                         .border(1.dp, ObsidianBackground, CircleShape)
                         .padding(horizontal = 4.dp, vertical = 0.5.dp),
                     contentAlignment = Alignment.Center
@@ -278,91 +216,25 @@ private fun NavSlotItem(
                         text = if (badgeCount > 9) "9+" else badgeCount.toString(),
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 8.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.Bold,
                             lineHeight = 9.5.sp
                         ),
-                        color = ObsidianBackground
+                        color = PureWhite
                     )
                 }
             }
         }
-        Spacer(modifier = Modifier.height(2.dp))
+
+        Spacer(modifier = Modifier.height(3.dp))
+
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                fontSize = 10.sp
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                fontSize = 10.sp,
+                letterSpacing = 0.1.sp
             ),
-            color = labelColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun ShortsCenterSlot(
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val label = stringResource(R.string.nav_reels)
-    val scale by animateFloatAsState(
-        targetValue = if (selected) 1.07f else 1.0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "shorts_nav_scale"
-    )
-
-    Column(
-        modifier = modifier
-            .height(54.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(
-                if (selected) {
-                    Brush.horizontalGradient(CinemaGradientColors)
-                } else {
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.08f),
-                            Color.White.copy(alpha = 0.03f)
-                        )
-                    )
-                }
-            )
-            .border(
-                width = 0.85.dp,
-                color = if (selected) CinemaPeach.copy(alpha = 0.85f) else GlassHairline,
-                shape = RoundedCornerShape(24.dp)
-            )
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(bounded = true, color = CinemaPeach),
-                onClick = onClick
-            )
-            .padding(vertical = 4.dp)
-            .testTag(CinedorNavDestination.REELS.tag),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = if (selected) CinedorIcons.PlayCircle else CinedorIcons.PlayCircleOutlined,
-            contentDescription = label,
-            tint = if (selected) TextPrimary else CinemaPeach,
-            modifier = Modifier
-                .size(22.dp)
-                .scale(scale)
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold,
-                fontSize = 10.sp
-            ),
-            color = TextPrimary,
+            color = tintColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

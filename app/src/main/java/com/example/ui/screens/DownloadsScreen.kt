@@ -69,21 +69,19 @@ import com.example.data.model.MediaItem
 import com.example.ui.components.CinedorPosterImage
 import com.example.ui.components.PosterCard
 import com.example.ui.components.SectionHeaderRow
-import com.example.ui.theme.CinemaCoral
 import com.example.ui.theme.CinemaGold
-import com.example.ui.theme.CinemaGradientColors
-import com.example.ui.theme.CinemaPeach
-import com.example.ui.theme.CinemaTintedSurface
+import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.GlassSoftRim
 import com.example.ui.theme.LiveEmerald
-import com.example.ui.theme.LiveEmeraldContainer
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceVariant
+import com.example.ui.theme.OnPureWhite
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.ScrimDeep
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -136,7 +134,7 @@ fun DownloadsScreen(
             .background(ObsidianBackground)
             .statusBarsPadding()
             .testTag("downloads_screen"),
-        contentPadding = PaddingValues(bottom = 118.dp)
+        contentPadding = PaddingValues(bottom = 88.dp)
     ) {
         item(key = "downloads_top_bar") {
             Row(
@@ -202,7 +200,7 @@ fun DownloadsScreen(
                         Icon(
                             imageVector = CinedorIcons.FolderCopy,
                             contentDescription = stringResource(R.string.vault_browse),
-                            tint = CinemaCoral,
+                            tint = PureWhite,
                             modifier = Modifier.size(17.dp)
                         )
                         Text(
@@ -221,25 +219,15 @@ fun DownloadsScreen(
                 val totalCapacity = (usedBytes + availableStorageBytes).coerceAtLeast(1L)
                 val usedRatio = (usedBytes.toFloat() / totalCapacity.toFloat()).coerceIn(0.02f, 1f)
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = ObsidianCard,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .border(0.9.dp, GlassSoftRim, RoundedCornerShape(18.dp))
+                        .border(0.7.dp, GlassSoftRim, RoundedCornerShape(14.dp))
                 ) {
                     Column(
-                        modifier = Modifier
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        CinemaTintedSurface.copy(alpha = 0.48f),
-                                        ObsidianCard,
-                                        ObsidianSurface
-                                    )
-                                )
-                            )
-                            .padding(16.dp)
+                        modifier = Modifier.padding(16.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -248,24 +236,24 @@ fun DownloadsScreen(
                         ) {
                             Text(
                                 text = "Vault Storage Used",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = TextPrimary
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = PureWhite
                             )
                             Text(
                                 text = "${formatBytesDisplay(usedBytes)} • ${downloads.size} items",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = CinemaPeach
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = TextSecondary
                             )
                         }
                         Spacer(modifier = Modifier.height(10.dp))
                         LinearProgressIndicator(
                             progress = { usedRatio },
-                            color = CinemaCoral,
+                            color = CinemaRed,
                             trackColor = ObsidianSurfaceVariant,
                             strokeCap = StrokeCap.Round,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(6.dp)
+                                .height(5.dp)
                         )
                     }
                 }
@@ -292,14 +280,14 @@ fun DownloadsScreen(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(if (selected) CinemaTintedSurface else ObsidianCard)
+                            .background(if (selected) PureWhite else ObsidianCard)
                             .border(
-                                0.85.dp,
-                                if (selected) CinemaCoral.copy(alpha = 0.72f) else GlassSoftRim,
+                                0.6.dp,
+                                if (selected) PureWhite else GlassSoftRim,
                                 CircleShape
                             )
                             .clickable { selectedFilter = idx }
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .padding(horizontal = 15.dp, vertical = 7.5.dp)
                             .testTag("downloads_filter_$idx"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -309,7 +297,7 @@ fun DownloadsScreen(
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 fontSize = 13.sp
                             ),
-                            color = if (selected) CinemaPeach else TextSecondary
+                            color = if (selected) OnPureWhite else TextSecondary
                         )
                     }
                 }
@@ -320,12 +308,12 @@ fun DownloadsScreen(
         if (filteredList.isEmpty()) {
             item(key = "downloads_empty") {
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = ObsidianCard,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .border(0.8.dp, GlassSoftRim, RoundedCornerShape(22.dp))
+                        .border(0.7.dp, GlassSoftRim, RoundedCornerShape(16.dp))
                 ) {
                     Column(
                         modifier = Modifier
@@ -333,7 +321,7 @@ fun DownloadsScreen(
                             .padding(horizontal = 24.dp, vertical = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        EmptyVaultBoxIllustration(modifier = Modifier.size(104.dp))
+                        EmptyVaultBoxIllustration(modifier = Modifier.size(96.dp))
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
                             text = if (downloads.isEmpty()) {
@@ -342,7 +330,7 @@ fun DownloadsScreen(
                                 "No downloads in this filter"
                             },
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = TextPrimary,
+                            color = PureWhite,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(4.dp))
@@ -353,22 +341,22 @@ fun DownloadsScreen(
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(18.dp))
-                        Box(
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = PureWhite,
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Brush.horizontalGradient(CinemaGradientColors))
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable(onClick = onExploreClick)
-                                .padding(horizontal = 24.dp, vertical = 12.dp)
-                                .testTag("downloads_explore_cta"),
-                            contentAlignment = Alignment.Center
+                                .testTag("downloads_explore_cta")
                         ) {
                             Text(
                                 text = stringResource(R.string.vault_discover_cta),
                                 style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = FontWeight.ExtraBold,
+                                    fontWeight = FontWeight.Bold,
                                     fontSize = 13.5.sp
                                 ),
-                                color = TextPrimary
+                                color = OnPureWhite,
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
                             )
                         }
                     }
@@ -496,7 +484,7 @@ private fun EmptyVaultBoxIllustration(modifier: Modifier = Modifier) {
             lineTo(w * 0.64f, h * 0.48f)
             close()
         }
-        drawPath(leftFlap, color = Color(0xFF333B54))
+        drawPath(leftFlap, color = Color(0xFF27272A))
 
         val rightFlap = Path().apply {
             moveTo(w * 0.64f, h * 0.48f)
@@ -504,10 +492,10 @@ private fun EmptyVaultBoxIllustration(modifier: Modifier = Modifier) {
             lineTo(w * 0.76f, h * 0.38f)
             close()
         }
-        drawPath(rightFlap, color = Color(0xFF282F45))
+        drawPath(rightFlap, color = Color(0xFF1F1F23))
 
         drawArc(
-            color = CinemaCoral.copy(alpha = 0.65f),
+            color = CinemaRed.copy(alpha = 0.75f),
             startAngle = -75f,
             sweepAngle = 55f,
             useCenter = false,
@@ -516,7 +504,7 @@ private fun EmptyVaultBoxIllustration(modifier: Modifier = Modifier) {
             style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
         )
         drawArc(
-            color = CinemaPeach.copy(alpha = 0.45f),
+            color = PureWhite.copy(alpha = 0.35f),
             startAngle = -75f,
             sweepAngle = 55f,
             useCenter = false,
@@ -603,7 +591,7 @@ private fun DownloadItemCard(
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = if (isReady) LiveEmerald else CinemaPeach
+                        color = if (isReady) LiveEmerald else PureWhite
                     )
                 }
 
@@ -613,20 +601,20 @@ private fun DownloadItemCard(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(LiveEmerald),
+                                .background(PureWhite),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = "Play offline",
-                                tint = ObsidianBackground,
+                                tint = OnPureWhite,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
                     }
                     isDownloading -> {
                         CircularProgressIndicator(
-                            color = CinemaCoral,
+                            color = CinemaRed,
                             strokeWidth = 2.5.dp,
                             modifier = Modifier.size(26.dp)
                         )
@@ -668,7 +656,7 @@ private fun DownloadItemCard(
                     Text(
                         text = item.episodeLabel,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (isReady) LiveEmerald else CinemaPeach
+                        color = if (isReady) LiveEmerald else PureWhite
                     )
                     Text("•", color = TextMuted, fontSize = 11.sp)
                     Text(
@@ -704,7 +692,7 @@ private fun DownloadItemCard(
                     isDownloading -> {
                         LinearProgressIndicator(
                             progress = { item.progressFraction.coerceAtLeast(0.03f) },
-                            color = CinemaCoral,
+                            color = CinemaRed,
                             trackColor = ObsidianSurfaceVariant,
                             strokeCap = StrokeCap.Round,
                             modifier = Modifier
@@ -772,7 +760,7 @@ private fun DownloadItemCard(
                             Icon(
                                 imageVector = if (isFailed) Icons.Rounded.Refresh else Icons.Rounded.PlayArrow,
                                 contentDescription = if (isFailed) "Retry download" else "Resume download",
-                                tint = CinemaPeach,
+                                tint = PureWhite,
                                 modifier = Modifier.size(20.dp)
                             )
                         }

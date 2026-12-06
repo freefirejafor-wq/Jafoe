@@ -103,14 +103,9 @@ import com.example.ui.components.RankedChartSkeletonRows
 import com.example.ui.components.SectionHeaderRow
 import com.example.ui.components.ShimmerPosterRow
 import com.example.ui.components.formatShortPosterBadge
-import com.example.ui.theme.CinemaCoral
 import com.example.ui.theme.CinemaGold
-import com.example.ui.theme.CinemaGradientColors
-import com.example.ui.theme.CinemaPeach
-import com.example.ui.theme.CinemaTintedSurface
+import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.ElectricCyanContainer
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassSoftRim
 import com.example.ui.theme.ObsidianBackground
@@ -118,6 +113,8 @@ import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceVariant
+import com.example.ui.theme.OnPureWhite
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RankBronze
 import com.example.ui.theme.RankGold
 import com.example.ui.theme.RankSilver
@@ -289,21 +286,21 @@ fun ExploreScreen(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(46.dp)
-                    .clip(CircleShape)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(ObsidianCard)
                     .border(
-                        width = 0.9.dp,
-                        color = if (state.query.isNotEmpty()) CinemaCoral.copy(alpha = 0.55f) else GlassHairline,
-                        shape = CircleShape
+                        width = 0.75.dp,
+                        color = if (state.query.isNotEmpty()) PureWhite.copy(alpha = 0.42f) else GlassSoftRim,
+                        shape = RoundedCornerShape(12.dp)
                     )
-                    .padding(start = 14.dp, end = 6.dp),
+                    .padding(start = 13.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = null,
-                    tint = CinemaPeach,
+                    tint = TextSecondary,
                     modifier = Modifier.size(18.dp)
                 )
 
@@ -316,7 +313,7 @@ fun ExploreScreen(
                     if (state.query.isEmpty()) {
                         Text(
                             text = activeHint,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                             color = TextMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -327,11 +324,11 @@ fun ExploreScreen(
                         onValueChange = onQueryChanged,
                         singleLine = true,
                         textStyle = TextStyle(
-                            color = TextPrimary,
+                            color = PureWhite,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium
                         ),
-                        cursorBrush = SolidColor(CinemaPeach),
+                        cursorBrush = SolidColor(PureWhite),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(
                             onSearch = {
@@ -390,9 +387,9 @@ fun ExploreScreen(
                     Spacer(modifier = Modifier.width(2.dp))
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Brush.horizontalGradient(CinemaGradientColors))
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(PureWhite)
                             .clickable {
                                 focusManager.clearFocus()
                                 onExecuteSearch(state.query)
@@ -403,8 +400,8 @@ fun ExploreScreen(
                         Icon(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = stringResource(R.string.search_action),
-                            tint = TextPrimary,
-                            modifier = Modifier.size(18.dp)
+                            tint = OnPureWhite,
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
@@ -412,13 +409,13 @@ fun ExploreScreen(
 
             Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(if (activeFilterCount > 0) CinemaTintedSurface else ObsidianCard)
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (activeFilterCount > 0) PureWhite else ObsidianCard)
                     .border(
-                        0.85.dp,
-                        if (activeFilterCount > 0) CinemaCoral.copy(alpha = 0.65f) else GlassSoftRim,
-                        CircleShape
+                        0.7.dp,
+                        if (activeFilterCount > 0) PureWhite else GlassSoftRim,
+                        RoundedCornerShape(12.dp)
                     )
                     .clickable { showFilterSheet = true }
                     .testTag("explore_filter_button"),
@@ -427,7 +424,7 @@ fun ExploreScreen(
                 Icon(
                     imageVector = CinedorIcons.Tune,
                     contentDescription = stringResource(R.string.explore_filters),
-                    tint = if (activeFilterCount > 0) CinemaPeach else TextPrimary,
+                    tint = if (activeFilterCount > 0) OnPureWhite else PureWhite,
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -436,7 +433,7 @@ fun ExploreScreen(
         // 2. Scrollable Body
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 116.dp)
+            contentPadding = PaddingValues(bottom = 88.dp)
         ) {
             val showLiveSuggestions = state.query.isNotBlank() && !state.hasSubmittedSearch &&
                 (state.suggestedMovies.isNotEmpty() || state.suggestions.isNotEmpty() || state.isSuggestLoading)
@@ -471,7 +468,7 @@ fun ExploreScreen(
                                     )
                                     if (state.isSuggestLoading) {
                                         CircularProgressIndicator(
-                                            color = CinemaCoral,
+                                            color = PureWhite,
                                             strokeWidth = 1.6.dp,
                                             modifier = Modifier.size(13.dp)
                                         )
@@ -573,7 +570,7 @@ fun ExploreScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.Search,
                                             contentDescription = null,
-                                            tint = CinemaPeach.copy(alpha = 0.85f),
+                                            tint = TextSecondary,
                                             modifier = Modifier.size(17.dp)
                                         )
                                         Spacer(modifier = Modifier.width(12.dp))
@@ -596,7 +593,7 @@ fun ExploreScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     CircularProgressIndicator(
-                                        color = CinemaCoral,
+                                        color = PureWhite,
                                         strokeWidth = 2.dp,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -725,7 +722,7 @@ fun ExploreScreen(
                                 Icon(
                                     imageVector = CinedorIcons.LocalFireDepartment,
                                     contentDescription = null,
-                                    tint = CinemaCoral,
+                                    tint = CinemaRed,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
@@ -777,7 +774,7 @@ fun ExploreScreen(
                                                             fontWeight = FontWeight.ExtraBold,
                                                             fontSize = 11.5.sp
                                                         ),
-                                                        color = if (rank <= 3) CinemaCoral else TextMuted
+                                                        color = if (rank <= 3) CinemaRed else TextMuted
                                                     )
                                                     Text(
                                                         text = hot,
@@ -844,13 +841,10 @@ fun ExploreScreen(
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Box(
                                     modifier = Modifier
-                                        .width(if (selected) 34.dp else 0.dp)
-                                        .height(3.dp)
+                                        .width(if (selected) 28.dp else 0.dp)
+                                        .height(2.5.dp)
                                         .clip(CircleShape)
-                                        .background(
-                                            if (selected) Brush.horizontalGradient(CinemaGradientColors)
-                                            else SolidColor(Color.Transparent)
-                                        )
+                                        .background(if (selected) PureWhite else Color.Transparent)
                                 )
                             }
                         }
@@ -895,12 +889,12 @@ fun ExploreScreen(
                             val selected = state.selectedPlatform == key
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (selected) CinemaGold else ObsidianCard)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) PureWhite else ObsidianCard)
                                     .border(
-                                        0.85.dp,
-                                        if (selected) CinemaGold else GlassSoftRim,
-                                        RoundedCornerShape(12.dp)
+                                        0.7.dp,
+                                        if (selected) PureWhite else GlassSoftRim,
+                                        RoundedCornerShape(10.dp)
                                     )
                                     .clickable {
                                         if (selected) onSelectPlatform(null, "All") else onSelectPlatform(key, label)
@@ -913,7 +907,7 @@ fun ExploreScreen(
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                     ),
-                                    color = if (selected) ObsidianBackground else TextPrimary
+                                    color = if (selected) OnPureWhite else TextPrimary
                                 )
                             }
                         }
@@ -935,10 +929,10 @@ fun ExploreScreen(
                                     Box(
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .background(if (isGroupSelected) CinemaTintedSurface else ObsidianCard)
+                                            .background(if (isGroupSelected) PureWhite else ObsidianCard)
                                             .border(
-                                                0.85.dp,
-                                                if (isGroupSelected) CinemaCoral.copy(alpha = 0.65f) else GlassSoftRim,
+                                                0.65.dp,
+                                                if (isGroupSelected) PureWhite else GlassSoftRim,
                                                 CircleShape
                                             )
                                             .clickable { onSelectCategoryGroup(group) }
@@ -949,7 +943,7 @@ fun ExploreScreen(
                                             style = MaterialTheme.typography.labelMedium.copy(
                                                 fontWeight = if (isGroupSelected) FontWeight.Bold else FontWeight.Medium
                                             ),
-                                            color = if (isGroupSelected) CinemaPeach else TextSecondary
+                                            color = if (isGroupSelected) OnPureWhite else TextSecondary
                                         )
                                     }
                                 }
@@ -964,20 +958,22 @@ fun ExploreScreen(
                                 val selected = state.selectedCategoryChip?.id == chip.id
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (selected) CinemaTintedSurface else ObsidianSurface)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) PureWhite else ObsidianCard)
                                         .border(
-                                            0.85.dp,
-                                            if (selected) CinemaCoral else ObsidianBorder,
-                                            RoundedCornerShape(12.dp)
+                                            0.65.dp,
+                                            if (selected) PureWhite else GlassSoftRim,
+                                            RoundedCornerShape(10.dp)
                                         )
                                         .clickable { onSelectCategoryChip(chip) }
                                         .padding(horizontal = 13.dp, vertical = 8.dp)
                                 ) {
                                     Text(
                                         text = chip.name,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (selected) CinemaPeach else TextSecondary
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (selected) OnPureWhite else TextSecondary
                                     )
                                 }
                             }
@@ -1002,20 +998,22 @@ fun ExploreScreen(
                             val selected = state.selectedGenre.equals(genre, ignoreCase = true)
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (selected) CinemaTintedSurface else ObsidianSurface)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) PureWhite else ObsidianCard)
                                     .border(
-                                        0.85.dp,
-                                        if (selected) CinemaCoral else ObsidianBorder,
-                                        RoundedCornerShape(12.dp)
+                                        0.65.dp,
+                                        if (selected) PureWhite else GlassSoftRim,
+                                        RoundedCornerShape(10.dp)
                                     )
                                     .clickable { onUpdateFilter(null, genre, null) }
                                     .padding(horizontal = 13.dp, vertical = 8.dp)
                             ) {
                                 Text(
                                     text = genre,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) CinemaPeach else TextSecondary
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) OnPureWhite else TextSecondary
                                 )
                             }
                         }
@@ -1030,20 +1028,22 @@ fun ExploreScreen(
                             val selected = state.selectedYear == year
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (selected) CinemaTintedSurface else ObsidianSurface)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) PureWhite else ObsidianCard)
                                     .border(
-                                        0.85.dp,
-                                        if (selected) CinemaCoral else ObsidianBorder,
-                                        RoundedCornerShape(12.dp)
+                                        0.65.dp,
+                                        if (selected) PureWhite else GlassSoftRim,
+                                        RoundedCornerShape(10.dp)
                                     )
                                     .clickable { onUpdateFilter(null, null, year) }
                                     .padding(horizontal = 13.dp, vertical = 8.dp)
                             ) {
                                 Text(
                                     text = year,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (selected) CinemaPeach else TextSecondary
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) OnPureWhite else TextSecondary
                                 )
                             }
                         }
@@ -1084,13 +1084,13 @@ fun ExploreScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = null,
-                                    tint = CinemaPeach,
+                                    tint = PureWhite,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = "Back to Charts",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = CinemaPeach
+                                    color = PureWhite
                                 )
                             }
                         }
@@ -1181,7 +1181,7 @@ fun ExploreScreen(
                                         ) {
                                             if (state.isLoadingMore) {
                                                 CircularProgressIndicator(
-                                                    color = CinemaCoral,
+                                                    color = PureWhite,
                                                     strokeWidth = 2.dp,
                                                     modifier = Modifier.size(18.dp)
                                                 )
@@ -1272,7 +1272,7 @@ fun ExploreScreen(
                     Text(
                         text = "Reset",
                         style = MaterialTheme.typography.labelLarge,
-                        color = CinemaPeach,
+                        color = PureWhite,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
@@ -1340,20 +1340,22 @@ fun ExploreScreen(
                     }
                 }
 
-                Box(
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = PureWhite,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
-                        .clip(CircleShape)
-                        .background(Brush.horizontalGradient(CinemaGradientColors))
-                        .clickable { showFilterSheet = false },
-                    contentAlignment = Alignment.Center
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showFilterSheet = false }
                 ) {
-                    Text(
-                        text = "Apply Filters",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                        color = TextPrimary
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Apply Filters",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = OnPureWhite
+                        )
+                    }
                 }
             }
         }
@@ -1369,10 +1371,10 @@ private fun FilterSheetPill(
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (selected) CinemaTintedSurface else ObsidianCard)
+            .background(if (selected) PureWhite else ObsidianCard)
             .border(
-                0.85.dp,
-                if (selected) CinemaCoral else GlassSoftRim,
+                0.7.dp,
+                if (selected) PureWhite else GlassSoftRim,
                 CircleShape
             )
             .clickable(onClick = onClick)
@@ -1383,7 +1385,7 @@ private fun FilterSheetPill(
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
-            color = if (selected) CinemaPeach else TextSecondary
+            color = if (selected) OnPureWhite else TextSecondary
         )
     }
 }
@@ -1423,31 +1425,17 @@ private fun RankedChartCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = ObsidianSurface,
+        shape = RoundedCornerShape(14.dp),
+        color = ObsidianCard,
         modifier = modifier.border(
-            width = 0.9.dp,
-            brush = Brush.verticalGradient(
-                listOf(
-                    CinemaCoral.copy(alpha = 0.32f),
-                    Color.White.copy(alpha = 0.10f),
-                    Color.White.copy(alpha = 0.04f)
-                )
-            ),
-            shape = RoundedCornerShape(20.dp)
+            width = 0.7.dp,
+            color = GlassSoftRim,
+            shape = RoundedCornerShape(14.dp)
         )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            ObsidianCard.copy(alpha = 0.72f),
-                            ObsidianSurface
-                        )
-                    )
-                )
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -1643,7 +1631,7 @@ private fun highlightSearchMatch(text: String, query: String) = buildAnnotatedSt
         return@buildAnnotatedString
     }
     append(text.substring(0, idx))
-    withStyle(SpanStyle(color = CinemaPeach, fontWeight = FontWeight.Bold)) {
+    withStyle(SpanStyle(color = PureWhite, fontWeight = FontWeight.ExtraBold)) {
         append(text.substring(idx, idx + cleanQuery.length))
     }
     append(text.substring(idx + cleanQuery.length))

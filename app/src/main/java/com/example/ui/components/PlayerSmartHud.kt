@@ -68,15 +68,14 @@ import com.example.data.model.BrandSanitizer
 import com.example.data.model.CaptionTrack
 import com.example.data.model.StreamOption
 import com.example.data.remote.BanglaSubtitleEngine
-import com.example.ui.theme.CinemaCoral
 import com.example.ui.theme.CinemaGold
-import com.example.ui.theme.CinemaGradientColors
-import com.example.ui.theme.CinemaPeach
-import com.example.ui.theme.CinemaTintedSurface
+import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.OnPureWhite
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -126,7 +125,7 @@ internal fun SmartTopPillMeterHud(
         label = "hud_meter_level"
     )
     val isBrightness = type == GestureHudType.BRIGHTNESS
-    val accentColor = if (isBrightness) CinemaGold else CinemaCoral
+    val accentColor = if (isBrightness) CinemaGold else PureWhite
     val icon = if (isBrightness) brightnessIconFor(clamped) else volumeIconFor(clamped)
     val percentText = "${(clamped * 100f).roundToInt()}%"
     val contentDesc = if (isBrightness) "Brightness $percentText" else "Sound $percentText"
@@ -140,9 +139,9 @@ internal fun SmartTopPillMeterHud(
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xD90E1117))
+                .background(Color(0xE00C0C0F))
                 .border(
-                    width = 1.dp,
+                    width = 0.75.dp,
                     color = Color.White.copy(alpha = 0.14f),
                     shape = RoundedCornerShape(14.dp)
                 )
@@ -231,9 +230,9 @@ internal fun GestureSeekPreviewHud(
     ) {
         Column(
             modifier = Modifier
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color(0xDE0B0E14))
-                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xE60B0B0E))
+                .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
                 .padding(horizontal = 18.dp, vertical = 12.dp)
                 .testTag("player_gesture_seek_hud"),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -261,11 +260,8 @@ internal fun GestureSeekPreviewHud(
                 if (deltaMs != 0L) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (deltaSec >= 0) CinemaCoral.copy(alpha = 0.18f)
-                                else CinemaGold.copy(alpha = 0.20f)
-                            )
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
                             .padding(horizontal = 7.dp, vertical = 2.dp)
                     ) {
                         Text(
@@ -274,7 +270,7 @@ internal fun GestureSeekPreviewHud(
                                 fontWeight = FontWeight.Bold,
                                 fontFeatureSettings = "tnum"
                             ),
-                            color = if (deltaSec >= 0) CinemaCoral else CinemaGold
+                            color = PureWhite
                         )
                     }
                 }
@@ -284,11 +280,11 @@ internal fun GestureSeekPreviewHud(
             Canvas(
                 modifier = Modifier
                     .width(156.dp)
-                    .height(4.dp)
+                    .height(3.5.dp)
             ) {
                 val corner = CornerRadius(size.height / 2f, size.height / 2f)
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.2f),
+                    color = Color.White.copy(alpha = 0.22f),
                     topLeft = Offset.Zero,
                     size = size,
                     cornerRadius = corner
@@ -296,7 +292,7 @@ internal fun GestureSeekPreviewHud(
                 val fillW = (size.width * fraction).coerceIn(0f, size.width)
                 if (fillW > 0f) {
                     drawRoundRect(
-                        brush = Brush.horizontalGradient(CinemaGradientColors),
+                        color = CinemaRed,
                         topLeft = Offset.Zero,
                         size = Size(fillW, size.height),
                         cornerRadius = corner
@@ -323,9 +319,9 @@ internal fun SpeedBoostHoldPill(
     ) {
         Surface(
             shape = CircleShape,
-            color = Color(0xDF0B0E14),
+            color = Color(0xE60B0B0E),
             modifier = Modifier
-                .border(1.dp, CinemaCoral.copy(alpha = 0.65f), CircleShape)
+                .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                 .testTag("player_2x_boost_pill")
         ) {
             Row(
@@ -336,7 +332,7 @@ internal fun SpeedBoostHoldPill(
                 Icon(
                     imageVector = CinedorIcons.FastForward,
                     contentDescription = "2x speed boost",
-                    tint = CinemaCoral,
+                    tint = CinemaRed,
                     modifier = Modifier.size(17.dp)
                 )
                 Text(
@@ -470,16 +466,16 @@ internal fun SmartPlayerSettingsDrawer(
                 )
         ) {
             Surface(
-                shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
-                color = Color(0xF011141B),
+                shape = RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp),
+                color = Color(0xF5111114),
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
                     .widthIn(min = 240.dp, max = if (isFullscreen) 340.dp else 290.dp)
                     .border(
-                        width = 1.dp,
+                        width = 0.75.dp,
                         color = Color.White.copy(alpha = 0.10f),
-                        shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
+                        shape = RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -506,7 +502,7 @@ internal fun SmartPlayerSettingsDrawer(
                             Icon(
                                 imageVector = CinedorIcons.Tune,
                                 contentDescription = null,
-                                tint = CinemaCoral,
+                                tint = PureWhite,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
@@ -595,7 +591,7 @@ internal fun SmartPlayerSettingsDrawer(
                                     Icon(
                                         imageVector = volumeIconFor(volumeLevel),
                                         contentDescription = "Volume",
-                                        tint = CinemaCoral,
+                                        tint = PureWhite,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
@@ -607,15 +603,15 @@ internal fun SmartPlayerSettingsDrawer(
                                 Text(
                                     text = "${(volumeLevel * 100f).roundToInt()}%",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = CinemaCoral
+                                    color = PureWhite
                                 )
                             }
                             Slider(
                                 value = volumeLevel.coerceIn(0f, 1f),
                                 onValueChange = onVolumeChange,
                                 colors = SliderDefaults.colors(
-                                    thumbColor = CinemaCoral,
-                                    activeTrackColor = CinemaCoral,
+                                    thumbColor = PureWhite,
+                                    activeTrackColor = CinemaRed,
                                     inactiveTrackColor = Color.White.copy(alpha = 0.18f)
                                 ),
                                 modifier = Modifier
@@ -664,10 +660,10 @@ internal fun SmartPlayerSettingsDrawer(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(if (isCurrent) CinemaTintedSurface else ObsidianCard)
+                                            .background(if (isCurrent) ObsidianBorder.copy(alpha = 0.6f) else ObsidianCard)
                                             .border(
-                                                width = 1.dp,
-                                                color = if (isCurrent) CinemaCoral.copy(alpha = 0.65f) else ObsidianBorder,
+                                                width = 0.85.dp,
+                                                color = if (isCurrent) PureWhite.copy(alpha = 0.55f) else ObsidianBorder,
                                                 shape = RoundedCornerShape(10.dp)
                                             )
                                             .clickable {
@@ -684,7 +680,7 @@ internal fun SmartPlayerSettingsDrawer(
                                                 style = MaterialTheme.typography.labelMedium.copy(
                                                     fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
                                                 ),
-                                                color = if (isCurrent) CinemaPeach else TextPrimary,
+                                                color = if (isCurrent) PureWhite else TextPrimary,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -704,7 +700,7 @@ internal fun SmartPlayerSettingsDrawer(
                                             Icon(
                                                 imageVector = Icons.Rounded.Check,
                                                 contentDescription = "Selected stream",
-                                                tint = CinemaCoral,
+                                                tint = PureWhite,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }
@@ -767,7 +763,7 @@ internal fun SmartPlayerSettingsDrawer(
                         // Movie Dialogue / Embedded Stream Language -> Bangla
                         SettingsSectionHeader(
                             icon = CinedorIcons.Translate,
-                            title = "ওরার ভাষা → বাংলা",
+                            title = "সংলাপ অনুবাদ → বাংলা",
                             badge = if (streamDialogueTranslateEnabled) "Auto ON" else "Off"
                         )
                         LazyRow(
@@ -870,7 +866,7 @@ private fun SettingsSectionHeader(
                 fontWeight = FontWeight.SemiBold,
                 fontFeatureSettings = "tnum"
             ),
-            color = CinemaCoral,
+            color = PureWhite,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -886,12 +882,12 @@ private fun SmartSettingPill(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) CinemaTintedSurface else ObsidianSurface)
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) PureWhite else ObsidianSurface)
             .border(
-                width = 1.dp,
-                color = if (selected) CinemaCoral.copy(alpha = 0.72f) else ObsidianBorder,
-                shape = RoundedCornerShape(10.dp)
+                width = 0.8.dp,
+                color = if (selected) PureWhite else ObsidianBorder,
+                shape = RoundedCornerShape(9.dp)
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 7.dp),
@@ -903,7 +899,7 @@ private fun SmartSettingPill(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 fontFeatureSettings = "tnum"
             ),
-            color = if (selected) CinemaPeach else TextSecondary,
+            color = if (selected) OnPureWhite else TextSecondary,
             maxLines = 1
         )
     }

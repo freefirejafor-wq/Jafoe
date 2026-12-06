@@ -104,14 +104,8 @@ import com.example.ui.components.SectionHeaderRow
 import com.example.ui.components.edgePopMediaOkHttpClient
 import com.example.ui.components.findHttpStatusCode
 import com.example.ui.components.sharedMediaOkHttpClient
-import com.example.ui.theme.CinemaAmber
-import com.example.ui.theme.CinemaCoral
-import com.example.ui.theme.CinemaGradientColors
-import com.example.ui.theme.CinemaPeach
-import com.example.ui.theme.CinemaTintedSurface
+import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.ElectricCyanContainer
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassPillSurface
 import com.example.ui.theme.GlassSoftRim
@@ -119,6 +113,8 @@ import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceVariant
+import com.example.ui.theme.OnPureWhite
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.ScrimDeep
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -281,17 +277,8 @@ private fun ShortsDiscoveryHub(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        CinemaTintedSurface.copy(alpha = 0.42f),
-                        ObsidianSurface,
-                        ObsidianBackground,
-                        ObsidianBackground
-                    )
-                )
-            ),
-        contentPadding = PaddingValues(bottom = 114.dp)
+            .background(ObsidianBackground),
+        contentPadding = PaddingValues(bottom = 88.dp)
     ) {
         item(key = "shorts_hero_carousel") {
             Spacer(modifier = Modifier.statusBarsPadding())
@@ -326,22 +313,17 @@ private fun ShortsDiscoveryHub(
                                     alpha = lerp(0.68f, 1.0f, 1f - pageOffset.coerceIn(0f, 1f))
                                 }
                                 .shadow(
-                                    elevation = if (pageOffset < 0.35f) 22.dp else 8.dp,
-                                    shape = RoundedCornerShape(20.dp),
-                                    ambientColor = CinemaCoral.copy(alpha = 0.28f),
+                                    elevation = if (pageOffset < 0.35f) 18.dp else 6.dp,
+                                    shape = RoundedCornerShape(14.dp),
+                                    ambientColor = Color.Black,
                                     spotColor = Color.Black
                                 )
-                                .clip(RoundedCornerShape(20.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(ObsidianCard)
                                 .border(
-                                    width = 0.9.dp,
-                                    brush = Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = if (pageOffset < 0.35f) 0.32f else 0.14f),
-                                            Color.White.copy(alpha = 0.04f)
-                                        )
-                                    ),
-                                    shape = RoundedCornerShape(20.dp)
+                                    width = 0.75.dp,
+                                    color = if (pageOffset < 0.35f) GlassHairline else GlassSoftRim,
+                                    shape = RoundedCornerShape(14.dp)
                                 )
                                 .clickable { onPlayReelAt(page) }
                                 .testTag("shorts_hero_card_$page")
@@ -361,7 +343,7 @@ private fun ShortsDiscoveryHub(
                                     .align(Alignment.BottomCenter)
                                     .background(
                                         Brush.verticalGradient(
-                                            listOf(Color.Transparent, ObsidianBackground.copy(alpha = 0.88f))
+                                            listOf(Color.Transparent, ObsidianBackground.copy(alpha = 0.90f))
                                         )
                                     )
                             )
@@ -374,15 +356,15 @@ private fun ShortsDiscoveryHub(
                                 if (reel.category.isNotBlank()) {
                                     Box(
                                         modifier = Modifier
-                                            .clip(CircleShape)
+                                            .clip(RoundedCornerShape(6.dp))
                                             .background(ScrimDeep)
-                                            .border(0.7.dp, GlassHairline, CircleShape)
-                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                            .border(0.6.dp, GlassHairline, RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 8.dp, vertical = 2.5.dp)
                                     ) {
                                         Text(
                                             text = reel.category,
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                            color = CinemaPeach
+                                            color = PureWhite
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(6.dp))
@@ -393,35 +375,28 @@ private fun ShortsDiscoveryHub(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 16.sp
                                     ),
-                                    color = TextPrimary,
+                                    color = PureWhite,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
 
-                            // Unified Solar Coral-Amber 3D Play Orb
+                            // Crisp Pure White Play Button (Apple TV+ / Netflix Style)
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .padding(14.dp)
-                                    .size(48.dp)
-                                    .shadow(
-                                        elevation = 12.dp,
-                                        shape = CircleShape,
-                                        ambientColor = CinemaCoral,
-                                        spotColor = CinemaAmber
-                                    )
+                                    .size(46.dp)
                                     .clip(CircleShape)
-                                    .background(Brush.linearGradient(CinemaGradientColors))
-                                    .border(1.dp, Color.White.copy(alpha = 0.48f), CircleShape)
+                                    .background(PureWhite)
                                     .clickable { onPlayReelAt(page) },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.PlayArrow,
                                     contentDescription = "Play ${reel.title}",
-                                    tint = TextPrimary,
-                                    modifier = Modifier.size(28.dp)
+                                    tint = OnPureWhite,
+                                    modifier = Modifier.size(26.dp)
                                 )
                             }
                         }
@@ -444,8 +419,6 @@ private fun ShortsDiscoveryHub(
                     label = stringResource(ShortsFilterTab.LATEST.labelRes),
                     selected = selectedFilter == ShortsFilterTab.LATEST,
                     icon = CinedorIcons.NewReleases,
-                    iconTint = ElectricCyan,
-                    iconBg = ElectricCyanContainer,
                     onClick = { onSelectFilter(ShortsFilterTab.LATEST) },
                     modifier = Modifier
                         .weight(1f)
@@ -455,8 +428,6 @@ private fun ShortsDiscoveryHub(
                     label = stringResource(ShortsFilterTab.HOTTEST.labelRes),
                     selected = selectedFilter == ShortsFilterTab.HOTTEST,
                     icon = CinedorIcons.LocalFireDepartment,
-                    iconTint = CinemaPeach,
-                    iconBg = CinemaTintedSurface,
                     onClick = { onSelectFilter(ShortsFilterTab.HOTTEST) },
                     modifier = Modifier
                         .weight(1f)
@@ -464,14 +435,14 @@ private fun ShortsDiscoveryHub(
                 )
                 Box(
                     modifier = Modifier
-                        .height(54.dp)
-                        .width(70.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (selectedFilter == ShortsFilterTab.ALL) CinemaTintedSurface else ObsidianCard)
+                        .height(48.dp)
+                        .width(68.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selectedFilter == ShortsFilterTab.ALL) PureWhite else ObsidianCard)
                         .border(
-                            width = 0.9.dp,
-                            color = if (selectedFilter == ShortsFilterTab.ALL) CinemaCoral.copy(alpha = 0.72f) else GlassSoftRim,
-                            shape = RoundedCornerShape(14.dp)
+                            width = 0.7.dp,
+                            color = if (selectedFilter == ShortsFilterTab.ALL) PureWhite else GlassSoftRim,
+                            shape = RoundedCornerShape(10.dp)
                         )
                         .clickable { onSelectFilter(ShortsFilterTab.ALL) }
                         .testTag("shorts_filter_all"),
@@ -481,9 +452,9 @@ private fun ShortsDiscoveryHub(
                         text = stringResource(ShortsFilterTab.ALL.labelRes),
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.Bold,
-                            fontSize = 14.5.sp
+                            fontSize = 14.sp
                         ),
-                        color = if (selectedFilter == ShortsFilterTab.ALL) CinemaPeach else TextSecondary
+                        color = if (selectedFilter == ShortsFilterTab.ALL) OnPureWhite else TextSecondary
                     )
                 }
             }
@@ -542,9 +513,9 @@ private fun ShortsDiscoveryHub(
                             modifier = Modifier
                                 .width(114.dp)
                                 .aspectRatio(0.67f)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(ObsidianCard)
-                                .border(0.75.dp, GlassSoftRim, RoundedCornerShape(14.dp))
+                                .border(0.6.dp, GlassSoftRim, RoundedCornerShape(10.dp))
                                 .clickable { onPlayReelAt(idx) }
                         ) {
                             CinedorPosterImage(
@@ -558,13 +529,13 @@ private fun ShortsDiscoveryHub(
                                     .padding(7.dp)
                                     .size(28.dp)
                                     .clip(CircleShape)
-                                    .background(Brush.linearGradient(CinemaGradientColors)),
+                                    .background(PureWhite.copy(alpha = 0.92f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.PlayArrow,
                                     contentDescription = "Play ${reel.title}",
-                                    tint = TextPrimary,
+                                    tint = OnPureWhite,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -581,48 +552,38 @@ private fun ShortsFilterCard(
     label: String,
     selected: Boolean,
     icon: ImageVector,
-    iconTint: Color,
-    iconBg: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier
-            .height(54.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) ObsidianSurfaceVariant else ObsidianCard)
+            .height(48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) PureWhite else ObsidianCard)
             .border(
-                width = 0.9.dp,
-                color = if (selected) iconTint.copy(alpha = 0.65f) else GlassSoftRim,
-                shape = RoundedCornerShape(14.dp)
+                width = 0.7.dp,
+                color = if (selected) PureWhite else GlassSoftRim,
+                shape = RoundedCornerShape(10.dp)
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(iconBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(17.dp)
-            )
-        }
-        Spacer(modifier = Modifier.width(8.dp))
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (selected) OnPureWhite else PureWhite,
+            modifier = Modifier.size(17.dp)
+        )
+        Spacer(modifier = Modifier.width(7.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.titleSmall.copy(
                 fontWeight = FontWeight.Bold,
-                fontSize = 14.sp
+                fontSize = 13.5.sp
             ),
-            color = TextPrimary,
+            color = if (selected) OnPureWhite else TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -857,7 +818,7 @@ private fun ReelVideoPage(
 
                 if (isBuffering && !isPausedByUser) {
                     CircularProgressIndicator(
-                        color = CinemaPeach,
+                        color = PureWhite,
                         strokeWidth = 3.dp,
                         modifier = Modifier
                             .align(Alignment.Center)
@@ -938,7 +899,7 @@ private fun ReelVideoPage(
                         Icon(
                             imageVector = if (hasValidStream) Icons.Rounded.Refresh else Icons.Rounded.PlayArrow,
                             contentDescription = "Retry preview",
-                            tint = CinemaPeach,
+                            tint = PureWhite,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
@@ -985,7 +946,7 @@ private fun ReelVideoPage(
                     Icon(
                         imageVector = if (isSaved) CinedorIcons.Bookmark else CinedorIcons.BookmarkAdd,
                         contentDescription = if (isSaved) "Saved" else "Save to Watchlist",
-                        tint = if (isSaved) CinemaPeach else Color.White,
+                        tint = if (isSaved) CinemaRed else PureWhite,
                         modifier = Modifier.size(28.dp)
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -995,7 +956,7 @@ private fun ReelVideoPage(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 11.sp
                         ),
-                        color = if (isSaved) CinemaPeach else Color.White
+                        color = PureWhite
                     )
                 }
 
@@ -1042,7 +1003,7 @@ private fun ReelVideoPage(
                     Icon(
                         imageVector = CinedorIcons.PlayCircle,
                         contentDescription = stringResource(R.string.shorts_watch_full),
-                        tint = CinemaPeach,
+                        tint = PureWhite,
                         modifier = Modifier.size(28.dp)
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -1052,7 +1013,7 @@ private fun ReelVideoPage(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 11.sp
                         ),
-                        color = CinemaPeach
+                        color = PureWhite
                     )
                 }
             }
@@ -1151,7 +1112,7 @@ private fun ReelVideoPage(
                         Icon(
                             imageVector = CinedorIcons.Layers,
                             contentDescription = null,
-                            tint = CinemaPeach,
+                            tint = PureWhite,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
@@ -1160,7 +1121,7 @@ private fun ReelVideoPage(
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 13.5.sp
                             ),
-                            color = Color.White,
+                            color = PureWhite,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1168,7 +1129,7 @@ private fun ReelVideoPage(
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        tint = CinemaPeach,
+                        tint = PureWhite,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -1219,7 +1180,7 @@ private fun ReelVideoPage(
                 Icon(
                     imageVector = CinedorIcons.Speed,
                     contentDescription = "Playback speed",
-                    tint = CinemaPeach,
+                    tint = PureWhite,
                     modifier = Modifier.size(18.dp)
                 )
                 val speedLabel = if (activeSpeed == 1.0f) "1x" else if (activeSpeed == 2.0f) "2x" else "${activeSpeed}x"
@@ -1262,7 +1223,7 @@ private fun ReelProgressLine(
 
     LinearProgressIndicator(
         progress = { progressFraction },
-        color = CinemaPeach,
+        color = CinemaRed,
         trackColor = Color.White.copy(alpha = 0.22f),
         modifier = modifier.height(2.5.dp)
     )

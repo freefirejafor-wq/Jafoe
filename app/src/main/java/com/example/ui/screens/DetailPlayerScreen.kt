@@ -78,9 +78,9 @@ import com.example.ui.components.ApiErrorOrKeyCard
 import com.example.ui.components.CinePulseVideoPlayer
 import com.example.ui.components.CinedorPosterImage
 import com.example.ui.components.PosterCard
-import com.example.ui.theme.CinemaCoral
-import com.example.ui.theme.CinemaGradientColors
 import com.example.ui.theme.ObsidianBackground
+import com.example.ui.theme.OnPureWhite
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.viewmodel.DetailUiState
@@ -316,7 +316,7 @@ fun DetailPlayerScreen(
                 ) {
                     if (state.isStreamLoading) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(color = CinemaCoral, strokeWidth = 3.dp)
+                            CircularProgressIndicator(color = PureWhite, strokeWidth = 2.8.dp)
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
                                 text = "Fetching HD stream…",
@@ -338,14 +338,14 @@ fun DetailPlayerScreen(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(Brush.horizontalGradient(CinemaGradientColors))
+                                    .background(PureWhite)
                                     .clickable(onClick = onRetryStream)
-                                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                                    .padding(horizontal = 20.dp, vertical = 10.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = TextPrimary)
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = OnPureWhite)
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Load Stream", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                                    Text("Load Stream", style = MaterialTheme.typography.labelLarge, color = OnPureWhite)
                                 }
                             }
                         }
@@ -488,7 +488,7 @@ fun DetailPlayerScreen(
                                     .padding(24.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                CircularProgressIndicator(color = CinemaCoral, strokeWidth = 2.5.dp)
+                                CircularProgressIndicator(color = PureWhite, strokeWidth = 2.5.dp)
                             }
                         }
                     }
@@ -569,7 +569,7 @@ fun DetailPlayerScreen(
                 }
             }
 
-            if (!isSportsLiveItem) {
+            if (!isSportsLiveItem && !isYouTubeItem) {
                 val floatingIsDownloading = currentDownloadRecord?.isActive == true
                 val floatingIsCompleted = currentDownloadRecord?.status == DownloadStatus.COMPLETED &&
                     currentDownloadRecord.localFilePath.isNotBlank()

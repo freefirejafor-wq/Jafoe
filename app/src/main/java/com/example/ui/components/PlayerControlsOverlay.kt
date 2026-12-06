@@ -72,12 +72,11 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.CaptionTrack
 import com.example.data.model.StreamOption
 import com.example.data.remote.BanglaSubtitleEngine
-import com.example.ui.theme.CinemaCoral
-import com.example.ui.theme.CinemaGold
-import com.example.ui.theme.CinemaGradientColors
-import com.example.ui.theme.CinemaPeach
+import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.ObsidianBackground
+import com.example.ui.theme.OnPureWhite
+import com.example.ui.theme.PureWhite
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -573,8 +572,8 @@ internal fun CinedorPlayerControlsOverlay(
         ) {
             Surface(
                 shape = CircleShape,
-                color = Color(0xDB0B0E14),
-                modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                color = Color(0xE00B0B0E),
+                modifier = Modifier.border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape)
             ) {
                 Text(
                     text = statusToastText.orEmpty(),
@@ -599,7 +598,7 @@ internal fun CinedorPlayerControlsOverlay(
         ) {
             Surface(
                 shape = CircleShape,
-                color = Color(0xCC0B0E14),
+                color = Color(0xD60B0B0E),
                 onClick = {
                     isLocked = false
                     controlsVisible = true
@@ -608,7 +607,7 @@ internal fun CinedorPlayerControlsOverlay(
                     interactionTick++
                 },
                 modifier = Modifier
-                    .border(1.dp, CinemaCoral.copy(alpha = 0.55f), CircleShape)
+                    .border(0.85.dp, Color.White.copy(alpha = 0.25f), CircleShape)
                     .testTag("player_unlock_button")
             ) {
                 Row(
@@ -619,7 +618,7 @@ internal fun CinedorPlayerControlsOverlay(
                     Icon(
                         imageVector = Icons.Rounded.Lock,
                         contentDescription = "Unlock screen",
-                        tint = CinemaCoral,
+                        tint = PureWhite,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
@@ -879,17 +878,10 @@ internal fun CinedorPlayerControlsOverlay(
                             modifier = Modifier
                                 .size(centerBtnSize)
                                 .clip(CircleShape)
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            Color.Black.copy(alpha = 0.65f),
-                                            Color.Black.copy(alpha = 0.48f)
-                                        )
-                                    )
-                                )
+                                .background(Color.Black.copy(alpha = 0.58f))
                                 .border(
-                                    width = 1.6.dp,
-                                    brush = Brush.linearGradient(CinemaGradientColors),
+                                    width = 1.25.dp,
+                                    color = Color.White.copy(alpha = 0.34f),
                                     shape = CircleShape
                                 )
                                 .clickable {
@@ -970,14 +962,12 @@ internal fun CinedorPlayerControlsOverlay(
                             if (hasNextEpisode) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = CinemaCoral.copy(alpha = 0.20f),
+                                    color = PureWhite,
                                     onClick = {
                                         interactionTick++
                                         onNextEpisode()
                                     },
-                                    modifier = Modifier
-                                        .border(1.dp, CinemaCoral.copy(alpha = 0.55f), CircleShape)
-                                        .testTag("player_next_episode_button")
+                                    modifier = Modifier.testTag("player_next_episode_button")
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -987,12 +977,12 @@ internal fun CinedorPlayerControlsOverlay(
                                         Text(
                                             text = "Next Ep",
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = CinemaPeach
+                                            color = OnPureWhite
                                         )
                                         Icon(
                                             imageVector = CinedorIcons.SkipNext,
                                             contentDescription = "Next episode",
-                                            tint = CinemaPeach,
+                                            tint = OnPureWhite,
                                             modifier = Modifier.size(15.dp)
                                         )
                                     }
@@ -1191,11 +1181,11 @@ private fun GlassTopIconButton(
             .size(38.dp)
             .clip(CircleShape)
             .background(
-                if (active) CinemaCoral.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.36f)
+                if (active) PureWhite else Color.Black.copy(alpha = 0.40f)
             )
             .border(
-                width = 1.dp,
-                color = if (active) CinemaCoral.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f),
+                width = 0.75.dp,
+                color = if (active) PureWhite else Color.White.copy(alpha = 0.14f),
                 shape = CircleShape
             )
             .testTag(testTag)
@@ -1203,7 +1193,7 @@ private fun GlassTopIconButton(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (active) CinemaPeach else Color.White,
+            tint = if (active) OnPureWhite else PureWhite,
             modifier = Modifier.size(19.dp)
         )
     }
@@ -1219,12 +1209,12 @@ private fun GlassTopPillButton(
 ) {
     Surface(
         shape = CircleShape,
-        color = if (active) CinemaCoral.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.36f),
+        color = if (active) PureWhite else Color.Black.copy(alpha = 0.40f),
         onClick = onClick,
         modifier = Modifier
             .border(
-                width = 1.dp,
-                color = if (active) CinemaCoral.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f),
+                width = 0.75.dp,
+                color = if (active) PureWhite else Color.White.copy(alpha = 0.14f),
                 shape = CircleShape
             )
             .testTag(testTag)
@@ -1237,7 +1227,7 @@ private fun GlassTopPillButton(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) CinemaPeach else Color.White,
+                tint = if (active) OnPureWhite else PureWhite,
                 modifier = Modifier.size(16.dp)
             )
             Text(
@@ -1246,7 +1236,7 @@ private fun GlassTopPillButton(
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 11.sp
                 ),
-                color = if (active) CinemaPeach else Color.White,
+                color = if (active) OnPureWhite else PureWhite,
                 maxLines = 1
             )
         }
@@ -1337,22 +1327,22 @@ private fun SleekVideoSeekBar(
                 )
             }
 
-            // Played track (signature CineDrop Neon Emerald gradient)
+            // Played track (signature Netflix Cinema Red)
             val playedWidth = (size.width * progressFraction).coerceIn(0f, size.width)
             if (playedWidth > 0f) {
                 drawRoundRect(
-                    brush = Brush.horizontalGradient(colors = CinemaGradientColors),
+                    color = CinemaRed,
                     topLeft = Offset(0f, trackTop),
                     size = Size(playedWidth, trackHeight),
                     cornerRadius = corner
                 )
             }
 
-            // Luminous thumb with subtle emerald glow
+            // Crisp cinema scrubber thumb
             val thumbX = playedWidth.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius))
             drawCircle(
-                color = CinemaCoral.copy(alpha = if (isScrubbing) 0.42f else 0.24f),
-                radius = thumbRadius * if (isScrubbing) 1.8f else 1.45f,
+                color = CinemaRed.copy(alpha = if (isScrubbing) 0.35f else 0.18f),
+                radius = thumbRadius * if (isScrubbing) 1.75f else 1.35f,
                 center = Offset(thumbX, centerY)
             )
             drawCircle(

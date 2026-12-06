@@ -57,16 +57,15 @@ import com.example.data.model.SeasonInfo
 import com.example.data.model.StaffDetail
 import com.example.data.model.StreamOption
 import com.example.ui.components.PosterCard
-import com.example.ui.theme.CinemaCoral
-import com.example.ui.theme.CinemaGradientColors
-import com.example.ui.theme.CinemaPeach
-import com.example.ui.theme.CinemaTintedSurface
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassSoftRim
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceVariant
+import com.example.ui.theme.OnPureWhite
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -93,7 +92,7 @@ internal fun ResourceInfoDialog(onDismiss: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Got it", color = CinemaPeach, fontWeight = FontWeight.Bold)
+                Text("Got it", color = PureWhite, fontWeight = FontWeight.Bold)
             }
         }
     )
@@ -145,10 +144,10 @@ internal fun StreamQualitySheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isSelected) CinemaTintedSurface else ObsidianCard)
+                            .background(if (isSelected) ObsidianSurfaceVariant else ObsidianCard)
                             .border(
-                                width = 0.9.dp,
-                                color = if (isSelected) CinemaCoral.copy(alpha = 0.72f) else GlassSoftRim,
+                                width = 0.85.dp,
+                                color = if (isSelected) PureWhite.copy(alpha = 0.55f) else GlassSoftRim,
                                 shape = RoundedCornerShape(12.dp)
                             )
                             .clickable {
@@ -166,14 +165,14 @@ internal fun StreamQualitySheet(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isSelected) CinemaCoral.copy(alpha = 0.22f) else ObsidianSurface)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (isSelected) PureWhite else ObsidianSurface)
                                     .padding(horizontal = 9.dp, vertical = 5.dp)
                             ) {
                                 Text(
                                     text = opt.quality.ifBlank { "HD" },
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = if (isSelected) CinemaPeach else TextPrimary
+                                    color = if (isSelected) OnPureWhite else PureWhite
                                 )
                             }
                             Column {
@@ -182,7 +181,7 @@ internal fun StreamQualitySheet(
                                     style = MaterialTheme.typography.titleSmall.copy(
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                     ),
-                                    color = if (isSelected) CinemaPeach else TextPrimary,
+                                    color = if (isSelected) PureWhite else TextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -204,7 +203,7 @@ internal fun StreamQualitySheet(
                             Icon(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = "Selected quality",
-                                tint = CinemaPeach,
+                                tint = PureWhite,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -259,10 +258,10 @@ internal fun LanguageDubSheet(
                             .fillMaxWidth()
                             .height(52.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isSelected) CinemaTintedSurface else ObsidianCard)
+                            .background(if (isSelected) ObsidianSurfaceVariant else ObsidianCard)
                             .border(
-                                width = 0.9.dp,
-                                color = if (isSelected) CinemaCoral.copy(alpha = 0.72f) else GlassSoftRim,
+                                width = 0.85.dp,
+                                color = if (isSelected) PureWhite.copy(alpha = 0.55f) else GlassSoftRim,
                                 shape = RoundedCornerShape(12.dp)
                             )
                             .clickable {
@@ -280,13 +279,13 @@ internal fun LanguageDubSheet(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 fontSize = 15.sp
                             ),
-                            color = if (isSelected) CinemaPeach else TextPrimary
+                            color = if (isSelected) PureWhite else TextPrimary
                         )
                         if (isSelected) {
                             Icon(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = "Selected language",
-                                tint = CinemaPeach,
+                                tint = PureWhite,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -345,10 +344,10 @@ internal fun SeasonPickerSheet(
                             .fillMaxWidth()
                             .height(54.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isSelected) CinemaTintedSurface else ObsidianCard)
+                            .background(if (isSelected) ObsidianSurfaceVariant else ObsidianCard)
                             .border(
-                                width = 0.9.dp,
-                                color = if (isSelected) CinemaCoral.copy(alpha = 0.72f) else GlassSoftRim,
+                                width = 0.85.dp,
+                                color = if (isSelected) PureWhite.copy(alpha = 0.55f) else GlassSoftRim,
                                 shape = RoundedCornerShape(12.dp)
                             )
                             .clickable {
@@ -370,19 +369,19 @@ internal fun SeasonPickerSheet(
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     fontSize = 15.sp
                                 ),
-                                color = if (isSelected) CinemaPeach else TextPrimary
+                                color = if (isSelected) PureWhite else TextPrimary
                             )
                             Text(
                                 text = "• ${se.episodes.size} Ep${if (se.episodes.size != 1) "s" else ""}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (isSelected) CinemaPeach.copy(alpha = 0.85f) else TextSecondary
+                                color = if (isSelected) PureWhite.copy(alpha = 0.82f) else TextSecondary
                             )
                         }
                         if (isSelected) {
                             Icon(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = "Selected season",
-                                tint = CinemaPeach,
+                                tint = PureWhite,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -446,7 +445,7 @@ internal fun DownloadQualitySheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         CircularProgressIndicator(
-                            color = CinemaCoral,
+                            color = PureWhite,
                             strokeWidth = 2.5.dp,
                             modifier = Modifier.size(22.dp)
                         )
@@ -482,18 +481,18 @@ internal fun DownloadQualitySheet(
                             Spacer(modifier = Modifier.height(12.dp))
                             Box(
                                 modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Brush.horizontalGradient(CinemaGradientColors))
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(PureWhite)
                                     .clickable {
                                         onDismiss()
                                         onRetryStream()
                                     }
-                                    .padding(horizontal = 18.dp, vertical = 9.dp)
+                                    .padding(horizontal = 18.dp, vertical = 10.dp)
                             ) {
                                 Text(
                                     text = "Refresh Stream",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = TextPrimary
+                                    color = OnPureWhite
                                 )
                             }
                         }
@@ -534,14 +533,14 @@ internal fun DownloadQualitySheet(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(CinemaTintedSurface)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(ObsidianSurfaceVariant)
                                             .padding(horizontal = 10.dp, vertical = 6.dp)
                                     ) {
                                         Text(
                                             text = opt.quality.ifBlank { "HD" },
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = CinemaPeach
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = PureWhite
                                         )
                                     }
                                     Column {
@@ -570,7 +569,7 @@ internal fun DownloadQualitySheet(
                                 Icon(
                                     imageVector = CinedorIcons.Download,
                                     contentDescription = "Download ${opt.quality}",
-                                    tint = CinemaPeach,
+                                    tint = PureWhite,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -611,7 +610,7 @@ internal fun StaffProfileSheet(
                             .padding(vertical = 32.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = CinemaCoral)
+                        CircularProgressIndicator(color = PureWhite)
                     }
                 }
 
@@ -660,7 +659,7 @@ internal fun StaffProfileSheet(
                                 Text(
                                     text = staff.member.role,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = CinemaPeach
+                                    color = TextSecondary
                                 )
                             }
                         }

@@ -96,13 +96,12 @@ import com.example.data.model.StreamOption
 import com.example.data.remote.BanglaSubtitleEngine
 import com.example.data.remote.CinePulseApiClient
 import com.example.data.remote.MovieBoxDirectClient
-import com.example.ui.theme.CinemaCoral
-import com.example.ui.theme.CinemaGradientColors
-import com.example.ui.theme.CinemaPeach
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassPillSurface
 import com.example.ui.theme.ObsidianBackground
+import com.example.ui.theme.OnPureWhite
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
@@ -1025,9 +1024,9 @@ fun CinePulseVideoPlayer(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 CircularProgressIndicator(
-                    color = CinemaCoral,
-                    strokeWidth = 3.dp,
-                    modifier = Modifier.size(38.dp)
+                    color = PureWhite,
+                    strokeWidth = 2.8.dp,
+                    modifier = Modifier.size(36.dp)
                 )
                 if (profileIndex > 0) {
                     Spacer(modifier = Modifier.height(6.dp))
@@ -1074,7 +1073,7 @@ fun CinePulseVideoPlayer(
                         val needsFreshLink = err.third in setOf(429, 428, 426, 403, 401)
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = Color.Transparent,
+                            color = PureWhite,
                             onClick = {
                                 if (needsFreshLink) {
                                     latestOnRefreshStream()
@@ -1086,22 +1085,20 @@ fun CinePulseVideoPlayer(
                             }
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .background(Brush.horizontalGradient(CinemaGradientColors))
-                                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Refresh,
                                     contentDescription = if (needsFreshLink) "Refresh stream" else "Retry playback",
-                                    tint = TextPrimary,
+                                    tint = OnPureWhite,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = if (needsFreshLink) "Refresh Stream" else "Retry",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = TextPrimary
+                                    color = OnPureWhite
                                 )
                             }
                         }
@@ -1314,7 +1311,7 @@ fun CinePulseVideoPlayer(
                     .padding(end = 16.dp, bottom = if (isFullscreen) 64.dp else 54.dp)
                     .clip(CircleShape)
                     .background(GlassPillSurface)
-                    .border(0.9.dp, CinemaCoral.copy(alpha = 0.75f), CircleShape)
+                    .border(0.75.dp, GlassHairline, CircleShape)
                     .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1327,7 +1324,7 @@ fun CinePulseVideoPlayer(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(Brush.horizontalGradient(CinemaGradientColors))
+                        .background(PureWhite)
                         .clickable {
                             isEnded = false
                             nextEpisodeCountdownSec = 0
@@ -1338,7 +1335,7 @@ fun CinePulseVideoPlayer(
                     Text(
                         text = "Play Now",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextPrimary
+                        color = OnPureWhite
                     )
                 }
                 Text(

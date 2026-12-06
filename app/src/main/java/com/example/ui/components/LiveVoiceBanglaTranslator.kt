@@ -20,7 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.CinemaCoral
+import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.TextSecondary
 
 /**
@@ -49,10 +49,10 @@ fun MovieDialogueBanglaOverlay(
         ) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = Color(0xE0090C12),
+                color = Color(0xE009090B),
                 modifier = Modifier.border(
-                    width = 0.85.dp,
-                    color = CinemaCoral.copy(alpha = 0.48f),
+                    width = 0.75.dp,
+                    color = GlassHairline,
                     shape = RoundedCornerShape(10.dp)
                 )
             ) {

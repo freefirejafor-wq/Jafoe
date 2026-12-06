@@ -100,7 +100,7 @@ fun ShimmerPosterRow(modifier: Modifier = Modifier) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(0.67f)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(brush)
                 )
                 Spacer(modifier = Modifier.height(7.dp))
@@ -124,19 +124,19 @@ fun HeroLoadingSkeleton(modifier: Modifier = Modifier) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(420.dp)
+                    .height(486.dp)
                     .background(brush)
             ) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(horizontal = 18.dp, vertical = 20.dp)
+                        .padding(horizontal = 18.dp, vertical = 28.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .width(120.dp)
                             .height(20.dp)
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(6.dp))
                             .background(ObsidianSurfaceVariant)
                     )
                     Spacer(modifier = Modifier.height(10.dp))
@@ -147,20 +147,23 @@ fun HeroLoadingSkeleton(modifier: Modifier = Modifier) {
                             .clip(RoundedCornerShape(8.dp))
                             .background(ObsidianSurfaceVariant)
                     )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         Box(
                             modifier = Modifier
-                                .width(136.dp)
-                                .height(42.dp)
-                                .clip(CircleShape)
+                                .weight(1.25f)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(ObsidianSurfaceVariant)
                         )
                         Box(
                             modifier = Modifier
-                                .width(116.dp)
-                                .height(42.dp)
-                                .clip(CircleShape)
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(ObsidianSurfaceVariant)
                         )
                     }

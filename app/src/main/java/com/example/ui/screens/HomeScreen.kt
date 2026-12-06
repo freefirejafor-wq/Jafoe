@@ -7,7 +7,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,10 +49,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +74,7 @@ import com.example.data.model.SportsMatch
 import com.example.data.remote.RemoteAppConfig
 import com.example.ui.components.ApiErrorOrKeyCard
 import com.example.ui.components.CategoryBannerChip
+import com.example.ui.components.CineNovaBrandMark
 import com.example.ui.components.ContinueWatchingCard
 import com.example.ui.components.EmptyLibraryCard
 import com.example.ui.components.HeroBannerCarousel
@@ -88,19 +86,15 @@ import com.example.ui.components.SectionHeaderRow
 import com.example.ui.components.ShimmerPosterRow
 import com.example.ui.components.SportsMatchCard
 import com.example.ui.components.UpcomingReleaseCard
-import com.example.ui.theme.CinemaAmber
-import com.example.ui.theme.CinemaCoral
-import com.example.ui.theme.CinemaGradientColors
-import com.example.ui.theme.CinemaPeach
-import com.example.ui.theme.CinemaTintedSurface
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassPillSurface
 import com.example.ui.theme.GlassSoftRim
-import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurfaceVariant
+import com.example.ui.theme.OnPureWhite
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.HomeUiState
@@ -315,8 +309,8 @@ fun HomeScreen(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                top = if (isFullHomeWithHero) 0.dp else 132.dp,
-                bottom = 118.dp
+                top = if (isFullHomeWithHero) 0.dp else 144.dp,
+                bottom = 88.dp
             )
         ) {
             when (val feedState = homeState.feedState) {
@@ -644,7 +638,7 @@ fun HomeScreen(
                                         CategoryBannerChip(
                                             label = "Explore All",
                                             previewImageUrl = genrePreviews.getOrNull(0),
-                                            accentColors = listOf(Color(0xFF3A1228), Color(0xFF141122)),
+                                            accentColors = listOf(ObsidianCard, ObsidianCard),
                                             onClick = onOpenSearch
                                         )
                                     }
@@ -652,7 +646,7 @@ fun HomeScreen(
                                         CategoryBannerChip(
                                             label = "Blockbusters",
                                             previewImageUrl = genrePreviews.getOrNull(1),
-                                            accentColors = listOf(Color(0xFF421633), Color(0xFF181124)),
+                                            accentColors = listOf(ObsidianCard, ObsidianCard),
                                             onClick = { onSelectTab("Movies") }
                                         )
                                     }
@@ -660,7 +654,7 @@ fun HomeScreen(
                                         CategoryBannerChip(
                                             label = "Bangla Natok",
                                             previewImageUrl = genrePreviews.getOrNull(2),
-                                            accentColors = listOf(Color(0xFF2B1845), Color(0xFF131326)),
+                                            accentColors = listOf(ObsidianCard, ObsidianCard),
                                             onClick = { onSelectTab("Natok") }
                                         )
                                     }
@@ -668,7 +662,7 @@ fun HomeScreen(
                                         CategoryBannerChip(
                                             label = "Songs & Music",
                                             previewImageUrl = genrePreviews.getOrNull(3),
-                                            accentColors = listOf(Color(0xFF47152D), Color(0xFF191224)),
+                                            accentColors = listOf(ObsidianCard, ObsidianCard),
                                             onClick = { onSelectTab("Music") }
                                         )
                                     }
@@ -676,7 +670,7 @@ fun HomeScreen(
                                         CategoryBannerChip(
                                             label = "Asian Dramas",
                                             previewImageUrl = genrePreviews.getOrNull(4),
-                                            accentColors = listOf(Color(0xFF2E163B), Color(0xFF141322)),
+                                            accentColors = listOf(ObsidianCard, ObsidianCard),
                                             onClick = { onSelectTab("Dramas") }
                                         )
                                     }
@@ -684,7 +678,7 @@ fun HomeScreen(
                                         CategoryBannerChip(
                                             label = "Top Anime",
                                             previewImageUrl = genrePreviews.getOrNull(5),
-                                            accentColors = listOf(Color(0xFF182447), Color(0xFF111526)),
+                                            accentColors = listOf(ObsidianCard, ObsidianCard),
                                             onClick = { onSelectTab("Anime") }
                                         )
                                     }
@@ -692,7 +686,7 @@ fun HomeScreen(
                                         CategoryBannerChip(
                                             label = "Binge Series",
                                             previewImageUrl = genrePreviews.getOrNull(6),
-                                            accentColors = listOf(Color(0xFF122E2C), Color(0xFF111622)),
+                                            accentColors = listOf(ObsidianCard, ObsidianCard),
                                             onClick = { onSelectTab("Series") }
                                         )
                                     }
@@ -891,72 +885,54 @@ private fun FloatingHomeTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Clean Unified CineNova Brand Pill (merges all sources together without Server 1/2 split)
+            // Minimal Editorial Brand Mark + Wordmark (Apple TV+ / Netflix Style)
             Row(
                 modifier = Modifier
-                    .height(44.dp)
-                    .clip(CircleShape)
-                    .background(if (isScrolled) ObsidianCard.copy(alpha = 0.96f) else GlassPillSurface)
-                    .border(
-                        width = 0.9.dp,
-                        color = GlassHairline,
-                        shape = CircleShape
-                    )
-                    .padding(start = 5.dp, end = 12.dp)
+                    .height(40.dp)
                     .testTag("source_switcher_chip"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.cinenova_logo),
-                    contentDescription = stringResource(R.string.app_name),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .border(0.75.dp, GlassHairline, CircleShape)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(LiveEmerald)
+                CineNovaBrandMark(
+                    size = 30.dp,
+                    cornerRadius = 8.dp
                 )
                 Text(
                     text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.labelMedium.copy(
+                    style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
-                        fontSize = 11.5.sp
+                        fontSize = 17.sp,
+                        letterSpacing = (-0.4).sp
                     ),
-                    color = TextPrimary,
+                    color = PureWhite,
                     maxLines = 1
                 )
             }
 
-            // Frosted Glass Search Pill
+            // Sleek Frosted Glass Search Pill (zero loud gradient button)
             Surface(
-                shape = CircleShape,
+                shape = RoundedCornerShape(10.dp),
                 color = if (isScrolled) ObsidianCard.copy(alpha = 0.96f) else GlassPillSurface,
                 border = BorderStroke(
-                    width = 0.9.dp,
-                    color = if (isScrolled) GlassHairline else Color.White.copy(alpha = 0.20f)
+                    width = 0.6.dp,
+                    color = if (isScrolled) GlassSoftRim else GlassHairline
                 ),
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp)
+                    .height(40.dp)
                     .clickable(onClick = onOpenSearch)
                     .testTag("home_search_button")
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 13.dp, end = 6.dp),
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = stringResource(R.string.search_action),
-                        tint = CinemaPeach,
+                        tint = TextSecondary,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -972,27 +948,11 @@ private fun FloatingHomeTopBar(
                             Text(
                                 text = currentTitle,
                                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                                color = TextPrimary.copy(alpha = 0.88f),
+                                color = TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Brush.horizontalGradient(CinemaGradientColors))
-                            .padding(horizontal = 11.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.search_action),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 11.sp
-                            ),
-                            color = TextPrimary
-                        )
                     }
                 }
             }
@@ -1008,33 +968,35 @@ private fun FloatingHomeTopBar(
             items(HomeTopTabs) { (tabKey, labelRes) ->
                 val selected = selectedTab == tabKey
                 val label = stringResource(labelRes)
-                val pillBrush = if (selected) {
-                    Brush.horizontalGradient(CinemaGradientColors)
-                } else {
-                    val base = if (isScrolled) ObsidianCard.copy(alpha = 0.92f) else ObsidianSurfaceVariant.copy(alpha = 0.70f)
-                    Brush.horizontalGradient(listOf(base, base))
-                }
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(pillBrush)
+                        .background(
+                            if (selected) {
+                                PureWhite
+                            } else if (isScrolled) {
+                                ObsidianCard.copy(alpha = 0.92f)
+                            } else {
+                                Color.White.copy(alpha = 0.10f)
+                            }
+                        )
                         .border(
-                            width = 0.85.dp,
-                            color = if (selected) CinemaCoral.copy(alpha = 0.65f) else GlassSoftRim,
+                            width = 0.6.dp,
+                            color = if (selected) PureWhite else GlassSoftRim,
                             shape = CircleShape
                         )
                         .clickable { onSelectTab(tabKey) }
-                        .padding(horizontal = 15.dp, vertical = 7.dp)
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
                         .testTag("home_tab_${tabKey.lowercase().replace(" ", "_")}"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             fontSize = 13.sp
                         ),
-                        color = TextPrimary.copy(alpha = if (selected) 1f else 0.86f)
+                        color = if (selected) OnPureWhite else PureWhite.copy(alpha = 0.88f)
                     )
                 }
             }
@@ -1057,23 +1019,23 @@ private fun ModernSubFilterRow(
             val isSelected = selected == tab
             Box(
                 modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (isSelected) CinemaTintedSurface else ObsidianCard)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (isSelected) ObsidianSurfaceVariant else ObsidianCard)
                     .border(
-                        width = 0.8.dp,
-                        color = if (isSelected) CinemaCoral.copy(alpha = 0.68f) else GlassSoftRim,
-                        shape = CircleShape
+                        width = 0.7.dp,
+                        color = if (isSelected) PureWhite.copy(alpha = 0.45f) else GlassSoftRim,
+                        shape = RoundedCornerShape(8.dp)
                     )
                     .clickable { onSelect(tab) }
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                    .padding(horizontal = 13.dp, vertical = 6.5.dp)
             ) {
                 Text(
                     text = tab,
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 12.5.sp
+                        fontSize = 12.sp
                     ),
-                    color = if (isSelected) CinemaPeach else TextSecondary
+                    color = if (isSelected) PureWhite else TextSecondary
                 )
             }
         }
