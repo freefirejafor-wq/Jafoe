@@ -135,7 +135,7 @@ class RemoteConfigRepository {
     }
 
     private fun fetchLatestGitHubRelease(): GitHubReleaseUpdate? {
-        return runCatching {
+        val fromApi = runCatching {
             val request = Request.Builder()
                 .url(DEFAULT_GITHUB_RELEASES_API)
                 .header("Accept", "application/vnd.github+json")
@@ -193,7 +193,38 @@ class RemoteConfigRepository {
                 )
             }
         }.onFailure {
-            Log.w(TAG, "GitHub latest release check failed: ${it.message}")
+            Log.w(TAG, "GitHub API latest release check failed: ${it.message}")
+        }.getOrNull()
+
+        if (fromApi != null) return fromApi
+
+        // Rate-limit-free fallback: HEAD redirect from /releases/latest -> /releases/tag/v1.XX
+        return runCatching {
+            val request = Request.Builder()
+                .url(DEFAULT_GITHUB_RELEASES_WEB)
+                .header("User-Agent", "CineNova-Android/${BuildConfig.VERSION_NAME}")
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .head()
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                val finalUrl = response.request.url.toString()
+                val tag = Regex("""/releases/tag/([^/?#]+)""")
+                    .find(finalUrl)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                if (tag.isBlank()) return@use null
+                val derivedCode = Regex("""v?\d+\.(\d+)""")
+                    .find(tag)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { it + 10 }
+                    ?: return@use null
+                val versionName = tag.removePrefix("v").removePrefix("V").ifBlank { derivedCode.toString() }
+                val directApkUrl = "https://github.com/adriyanmimu-tech/Jafoe/releases/download/$tag/CineNova-release.apk"
+                GitHubReleaseUpdate(
+                    versionCode = derivedCode,
+                    versionName = versionName,
+                    apkUrl = directApkUrl,
+                    releaseNotes = "New CineNova update (v$versionName) is ready with improvements and fixes."
+                )
+            }
+        }.onFailure {
+            Log.w(TAG, "GitHub web redirect release check failed: ${it.message}")
         }.getOrNull()
     }
 
@@ -258,6 +289,8 @@ class RemoteConfigRepository {
             "https://raw.githubusercontent.com/adriyanmimu-tech/Jafoe/main/config.json"
         const val DEFAULT_GITHUB_RELEASES_API =
             "https://api.github.com/repos/adriyanmimu-tech/Jafoe/releases/latest"
+        const val DEFAULT_GITHUB_RELEASES_WEB =
+            "https://github.com/adriyanmimu-tech/Jafoe/releases/latest"
 
         fun sanitizeHttpsUrl(raw: String): String {
             val trimmed = raw.trim()
