@@ -236,6 +236,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Asked only AFTER the launch splash finishes, so the system dialog never covers the intro. */
+    fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
+    }
+
     private fun buildPipActions(): List<RemoteAction> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return emptyList()
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -350,11 +359,6 @@ class MainActivity : ComponentActivity() {
         // Schedule periodic New Hit Movie / New Bangla Natok / Broadcast notifications
         ContentAlertScheduler.ensureNotificationChannel(applicationContext)
         ContentAlertScheduler.schedule(applicationContext)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            runCatching { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
-        }
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -363,6 +367,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             CinePulseTheme {
                 CinedorMainShell(
+                    onSplashFinished = { requestNotificationPermissionIfNeeded() },
                     isInPipMode = isInPipModeState,
                     onCanAutoPipChanged = { updateAutoPipConfig(it) },
                     onEnterPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -398,6 +403,7 @@ private enum class CinedorTab(
 
 @Composable
 fun CinedorMainShell(
+    onSplashFinished: () -> Unit = {},
     isInPipMode: Boolean = false,
     onCanAutoPipChanged: (Boolean) -> Unit = {},
     onEnterPip: (() -> Unit)? = null
@@ -915,7 +921,10 @@ fun CinedorMainShell(
 
         if (showLaunchSplash && !isInPipMode) {
             CineNovaLaunchSplash(
-                onFinished = { showLaunchSplash = false }
+                onFinished = {
+                    showLaunchSplash = false
+                    onSplashFinished()
+                }
             )
         }
     }

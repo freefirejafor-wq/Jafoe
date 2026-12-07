@@ -26,6 +26,11 @@ on:
 permissions:
   contents: write
 
+# Cancel superseded runs on the same branch so quick follow-up pushes never waste private-repo build minutes
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-apk:
     name: Build Android APK

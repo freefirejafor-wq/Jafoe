@@ -411,7 +411,7 @@ fun HomeScreen(
                                     )
                                 }
                             } else {
-                                items(filteredMatches, key = { it.id }) { match ->
+                                items(filteredMatches.distinctBy { it.id }, key = { it.id }) { match ->
                                     SportsMatchCard(
                                         match = match,
                                         cardWidth = null,
@@ -606,7 +606,7 @@ fun HomeScreen(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        items(feed.sportsMatches.take(10), key = { it.id }) { match ->
+                                        items(feed.sportsMatches.distinctBy { it.id }.take(10), key = { it.id }) { match ->
                                             SportsMatchCard(match = match, onClick = { onSportsClick(match) })
                                         }
                                     }
@@ -840,6 +840,7 @@ fun HomeScreen(
 
                             val combinedHomeSections = (feed.sections + homeState.curatedShelves)
                                 .distinctBy { it.title.lowercase().trim() }
+                                .distinctBy { it.id }
 
                             items(combinedHomeSections, key = { it.id }) { section ->
                                 SectionHeaderRow(

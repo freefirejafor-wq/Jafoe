@@ -94,7 +94,7 @@
     <string name="detail_subtitles">সাবটাইটেল</string>
 
     <!-- Remote & Owner -->
-    <string name="api_key_missing_title">CineNova API কী প্রয়োজন</string>
+    <string name="api_key_missing_title">কানেকশন সমস্যা</string>
     <string name="api_key_missing_body">এই মুহূর্তে সার্ভারে কানেক্ট করা যাচ্ছে না। ইন্টারনেট চেক করে আবার চেষ্টা করুন।</string>
     <string name="update_now">আপডেট করুন</string>
     <string name="update_later">পরে</string>
