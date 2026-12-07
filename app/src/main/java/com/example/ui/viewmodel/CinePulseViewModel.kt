@@ -1408,7 +1408,14 @@ class CinePulseViewModel(
         if (streams.isEmpty()) return null
         val preferred = preferences.value.preferredQuality.trim()
         if (preferred.isBlank() || preferred.equals("Auto", ignoreCase = true)) {
-            return streams.first()
+            // Smart Auto: prioritize smooth HD (1080p -> 720p -> non-4K) so mobile phones start instantly
+            // instead of stalling on huge 2160p/4K streams; users can still pick 2160p manually.
+            fun hasRes(opt: StreamOption, res: String): Boolean =
+                opt.quality.contains(res, ignoreCase = true) || opt.label.contains(res, ignoreCase = true)
+            return streams.firstOrNull { hasRes(it, "1080") }
+                ?: streams.firstOrNull { hasRes(it, "720") }
+                ?: streams.firstOrNull { !hasRes(it, "2160") && !hasRes(it, "4k") }
+                ?: streams.first()
         }
         val digits = preferred.filter { it.isDigit() }
         return streams.firstOrNull { opt ->

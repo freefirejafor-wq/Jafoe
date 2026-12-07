@@ -315,15 +315,11 @@ fun DetailPlayerScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     if (state.isStreamLoading) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(color = PureWhite, strokeWidth = 2.8.dp)
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = "Fetching HD stream…",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = TextPrimary
-                            )
-                        }
+                        CircularProgressIndicator(
+                            color = PureWhite,
+                            strokeWidth = 2.6.dp,
+                            modifier = Modifier.size(34.dp)
+                        )
                     } else {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,

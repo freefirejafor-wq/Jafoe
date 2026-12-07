@@ -124,6 +124,10 @@ import java.util.concurrent.TimeUnit
 
 private const val PLAYER_TAG = "CinePulsePlayer"
 
+// Remembers the last proven-working CDN transport so subsequent videos connect immediately on attempt #1
+@Volatile
+private var lastWorkingHakunaEngine: TransportEngine? = null
+
 object PipPlaybackBridge {
     @Volatile var onTogglePlayPause: (() -> Unit)? = null
     @Volatile var onSeekBy: ((Long) -> Unit)? = null
@@ -323,7 +327,7 @@ private fun buildPlaybackProfiles(stream: StreamOption): List<PlaybackProfile> {
         stream.url.contains("/live/", ignoreCase = true)
     val isProgressiveMp4 = !isLiveOrAdaptive
 
-    return buildList {
+    val baseProfiles = buildList {
         // 1. Chrome TLS 1.2 + HTTP/1.1 + Range: bytes=0- via OkHttp (fastest & avoids Conscrypt TLS 1.3 426)
         add(
             PlaybackProfile(
@@ -378,6 +382,14 @@ private fun buildPlaybackProfiles(stream: StreamOption): List<PlaybackProfile> {
                 )
             )
         }
+    }
+
+    val preferredEngine = if (isHakunaCdn) lastWorkingHakunaEngine else null
+    return if (preferredEngine != null) {
+        val hit = baseProfiles.firstOrNull { it.engine == preferredEngine }
+        if (hit != null) listOf(hit) + baseProfiles.filterNot { it === hit } else baseProfiles
+    } else {
+        baseProfiles
     }
 }
 
@@ -756,6 +768,11 @@ fun CinePulseVideoPlayer(
                 isEnded = state == Player.STATE_ENDED
                 if (state == Player.STATE_READY) {
                     playbackError = null
+                    val isHakuna = activeProfile.url.contains(".hakunaymatata.com", ignoreCase = true) ||
+                        activeProfile.url.contains(".aoneroom.com", ignoreCase = true)
+                    if (isHakuna && activeProfile.engine != TransportEngine.CHROMIUM_WEBVIEW) {
+                        lastWorkingHakunaEngine = activeProfile.engine
+                    }
                     val dur = exoPlayer.duration
                     if (dur > 0L) durationMs = dur
                 }
@@ -1177,24 +1194,13 @@ fun CinePulseVideoPlayer(
         }
 
         if (isBuffering && playbackError == null) {
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                CircularProgressIndicator(
-                    color = PureWhite,
-                    strokeWidth = 2.8.dp,
-                    modifier = Modifier.size(36.dp)
-                )
-                if (profileIndex > 0) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Connecting via ${activeProfile.name} (${profileIndex + 1}/${profiles.size})…",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextPrimary
-                    )
-                }
-            }
+            CircularProgressIndicator(
+                color = PureWhite,
+                strokeWidth = 2.6.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(34.dp)
+            )
         }
 
         val err = playbackError
