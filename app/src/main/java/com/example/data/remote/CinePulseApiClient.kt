@@ -1270,6 +1270,13 @@ class CinePulseApiClient(
         }
     }
 
+    fun buildInstantYouTubeDetail(item: MediaItem): MediaDetail = youTubeFeed.buildDetail(item)
+
+    suspend fun fetchYouTubeRelated(item: MediaItem, maxResults: Int = 12): List<MediaItem> =
+        withTimeoutOrNull(3500L) {
+            runCatching { youTubeFeed.fetchRelated(item, maxResults = maxResults) }.getOrDefault(emptyList())
+        }.orEmpty()
+
     suspend fun getDetails(item: MediaItem, safeMode: Boolean, lang: String = "en"): MediaDetail =
         withContext(Dispatchers.Default) {
         if (item.source.equals("youtube", ignoreCase = true) || item.id.startsWith("yt_")) {

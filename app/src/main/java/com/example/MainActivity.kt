@@ -1,5 +1,6 @@
 package com.example
 
+import android.Manifest
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
@@ -7,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.Icon as AndroidIcon
@@ -16,6 +18,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -88,6 +91,7 @@ import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.data.local.CinePulseDatabase
+import com.example.data.local.ContentAlertScheduler
 import com.example.data.local.DownloadStatus
 import com.example.data.local.LocalLibraryRepository
 import com.example.data.local.UserPreferencesRepository
@@ -135,6 +139,14 @@ class MainActivity : ComponentActivity() {
     private var isPipMediaPlaying: Boolean = false
     private var pipReceiverRegistered: Boolean = false
 
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            ContentAlertScheduler.schedule(applicationContext)
+        }
+    }
+
     private val pipControlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != ACTION_PIP_CONTROL) return
@@ -164,15 +176,15 @@ class MainActivity : ComponentActivity() {
                 val imageOkHttp = OkHttpClient.Builder()
                     .dispatcher(
                         Dispatcher().apply {
-                            maxRequests = 96
-                            maxRequestsPerHost = 32
+                            maxRequests = 128
+                            maxRequestsPerHost = 48
                         }
                     )
-                    .connectionPool(ConnectionPool(32, 5, TimeUnit.MINUTES))
+                    .connectionPool(ConnectionPool(48, 5, TimeUnit.MINUTES))
                     .dns(MovieBoxDirectClient.TENGINE_CDN_DNS)
                     .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-                    .connectTimeout(4, TimeUnit.SECONDS)
-                    .readTimeout(8, TimeUnit.SECONDS)
+                    .connectTimeout(3, TimeUnit.SECONDS)
+                    .readTimeout(6, TimeUnit.SECONDS)
                     .retryOnConnectionFailure(true)
                     .addInterceptor { chain ->
                         val orig = chain.request()
@@ -217,7 +229,7 @@ class MainActivity : ComponentActivity() {
                             .build()
                     }
                     .respectCacheHeaders(false)
-                    .crossfade(120)
+                    .crossfade(60)
                     .build()
                     .also { sharedImageLoader = it }
             }
@@ -334,6 +346,15 @@ class MainActivity : ComponentActivity() {
 
         val loader = getOrCreateImageLoader(applicationContext)
         Coil.setImageLoader(loader)
+
+        // Schedule periodic New Hit Movie / New Bangla Natok / Broadcast notifications
+        ContentAlertScheduler.ensureNotificationChannel(applicationContext)
+        ContentAlertScheduler.schedule(applicationContext)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        }
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),

@@ -577,6 +577,8 @@ fun CinePulseVideoPlayer(
     var activeSubtitleScale by remember(subtitleScale) { mutableFloatStateOf(subtitleScale) }
     var subtitleColorKey by remember { mutableStateOf("WHITE") }
     var subtitlePillBg by remember { mutableStateOf(true) }
+    var backgroundAudioEnabled by remember { mutableStateOf(false) }
+    val latestBackgroundAudio by rememberUpdatedState(backgroundAudioEnabled)
     var isTempBoosted by remember(stream.url) { mutableStateOf(false) }
     var resizeOption by remember { mutableStateOf(VideoResizeOption.FIT) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
@@ -668,16 +670,17 @@ fun CinePulseVideoPlayer(
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
             val fastLoadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    15_000,
-                    50_000,
-                    500,
-                    1_200
+                    12_000,
+                    45_000,
+                    250,
+                    600
                 )
                 .build()
 
             ExoPlayer.Builder(context)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(fastLoadControl)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build()
                 .apply {
                     applyCaptionTrackSelection(this, effectiveCaption, streamDialogueTranslateEnabled)
@@ -885,8 +888,8 @@ fun CinePulseVideoPlayer(
                     if (dur > 0L && pos > 0L) {
                         latestOnProgressUpdate(pos, dur, true)
                     }
-                    // Only pause when actually stopped outside PiP (user dismissed PiP or backgrounded)
-                    if (!inAndroidPip) {
+                    // Only pause when actually stopped outside PiP and Background Audio is OFF
+                    if (!inAndroidPip && !latestBackgroundAudio) {
                         exoPlayer.pause()
                     }
                 }
@@ -988,8 +991,8 @@ fun CinePulseVideoPlayer(
         if (!isPlaying || isEnded || !ytHasPlayedOnce) {
             ytCoverVisible = true
         } else if (!isBuffering) {
-            // Brief settle delay so YouTube's post-play title bar fades out underneath before revealing video
-            delay(if (currentPositionMs < 3_500L) 1_100L else 450L)
+            // Fast settle delay so video appears almost immediately while masking YouTube's fade-out
+            delay(if (currentPositionMs < 3_500L) 350L else 220L)
             ytCoverVisible = false
         }
     }
@@ -1003,6 +1006,7 @@ fun CinePulseVideoPlayer(
                 embedUrl = activeProfile.url,
                 initialPositionMs = preservedPositionMs,
                 playbackSpeed = playbackSpeed,
+                backgroundAudioEnabled = backgroundAudioEnabled,
                 onWebViewReady = { ytWebViewRef = it },
                 onReady = { durMs ->
                     isBuffering = false
@@ -1338,6 +1342,8 @@ fun CinePulseVideoPlayer(
                 onSelectSubtitleScale = { activeSubtitleScale = it },
                 onSelectSubtitleColor = { subtitleColorKey = it },
                 onToggleSubtitleBg = { subtitlePillBg = it },
+                backgroundAudioEnabled = backgroundAudioEnabled,
+                onToggleBackgroundAudio = { backgroundAudioEnabled = it },
                 modifier = Modifier.fillMaxSize()
             )
         } else if (isYouTubeMode && !isInPipMode) {
@@ -1412,6 +1418,8 @@ fun CinePulseVideoPlayer(
                 onTranslateMovieToBangla = {},
                 onEnterPip = onEnterPip,
                 onControlsVisibilityChanged = { playerControlsShown = it },
+                backgroundAudioEnabled = backgroundAudioEnabled,
+                onToggleBackgroundAudio = { backgroundAudioEnabled = it },
                 modifier = Modifier.fillMaxSize()
             )
         } else if (isWebViewMode && playbackError == null && !isInPipMode) {
@@ -1763,6 +1771,7 @@ private fun YouTubeEmbedPlayerView(
     embedUrl: String,
     initialPositionMs: Long = 0L,
     playbackSpeed: Float = 1.0f,
+    backgroundAudioEnabled: Boolean = false,
     onWebViewReady: (WebView?) -> Unit = {},
     onReady: (Long) -> Unit,
     onStateChanged: (playing: Boolean, buffering: Boolean, ended: Boolean) -> Unit = { _, _, _ -> },
@@ -1777,6 +1786,7 @@ private fun YouTubeEmbedPlayerView(
     val latestOnStateChanged by rememberUpdatedState(onStateChanged)
     val latestOnProgress by rememberUpdatedState(onProgress)
     val latestOnWebViewReady by rememberUpdatedState(onWebViewReady)
+    val latestBackgroundAudio by rememberUpdatedState(backgroundAudioEnabled)
     val appOrigin = remember(context) { "https://${context.packageName}" }
 
     val videoId = remember(embedUrl) {
@@ -1959,8 +1969,10 @@ private fun YouTubeEmbedPlayerView(
             val wv = holderRef[0] ?: return@LifecycleEventObserver
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
-                    wv.evaluateJavascript("if(window.ytPause){window.ytPause();}", null)
-                    wv.onPause()
+                    if (!latestBackgroundAudio) {
+                        wv.evaluateJavascript("if(window.ytPause){window.ytPause();}", null)
+                        wv.onPause()
+                    }
                 }
                 Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> wv.onResume()
                 else -> Unit

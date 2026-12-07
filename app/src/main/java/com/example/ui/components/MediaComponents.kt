@@ -142,7 +142,7 @@ fun CinedorPosterImage(
                     .allowHardware(true)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
-                    .crossfade(120)
+                    .crossfade(60)
                     .build()
             }
             AsyncImage(

@@ -1472,6 +1472,30 @@ class CinePulseViewModel(
             return
         }
 
+        // Instant 0ms start for YouTube videos (mount player immediately; fetch "More Like This" in background!)
+        if (item.source.equals("youtube", ignoreCase = true) || item.id.startsWith("yt_")) {
+            val instantDetail = apiClient.buildInstantYouTubeDetail(item)
+            _detailState.value = DetailUiState(
+                selectedItem = instantDetail.item,
+                detailState = UiState.Success(instantDetail),
+                isMovie = true,
+                streams = instantDetail.streams,
+                selectedStream = instantDetail.streams.firstOrNull(),
+                isStreamLoading = false,
+                resumePositionMs = startPos
+            )
+            detailJob = viewModelScope.launch {
+                val relatedYt = apiClient.fetchYouTubeRelated(instantDetail.item, maxResults = 12)
+                if (relatedYt.isNotEmpty() && _detailState.value.selectedItem?.id == instantDetail.item.id) {
+                    _detailState.update { cur ->
+                        val existing = (cur.detailState as? UiState.Success)?.data ?: instantDetail
+                        cur.copy(detailState = UiState.Success(existing.copy(related = relatedYt)))
+                    }
+                }
+            }
+            return
+        }
+
         _detailState.value = DetailUiState(
             selectedItem = item,
             detailState = UiState.Loading,
@@ -1484,7 +1508,10 @@ class CinePulseViewModel(
 
         val speculativeSe = if (initialIsMovie) 0 else startSeason
         val speculativeEp = if (initialIsMovie) 0 else startEpisode
-        val speculativeStarted = item.id.isNotBlank() && item.id.all(Char::isDigit)
+        val isMlbdDirectMovie = initialIsMovie &&
+            (item.source.equals("movielinkbd", ignoreCase = true) || item.detailPath.contains("movielinkbd", ignoreCase = true)) &&
+            item.detailPath.isNotBlank()
+        val speculativeStarted = (item.id.isNotBlank() && item.id.all(Char::isDigit)) || isMlbdDirectMovie
         if (speculativeStarted) {
             loadStreamForEpisode(
                 item = item,

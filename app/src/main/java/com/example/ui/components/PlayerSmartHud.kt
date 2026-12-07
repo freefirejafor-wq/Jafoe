@@ -494,6 +494,8 @@ internal fun SmartPlayerSettingsDrawer(
     onSelectSubtitleScale: (Float) -> Unit = {},
     onSelectSubtitleColor: (String) -> Unit = {},
     onToggleSubtitleBg: (Boolean) -> Unit = {},
+    backgroundAudioEnabled: Boolean = false,
+    onToggleBackgroundAudio: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -913,6 +915,21 @@ internal fun SmartPlayerSettingsDrawer(
                                     onClick = { onSelectSleepTimer(mins) }
                                 )
                             }
+                        }
+
+                        // 7. Background Audio (Keep sound playing when screen locks)
+                        SettingsSectionHeader(
+                            icon = CinedorIcons.VolumeUp,
+                            title = "Background Audio",
+                            badge = if (backgroundAudioEnabled) "ON" else "Off"
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SmartSettingPill(
+                                text = if (backgroundAudioEnabled) "Screen-Off Audio: ON" else "Screen-Off Audio: OFF",
+                                selected = backgroundAudioEnabled,
+                                onClick = { onToggleBackgroundAudio(!backgroundAudioEnabled) },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(4.dp))

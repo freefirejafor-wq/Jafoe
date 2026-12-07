@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.local.ContentAlertScheduler
 import com.example.data.local.DownloadStatus
 import com.example.data.local.DownloadedMediaItem
 import com.example.data.local.UpcomingReminder
@@ -491,6 +492,69 @@ fun LibraryProfileScreen(
                                 uncheckedTrackColor = ObsidianSurfaceVariant
                             ),
                             modifier = Modifier.testTag("safe_mode_switch")
+                        )
+                    }
+
+                    HorizontalDivider(
+                        color = GlassSoftRim,
+                        thickness = 0.7.dp,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+
+                    var alertsEnabled by remember { mutableStateOf(ContentAlertScheduler.isAlertsEnabled(context)) }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(ObsidianSurfaceVariant.copy(alpha = 0.72f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = CinedorIcons.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = TextPrimary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Text(
+                                text = "New Movie & Natok Alerts",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 15.5.sp
+                                ),
+                                color = TextPrimary
+                            )
+                        }
+                        Switch(
+                            checked = alertsEnabled,
+                            onCheckedChange = { next ->
+                                alertsEnabled = next
+                                ContentAlertScheduler.setAlertsEnabled(context, next)
+                                Toast.makeText(
+                                    context,
+                                    if (next) "New release alerts enabled" else "New release alerts muted",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = PureWhite,
+                                checkedTrackColor = CinemaRed,
+                                uncheckedThumbColor = TextSecondary,
+                                uncheckedTrackColor = ObsidianSurfaceVariant
+                            ),
+                            modifier = Modifier.testTag("alerts_enabled_switch")
                         )
                     }
 

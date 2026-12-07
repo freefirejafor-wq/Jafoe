@@ -207,6 +207,8 @@ internal fun CinedorPlayerControlsOverlay(
     onSelectSubtitleScale: (Float) -> Unit = {},
     onSelectSubtitleColor: (String) -> Unit = {},
     onToggleSubtitleBg: (Boolean) -> Unit = {},
+    backgroundAudioEnabled: Boolean = false,
+    onToggleBackgroundAudio: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1455,6 +1457,12 @@ internal fun CinedorPlayerControlsOverlay(
             onToggleSubtitleBg = { nextBg ->
                 onToggleSubtitleBg(nextBg)
                 statusToastText = if (nextBg) "Subtitle Box: Dark" else "Subtitle Box: Clear"
+                statusToastTick++
+            },
+            backgroundAudioEnabled = backgroundAudioEnabled,
+            onToggleBackgroundAudio = { enabled ->
+                onToggleBackgroundAudio(enabled)
+                statusToastText = if (enabled) "Background Audio: ON" else "Background Audio: OFF"
                 statusToastTick++
             },
             onDismiss = {
