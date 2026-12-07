@@ -532,7 +532,7 @@ class YouTubeFeedClient {
                 url = embedUrl,
                 format = "YOUTUBE",
                 headers = mapOf(
-                    "Referer" to "https://www.youtube.com/",
+                    "Referer" to "https://com.aistudio.cinepulse.kxmrvq/",
                     "User-Agent" to MovieBoxDirectClient.CHROME_USER_AGENT
                 )
             )

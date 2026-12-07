@@ -3,6 +3,8 @@ package com.example.data.remote
 import android.util.Log
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
 import okhttp3.OkHttpClient
@@ -53,54 +55,146 @@ class RemoteConfigRepository {
         .followRedirects(true)
         .build()
 
+    private data class GitHubReleaseUpdate(
+        val versionCode: Int,
+        val versionName: String,
+        val apkUrl: String,
+        val releaseNotes: String
+    )
+
     suspend fun fetchConfig(customUrl: String): RemoteConfigFetchResult = withContext(Dispatchers.IO) {
         val baseUrl = sanitizeHttpsUrl(customUrl).ifBlank { DEFAULT_CONFIG_URL }
         val candidates = buildCandidateUrls(baseUrl)
-        var lastError = "Could not reach remote config"
 
-        for (candidate in candidates) {
-            val cacheBustedUrl = appendCacheBuster(candidate)
-            try {
-                val request = Request.Builder()
-                    .url(cacheBustedUrl)
-                    .header("Accept", "application/json")
-                    .header("User-Agent", "CineNova-Android/${BuildConfig.VERSION_NAME}")
-                    .cacheControl(CacheControl.FORCE_NETWORK)
-                    .get()
-                    .build()
+        coroutineScope {
+            val releaseDeferred = async { fetchLatestGitHubRelease() }
 
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        lastError = "HTTP ${response.code}"
-                        return@use
+            var parsedConfig: RemoteAppConfig? = null
+            var resolvedUrl = baseUrl
+            var lastError = "Could not reach remote config"
+
+            for (candidate in candidates) {
+                val cacheBustedUrl = appendCacheBuster(candidate)
+                try {
+                    val request = Request.Builder()
+                        .url(cacheBustedUrl)
+                        .header("Accept", "application/json")
+                        .header("User-Agent", "CineNova-Android/${BuildConfig.VERSION_NAME}")
+                        .cacheControl(CacheControl.FORCE_NETWORK)
+                        .get()
+                        .build()
+
+                    httpClient.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            lastError = "HTTP ${response.code}"
+                            return@use
+                        }
+                        val body = response.body?.string()?.trim().orEmpty()
+                        if (body.isBlank() || !body.startsWith("{")) {
+                            lastError = "Invalid JSON response"
+                            return@use
+                        }
+                        parsedConfig = parseConfig(body)
+                        resolvedUrl = candidate
                     }
-                    val body = response.body?.string()?.trim().orEmpty()
-                    if (body.isBlank() || !body.startsWith("{")) {
-                        lastError = "Invalid JSON response"
-                        return@use
-                    }
-                    val parsed = parseConfig(body)
-                    return@withContext RemoteConfigFetchResult(
-                        config = parsed,
-                        resolvedUrl = candidate,
-                        fetchedAtMs = System.currentTimeMillis(),
-                        isLiveSuccess = true,
-                        errorMessage = null
-                    )
+                    if (parsedConfig != null) break
+                } catch (e: Exception) {
+                    Log.w(TAG, "Remote config fetch failed for $candidate: ${e.message}")
+                    lastError = e.localizedMessage ?: "Network unavailable"
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Remote config fetch failed for $candidate: ${e.message}")
-                lastError = e.localizedMessage ?: "Network unavailable"
             }
-        }
 
-        RemoteConfigFetchResult(
-            config = RemoteAppConfig(),
-            resolvedUrl = baseUrl,
-            fetchedAtMs = System.currentTimeMillis(),
-            isLiveSuccess = false,
-            errorMessage = lastError
-        )
+            val ghRelease = releaseDeferred.await()
+            val baseConfig = parsedConfig ?: RemoteAppConfig()
+            val mergedConfig = if (ghRelease != null && ghRelease.versionCode > baseConfig.latestVersionCode) {
+                baseConfig.copy(
+                    latestVersionCode = ghRelease.versionCode,
+                    latestVersionName = ghRelease.versionName,
+                    updateTitle = "New CineNova Update (v${ghRelease.versionName})",
+                    updateMessage = ghRelease.releaseNotes.ifBlank { baseConfig.updateMessage },
+                    updateUrl = ghRelease.apkUrl
+                )
+            } else if (ghRelease != null &&
+                ghRelease.versionCode == baseConfig.latestVersionCode &&
+                !baseConfig.updateUrl.lowercase().endsWith(".apk")
+            ) {
+                baseConfig.copy(updateUrl = ghRelease.apkUrl)
+            } else {
+                baseConfig
+            }
+
+            val isLive = parsedConfig != null || ghRelease != null
+            RemoteConfigFetchResult(
+                config = mergedConfig,
+                resolvedUrl = resolvedUrl,
+                fetchedAtMs = System.currentTimeMillis(),
+                isLiveSuccess = isLive,
+                errorMessage = if (isLive) null else lastError
+            )
+        }
+    }
+
+    private fun fetchLatestGitHubRelease(): GitHubReleaseUpdate? {
+        return runCatching {
+            val request = Request.Builder()
+                .url(DEFAULT_GITHUB_RELEASES_API)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "CineNova-Android/${BuildConfig.VERSION_NAME}")
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .get()
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val raw = response.body?.string().orEmpty()
+                if (raw.isBlank() || !raw.startsWith("{")) return@use null
+                val obj = JSONObject(raw)
+                val tag = obj.optString("tag_name").trim()
+                val body = obj.optString("body").trim()
+                val assets = obj.optJSONArray("assets")
+
+                var apkUrl = ""
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(i) ?: continue
+                        val name = asset.optString("name").trim()
+                        val dl = sanitizeHttpsUrl(asset.optString("browser_download_url"))
+                        if (dl.isNotBlank() && name.endsWith(".apk", ignoreCase = true)) {
+                            apkUrl = dl
+                            if (name.contains("CineNova", ignoreCase = true)) break
+                        }
+                    }
+                }
+                if (apkUrl.isBlank()) return@use null
+
+                val explicitCode = Regex("""versionCode\s*=\s*(\d+)""", RegexOption.IGNORE_CASE)
+                    .find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                val derivedFromTag = Regex("""v?\d+\.(\d+)""")
+                    .find(tag)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { it + 10 }
+                val versionCode = explicitCode ?: derivedFromTag ?: return@use null
+                val versionName = Regex("""versionName\s*=\s*([0-9A-Za-z._-]+)""", RegexOption.IGNORE_CASE)
+                    .find(body)?.groupValues?.getOrNull(1)
+                    ?: tag.removePrefix("v").removePrefix("V").ifBlank { versionCode.toString() }
+
+                val cleanNotes = body.lineSequence()
+                    .map { it.trim() }
+                    .filter {
+                        it.isNotBlank() &&
+                            !it.startsWith("versionCode=", ignoreCase = true) &&
+                            !it.startsWith("versionName=", ignoreCase = true)
+                    }
+                    .take(3)
+                    .joinToString("\n")
+
+                GitHubReleaseUpdate(
+                    versionCode = versionCode,
+                    versionName = versionName,
+                    apkUrl = apkUrl,
+                    releaseNotes = cleanNotes
+                )
+            }
+        }.onFailure {
+            Log.w(TAG, "GitHub latest release check failed: ${it.message}")
+        }.getOrNull()
     }
 
     private fun buildCandidateUrls(primaryUrl: String): List<String> {
@@ -162,6 +256,8 @@ class RemoteConfigRepository {
         private const val TAG = "RemoteConfigRepo"
         const val DEFAULT_CONFIG_URL =
             "https://raw.githubusercontent.com/adriyanmimu-tech/Jafoe/main/config.json"
+        const val DEFAULT_GITHUB_RELEASES_API =
+            "https://api.github.com/repos/adriyanmimu-tech/Jafoe/releases/latest"
 
         fun sanitizeHttpsUrl(raw: String): String {
             val trimmed = raw.trim()

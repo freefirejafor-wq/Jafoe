@@ -100,6 +100,14 @@ jobs:
             echo "CINEPULSE_API_KEY secret not set; using Dual-Site Direct mode."
           fi
 
+      - name: Compute automatic release version
+        run: |
+          VER_CODE=$((GITHUB_RUN_NUMBER + 10))
+          VER_NAME="1.${GITHUB_RUN_NUMBER}"
+          echo "APP_VERSION_CODE=$VER_CODE" >> "$GITHUB_ENV"
+          echo "APP_VERSION_NAME=$VER_NAME" >> "$GITHUB_ENV"
+          echo "Auto-versioned build: versionName=$VER_NAME (versionCode=$VER_CODE)"
+
       - name: Build Release APK (R8 Minified & Shrunk)
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_type == 'release' }}
         env:
@@ -108,7 +116,8 @@ jobs:
         run: |
           gradle :app:assembleRelease --no-daemon --stacktrace
           cp app/build/outputs/apk/release/app-release.apk CineDrop-release.apk
-          ls -lh CineDrop-release.apk
+          cp app/build/outputs/apk/release/app-release.apk CineNova-release.apk
+          ls -lh CineNova-release.apk
 
       - name: Build Debug APK
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_type == 'debug' }}
@@ -134,22 +143,24 @@ jobs:
           retention-days: 30
 
       - name: Publish Release APK to GitHub Releases
-        if: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)) && (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') }}
+        if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)) && (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             RELEASE_TAG="$GITHUB_REF_NAME"
           else
-            APP_VER=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)"/\1/')
-            RELEASE_TAG="v${APP_VER:-1.0}"
+            RELEASE_TAG="v${APP_VERSION_NAME:-1.0}"
           fi
-          echo "Publishing CineDrop-release.apk to GitHub Release $RELEASE_TAG"
+          COMMIT_MSG=$(git log -1 --pretty=%s 2>/dev/null || echo "Latest CineNova improvements and bug fixes.")
+          NOTES=$(printf "%s\n\nversionCode=%s\nversionName=%s\nInstall directly inside CineNova to update without losing watchlist, watch history, or downloads." "$COMMIT_MSG" "${APP_VERSION_CODE}" "${APP_VERSION_NAME}")
+          echo "Publishing CineNova-release.apk to GitHub Release $RELEASE_TAG (versionCode=${APP_VERSION_CODE})"
           if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" CineDrop-release.apk --clobber
+            gh release upload "$RELEASE_TAG" CineNova-release.apk CineDrop-release.apk --clobber
+            gh release edit "$RELEASE_TAG" --notes "$NOTES" --latest
           else
-            gh release create "$RELEASE_TAG" CineDrop-release.apk \
-              --title "CineDrop $RELEASE_TAG" \
-              --notes "CineDrop $RELEASE_TAG Release APK. Install directly over your existing app to update without losing watchlist, watch history, or offline downloads." \
+            gh release create "$RELEASE_TAG" CineNova-release.apk CineDrop-release.apk \
+              --title "CineNova $RELEASE_TAG" \
+              --notes "$NOTES" \
               --latest
           fi

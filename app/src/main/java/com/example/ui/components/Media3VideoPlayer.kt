@@ -1626,9 +1626,18 @@ private fun YouTubeEmbedPlayerView(
     val lifecycleOwner = LocalLifecycleOwner.current
     val holderRef = remember { arrayOfNulls<WebView>(1) }
     val latestOnReady by rememberUpdatedState(onReady)
+    val appOrigin = remember(context) { "https://${context.packageName}" }
+    val resolvedEmbedUrl = remember(embedUrl, appOrigin) {
+        val encodedOrigin = Uri.encode(appOrigin)
+        when {
+            embedUrl.contains("origin=", ignoreCase = true) -> embedUrl
+            embedUrl.contains("?") -> "$embedUrl&origin=$encodedOrigin&enablejsapi=1"
+            else -> "$embedUrl?origin=$encodedOrigin&enablejsapi=1"
+        }
+    }
 
-    val htmlPage = remember(embedUrl) {
-        val quotedUrl = JSONObject.quote(embedUrl)
+    val htmlPage = remember(resolvedEmbedUrl) {
+        val quotedUrl = JSONObject.quote(resolvedEmbedUrl)
         """
         <!doctype html>
         <html>
@@ -1641,7 +1650,7 @@ private fun YouTubeEmbedPlayerView(
         </head>
         <body>
           <iframe id="yt"
-            allow="autoplay; accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allow="autoplay; accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
             allowfullscreen
             referrerpolicy="strict-origin-when-cross-origin"></iframe>
           <script>
@@ -1699,16 +1708,16 @@ private fun YouTubeEmbedPlayerView(
                         return true
                     }
                 }
-                tag = embedUrl
-                loadDataWithBaseURL("https://www.youtube.com/", htmlPage, "text/html", "utf-8", null)
+                tag = resolvedEmbedUrl
+                loadDataWithBaseURL("$appOrigin/", htmlPage, "text/html", "utf-8", null)
                 holderRef[0] = this
             }
         },
         update = { wv ->
             holderRef[0] = wv
-            if (wv.tag != embedUrl) {
-                wv.tag = embedUrl
-                wv.loadDataWithBaseURL("https://www.youtube.com/", htmlPage, "text/html", "utf-8", null)
+            if (wv.tag != resolvedEmbedUrl) {
+                wv.tag = resolvedEmbedUrl
+                wv.loadDataWithBaseURL("$appOrigin/", htmlPage, "text/html", "utf-8", null)
             }
         },
         onRelease = { wv ->

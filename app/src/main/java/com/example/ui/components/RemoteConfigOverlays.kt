@@ -41,6 +41,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -51,10 +52,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,8 +79,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.local.InAppApkUpdater
+import com.example.data.local.InstallLaunchResult
 import com.example.data.local.UserPreferences
 import com.example.data.model.ApiStatusInfo
+import kotlinx.coroutines.launch
+import java.io.File
 import com.example.data.model.ContentSource
 import com.example.data.remote.RemoteAppConfig
 import com.example.data.remote.RemoteConfigRepository
@@ -215,13 +222,44 @@ fun RemoteUpdateDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isDownloading by remember { mutableStateOf(false) }
+    var progressFraction by remember { mutableFloatStateOf(0f) }
+    var downloadedBytes by remember { mutableLongStateOf(0L) }
+    var totalBytes by remember { mutableLongStateOf(-1L) }
+    var downloadedFile by remember { mutableStateOf<File?>(null) }
+    var needsInstallPermission by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    fun triggerInstall(file: File) {
+        when (InAppApkUpdater.launchApkInstall(context, file)) {
+            InstallLaunchResult.LAUNCHED -> {
+                needsInstallPermission = false
+                errorMessage = null
+            }
+            InstallLaunchResult.NEEDS_PERMISSION -> {
+                needsInstallPermission = true
+                errorMessage = null
+                Toast.makeText(
+                    context,
+                    "Allow 'Install unknown apps' for CineNova, then tap Install Now",
+                    Toast.LENGTH_LONG
+                ).show()
+                InAppApkUpdater.openUnknownSourcesSettings(context)
+            }
+            InstallLaunchResult.FAILED -> {
+                errorMessage = "Could not launch installer. Tap Open in Browser below."
+            }
+        }
+    }
+
     Dialog(
         onDismissRequest = {
-            if (!config.forceUpdate) onDismiss()
+            if (!config.forceUpdate && !isDownloading) onDismiss()
         },
         properties = DialogProperties(
-            dismissOnBackPress = !config.forceUpdate,
-            dismissOnClickOutside = !config.forceUpdate
+            dismissOnBackPress = !config.forceUpdate && !isDownloading,
+            dismissOnClickOutside = !config.forceUpdate && !isDownloading
         )
     ) {
         Surface(
@@ -286,10 +324,106 @@ fun RemoteUpdateDialog(
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(20.dp))
+                if (isDownloading) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    if (totalBytes > 0L) {
+                        LinearProgressIndicator(
+                            progress = { progressFraction.coerceIn(0f, 1f) },
+                            color = CinemaRed,
+                            trackColor = ObsidianCard,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            color = CinemaRed,
+                            trackColor = ObsidianCard,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val pctText = if (totalBytes > 0L) "${(progressFraction * 100f).toInt()}%" else ""
+                    val dlMb = downloadedBytes / (1024.0 * 1024.0)
+                    val totMb = if (totalBytes > 0L) totalBytes / (1024.0 * 1024.0) else 0.0
+                    val statusLine = if (totalBytes > 0L) {
+                        String.format("Downloading %s • %.1f / %.1f MB", pctText, dlMb, totMb)
+                    } else {
+                        String.format("Downloading update… %.1f MB", dlMb)
+                    }
+                    Text(
+                        text = statusLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
 
+                if (needsInstallPermission && downloadedFile != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Download complete! Allow 'Install unknown apps' for CineNova, then tap Install Now.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CinemaGold,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ErrorRed,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                val readyApk = downloadedFile?.takeIf { it.exists() && it.length() > 500_000L }
                 Button(
-                    onClick = { openExternalHttpsUrl(context, config.updateUrl) },
+                    onClick = {
+                        if (isDownloading) return@Button
+                        if (readyApk != null) {
+                            triggerInstall(readyApk)
+                            return@Button
+                        }
+                        if (!InAppApkUpdater.isDirectApkUrl(config.updateUrl)) {
+                            openExternalHttpsUrl(context, config.updateUrl)
+                            return@Button
+                        }
+                        isDownloading = true
+                        errorMessage = null
+                        needsInstallPermission = false
+                        progressFraction = 0f
+                        downloadedBytes = 0L
+                        totalBytes = -1L
+                        scope.launch {
+                            val result = InAppApkUpdater.downloadApk(
+                                context = context,
+                                apkUrl = config.updateUrl,
+                                onProgress = { dl, tot ->
+                                    downloadedBytes = dl
+                                    totalBytes = tot
+                                    if (tot > 0L) {
+                                        progressFraction = (dl.toFloat() / tot.toFloat()).coerceIn(0f, 1f)
+                                    }
+                                }
+                            )
+                            isDownloading = false
+                            result.onSuccess { file ->
+                                downloadedFile = file
+                                triggerInstall(file)
+                            }.onFailure { err ->
+                                errorMessage = err.message ?: "Download failed. Please retry."
+                            }
+                        }
+                    },
+                    enabled = !isDownloading,
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PureWhite,
@@ -300,25 +434,52 @@ fun RemoteUpdateDialog(
                         .height(46.dp)
                         .testTag("update_now_button")
                 ) {
-                    Icon(
-                        imageVector = CinedorIcons.SystemUpdate,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.update_now),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                    )
+                    if (isDownloading) {
+                        CircularProgressIndicator(
+                            color = OnPureWhite,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Downloading…",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = CinedorIcons.SystemUpdate,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (readyApk != null) "Install Now" else stringResource(R.string.update_now),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
                 }
 
-                if (!config.forceUpdate) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                if (!errorMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TextButton(
+                        onClick = { openExternalHttpsUrl(context, config.updateUrl) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Download in Browser",
+                            color = PureWhite,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                if (!config.forceUpdate && !isDownloading) {
+                    Spacer(modifier = Modifier.height(6.dp))
                     TextButton(
                         onClick = onDismiss,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .height(44.dp)
                             .testTag("update_later_button")
                     ) {
                         Text(
