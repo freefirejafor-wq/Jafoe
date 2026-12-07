@@ -576,6 +576,7 @@ fun CinePulseVideoPlayer(
     var sleepRemainingSec by remember { mutableIntStateOf(0) }
     var preservedPositionMs by remember(stream.url) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var ytWebViewRef by remember { mutableStateOf<WebView?>(null) }
     var liveStreamCueRaw by remember(stream.url) { mutableStateOf("") }
     var liveStreamCueBangla by remember(stream.url) { mutableStateOf("") }
 
@@ -928,6 +929,29 @@ fun CinePulseVideoPlayer(
     var playerControlsShown by remember { mutableStateOf(true) }
     val latestExoPlayer by rememberUpdatedState(exoPlayer)
     val latestWebView by rememberUpdatedState(webViewRef)
+    val latestYtWebView by rememberUpdatedState(ytWebViewRef)
+
+    // Wire PiP RemoteAction controls for YouTube mode as well
+    DisposableEffect(isYouTubeMode, ytWebViewRef) {
+        if (!isYouTubeMode || ytWebViewRef == null) {
+            return@DisposableEffect onDispose { }
+        }
+        val ytWv = ytWebViewRef
+        PipPlaybackBridge.onTogglePlayPause = {
+            ytWv?.evaluateJavascript("if(window.ytTogglePlay){window.ytTogglePlay();}", null)
+        }
+        PipPlaybackBridge.onSeekBy = { deltaMs ->
+            val sec = deltaMs / 1000.0
+            ytWv?.evaluateJavascript("if(window.ytSeekBy){window.ytSeekBy($sec);}", null)
+        }
+        PipPlaybackBridge.onPlaybackStateChanged?.invoke(isPlaying)
+        onDispose {
+            PipPlaybackBridge.onTogglePlayPause = null
+            PipPlaybackBridge.onSeekBy = null
+            PipPlaybackBridge.onPlaybackStateChanged?.invoke(false)
+        }
+    }
+
     LaunchedEffect(sleepTimerMinutes) {
         if (sleepTimerMinutes <= 0) {
             sleepRemainingSec = 0
@@ -942,6 +966,7 @@ fun CinePulseVideoPlayer(
         }
         latestExoPlayer?.pause()
         latestWebView?.evaluateJavascript("var v=document.getElementById('v');if(v){v.pause();}", null)
+        latestYtWebView?.evaluateJavascript("if(window.ytPause){window.ytPause();}", null)
         sleepTimerMinutes = 0
     }
 
@@ -952,10 +977,26 @@ fun CinePulseVideoPlayer(
         if (isYouTubeMode) {
             YouTubeEmbedPlayerView(
                 embedUrl = activeProfile.url,
-                onReady = {
-                    isPlaying = true
+                initialPositionMs = preservedPositionMs,
+                playbackSpeed = playbackSpeed,
+                onWebViewReady = { ytWebViewRef = it },
+                onReady = { durMs ->
                     isBuffering = false
                     playbackError = null
+                    if (durMs > 0L) durationMs = durMs
+                },
+                onStateChanged = { playing, buffering, ended ->
+                    isPlaying = playing
+                    isBuffering = buffering
+                    isEnded = ended
+                    PipPlaybackBridge.onPlaybackStateChanged?.invoke(playing)
+                },
+                onProgress = { posMs, durMs, bufMs ->
+                    currentPositionMs = posMs
+                    if (durMs > 0L) durationMs = durMs
+                    if (bufMs > 0L) bufferedPositionMs = bufMs
+                    if (posMs > 0L) preservedPositionMs = posMs
+                    if (durMs > 0L && posMs > 0L) latestOnProgressUpdate(posMs, durMs, false)
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -1240,38 +1281,79 @@ fun CinePulseVideoPlayer(
                 modifier = Modifier.fillMaxSize()
             )
         } else if (isYouTubeMode && !isInPipMode) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.50f))
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = if (isFullscreen) "Exit fullscreen" else "Back",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            IconButton(
-                onClick = onToggleFullscreen,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f))
-            ) {
-                Icon(
-                    imageVector = if (isFullscreen) CinedorIcons.FullscreenExit else CinedorIcons.Fullscreen,
-                    contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
-                    tint = TextPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            CinedorPlayerControlsOverlay(
+                title = title,
+                isPlaying = isPlaying,
+                isBuffering = isBuffering,
+                currentPositionMs = currentPositionMs,
+                bufferedPositionMs = bufferedPositionMs,
+                durationMs = durationMs,
+                isFullscreen = isFullscreen,
+                playbackSpeed = playbackSpeed,
+                resizeOption = resizeOption,
+                sleepTimerMinutes = sleepTimerMinutes,
+                sleepRemainingSec = sleepRemainingSec,
+                hasNextEpisode = false,
+                streams = streams,
+                selectedStream = stream,
+                captions = emptyList(),
+                selectedCaption = null,
+                onBack = onBack,
+                onTogglePlayPause = {
+                    ytWebViewRef?.evaluateJavascript("if(window.ytTogglePlay){window.ytTogglePlay();}", null)
+                    isPlaying = !isPlaying
+                },
+                onSeekTo = { targetMs ->
+                    val clamped = if (durationMs > 0L) targetMs.coerceIn(0L, durationMs) else targetMs.coerceAtLeast(0L)
+                    currentPositionMs = clamped
+                    val sec = clamped / 1000.0
+                    ytWebViewRef?.evaluateJavascript("if(window.ytSeekTo){window.ytSeekTo($sec);}", null)
+                },
+                onSeekBy = { deltaMs ->
+                    val raw = (currentPositionMs + deltaMs).coerceAtLeast(0L)
+                    val clamped = if (durationMs > 0L) raw.coerceAtMost(durationMs) else raw
+                    currentPositionMs = clamped
+                    val sec = clamped / 1000.0
+                    ytWebViewRef?.evaluateJavascript("if(window.ytSeekTo){window.ytSeekTo($sec);}", null)
+                },
+                onSelectSpeed = { newSpeed ->
+                    playbackSpeed = newSpeed
+                    if (!isTempBoosted) {
+                        ytWebViewRef?.evaluateJavascript("if(window.ytSetRate){window.ytSetRate($newSpeed);}", null)
+                    }
+                },
+                onTempSpeedBoost = { active ->
+                    isTempBoosted = active
+                    val targetSpeed = if (active) 2.0f else playbackSpeed
+                    ytWebViewRef?.evaluateJavascript("if(window.ytSetRate){window.ytSetRate($targetSpeed);}", null)
+                },
+                onSelectResize = { mode ->
+                    resizeOption = mode
+                    val scale = when (mode) {
+                        VideoResizeOption.FIT -> 1.0f
+                        VideoResizeOption.ZOOM -> 1.24f
+                        VideoResizeOption.FILL -> 1.34f
+                    }
+                    ytWebViewRef?.evaluateJavascript("if(window.ytSetScale){window.ytSetScale($scale);}", null)
+                },
+                onSelectSleepTimer = { mins ->
+                    sleepTimerMinutes = mins
+                    sleepRemainingSec = mins * 60
+                },
+                onNextEpisode = {},
+                onToggleFullscreen = onToggleFullscreen,
+                onSelectStream = onSelectStream,
+                onSelectCaption = {},
+                onOpenAddSubtitle = {},
+                onTranslateCaptionToBangla = {},
+                isTranslatingBangla = false,
+                streamDialogueTranslateEnabled = false,
+                onToggleStreamDialogueTranslate = {},
+                onTranslateMovieToBangla = {},
+                onEnterPip = onEnterPip,
+                onControlsVisibilityChanged = { playerControlsShown = it },
+                modifier = Modifier.fillMaxSize()
+            )
         } else if (isWebViewMode && playbackError == null && !isInPipMode) {
             // Minimal unobtrusive back + speed + fullscreen bar when Chromium HTML5 fallback is active
             IconButton(
@@ -1619,25 +1701,50 @@ private fun ChromiumFallbackVideoView(
 @Composable
 private fun YouTubeEmbedPlayerView(
     embedUrl: String,
-    onReady: () -> Unit,
+    initialPositionMs: Long = 0L,
+    playbackSpeed: Float = 1.0f,
+    onWebViewReady: (WebView?) -> Unit = {},
+    onReady: (Long) -> Unit,
+    onStateChanged: (playing: Boolean, buffering: Boolean, ended: Boolean) -> Unit = { _, _, _ -> },
+    onProgress: (posMs: Long, durMs: Long, bufMs: Long) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val holderRef = remember { arrayOfNulls<WebView>(1) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val latestOnReady by rememberUpdatedState(onReady)
+    val latestOnStateChanged by rememberUpdatedState(onStateChanged)
+    val latestOnProgress by rememberUpdatedState(onProgress)
+    val latestOnWebViewReady by rememberUpdatedState(onWebViewReady)
     val appOrigin = remember(context) { "https://${context.packageName}" }
-    val resolvedEmbedUrl = remember(embedUrl, appOrigin) {
+
+    val videoId = remember(embedUrl) {
+        Regex("""(?:embed/|v=|youtu\.be/)([A-Za-z0-9_-]{11})""")
+            .find(embedUrl)?.groupValues?.getOrNull(1).orEmpty()
+    }
+    val startSec = remember(embedUrl) { (initialPositionMs / 1000L).coerceAtLeast(0L) }
+
+    val fallbackIframeUrl = remember(embedUrl, appOrigin, startSec) {
         val encodedOrigin = Uri.encode(appOrigin)
-        when {
-            embedUrl.contains("origin=", ignoreCase = true) -> embedUrl
-            embedUrl.contains("?") -> "$embedUrl&origin=$encodedOrigin&enablejsapi=1"
-            else -> "$embedUrl?origin=$encodedOrigin&enablejsapi=1"
+        buildString {
+            append(embedUrl)
+            if (!embedUrl.contains("controls=", ignoreCase = true)) {
+                append(if (embedUrl.contains("?")) "&controls=0" else "?controls=0")
+            }
+            if (!embedUrl.contains("origin=", ignoreCase = true)) {
+                append("&origin=$encodedOrigin&enablejsapi=1")
+            }
+            if (startSec > 2L && !embedUrl.contains("start=", ignoreCase = true)) {
+                append("&start=$startSec")
+            }
         }
     }
 
-    val htmlPage = remember(resolvedEmbedUrl) {
-        val quotedUrl = JSONObject.quote(resolvedEmbedUrl)
+    val htmlPage = remember(videoId, fallbackIframeUrl, appOrigin, startSec, playbackSpeed) {
+        val qVideoId = JSONObject.quote(videoId)
+        val qOrigin = JSONObject.quote(appOrigin)
+        val qFallback = JSONObject.quote(fallbackIframeUrl)
         """
         <!doctype html>
         <html>
@@ -1645,27 +1752,156 @@ private fun YouTubeEmbedPlayerView(
           <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
           <style>
             html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;}
-            iframe{width:100%;height:100%;border:0;display:block;background:#000;}
+            #wrap{position:fixed;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none;background:#000;}
+            #player,iframe{width:100%;height:100%;border:0;display:block;background:#000;pointer-events:none;transform-origin:center center;transition:transform 0.2s ease;}
           </style>
         </head>
         <body>
-          <iframe id="yt"
-            allow="autoplay; accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
-            allowfullscreen
-            referrerpolicy="strict-origin-when-cross-origin"></iframe>
+          <div id="wrap"><div id="player"></div></div>
           <script>
-            document.getElementById('yt').src = $quotedUrl;
+            var ytPlayer = null;
+            var ytReady = false;
+            var fallbackLoaded = false;
+
+            function ytSetScale(s) {
+              var el = document.querySelector('#wrap iframe') || document.getElementById('player');
+              if (el) el.style.transform = 'scale(' + s + ')';
+            }
+            function ytPlay() {
+              try { if (ytPlayer && ytPlayer.playVideo) ytPlayer.playVideo(); } catch (e) {}
+            }
+            function ytPause() {
+              try { if (ytPlayer && ytPlayer.pauseVideo) ytPlayer.pauseVideo(); } catch (e) {}
+            }
+            function ytTogglePlay() {
+              try {
+                if (!ytPlayer || !ytPlayer.getPlayerState) return;
+                var st = ytPlayer.getPlayerState();
+                if (st === 1 || st === 3) {
+                  ytPlayer.pauseVideo();
+                } else {
+                  if (st === 0 && ytPlayer.seekTo) ytPlayer.seekTo(0, true);
+                  ytPlayer.playVideo();
+                }
+              } catch (e) {}
+            }
+            function ytSeekTo(sec) {
+              try { if (ytPlayer && ytPlayer.seekTo) ytPlayer.seekTo(Math.max(0, sec), true); } catch (e) {}
+            }
+            function ytSeekBy(deltaSec) {
+              try {
+                if (ytPlayer && ytPlayer.getCurrentTime && ytPlayer.seekTo) {
+                  var cur = ytPlayer.getCurrentTime() || 0;
+                  ytPlayer.seekTo(Math.max(0, cur + deltaSec), true);
+                }
+              } catch (e) {}
+            }
+            function ytSetRate(rate) {
+              try { if (ytPlayer && ytPlayer.setPlaybackRate) ytPlayer.setPlaybackRate(rate); } catch (e) {}
+            }
+
+            function loadFallbackIframe() {
+              if (ytReady || fallbackLoaded) return;
+              fallbackLoaded = true;
+              var wrap = document.getElementById('wrap');
+              wrap.innerHTML = '<iframe allow="autoplay; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" src=' + $qFallback + '></iframe>';
+              try { if (window.YtAndroid) YtAndroid.onReady(0); } catch (e) {}
+              try { if (window.YtAndroid) YtAndroid.onState(true, false, false); } catch (e) {}
+            }
+
+            window.onYouTubeIframeAPIReady = function() {
+              if (fallbackLoaded || !$qVideoId) { loadFallbackIframe(); return; }
+              ytPlayer = new YT.Player('player', {
+                videoId: $qVideoId,
+                width: '100%',
+                height: '100%',
+                playerVars: {
+                  autoplay: 1,
+                  playsinline: 1,
+                  controls: 0,
+                  rel: 0,
+                  modestbranding: 1,
+                  iv_load_policy: 3,
+                  fs: 0,
+                  disablekb: 1,
+                  cc_load_policy: 0,
+                  start: $startSec,
+                  origin: $qOrigin
+                },
+                events: {
+                  onReady: function(ev) {
+                    ytReady = true;
+                    try { ev.target.setPlaybackRate($playbackSpeed); } catch (e) {}
+                    try { ev.target.playVideo(); } catch (e) {}
+                    var dur = 0;
+                    try { dur = Math.round((ev.target.getDuration() || 0) * 1000); } catch (e) {}
+                    try { if (window.YtAndroid) YtAndroid.onReady(dur); } catch (e) {}
+                  },
+                  onStateChange: function(ev) {
+                    var st = ev.data;
+                    var playing = (st === 1);
+                    var buffering = (st === 3 || st === -1);
+                    var ended = (st === 0);
+                    try { if (window.YtAndroid) YtAndroid.onState(playing, buffering, ended); } catch (e) {}
+                  },
+                  onError: function() {
+                    loadFallbackIframe();
+                  }
+                }
+              });
+            };
+
+            setInterval(function() {
+              try {
+                if (!ytPlayer || !ytReady || !ytPlayer.getCurrentTime) return;
+                var pos = Math.round((ytPlayer.getCurrentTime() || 0) * 1000);
+                var dur = Math.round((ytPlayer.getDuration() || 0) * 1000);
+                var frac = ytPlayer.getVideoLoadedFraction ? (ytPlayer.getVideoLoadedFraction() || 0) : 0;
+                var buf = dur > 0 ? Math.round(dur * frac) : 0;
+                if (window.YtAndroid) YtAndroid.onProgress(pos, dur, buf);
+              } catch (e) {}
+            }, 300);
+
+            setTimeout(function() {
+              if (!ytReady) loadFallbackIframe();
+            }, 4500);
+
+            var tag = document.createElement('script');
+            tag.src = 'https://www.youtube.com/iframe_api';
+            document.head.appendChild(tag);
           </script>
         </body>
         </html>
         """.trimIndent()
     }
 
+    val jsBridge = remember {
+        object {
+            @JavascriptInterface
+            fun onReady(durMs: Long) {
+                mainHandler.post { latestOnReady(durMs) }
+            }
+
+            @JavascriptInterface
+            fun onState(playing: Boolean, buffering: Boolean, ended: Boolean) {
+                mainHandler.post { latestOnStateChanged(playing, buffering, ended) }
+            }
+
+            @JavascriptInterface
+            fun onProgress(posMs: Long, durMs: Long, bufMs: Long) {
+                mainHandler.post { latestOnProgress(posMs, durMs, bufMs) }
+            }
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             val wv = holderRef[0] ?: return@LifecycleEventObserver
             when (event) {
-                Lifecycle.Event.ON_STOP -> wv.onPause()
+                Lifecycle.Event.ON_STOP -> {
+                    wv.evaluateJavascript("if(window.ytPause){window.ytPause();}", null)
+                    wv.onPause()
+                }
                 Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> wv.onResume()
                 else -> Unit
             }
@@ -1679,6 +1915,8 @@ private fun YouTubeEmbedPlayerView(
             WebView(ctx).apply {
                 setBackgroundColor(android.graphics.Color.BLACK)
                 keepScreenOn = true
+                isClickable = false
+                isFocusable = false
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -1690,38 +1928,36 @@ private fun YouTubeEmbedPlayerView(
                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     userAgentString = MovieBoxDirectClient.CHROME_USER_AGENT
                 }
+                addJavascriptInterface(jsBridge, "YtAndroid")
                 webChromeClient = WebChromeClient()
                 webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        latestOnReady()
-                    }
-
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                         val target = request?.url ?: return false
                         val urlStr = target.toString()
                         if (urlStr.contains("youtube.com/embed/") || urlStr.contains("youtube-nocookie.com/embed/")) {
                             return false
                         }
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, target))
-                        }
                         return true
                     }
                 }
-                tag = resolvedEmbedUrl
+                tag = videoId.ifBlank { fallbackIframeUrl }
                 loadDataWithBaseURL("$appOrigin/", htmlPage, "text/html", "utf-8", null)
                 holderRef[0] = this
+                latestOnWebViewReady(this)
             }
         },
         update = { wv ->
             holderRef[0] = wv
-            if (wv.tag != resolvedEmbedUrl) {
-                wv.tag = resolvedEmbedUrl
+            val key = videoId.ifBlank { fallbackIframeUrl }
+            if (wv.tag != key) {
+                wv.tag = key
                 wv.loadDataWithBaseURL("$appOrigin/", htmlPage, "text/html", "utf-8", null)
             }
         },
         onRelease = { wv ->
             holderRef[0] = null
+            latestOnWebViewReady(null)
+            wv.removeJavascriptInterface("YtAndroid")
             wv.stopLoading()
             wv.loadUrl("about:blank")
             wv.destroy()

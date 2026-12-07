@@ -137,6 +137,7 @@ fun HomeScreen(
     onSelectSeriesSubTab: (String) -> Unit = {},
     onOpenSection: (title: String, categoryPath: String, items: List<MediaItem>) -> Unit = { _, _, _ -> },
     onLoadMoreHomeTab: () -> Unit = {},
+    onLoadMoreHomeDiscover: () -> Unit = {},
     activeNoticeConfig: RemoteAppConfig? = null,
     onDismissNotice: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -654,7 +655,11 @@ fun HomeScreen(
                             }
 
                                 item(key = "moviebox_categories_strip") {
-                                SectionHeaderRow(title = stringResource(R.string.browse_genres))
+                                SectionHeaderRow(
+                                    title = stringResource(R.string.browse_genres),
+                                    actionLabel = seeAllText,
+                                    onActionClick = onOpenSearch
+                                )
                                 Spacer(modifier = Modifier.height(12.dp))
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -662,24 +667,8 @@ fun HomeScreen(
                                 ) {
                                     item {
                                         CategoryBannerChip(
-                                            label = "Explore All",
-                                            previewImageUrl = genrePreviews.getOrNull(0),
-                                            accentColors = listOf(ObsidianCard, ObsidianCard),
-                                            onClick = onOpenSearch
-                                        )
-                                    }
-                                    item {
-                                        CategoryBannerChip(
-                                            label = "Blockbusters",
-                                            previewImageUrl = genrePreviews.getOrNull(1),
-                                            accentColors = listOf(ObsidianCard, ObsidianCard),
-                                            onClick = { onSelectTab("Movies") }
-                                        )
-                                    }
-                                    item {
-                                        CategoryBannerChip(
                                             label = "Bangla Natok",
-                                            previewImageUrl = genrePreviews.getOrNull(2),
+                                            previewImageUrl = genrePreviews.getOrNull(0),
                                             accentColors = listOf(ObsidianCard, ObsidianCard),
                                             onClick = { onSelectTab("Natok") }
                                         )
@@ -687,15 +676,63 @@ fun HomeScreen(
                                     item {
                                         CategoryBannerChip(
                                             label = "Songs & Music",
-                                            previewImageUrl = genrePreviews.getOrNull(3),
+                                            previewImageUrl = genrePreviews.getOrNull(1),
                                             accentColors = listOf(ObsidianCard, ObsidianCard),
                                             onClick = { onSelectTab("Music") }
                                         )
                                     }
                                     item {
                                         CategoryBannerChip(
-                                            label = "Asian Dramas",
+                                            label = "Bengali Cinema",
+                                            previewImageUrl = genrePreviews.getOrNull(2),
+                                            accentColors = listOf(ObsidianCard, ObsidianCard),
+                                            onClick = { onOpenSection("Bengali & Kolkata Cinema", "genre:bengali", emptyList()) }
+                                        )
+                                    }
+                                    item {
+                                        CategoryBannerChip(
+                                            label = "Bollywood",
+                                            previewImageUrl = genrePreviews.getOrNull(3),
+                                            accentColors = listOf(ObsidianCard, ObsidianCard),
+                                            onClick = { onOpenSection("Bollywood Blockbusters", "genre:bollywood", emptyList()) }
+                                        )
+                                    }
+                                    item {
+                                        CategoryBannerChip(
+                                            label = "Action & Sci-Fi",
                                             previewImageUrl = genrePreviews.getOrNull(4),
+                                            accentColors = listOf(ObsidianCard, ObsidianCard),
+                                            onClick = { onOpenSection("Action & Sci-Fi", "genre:action", emptyList()) }
+                                        )
+                                    }
+                                    item {
+                                        CategoryBannerChip(
+                                            label = "Horror",
+                                            previewImageUrl = genrePreviews.getOrNull(5),
+                                            accentColors = listOf(ObsidianCard, ObsidianCard),
+                                            onClick = { onOpenSection("Horror & Supernatural", "genre:horror", emptyList()) }
+                                        )
+                                    }
+                                    item {
+                                        CategoryBannerChip(
+                                            label = "Thriller",
+                                            previewImageUrl = genrePreviews.getOrNull(6),
+                                            accentColors = listOf(ObsidianCard, ObsidianCard),
+                                            onClick = { onOpenSection("Thriller & Crime", "genre:thriller", emptyList()) }
+                                        )
+                                    }
+                                    item {
+                                        CategoryBannerChip(
+                                            label = "Romance",
+                                            previewImageUrl = genrePreviews.getOrNull(7),
+                                            accentColors = listOf(ObsidianCard, ObsidianCard),
+                                            onClick = { onOpenSection("Romance & Comedy", "genre:romance", emptyList()) }
+                                        )
+                                    }
+                                    item {
+                                        CategoryBannerChip(
+                                            label = "K-Drama",
+                                            previewImageUrl = genrePreviews.getOrNull(8),
                                             accentColors = listOf(ObsidianCard, ObsidianCard),
                                             onClick = { onSelectTab("Dramas") }
                                         )
@@ -703,7 +740,7 @@ fun HomeScreen(
                                     item {
                                         CategoryBannerChip(
                                             label = "Top Anime",
-                                            previewImageUrl = genrePreviews.getOrNull(5),
+                                            previewImageUrl = genrePreviews.getOrNull(9),
                                             accentColors = listOf(ObsidianCard, ObsidianCard),
                                             onClick = { onSelectTab("Anime") }
                                         )
@@ -711,9 +748,17 @@ fun HomeScreen(
                                     item {
                                         CategoryBannerChip(
                                             label = "Binge Series",
-                                            previewImageUrl = genrePreviews.getOrNull(6),
+                                            previewImageUrl = genrePreviews.getOrNull(10),
                                             accentColors = listOf(ObsidianCard, ObsidianCard),
                                             onClick = { onSelectTab("Series") }
+                                        )
+                                    }
+                                    item {
+                                        CategoryBannerChip(
+                                            label = "Explore All",
+                                            previewImageUrl = genrePreviews.getOrNull(11),
+                                            accentColors = listOf(ObsidianCard, ObsidianCard),
+                                            onClick = onOpenSearch
                                         )
                                     }
                                 }
@@ -745,7 +790,10 @@ fun HomeScreen(
                                 }
                             }
 
-                            items(feed.sections, key = { it.id }) { section ->
+                            val combinedHomeSections = (feed.sections + homeState.curatedShelves)
+                                .distinctBy { it.title.lowercase().trim() }
+
+                            items(combinedHomeSections, key = { it.id }) { section ->
                                 SectionHeaderRow(
                                     title = section.title,
                                     actionLabel = seeAllText,
@@ -759,7 +807,7 @@ fun HomeScreen(
                                     horizontalArrangement = Arrangement.spacedBy(11.dp)
                                 ) {
                                     itemsIndexed(
-                                        section.items.take(15),
+                                        section.items.take(18),
                                         key = { idx, item -> "${section.id}_${item.id}_$idx" }
                                     ) { idx, item ->
                                         PosterCard(
@@ -798,12 +846,15 @@ fun HomeScreen(
                                 }
                             }
 
-                            if (unseenPopularPool.size >= 6) {
+                            val combinedDiscoverGrid = (unseenPopularPool.take(24) + homeState.discoverMoreItems)
+                                .distinctBy { it.title.lowercase().trim() }
+
+                            if (combinedDiscoverGrid.size >= 3) {
                                 item(key = "most_trending_header") {
                                     SectionHeaderRow(title = stringResource(R.string.most_popular))
                                     Spacer(modifier = Modifier.height(12.dp))
                                 }
-                                val popularRows = unseenPopularPool.take(18).chunked(3)
+                                val popularRows = combinedDiscoverGrid.chunked(3)
                                 itemsIndexed(
                                     popularRows,
                                     key = { idx, row -> "pop_${idx}_${row.firstOrNull()?.id.orEmpty()}" }
@@ -824,6 +875,51 @@ fun HomeScreen(
                                         }
                                         repeat(3 - rowItems.size) {
                                             Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (homeState.canLoadMoreDiscover) {
+                                item(key = "home_discover_load_more") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 18.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = ObsidianCard,
+                                            border = BorderStroke(0.9.dp, GlassHairline),
+                                            onClick = {
+                                                if (!homeState.isLoadingDiscoverMore) onLoadMoreHomeDiscover()
+                                            }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                if (homeState.isLoadingDiscoverMore) {
+                                                    CircularProgressIndicator(
+                                                        color = PureWhite,
+                                                        strokeWidth = 2.dp,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Loading more…",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = TextPrimary
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = "Load More Movies & Shows",
+                                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = PureWhite
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -907,27 +1003,16 @@ private fun FloatingHomeTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Minimal Editorial Brand Mark + Wordmark (Apple TV+ / Netflix Style)
-            Row(
+            // Minimal Editorial Brand Mark Only (Clean Netflix-Style Icon + Wide Search Bar)
+            Box(
                 modifier = Modifier
                     .height(40.dp)
                     .testTag("source_switcher_chip"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                contentAlignment = Alignment.Center
             ) {
                 CineNovaBrandMark(
-                    size = 30.dp,
-                    cornerRadius = 8.dp
-                )
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
-                        letterSpacing = (-0.4).sp
-                    ),
-                    color = PureWhite,
-                    maxLines = 1
+                    size = 34.dp,
+                    cornerRadius = 9.dp
                 )
             }
 

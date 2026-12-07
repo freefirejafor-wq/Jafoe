@@ -520,10 +520,43 @@ class YouTubeFeedClient {
         )
     }
 
+    /**
+     * Fetches related YouTube videos for the "More Like This" shelf under a YouTube video.
+     */
+    suspend fun fetchRelated(item: MediaItem, maxResults: Int = 12): List<MediaItem> =
+        withContext(Dispatchers.IO) {
+            val isMusic = item.languageBadge.equals("Song", ignoreCase = true) ||
+                item.genres.any { it.equals("Music", ignoreCase = true) }
+            val querySeed = buildString {
+                val cleanChannel = item.country.trim()
+                if (cleanChannel.isNotBlank() && !cleanChannel.equals("YouTube", ignoreCase = true)) {
+                    append(cleanChannel)
+                    append(if (isMusic) " song" else " bangla natok")
+                } else {
+                    append(item.title.split("|", "-", "•").firstOrNull()?.trim().orEmpty().take(36))
+                    if (!isMusic) append(" bangla natok")
+                }
+            }.trim()
+
+            val searched = if (querySeed.length >= 3) {
+                runCatching { searchYouTube(querySeed, maxResults = maxResults + 4, page = 1) }
+                    .getOrDefault(emptyList())
+                    .filterNot { it.id == item.id }
+            } else {
+                emptyList()
+            }
+            if (searched.size >= 4) {
+                return@withContext searched.take(maxResults)
+            }
+            val (natoks, music) = runCatching { fetchFeeds() }.getOrDefault(emptyList<MediaItem>() to emptyList())
+            val pool = if (isMusic) music else natoks
+            (searched + pool).distinctBy { it.id }.filterNot { it.id == item.id }.take(maxResults)
+        }
+
     fun buildStreams(item: MediaItem): List<StreamOption> {
         val videoId = extractRawVideoIdFromMedia(item)
         if (videoId.isBlank()) return emptyList()
-        val embedUrl = "https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1&fs=1"
+        val embedUrl = "https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&controls=0&rel=0&modestbranding=1&iv_load_policy=3&fs=0&disablekb=1"
         return listOf(
             StreamOption(
                 id = "yt_stream_$videoId",

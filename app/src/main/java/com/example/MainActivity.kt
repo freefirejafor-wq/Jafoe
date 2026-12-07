@@ -625,6 +625,7 @@ fun CinedorMainShell(
                                     currentTab = CinedorTab.EXPLORE
                                 },
                                 onLoadMoreHomeTab = { viewModel.loadMoreHomeTab() },
+                                onLoadMoreHomeDiscover = { viewModel.loadMoreHomeDiscover() },
                                 activeNoticeConfig = remoteConfig.takeIf {
                                     it.hasActiveNotice && !remoteConfigState.noticeDismissed
                                 },

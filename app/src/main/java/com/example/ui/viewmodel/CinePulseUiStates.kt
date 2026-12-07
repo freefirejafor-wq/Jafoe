@@ -5,6 +5,7 @@ import com.example.data.model.CategoryChip
 import com.example.data.model.ContentSource
 import com.example.data.model.FilterOptions
 import com.example.data.model.HomeFeed
+import com.example.data.model.HomeSection
 import com.example.data.model.MediaItem
 import com.example.data.model.ReelItem
 import com.example.data.model.StreamOption
@@ -33,7 +34,12 @@ data class HomeUiState(
     val subTabMovies: List<MediaItem> = emptyList(),
     val subTabSeries: List<MediaItem> = emptyList(),
     val isSubTabMoviesLoading: Boolean = false,
-    val isSubTabSeriesLoading: Boolean = false
+    val isSubTabSeriesLoading: Boolean = false,
+    val curatedShelves: List<HomeSection> = emptyList(),
+    val discoverMoreItems: List<MediaItem> = emptyList(),
+    val discoverMorePage: Int = 1,
+    val canLoadMoreDiscover: Boolean = true,
+    val isLoadingDiscoverMore: Boolean = false
 )
 
 data class ExploreUiState(

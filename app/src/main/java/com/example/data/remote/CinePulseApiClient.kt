@@ -280,7 +280,7 @@ class CinePulseApiClient(
                 (mergeDeadlineAt - System.currentTimeMillis()).coerceAtLeast(minMs)
 
             val workerFeed = withTimeoutOrNull(remainingMs(if (hasFastPrimary) 300L else 2800L)) { workerDeferred.await() }
-            val directMlbdFeed = withTimeoutOrNull(remainingMs(if (source == ContentSource.MOVIELINKBD) 3600L else 700L)) {
+            val directMlbdFeed = withTimeoutOrNull(remainingMs(if (source == ContentSource.MOVIELINKBD) 3600L else 1600L)) {
                 directMlbdDeferred.await()
             }
             val workerMlbdFeed = if (directMlbdFeed != null && (directMlbdFeed.sections.isNotEmpty() || directMlbdFeed.banners.isNotEmpty())) {
@@ -754,12 +754,99 @@ class CinePulseApiClient(
         return CinePulseJsonParser.parseCategories(body, safeMode)
     }
 
+    /**
+     * Fetches 8 rich curated genre & regional shelves in parallel for the Home screen
+     * so scrolling Home feels like a full Netflix / Apple TV+ streaming catalog.
+     */
+    suspend fun fetchCuratedHomeShelves(
+        source: ContentSource,
+        safeMode: Boolean,
+        lang: String = "en"
+    ): List<com.example.data.model.HomeSection> = supervisorScope {
+        data class ShelfSpec(
+            val id: String,
+            val title: String,
+            val categoryPath: String,
+            val fetcher: suspend () -> List<MediaItem>
+        )
+
+        val specs = listOf(
+            ShelfSpec("curated_bengali", "Bengali & Kolkata Cinema", "genre:bengali") {
+                runCatching { filterCatalog(source, "movies", "Bengali", "", 1, safeMode, lang) }
+                    .getOrDefault(emptyList())
+                    .ifEmpty { runCatching { movieLinkBdDirect.search("Bangla", 1, safeMode) }.getOrDefault(emptyList()) }
+            },
+            ShelfSpec("curated_bollywood", "Bollywood Blockbusters", "genre:bollywood") {
+                runCatching { filterCatalog(source, "movies", "Bollywood", "", 1, safeMode, lang) }
+                    .getOrDefault(emptyList())
+                    .ifEmpty { runCatching { movieBoxDirect.search("Hindi", 1, lang, safeMode) }.getOrDefault(emptyList()) }
+            },
+            ShelfSpec("curated_action", "Action & Sci-Fi", "genre:action") {
+                runCatching { filterCatalog(source, "movies", "Action", "", 1, safeMode, lang) }
+                    .getOrDefault(emptyList())
+            },
+            ShelfSpec("curated_horror", "Horror & Supernatural", "genre:horror") {
+                runCatching { filterCatalog(source, "movies", "Horror", "", 1, safeMode, lang) }
+                    .getOrDefault(emptyList())
+            },
+            ShelfSpec("curated_thriller", "Thriller & Crime", "genre:thriller") {
+                runCatching { filterCatalog(source, "movies", "Thriller", "", 1, safeMode, lang) }
+                    .getOrDefault(emptyList())
+            },
+            ShelfSpec("curated_kdrama", "K-Drama & Asian Hits", "genre:kdrama") {
+                runCatching { filterCatalog(source, "drama", "", "", 1, safeMode, lang) }
+                    .getOrDefault(emptyList())
+            },
+            ShelfSpec("curated_anime", "Top Anime Series", "genre:anime") {
+                runCatching { filterCatalog(source, "anime", "", "", 1, safeMode, lang) }
+                    .getOrDefault(emptyList())
+            },
+            ShelfSpec("curated_romance", "Romance & Comedy", "genre:romance") {
+                runCatching { filterCatalog(source, "movies", "Romance", "", 1, safeMode, lang) }
+                    .getOrDefault(emptyList())
+            }
+        )
+
+        val jobs = specs.map { spec ->
+            async {
+                val list = withTimeoutOrNull(4500L) { spec.fetcher() }.orEmpty()
+                    .distinctBy { it.title.lowercase().trim() }
+                if (list.size >= 3) {
+                    com.example.data.model.HomeSection(
+                        id = spec.id,
+                        title = spec.title,
+                        items = list.take(18),
+                        categoryPath = spec.categoryPath
+                    )
+                } else {
+                    null
+                }
+            }
+        }
+        jobs.mapNotNull { it.await() }
+    }
+
     suspend fun getCatalog(category: String, page: Int, source: ContentSource, safeMode: Boolean, lang: String = "en"): List<MediaItem> = supervisorScope {
         if (category.equals("natok", ignoreCase = true) || category.equals("youtube_natok", ignoreCase = true)) {
             return@supervisorScope youTubeFeed.fetchNatokCatalog(page = page)
         }
         if (category.equals("music", ignoreCase = true) || category.equals("youtube_music", ignoreCase = true)) {
             return@supervisorScope youTubeFeed.fetchMusicCatalog(page = page)
+        }
+        if (category.startsWith("genre:", ignoreCase = true)) {
+            val gKey = category.substringAfter(":").trim().lowercase()
+            return@supervisorScope when (gKey) {
+                "anime" -> filterCatalog(source, "anime", "", "", page, safeMode, lang)
+                "kdrama", "drama" -> filterCatalog(source, "drama", "", "", page, safeMode, lang)
+                "series", "tv" -> filterCatalog(source, "tv", "", "", page, safeMode, lang)
+                "bengali" -> filterCatalog(source, "movies", "Bengali", "", page, safeMode, lang)
+                    .ifEmpty { runCatching { movieLinkBdDirect.search("Bangla", page, safeMode) }.getOrDefault(emptyList()) }
+                "bollywood" -> filterCatalog(source, "movies", "Bollywood", "", page, safeMode, lang)
+                    .ifEmpty { runCatching { movieBoxDirect.search("Hindi", page, lang, safeMode) }.getOrDefault(emptyList()) }
+                "south" -> runCatching { movieLinkBdDirect.search("South", page, safeMode) }.getOrDefault(emptyList())
+                    .ifEmpty { filterCatalog(source, "movies", "Action", "", page, safeMode, lang) }
+                else -> filterCatalog(source, "movies", gKey.replaceFirstChar { it.uppercase() }, "", page, safeMode, lang)
+            }
         }
         val isMlbdPath = category.startsWith("/ott/") ||
             category.startsWith("/genre/") ||
@@ -1186,7 +1273,11 @@ class CinePulseApiClient(
     suspend fun getDetails(item: MediaItem, safeMode: Boolean, lang: String = "en"): MediaDetail =
         withContext(Dispatchers.Default) {
         if (item.source.equals("youtube", ignoreCase = true) || item.id.startsWith("yt_")) {
-            return@withContext youTubeFeed.buildDetail(item)
+            val baseDetail = youTubeFeed.buildDetail(item)
+            val relatedYt = withTimeoutOrNull(3500L) {
+                runCatching { youTubeFeed.fetchRelated(item, maxResults = 12) }.getOrDefault(emptyList())
+            }.orEmpty()
+            return@withContext baseDetail.copy(related = relatedYt)
         }
         supervisorScope {
         val cacheKey = "${item.source}:${item.id}:${item.title}:$lang"

@@ -415,10 +415,27 @@ class CinePulseViewModel(
                             _homeState.update { it.copy(sportsLeagues = leagues) }
                         }
                     }
+                    val curatedShelvesJob = launch {
+                        val shelves = runCatching {
+                            apiClient.fetchCuratedHomeShelves(prefs.source, prefs.safeMode, prefs.language.code)
+                        }.getOrDefault(emptyList())
+                        if (shelves.isNotEmpty()) {
+                            _homeState.update { it.copy(curatedShelves = shelves) }
+                        }
+                    }
                     val feed = apiClient.getHome(prefs.source, prefs.language, prefs.safeMode, forceRefresh)
-                    _homeState.update { it.copy(feedState = UiState.Success(feed)) }
+                    _homeState.update {
+                        it.copy(
+                            feedState = UiState.Success(feed),
+                            discoverMoreItems = emptyList(),
+                            discoverMorePage = 1,
+                            canLoadMoreDiscover = true,
+                            isLoadingDiscoverMore = false
+                        )
+                    }
                     updatesJob.join()
                     leaguesJob.join()
+                    curatedShelvesJob.join()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -604,6 +621,47 @@ class CinePulseViewModel(
                         isLoadingMoreHomeTab = false
                     )
                 }
+            }
+        }
+    }
+
+    fun loadMoreHomeDiscover() {
+        val current = _homeState.value
+        if (current.isLoadingDiscoverMore || !current.canLoadMoreDiscover) return
+        val nextPage = current.discoverMorePage + 1
+        viewModelScope.launch {
+            _homeState.update { it.copy(isLoadingDiscoverMore = true) }
+            val prefs = preferences.value
+            val fetched = supervisorScope {
+                val movDef = async {
+                    runCatching {
+                        apiClient.filterCatalog(prefs.source, "movies", "", "", nextPage, prefs.safeMode, prefs.language.code)
+                    }.getOrDefault(emptyList())
+                }
+                val serDef = async {
+                    runCatching {
+                        apiClient.filterCatalog(prefs.source, "tv", "", "", nextPage, prefs.safeMode, prefs.language.code)
+                    }.getOrDefault(emptyList())
+                }
+                val m = movDef.await()
+                val s = serDef.await()
+                buildList {
+                    val maxLen = maxOf(m.size, s.size)
+                    for (i in 0 until maxLen) {
+                        if (i < m.size) add(m[i])
+                        if (i < s.size) add(s[i])
+                    }
+                }
+            }
+            val merged = (_homeState.value.discoverMoreItems + fetched)
+                .distinctBy { "${it.source.lowercase()}:${it.id}:${it.title.lowercase().trim()}" }
+            _homeState.update {
+                it.copy(
+                    discoverMoreItems = merged,
+                    discoverMorePage = nextPage,
+                    canLoadMoreDiscover = fetched.size >= 6,
+                    isLoadingDiscoverMore = false
+                )
             }
         }
     }
