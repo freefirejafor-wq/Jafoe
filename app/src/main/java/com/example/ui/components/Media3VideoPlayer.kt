@@ -574,6 +574,9 @@ fun CinePulseVideoPlayer(
         mutableStateOf<Triple<String, String, Int?>?>(null)
     }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var activeSubtitleScale by remember(subtitleScale) { mutableFloatStateOf(subtitleScale) }
+    var subtitleColorKey by remember { mutableStateOf("WHITE") }
+    var subtitlePillBg by remember { mutableStateOf(true) }
     var isTempBoosted by remember(stream.url) { mutableStateOf(false) }
     var resizeOption by remember { mutableStateOf(VideoResizeOption.FIT) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
@@ -1096,10 +1099,16 @@ fun CinePulseVideoPlayer(
                 VideoResizeOption.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                 VideoResizeOption.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
             }
-            val banglaCaptionStyle = remember {
+            val banglaCaptionStyle = remember(subtitleColorKey, subtitlePillBg) {
+                val fgColor = when (subtitleColorKey) {
+                    "GOLD" -> 0xFFFFD54F.toInt()
+                    "CYAN" -> 0xFF4DD0E1.toInt()
+                    else -> android.graphics.Color.WHITE
+                }
+                val bgColor = if (subtitlePillBg) 0xE0090C12.toInt() else android.graphics.Color.TRANSPARENT
                 CaptionStyleCompat(
-                    android.graphics.Color.WHITE,
-                    0xE0090C12.toInt(),
+                    fgColor,
+                    bgColor,
                     android.graphics.Color.TRANSPARENT,
                     CaptionStyleCompat.EDGE_TYPE_OUTLINE,
                     android.graphics.Color.BLACK,
@@ -1123,7 +1132,7 @@ fun CinePulseVideoPlayer(
                             setBottomPaddingFraction(
                                 if (playerControlsShown && !isInPipMode) (if (isFullscreen) 0.24f else 0.30f) else 0.08f
                             )
-                            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleScale)
+                            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * activeSubtitleScale)
                             visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
                         }
                         layoutParams = ViewGroup.LayoutParams(
@@ -1323,6 +1332,12 @@ fun CinePulseVideoPlayer(
                 onTranslateMovieToBangla = onTranslateMovieToBangla,
                 onEnterPip = onEnterPip,
                 onControlsVisibilityChanged = { playerControlsShown = it },
+                subtitleScale = activeSubtitleScale,
+                subtitleColorKey = subtitleColorKey,
+                subtitlePillBg = subtitlePillBg,
+                onSelectSubtitleScale = { activeSubtitleScale = it },
+                onSelectSubtitleColor = { subtitleColorKey = it },
+                onToggleSubtitleBg = { subtitlePillBg = it },
                 modifier = Modifier.fillMaxSize()
             )
         } else if (isYouTubeMode && !isInPipMode) {

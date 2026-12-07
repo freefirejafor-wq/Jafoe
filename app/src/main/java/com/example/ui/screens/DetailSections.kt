@@ -53,6 +53,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -121,6 +123,7 @@ internal fun DetailHeaderMetaSection(
     val isDownloadDone = currentDownloadRecord?.status == DownloadStatus.COMPLETED &&
         currentDownloadRecord.localFilePath.isNotBlank()
     val isDownloadActive = currentDownloadRecord?.isActive == true
+    val haptics = LocalHapticFeedback.current
 
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
         Row(
@@ -166,29 +169,49 @@ internal fun DetailHeaderMetaSection(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Icon(
-                imageVector = if (displayItem.mediaType == MediaCategoryType.MOVIE) {
-                    CinedorIcons.Movie
-                } else {
-                    CinedorIcons.LiveTv
-                },
-                contentDescription = null,
-                tint = TextSecondary,
-                modifier = Modifier.size(15.dp)
-            )
             if (displayItem.rating.isNotBlank()) {
-                Icon(
-                    imageVector = Icons.Rounded.Star,
-                    contentDescription = null,
-                    tint = CinemaGold,
-                    modifier = Modifier.size(14.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(CinemaGold.copy(alpha = 0.14f))
+                        .border(0.6.dp, CinemaGold.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = CinemaGold,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = displayItem.rating,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 11.sp
+                        ),
+                        color = CinemaGold
+                    )
+                }
+            }
+            val qualText = displayItem.qualityBadge.trim().ifBlank { "HD" }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(5.dp))
+                    .padding(horizontal = 5.5.dp, vertical = 2.dp)
+            ) {
                 Text(
-                    text = displayItem.rating,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = CinemaGold
+                    text = qualText.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp
+                    ),
+                    color = PureWhite
                 )
             }
             val metaTail = buildList {
@@ -203,9 +226,8 @@ internal fun DetailHeaderMetaSection(
                 }
             }
             if (metaTail.isNotEmpty()) {
-                val prefix = if (displayItem.rating.isNotBlank()) "• " else ""
                 Text(
-                    text = prefix + metaTail.joinToString(" • "),
+                    text = metaTail.joinToString(" • "),
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
                     color = TextSecondary,
                     maxLines = 1,
@@ -303,7 +325,10 @@ internal fun DetailHeaderMetaSection(
                     icon = if (isInWatchlist) Icons.Rounded.Check else CinedorIcons.PlaylistAdd,
                     label = stringResource(if (isInWatchlist) R.string.in_my_list else R.string.my_list),
                     active = isInWatchlist,
-                    onClick = onToggleWatchlist,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onToggleWatchlist()
+                    },
                     testTag = "detail_watchlist_button"
                 )
             }

@@ -67,6 +67,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -436,6 +437,19 @@ fun ExploreScreen(
         LaunchedEffect(state.query, state.hasSubmittedSearch) {
             if (state.query.isNotBlank() && !state.hasSubmittedSearch) {
                 bodyListState.scrollToItem(0)
+            }
+        }
+        // Auto Infinite Scroll for Search, YouTube, Platform, and Category results
+        LaunchedEffect(bodyListState, isShowingResults, state.canLoadMore, state.isLoadingMore) {
+            if (!isShowingResults) return@LaunchedEffect
+            snapshotFlow {
+                val info = bodyListState.layoutInfo
+                val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible to info.totalItemsCount
+            }.collect { (lastVisible, total) ->
+                if (total >= 4 && lastVisible >= total - 3 && state.canLoadMore && !state.isLoadingMore) {
+                    onLoadMore()
+                }
             }
         }
         LazyColumn(

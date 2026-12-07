@@ -10,6 +10,9 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.Icon as AndroidIcon
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -20,17 +23,27 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
@@ -43,8 +56,10 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,10 +68,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -89,11 +110,14 @@ import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryProfileScreen
 import com.example.ui.screens.ReelsScreen
+import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinePulseTheme
 import com.example.ui.theme.CinedorIcons
+import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.OnPureWhite
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -422,6 +446,51 @@ fun CinedorMainShell(
     var showSecretControl by remember { mutableStateOf(false) }
     var bypassMaintenanceForOffline by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val shellContext = LocalContext.current
+    val shellHaptics = LocalHapticFeedback.current
+
+    // Live Network Connectivity Observer (shows Offline Vault banner & auto-reloads when online returns)
+    var isOnline by remember { mutableStateOf(true) }
+    var wasOffline by remember { mutableStateOf(false) }
+    DisposableEffect(shellContext) {
+        val cm = shellContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        fun checkOnlineNow(): Boolean {
+            if (cm == null) return true
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+        isOnline = checkOnlineNow()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                isOnline = true
+            }
+            override fun onLost(network: Network) {
+                isOnline = checkOnlineNow()
+            }
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                isOnline = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }
+        }
+        val registered = runCatching {
+            cm?.registerDefaultNetworkCallback(cb)
+            cm != null
+        }.getOrDefault(false)
+        onDispose {
+            if (registered) {
+                runCatching { cm?.unregisterNetworkCallback(cb) }
+            }
+        }
+    }
+    LaunchedEffect(isOnline) {
+        if (!isOnline) {
+            wasOffline = true
+        } else if (wasOffline) {
+            wasOffline = false
+            viewModel.loadHome(forceRefresh = true)
+            viewModel.refreshRemoteConfig(showToast = false)
+        }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.toastEvents.collect { msg ->
@@ -725,6 +794,76 @@ fun CinedorMainShell(
                     }
                 }
 
+                // Smart Offline Connectivity Banner (1-tap jump to Offline Vault, auto-hides & reloads when back online)
+                AnimatedVisibility(
+                    visible = !isOnline && currentTab != CinedorTab.DOWNLOADS && !showLaunchSplash,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(180)),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            bottom = if (useNavRail) 18.dp else 80.dp
+                        )
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ObsidianCard.copy(alpha = 0.96f),
+                        border = BorderStroke(0.8.dp, GlassHairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(CinemaRed)
+                                )
+                                Text(
+                                    text = "No Internet Connection",
+                                    style = androidx.compose.material3.MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp
+                                    ),
+                                    color = TextPrimary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(PureWhite)
+                                    .clickable {
+                                        shellHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        currentTab = CinedorTab.DOWNLOADS
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Open Vault",
+                                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
+                                    ),
+                                    color = OnPureWhite
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (!useNavRail && !(currentTab == CinedorTab.REELS && isShortsFullScreen)) {
                     val activeDestination = when (currentTab) {
                         CinedorTab.HOME -> CinedorNavDestination.HOME
@@ -738,6 +877,7 @@ fun CinedorMainShell(
                         shortsThumbUrl = shortsThumbUrl,
                         activeDownloadCount = activeDownloadCount,
                         onSelectDestination = { dest ->
+                            shellHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             currentTab = when (dest) {
                                 CinedorNavDestination.HOME -> CinedorTab.HOME
                                 CinedorNavDestination.EXPLORE -> CinedorTab.EXPLORE

@@ -488,6 +488,12 @@ internal fun SmartPlayerSettingsDrawer(
     streamDialogueTranslateEnabled: Boolean = true,
     onToggleStreamDialogueTranslate: () -> Unit = {},
     onTranslateMovieToBangla: () -> Unit = {},
+    subtitleScale: Float = 1.0f,
+    subtitleColorKey: String = "WHITE",
+    subtitlePillBg: Boolean = true,
+    onSelectSubtitleScale: (Float) -> Unit = {},
+    onSelectSubtitleColor: (String) -> Unit = {},
+    onToggleSubtitleBg: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -801,6 +807,45 @@ internal fun SmartPlayerSettingsDrawer(
                                     text = track.label,
                                     selected = selectedCaption?.url == track.url,
                                     onClick = { onSelectCaption(track) }
+                                )
+                            }
+                        }
+
+                        // Subtitle Pro Appearance (Size • Color • Background)
+                        val sizeChoices = remember { listOf("S" to 0.85f, "M" to 1.0f, "L" to 1.22f, "XL" to 1.45f) }
+                        val colorChoices = remember { listOf("WHITE" to "White", "GOLD" to "Yellow", "CYAN" to "Cyan") }
+                        val activeSizeLabel = sizeChoices.minByOrNull { kotlin.math.abs(it.second - subtitleScale) }?.first ?: "M"
+                        SettingsSectionHeader(
+                            icon = CinedorIcons.Tune,
+                            title = "Subtitle Style",
+                            badge = "$activeSizeLabel • ${if (subtitlePillBg) "Dark Box" else "Clear"}"
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            sizeChoices.forEach { (label, scaleVal) ->
+                                SmartSettingPill(
+                                    text = label,
+                                    selected = kotlin.math.abs(subtitleScale - scaleVal) < 0.08f,
+                                    onClick = { onSelectSubtitleScale(scaleVal) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            contentPadding = PaddingValues(end = 4.dp)
+                        ) {
+                            items(colorChoices, key = { it.first }) { (key, label) ->
+                                SmartSettingPill(
+                                    text = label,
+                                    selected = subtitleColorKey == key,
+                                    onClick = { onSelectSubtitleColor(key) }
+                                )
+                            }
+                            item {
+                                SmartSettingPill(
+                                    text = if (subtitlePillBg) "Box: Dark" else "Box: Clear",
+                                    selected = subtitlePillBg,
+                                    onClick = { onToggleSubtitleBg(!subtitlePillBg) }
                                 )
                             }
                         }

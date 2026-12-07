@@ -34,17 +34,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -116,6 +120,7 @@ private val HomeTopTabs = listOf(
 private val MovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Bollywood")
 private val SeriesSubTabs = listOf("Top Series", "Anime", "Asian Drama", "Indian Drama")
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     homeState: HomeUiState,
@@ -301,12 +306,55 @@ fun HomeScreen(
     }
 
     val seeAllText = stringResource(R.string.see_all)
+    var isPullRefreshing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(homeState.feedState) {
+        if (isPullRefreshing && homeState.feedState !is UiState.Loading) {
+            isPullRefreshing = false
+        }
+    }
+
+    // Automatic Infinite Scroll: smoothly loads next page when user nears the bottom
+    LaunchedEffect(
+        listState,
+        homeState.selectedTab,
+        homeState.canLoadMoreHomeTab,
+        homeState.isLoadingMoreHomeTab,
+        homeState.canLoadMoreDiscover,
+        homeState.isLoadingDiscoverMore
+    ) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible to info.totalItemsCount
+        }.collect { (lastVisible, total) ->
+            if (total >= 6 && lastVisible >= total - 3) {
+                when (homeState.selectedTab) {
+                    "All" -> if (homeState.canLoadMoreDiscover && !homeState.isLoadingDiscoverMore) {
+                        onLoadMoreHomeDiscover()
+                    }
+                    "Movies", "Series", "Anime", "Dramas", "Natok", "Music" ->
+                        if (homeState.canLoadMoreHomeTab && !homeState.isLoadingMoreHomeTab) {
+                            onLoadMoreHomeTab()
+                        }
+                }
+            }
+        }
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianBackground)
     ) {
+        PullToRefreshBox(
+            isRefreshing = isPullRefreshing,
+            onRefresh = {
+                isPullRefreshing = true
+                onRetry()
+            },
+            modifier = Modifier.fillMaxSize()
+        ) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -928,6 +976,7 @@ fun HomeScreen(
                     }
                 }
             }
+        }
         }
 
         FloatingHomeTopBar(

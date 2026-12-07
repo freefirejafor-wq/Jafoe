@@ -1,11 +1,19 @@
 package com.example.data.local
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.example.data.model.MediaItem
 import com.example.data.model.StreamOption
 import com.example.data.remote.CinePulseApiClient
@@ -47,8 +55,101 @@ class VideoDownloadManager(
     private val concurrencySemaphore = Semaphore(permits = MAX_CONCURRENT_DOWNLOADS)
 
     init {
+        ensureDownloadNotificationChannel()
         scope.launch {
             reconcileInterruptedDownloads()
+        }
+    }
+
+    private fun ensureDownloadNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                if (nm != null && nm.getNotificationChannel(DOWNLOAD_CHANNEL_ID) == null) {
+                    val channel = NotificationChannel(
+                        DOWNLOAD_CHANNEL_ID,
+                        "Offline Downloads",
+                        NotificationManager.IMPORTANCE_LOW
+                    ).apply {
+                        description = "Shows live download progress for saved movies and series"
+                        setShowBadge(false)
+                    }
+                    nm.createNotificationChannel(channel)
+                }
+            }
+        }
+    }
+
+    private fun canPostNotifications(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun notifIdFor(downloadId: String): Int = 41000 + (downloadId.hashCode() and 0x0FFF)
+
+    private fun postDownloadProgressNotification(
+        downloadId: String,
+        title: String,
+        downloadedBytes: Long,
+        totalBytes: Long
+    ) {
+        if (!canPostNotifications()) return
+        runCatching {
+            val pct = if (totalBytes > 0L) ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100) else -1
+            val dlMb = downloadedBytes / (1024.0 * 1024.0)
+            val contentText = if (totalBytes > 0L) {
+                val totMb = totalBytes / (1024.0 * 1024.0)
+                String.format(java.util.Locale.US, "%d%% • %.1f / %.1f MB", pct, dlMb, totMb)
+            } else {
+                String.format(java.util.Locale.US, "Downloading… %.1f MB", dlMb)
+            }
+            val builder = NotificationCompat.Builder(appContext, DOWNLOAD_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle(title)
+                .setContentText(contentText)
+                .setOnlyAlertOnce(true)
+                .setOngoing(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+            if (pct >= 0) {
+                builder.setProgress(100, pct, false)
+            } else {
+                builder.setProgress(0, 0, true)
+            }
+            NotificationManagerCompat.from(appContext).notify(notifIdFor(downloadId), builder.build())
+        }
+    }
+
+    private fun postDownloadFinishedNotification(downloadId: String, title: String, succeeded: Boolean, detail: String = "") {
+        if (!canPostNotifications()) return
+        runCatching {
+            val builder = NotificationCompat.Builder(appContext, DOWNLOAD_CHANNEL_ID)
+                .setSmallIcon(
+                    if (succeeded) android.R.drawable.stat_sys_download_done
+                    else android.R.drawable.stat_notify_error
+                )
+                .setContentTitle(title)
+                .setContentText(
+                    if (succeeded) "Saved for offline playback in Vault"
+                    else detail.ifBlank { "Download failed" }
+                )
+                .setAutoCancel(true)
+                .setOngoing(false)
+                .setProgress(0, 0, false)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+            NotificationManagerCompat.from(appContext).notify(notifIdFor(downloadId), builder.build())
+        }
+    }
+
+    private fun cancelDownloadNotification(downloadId: String) {
+        runCatching {
+            NotificationManagerCompat.from(appContext).cancel(notifIdFor(downloadId))
         }
     }
 
@@ -201,6 +302,7 @@ class VideoDownloadManager(
     fun deleteDownload(downloadId: String) {
         pausedIds.add(downloadId)
         activeCalls.remove(downloadId)?.cancel()
+        cancelDownloadNotification(downloadId)
         val oldJob = activeJobs.remove(downloadId)
         oldJob?.cancel()
         scope.launch {
@@ -353,6 +455,7 @@ class VideoDownloadManager(
                                     body.byteStream().use { input ->
                                         val buffer = ByteArray(64 * 1024)
                                         var lastDbEmitMs = System.currentTimeMillis()
+                                        var lastNotifEmitMs = 0L
                                         while (isActive && !pausedIds.contains(record.id)) {
                                             val read = input.read(buffer)
                                             if (read == -1) break
@@ -361,19 +464,27 @@ class VideoDownloadManager(
                                             val now = System.currentTimeMillis()
                                             if (now - lastDbEmitMs >= 320L && isActive && !pausedIds.contains(record.id)) {
                                                 lastDbEmitMs = now
+                                                val effTotal = totalBytes.coerceAtLeast(downloaded)
                                                 repository.updateDownloadProgress(
                                                     id = record.id,
                                                     downloadedBytes = downloaded,
-                                                    totalBytes = totalBytes.coerceAtLeast(downloaded),
+                                                    totalBytes = effTotal,
                                                     status = DownloadStatus.DOWNLOADING
                                                 )
+                                                if (now - lastNotifEmitMs >= 950L) {
+                                                    lastNotifEmitMs = now
+                                                    postDownloadProgressNotification(record.id, record.title, downloaded, effTotal)
+                                                }
                                             }
                                         }
                                         out.flush()
                                     }
                                 }
 
-                                if (!isActive || pausedIds.contains(record.id)) return@withPermit
+                                if (!isActive || pausedIds.contains(record.id)) {
+                                    cancelDownloadNotification(record.id)
+                                    return@withPermit
+                                }
 
                                 if (finalFile.exists()) finalFile.delete()
                                 val renamed = partFile.renameTo(finalFile)
@@ -390,6 +501,7 @@ class VideoDownloadManager(
                                     status = DownloadStatus.COMPLETED,
                                     errorMessage = ""
                                 )
+                                postDownloadFinishedNotification(record.id, record.title, succeeded = true)
                                 succeeded = true
                             }
                         } finally {
@@ -415,6 +527,7 @@ class VideoDownloadManager(
                         status = DownloadStatus.FAILED,
                         errorMessage = lastError.take(140)
                     )
+                    postDownloadFinishedNotification(record.id, record.title, succeeded = false, detail = lastError.take(80))
                 }
             }
             activeJobs.remove(record.id)
@@ -425,6 +538,7 @@ class VideoDownloadManager(
 
     private companion object {
         const val TAG = "VideoDownloadMgr"
+        const val DOWNLOAD_CHANNEL_ID = "cinenova_downloads"
         const val MAX_CONCURRENT_DOWNLOADS = 2
         const val MIN_FREE_BYTES = 50L * 1024L * 1024L
     }

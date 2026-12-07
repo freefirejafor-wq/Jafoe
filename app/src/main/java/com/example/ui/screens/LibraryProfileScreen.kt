@@ -53,12 +53,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import coil.Coil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -518,16 +525,68 @@ fun LibraryProfileScreen(
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
 
+                    val cacheScope = rememberCoroutineScope()
+                    var cacheSizeBytes by remember { mutableLongStateOf(0L) }
+                    var isClearingCache by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) {
+                        cacheSizeBytes = withContext(Dispatchers.IO) {
+                            fun dirBytes(f: File?): Long {
+                                if (f == null || !f.exists()) return 0L
+                                if (f.isFile) return f.length()
+                                return f.listFiles()?.sumOf { dirBytes(it) } ?: 0L
+                            }
+                            dirBytes(File(context.cacheDir, "cinedor_image_cache")) +
+                                dirBytes(File(context.cacheDir, "updates"))
+                        }
+                    }
+                    val cacheLabel = remember(cacheSizeBytes, isClearingCache) {
+                        when {
+                            isClearingCache -> "Clearing…"
+                            cacheSizeBytes < 1024L * 1024L -> "${(cacheSizeBytes / 1024L).coerceAtLeast(0L)} KB"
+                            else -> String.format(java.util.Locale.US, "%.1f MB", cacheSizeBytes / (1024.0 * 1024.0))
+                        }
+                    }
+                    CleanMeRow(
+                        icon = CinedorIcons.DeleteOutline,
+                        title = "Clear Image Cache",
+                        trailingText = cacheLabel,
+                        onClick = {
+                            if (isClearingCache) return@CleanMeRow
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            isClearingCache = true
+                            cacheScope.launch {
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val loader = Coil.imageLoader(context)
+                                        loader.memoryCache?.clear()
+                                        loader.diskCache?.clear()
+                                    }
+                                    runCatching { File(context.cacheDir, "cinedor_image_cache").deleteRecursively() }
+                                    runCatching { File(context.cacheDir, "updates").deleteRecursively() }
+                                }
+                                cacheSizeBytes = 0L
+                                isClearingCache = false
+                                Toast.makeText(context, "Cache cleared successfully", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        testTag = "me_clear_cache_row"
+                    )
+
+                    HorizontalDivider(
+                        color = GlassSoftRim,
+                        thickness = 0.7.dp,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+
                     CleanMeRow(
                         icon = CinedorIcons.ShareForward,
                         title = stringResource(R.string.me_share_app, appName),
                         trailingText = null,
                         onClick = {
-                            val shareText = if (supportUrl.isNotBlank()) {
-                                "Watch HD movies, series, anime & shorts on $appName: $supportUrl"
-                            } else {
-                                "Watch HD movies, series, anime & shorts on $appName!"
+                            val shareLink = supportUrl.ifBlank {
+                                "https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest"
                             }
+                            val shareText = "Watch HD movies, series, Bangla natok & anime on $appName:\n$shareLink"
                             runCatching {
                                 val intent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"

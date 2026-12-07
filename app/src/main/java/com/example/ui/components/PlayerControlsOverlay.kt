@@ -63,7 +63,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -199,9 +201,16 @@ internal fun CinedorPlayerControlsOverlay(
     onTranslateMovieToBangla: () -> Unit = {},
     onEnterPip: (() -> Unit)? = null,
     onControlsVisibilityChanged: (Boolean) -> Unit = {},
+    subtitleScale: Float = 1.0f,
+    subtitleColorKey: String = "WHITE",
+    subtitlePillBg: Boolean = true,
+    onSelectSubtitleScale: (Float) -> Unit = {},
+    onSelectSubtitleColor: (String) -> Unit = {},
+    onToggleSubtitleBg: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val activity = remember(context) { context.findPlayerActivity() }
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -877,6 +886,7 @@ internal fun CinedorPlayerControlsOverlay(
                     ) {
                         IconButton(
                             onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 interactionTick++
                                 onSeekBy(-10_000L)
                             },
@@ -918,6 +928,7 @@ internal fun CinedorPlayerControlsOverlay(
                                     shape = CircleShape
                                 )
                                 .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     interactionTick++
                                     onTogglePlayPause()
                                 }
@@ -934,6 +945,7 @@ internal fun CinedorPlayerControlsOverlay(
 
                         IconButton(
                             onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 interactionTick++
                                 onSeekBy(10_000L)
                             },
@@ -1319,7 +1331,69 @@ internal fun CinedorPlayerControlsOverlay(
                 .padding(end = if (isFullscreen) 18.dp else 10.dp)
         )
 
-        // In-Player Smart Settings Drawer (Brightness, Sound, Speed, Quality, CC, Fit, Sleep Timer)
+        // Netflix-style One-Tap "Skip Intro (+85s)" floating pill during intro window
+        var introSkipped by remember(selectedStream.url) { mutableStateOf(false) }
+        val showSkipIntro = !introSkipped &&
+            !isLocked &&
+            !settingsDrawerOpen &&
+            !isBuffering &&
+            durationMs >= 10 * 60_000L &&
+            currentPositionMs in 5_000L..210_000L
+        AnimatedVisibility(
+            visible = showSkipIntro,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160)),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
+                .padding(
+                    end = if (isFullscreen) 22.dp else 14.dp,
+                    bottom = if (effectiveControlsVisible) {
+                        if (isFullscreen) 92.dp else 68.dp
+                    } else {
+                        if (isFullscreen) 24.dp else 14.dp
+                    }
+                )
+        ) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = PureWhite.copy(alpha = 0.94f),
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    introSkipped = true
+                    onSeekBy(85_000L)
+                    statusToastText = "Skipped Intro (+85s)"
+                    statusToastTick++
+                    interactionTick++
+                },
+                modifier = Modifier
+                    .border(0.75.dp, Color.Black.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                    .testTag("player_skip_intro_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Skip Intro",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.sp
+                        ),
+                        color = OnPureWhite
+                    )
+                    Icon(
+                        imageVector = CinedorIcons.SkipNext,
+                        contentDescription = "Skip Intro",
+                        tint = OnPureWhite,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+
+        // In-Player Smart Settings Drawer (Brightness, Sound, Speed, Quality, CC, Style, Fit, Sleep Timer)
         SmartPlayerSettingsDrawer(
             visible = settingsDrawerOpen && !isLocked,
             isFullscreen = isFullscreen,
@@ -1365,6 +1439,24 @@ internal fun CinedorPlayerControlsOverlay(
             streamDialogueTranslateEnabled = streamDialogueTranslateEnabled,
             onToggleStreamDialogueTranslate = onToggleStreamDialogueTranslate,
             onTranslateMovieToBangla = onTranslateMovieToBangla,
+            subtitleScale = subtitleScale,
+            subtitleColorKey = subtitleColorKey,
+            subtitlePillBg = subtitlePillBg,
+            onSelectSubtitleScale = { nextScale ->
+                onSelectSubtitleScale(nextScale)
+                statusToastText = "Subtitle Size Updated"
+                statusToastTick++
+            },
+            onSelectSubtitleColor = { nextColor ->
+                onSelectSubtitleColor(nextColor)
+                statusToastText = "Subtitle Color: $nextColor"
+                statusToastTick++
+            },
+            onToggleSubtitleBg = { nextBg ->
+                onToggleSubtitleBg(nextBg)
+                statusToastText = if (nextBg) "Subtitle Box: Dark" else "Subtitle Box: Clear"
+                statusToastTick++
+            },
             onDismiss = {
                 settingsDrawerOpen = false
                 interactionTick++
