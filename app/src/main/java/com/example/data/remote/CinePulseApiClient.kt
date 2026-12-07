@@ -154,7 +154,7 @@ class CinePulseApiClient(
         withContext(Dispatchers.IO) {
             if (!isApiKeyConfigured) {
                 throw CinePulseApiException(
-                    message = "API key not configured. Add CINEPULSE_API_KEY in AI Studio Secrets.",
+                    message = "Unable to connect right now. Check your internet connection and tap Retry.",
                     isAuthMissing = true,
                     httpCode = 401
                 )
@@ -174,7 +174,7 @@ class CinePulseApiClient(
                     val serverDetail = extractServerErrorMessage(body)
                     throw CinePulseApiException(
                         message = when {
-                            authError -> "Authentication failed (HTTP ${response.code}). Verify CINEPULSE_API_KEY in AI Studio Secrets."
+                            authError -> "Server connection unavailable (HTTP ${response.code}). Please tap Retry."
                             serverDetail.isNotBlank() -> "$serverDetail (HTTP ${response.code})"
                             else -> "CineNova API returned HTTP ${response.code}"
                         },

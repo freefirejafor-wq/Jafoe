@@ -670,16 +670,19 @@ fun CinePulseVideoPlayer(
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
             val fastLoadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    12_000,
-                    45_000,
-                    250,
-                    600
+                    20_000,
+                    60_000,
+                    400,
+                    1_500
                 )
+                .setBackBuffer(15_000, true)
+                .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
 
             ExoPlayer.Builder(context)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(fastLoadControl)
+                .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build()
                 .apply {
@@ -1007,6 +1010,7 @@ fun CinePulseVideoPlayer(
                 initialPositionMs = preservedPositionMs,
                 playbackSpeed = playbackSpeed,
                 backgroundAudioEnabled = backgroundAudioEnabled,
+                keepScreenAwake = isPlaying && playbackError == null,
                 onWebViewReady = { ytWebViewRef = it },
                 onReady = { durMs ->
                     isBuffering = false
@@ -1149,7 +1153,7 @@ fun CinePulseVideoPlayer(
                     if (view.player != exoPlayer) {
                         view.player = exoPlayer
                     }
-                    view.keepScreenOn = playbackError == null
+                    view.keepScreenOn = isPlaying && playbackError == null
                     view.useController = false
                     if (view.resizeMode != targetResizeMode) {
                         view.resizeMode = targetResizeMode
@@ -1161,7 +1165,7 @@ fun CinePulseVideoPlayer(
                         setBottomPaddingFraction(
                             if (playerControlsShown && !isInPipMode) (if (isFullscreen) 0.24f else 0.30f) else 0.08f
                         )
-                        setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleScale)
+                        setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * activeSubtitleScale)
                         visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
                     }
                 },
@@ -1772,6 +1776,7 @@ private fun YouTubeEmbedPlayerView(
     initialPositionMs: Long = 0L,
     playbackSpeed: Float = 1.0f,
     backgroundAudioEnabled: Boolean = false,
+    keepScreenAwake: Boolean = true,
     onWebViewReady: (WebView?) -> Unit = {},
     onReady: (Long) -> Unit,
     onStateChanged: (playing: Boolean, buffering: Boolean, ended: Boolean) -> Unit = { _, _, _ -> },
@@ -2020,6 +2025,7 @@ private fun YouTubeEmbedPlayerView(
         },
         update = { wv ->
             holderRef[0] = wv
+            wv.keepScreenOn = keepScreenAwake
             val key = videoId.ifBlank { fallbackIframeUrl }
             if (wv.tag != key) {
                 wv.tag = key

@@ -1058,28 +1058,31 @@ internal fun CinedorPlayerControlsOverlay(
                                     },
                                     testTag = "player_speed_button"
                                 )
-                                GlassTopPillButton(
-                                    icon = CinedorIcons.ClosedCaption,
-                                    label = if (isTranslatingBangla) "বাংলা…" else "Subtitles",
-                                    active = selectedCaption != null || isTranslatingBangla,
-                                    onClick = {
-                                        interactionTick++
-                                        settingsDrawerOpen = true
-                                    },
-                                    testTag = "player_caption_button"
-                                )
-                                GlassTopPillButton(
-                                    icon = CinedorIcons.Translate,
-                                    label = if (isTranslatingBangla) "বাংলা…" else "→ বাংলা",
-                                    active = BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(
-                                        selectedCaption ?: CaptionTrack("", "", "", "")
-                                    ) || streamDialogueTranslateEnabled,
-                                    onClick = {
-                                        interactionTick++
-                                        onTranslateMovieToBangla()
-                                    },
-                                    testTag = "player_translate_bangla_button"
-                                )
+                                val isYouTubeStream = selectedStream.format.equals("YOUTUBE", ignoreCase = true)
+                                if (!isYouTubeStream) {
+                                    GlassTopPillButton(
+                                        icon = CinedorIcons.ClosedCaption,
+                                        label = if (isTranslatingBangla) "বাংলা…" else "Subtitles",
+                                        active = selectedCaption != null || isTranslatingBangla,
+                                        onClick = {
+                                            interactionTick++
+                                            settingsDrawerOpen = true
+                                        },
+                                        testTag = "player_caption_button"
+                                    )
+                                    GlassTopPillButton(
+                                        icon = CinedorIcons.Translate,
+                                        label = if (isTranslatingBangla) "বাংলা…" else "→ বাংলা",
+                                        active = BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(
+                                            selectedCaption ?: CaptionTrack("", "", "", "")
+                                        ) || streamDialogueTranslateEnabled,
+                                        onClick = {
+                                            interactionTick++
+                                            onTranslateMovieToBangla()
+                                        },
+                                        testTag = "player_translate_bangla_button"
+                                    )
+                                }
                             }
 
                             Row(
@@ -1190,24 +1193,26 @@ internal fun CinedorPlayerControlsOverlay(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = if (selectedCaption != null) PureWhite else Color.White.copy(alpha = 0.14f),
-                                    onClick = {
-                                        interactionTick++
-                                        settingsDrawerOpen = true
-                                    },
-                                    modifier = Modifier.testTag("player_caption_button")
-                                ) {
-                                    Text(
-                                        text = if (isTranslatingBangla) "বাংলা…" else "CC",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp
-                                        ),
-                                        color = if (selectedCaption != null) OnPureWhite else PureWhite,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                    )
+                                if (!selectedStream.format.equals("YOUTUBE", ignoreCase = true)) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (selectedCaption != null) PureWhite else Color.White.copy(alpha = 0.14f),
+                                        onClick = {
+                                            interactionTick++
+                                            settingsDrawerOpen = true
+                                        },
+                                        modifier = Modifier.testTag("player_caption_button")
+                                    ) {
+                                        Text(
+                                            text = if (isTranslatingBangla) "বাংলা…" else "CC",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp
+                                            ),
+                                            color = if (selectedCaption != null) OnPureWhite else PureWhite,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                        )
+                                    }
                                 }
 
                                 IconButton(
