@@ -10,30 +10,47 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.StringReader
 import java.net.URLEncoder
+import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
- * Fetches all YouTube videos (Bangla Natok, Bangla & Hindi Songs, and arbitrary live YouTube searches)
- * without requiring an API key:
- * - Uses public YouTube web search (`ytInitialData` `videoRenderer` items) for full YouTube coverage
- * - Combines official YouTube channel Atom RSS feeds as fast warm fallback/supplement
- * - Resolves pasted YouTube URLs via official YouTube oEmbed
+ * Full-coverage YouTube client without requiring any API key:
+ * - Primary engine: YouTube InnerTube JSON API (`youtubei/v1/search`, region `gl=BD`) with real
+ *   multi-page `continuation` tokens for unlimited scrolling across ALL YouTube videos & new natoks.
+ * - Fallback engine: Desktop YouTube HTML (`ytInitialData` `videoRenderer` & `videoWithContextRenderer`).
+ * - Live Autocomplete: Google/YouTube `suggestqueries` endpoint for instant Bangla & English suggestions.
+ * - Channel RSS warm supplement: Verified top Bangla Natok & Music channels for instant latest uploads.
+ * - Direct URL resolver: Official YouTube oEmbed for pasted links.
  */
 class YouTubeFeedClient {
 
     companion object {
         private const val TAG = "YouTubeFeedClient"
-        private const val FEED_CACHE_TTL_MS = 5 * 60 * 1000L
+        private const val FEED_CACHE_TTL_MS = 4 * 60 * 1000L
         private const val SEARCH_CACHE_TTL_MS = 3 * 60 * 1000L
+        private const val SUGGEST_CACHE_TTL_MS = 5 * 60 * 1000L
+
+        private const val INNERTUBE_SEARCH_URL = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
+        private const val DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        // YouTube search `sp` filter params:
+        // Videos only (by relevance)
+        private const val PARAMS_VIDEOS_RELEVANCE = "EgIQAQ%3D%3D"
+        // Videos only (sorted by upload date — surfaces brand-new uploads from minutes/hours ago)
+        private const val PARAMS_VIDEOS_UPLOAD_DATE = "CAISAhAB"
 
         private data class ChannelSpec(
             val id: String,
@@ -41,9 +58,15 @@ class YouTubeFeedClient {
             val isMusic: Boolean
         )
 
+        // Live-verified Bangla Natok official YouTube channels (RSS supplement)
         private val NATOK_CHANNELS = listOf(
+            ChannelSpec("UCIjLRyywnG8olYXAEVYGYgQ", "CMV", isMusic = false),
             ChannelSpec("UCdDFNL70nlMisJUYHjJF-YA", "Cinema Wala", isMusic = false),
-            ChannelSpec("UCsjSRfeVFmJcps2Bki1dRCw", "NTV Natok", isMusic = false)
+            ChannelSpec("UCsjSRfeVFmJcps2Bki1dRCw", "NTV Natok", isMusic = false),
+            ChannelSpec("UC3wfNI_ZipV1Nihswf540oA", "Capital Drama", isMusic = false),
+            ChannelSpec("UCKRdwLxk_hBeiziMdNxDuoA", "Eagle Bangla Natok", isMusic = false),
+            ChannelSpec("UCsr6QVeLlkitleHoS0T4IxQ", "Banglavision DRAMA", isMusic = false),
+            ChannelSpec("UC9FHe3sU-2xmFyEOOHWGbxA", "CMV Entertainment", isMusic = false)
         )
 
         private val MUSIC_CHANNELS = listOf(
@@ -82,9 +105,18 @@ class YouTubeFeedClient {
             .build()
     }
 
+    private data class InnerTubePage(
+        val items: List<MediaItem>,
+        val nextContinuation: String?
+    )
+
     private data class CachedSearch(val items: List<MediaItem>, val expiresAtMs: Long)
+    private data class CachedSuggest(val items: List<String>, val expiresAtMs: Long)
 
     private val searchCache = ConcurrentHashMap<String, CachedSearch>()
+    private val suggestCache = ConcurrentHashMap<String, CachedSuggest>()
+    // Maps "<cacheKey>|p<page>" -> continuation token to fetch page+1
+    private val continuationTokens = ConcurrentHashMap<String, String>()
 
     @Volatile
     private var cachedNatoks: List<MediaItem> = emptyList()
@@ -95,9 +127,12 @@ class YouTubeFeedClient {
     @Volatile
     private var cacheExpiresAtMs: Long = 0L
 
+    private fun currentYearString(): String =
+        runCatching { Calendar.getInstance().get(Calendar.YEAR).toString() }.getOrDefault("2026")
+
     /**
      * Fetches comprehensive Bangla Natok & Music catalogs across ALL YouTube channels/creators
-     * (live YouTube search + verified channel RSS feeds).
+     * (live InnerTube latest + trending searches + verified channel RSS feeds).
      */
     suspend fun fetchFeeds(forceRefresh: Boolean = false): Pair<List<MediaItem>, List<MediaItem>> =
         withContext(Dispatchers.IO) {
@@ -106,34 +141,83 @@ class YouTubeFeedClient {
                 return@withContext cachedNatoks to cachedMusic
             }
 
+            val year = currentYearString()
             coroutineScope {
-                val natokSearchLatestDef = async {
-                    searchYouTubeInternal("bangla new natok 2026 full", isMusicHint = false, badgeOverride = "Natok")
+                val natokLatestDef = async {
+                    fetchInnerTubePage(
+                        query = "bangla new natok full drama",
+                        params = PARAMS_VIDEOS_UPLOAD_DATE,
+                        continuation = null,
+                        isMusicHint = false,
+                        badgeOverride = "Natok",
+                        skipShorts = true
+                    )
                 }
-                val natokSearchHitDef = async {
-                    searchYouTubeInternal("popular bangla natok full drama", isMusicHint = false, badgeOverride = "Natok")
+                val natokTrendingDef = async {
+                    fetchInnerTubePage(
+                        query = "bangla new natok $year full",
+                        params = PARAMS_VIDEOS_RELEVANCE,
+                        continuation = null,
+                        isMusicHint = false,
+                        badgeOverride = "Natok",
+                        skipShorts = true
+                    )
+                }
+                val natokHitDef = async {
+                    fetchInnerTubePage(
+                        query = "new bangla drama telefilm full",
+                        params = PARAMS_VIDEOS_RELEVANCE,
+                        continuation = null,
+                        isMusicHint = false,
+                        badgeOverride = "Natok",
+                        skipShorts = true
+                    )
                 }
                 val musicBanglaDef = async {
-                    searchYouTubeInternal("bangla new song 2026 official", isMusicHint = true, badgeOverride = "Song")
+                    fetchInnerTubePage(
+                        query = "bangla new song $year official",
+                        params = PARAMS_VIDEOS_RELEVANCE,
+                        continuation = null,
+                        isMusicHint = true,
+                        badgeOverride = "Song",
+                        skipShorts = true
+                    )
                 }
                 val musicHindiDef = async {
-                    searchYouTubeInternal("hindi new hit song 2026 official", isMusicHint = true, badgeOverride = "Song")
+                    fetchInnerTubePage(
+                        query = "hindi new hit song $year official",
+                        params = PARAMS_VIDEOS_RELEVANCE,
+                        continuation = null,
+                        isMusicHint = true,
+                        badgeOverride = "Song",
+                        skipShorts = true
+                    )
                 }
                 val rssNatokJobs = NATOK_CHANNELS.map { ch -> async { fetchChannelEntries(ch) } }
                 val rssMusicJobs = MUSIC_CHANNELS.map { ch -> async { fetchChannelEntries(ch) } }
 
-                val natokSearchLatest = natokSearchLatestDef.await()
-                val natokSearchHit = natokSearchHitDef.await()
+                val natokLatestPage = natokLatestDef.await()
+                val natokTrendingPage = natokTrendingDef.await()
+                val natokHitPage = natokHitDef.await()
                 val rssNatoks = interleaveLists(rssNatokJobs.awaitAll())
 
-                val musicBangla = musicBanglaDef.await()
-                val musicHindi = musicHindiDef.await()
+                val musicBanglaPage = musicBanglaDef.await()
+                val musicHindiPage = musicHindiDef.await()
                 val rssMusic = interleaveLists(rssMusicJobs.awaitAll())
 
-                val natoks = interleaveLists(listOf(natokSearchLatest, rssNatoks, natokSearchHit))
-                    .distinctBy { it.id }
-                val music = interleaveLists(listOf(musicBangla, rssMusic, musicHindi))
-                    .distinctBy { it.id }
+                // Save continuation tokens so Natok & Music tabs support unlimited Page 2, 3, 4... scrolling!
+                natokLatestPage.nextContinuation?.let { continuationTokens["feed_natok_latest|p1"] = it }
+                natokTrendingPage.nextContinuation?.let { continuationTokens["feed_natok_trending|p1"] = it }
+                musicBanglaPage.nextContinuation?.let { continuationTokens["feed_music_bangla|p1"] = it }
+                musicHindiPage.nextContinuation?.let { continuationTokens["feed_music_hindi|p1"] = it }
+
+                val natoks = interleaveLists(
+                    listOf(natokLatestPage.items, natokTrendingPage.items, rssNatoks, natokHitPage.items)
+                ).distinctBy { it.id }
+
+                val music = interleaveLists(
+                    listOf(musicBanglaPage.items, musicHindiPage.items, rssMusic)
+                ).distinctBy { it.id }
 
                 if (natoks.isNotEmpty() || music.isNotEmpty()) {
                     cachedNatoks = natoks
@@ -145,46 +229,226 @@ class YouTubeFeedClient {
         }
 
     /**
-     * Live full-YouTube search for ANY keyword (Bangla Natok, actors, songs, full movies, clips, etc.)
-     * returning playable YouTube MediaItems without requiring any API key.
+     * Paginated Bangla Natok catalog (Page 1 = fresh latest + trending + RSS; Page 2+ = infinite YouTube continuation).
+     */
+    suspend fun fetchNatokCatalog(page: Int = 1, forceRefresh: Boolean = false): List<MediaItem> =
+        withContext(Dispatchers.IO) {
+            if (page <= 1) {
+                return@withContext fetchFeeds(forceRefresh).first
+            }
+            val prevKeyLatest = "feed_natok_latest|p${page - 1}"
+            val prevKeyTrending = "feed_natok_trending|p${page - 1}"
+            val tokLatest = continuationTokens[prevKeyLatest]
+            val tokTrending = continuationTokens[prevKeyTrending]
+
+            coroutineScope {
+                val latestNextDef = async {
+                    if (!tokLatest.isNullOrBlank()) {
+                        fetchInnerTubePage(
+                            query = null,
+                            params = null,
+                            continuation = tokLatest,
+                            isMusicHint = false,
+                            badgeOverride = "Natok",
+                            skipShorts = true
+                        )
+                    } else {
+                        // Fallback varied fresh Bangla Natok queries if user jumped pages
+                        val extraQueries = listOf(
+                            "bangla romantic natok full",
+                            "bangla comedy natok full",
+                            "eid bangla natok full",
+                            "bangla new natok apurbo jovan tawsif",
+                            "bangla new natok niloy alamgir"
+                        )
+                        val q = extraQueries[(page - 2) % extraQueries.size]
+                        fetchInnerTubePage(q, PARAMS_VIDEOS_RELEVANCE, null, false, "Natok", skipShorts = true)
+                    }
+                }
+                val trendingNextDef = async {
+                    if (!tokTrending.isNullOrBlank()) {
+                        fetchInnerTubePage(
+                            query = null,
+                            params = null,
+                            continuation = tokTrending,
+                            isMusicHint = false,
+                            badgeOverride = "Natok",
+                            skipShorts = true
+                        )
+                    } else {
+                        InnerTubePage(emptyList(), null)
+                    }
+                }
+                val pLatest = latestNextDef.await()
+                val pTrending = trendingNextDef.await()
+                pLatest.nextContinuation?.let { continuationTokens["feed_natok_latest|p$page"] = it }
+                pTrending.nextContinuation?.let { continuationTokens["feed_natok_trending|p$page"] = it }
+                interleaveLists(listOf(pLatest.items, pTrending.items)).distinctBy { it.id }
+            }
+        }
+
+    /**
+     * Paginated Bangla & Hindi Music catalog (Page 1 = fresh latest + RSS; Page 2+ = infinite YouTube continuation).
+     */
+    suspend fun fetchMusicCatalog(page: Int = 1, forceRefresh: Boolean = false): List<MediaItem> =
+        withContext(Dispatchers.IO) {
+            if (page <= 1) {
+                return@withContext fetchFeeds(forceRefresh).second
+            }
+            val tokBangla = continuationTokens["feed_music_bangla|p${page - 1}"]
+            val tokHindi = continuationTokens["feed_music_hindi|p${page - 1}"]
+
+            coroutineScope {
+                val banglaNextDef = async {
+                    if (!tokBangla.isNullOrBlank()) {
+                        fetchInnerTubePage(null, null, tokBangla, true, "Song", skipShorts = true)
+                    } else {
+                        val extra = listOf("bangla romantic song official", "bangla movie song hit", "bangla folk song official")
+                        fetchInnerTubePage(extra[(page - 2) % extra.size], PARAMS_VIDEOS_RELEVANCE, null, true, "Song", skipShorts = true)
+                    }
+                }
+                val hindiNextDef = async {
+                    if (!tokHindi.isNullOrBlank()) {
+                        fetchInnerTubePage(null, null, tokHindi, true, "Song", skipShorts = true)
+                    } else {
+                        InnerTubePage(emptyList(), null)
+                    }
+                }
+                val pBangla = banglaNextDef.await()
+                val pHindi = hindiNextDef.await()
+                pBangla.nextContinuation?.let { continuationTokens["feed_music_bangla|p$page"] = it }
+                pHindi.nextContinuation?.let { continuationTokens["feed_music_hindi|p$page"] = it }
+                interleaveLists(listOf(pBangla.items, pHindi.items)).distinctBy { it.id }
+            }
+        }
+
+    /**
+     * Live full-YouTube search for ANY keyword (Bangla Natok, actors, songs, full movies, vlogs,
+     * tutorials, newly uploaded videos, etc.) with multi-page continuation support.
      */
     suspend fun searchYouTube(
         query: String,
-        maxResults: Int = 18
+        maxResults: Int = 24,
+        page: Int = 1,
+        sortByLatest: Boolean = false
     ): List<MediaItem> = withContext(Dispatchers.IO) {
         val clean = query.trim()
         if (clean.length < 2) return@withContext emptyList()
 
-        val cacheKey = clean.lowercase()
+        val safePage = page.coerceAtLeast(1)
+        val baseKey = "${clean.lowercase()}|${if (sortByLatest) "new" else "rel"}"
+        val cacheKey = "$baseKey|p$safePage"
         val cached = searchCache[cacheKey]
         if (cached != null && System.currentTimeMillis() < cached.expiresAtMs) {
             return@withContext cached.items.take(maxResults)
         }
 
         val lower = clean.lowercase()
-        val isMusicQuery = "song" in lower || "music" in lower || "gan" in lower || "gaan" in lower || "audio" in lower
-        val isNatokQuery = "natok" in lower || "drama" in lower || "telefilm" in lower
+        val isMusicQuery = "song" in lower || "music" in lower || "gan" in lower || "gaan" in lower ||
+            "audio" in lower || "গান" in clean
+        val isNatokQuery = "natok" in lower || "drama" in lower || "telefilm" in lower || "নাটক" in clean
+        val badge = when {
+            isNatokQuery -> "Natok"
+            isMusicQuery -> "Song"
+            else -> "YouTube"
+        }
 
-        val liveResults = searchYouTubeInternal(
-            query = clean,
-            isMusicHint = isMusicQuery,
-            badgeOverride = when {
-                isNatokQuery -> "Natok"
-                isMusicQuery -> "Song"
-                else -> "YouTube"
+        val pageResult = if (safePage == 1) {
+            val sp = if (sortByLatest) PARAMS_VIDEOS_UPLOAD_DATE else PARAMS_VIDEOS_RELEVANCE
+            val primary = fetchInnerTubePage(
+                query = clean,
+                params = sp,
+                continuation = null,
+                isMusicHint = isMusicQuery,
+                badgeOverride = badge,
+                skipShorts = false
+            )
+            if (primary.items.isNotEmpty()) {
+                primary
+            } else {
+                // Fallback to Desktop YouTube HTML search
+                val htmlItems = searchYouTubeHtmlFallback(clean, isMusicQuery, badge)
+                InnerTubePage(htmlItems, null)
             }
-        )
-
-        val finalList = if (liveResults.isNotEmpty()) {
-            liveResults
         } else {
+            val prevToken = continuationTokens["$baseKey|p${safePage - 1}"]
+            if (!prevToken.isNullOrBlank()) {
+                fetchInnerTubePage(
+                    query = null,
+                    params = null,
+                    continuation = prevToken,
+                    isMusicHint = isMusicQuery,
+                    badgeOverride = badge,
+                    skipShorts = false
+                )
+            } else {
+                // If no continuation token cached for previous page, fetch page 1 then step forward
+                val sp = if (sortByLatest) PARAMS_VIDEOS_UPLOAD_DATE else PARAMS_VIDEOS_RELEVANCE
+                var cur = fetchInnerTubePage(clean, sp, null, isMusicQuery, badge, skipShorts = false)
+                cur.nextContinuation?.let { continuationTokens["$baseKey|p1"] = it }
+                var step = 1
+                while (step < safePage && !cur.nextContinuation.isNullOrBlank()) {
+                    cur = fetchInnerTubePage(null, null, cur.nextContinuation, isMusicQuery, badge, skipShorts = false)
+                    step++
+                    cur.nextContinuation?.let { continuationTokens["$baseKey|p$step"] = it }
+                }
+                if (step == safePage) cur else InnerTubePage(emptyList(), null)
+            }
+        }
+
+        pageResult.nextContinuation?.let { continuationTokens[cacheKey] = it }
+
+        val finalList = if (pageResult.items.isNotEmpty()) {
+            pageResult.items
+        } else if (safePage == 1) {
             searchLoadedFeedsLocal(clean)
+        } else {
+            emptyList()
         }
 
         if (finalList.isNotEmpty()) {
             searchCache[cacheKey] = CachedSearch(finalList, System.currentTimeMillis() + SEARCH_CACHE_TTL_MS)
         }
         finalList.take(maxResults)
+    }
+
+    /**
+     * Real-time YouTube search autocomplete suggestions (Bangla + English, ~150ms, zero API key).
+     */
+    suspend fun suggestYouTube(query: String, maxSuggestions: Int = 8): List<String> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.length < 2) return@withContext emptyList()
+        val key = clean.lowercase()
+        val cached = suggestCache[key]
+        if (cached != null && System.currentTimeMillis() < cached.expiresAtMs) {
+            return@withContext cached.items.take(maxSuggestions)
+        }
+        val encoded = runCatching { URLEncoder.encode(clean, "UTF-8") }.getOrNull() ?: return@withContext emptyList()
+        val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=en&gl=BD&q=$encoded"
+        val out = runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", DESKTOP_USER_AGENT)
+                .header("Accept-Language", "en-US,en;q=0.9,bn;q=0.8")
+                .build()
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use emptyList<String>()
+                val body = res.body?.string().orEmpty()
+                val arr = JSONArray(body)
+                val listArr = arr.optJSONArray(1) ?: return@use emptyList<String>()
+                buildList {
+                    for (i in 0 until listArr.length()) {
+                        val s = listArr.optString(i).trim()
+                        if (s.isNotBlank()) add(s)
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+
+        if (out.isNotEmpty()) {
+            suggestCache[key] = CachedSuggest(out, System.currentTimeMillis() + SUGGEST_CACHE_TTL_MS)
+        }
+        out.take(maxSuggestions)
     }
 
     private fun searchLoadedFeedsLocal(query: String): List<MediaItem> {
@@ -209,7 +473,7 @@ class YouTubeFeedClient {
         runCatching {
             val req = Request.Builder()
                 .url(oembedUrl)
-                .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
+                .header("User-Agent", DESKTOP_USER_AGENT)
                 .build()
             client.newCall(req).execute().use { res ->
                 if (res.isSuccessful) {
@@ -275,17 +539,71 @@ class YouTubeFeedClient {
         )
     }
 
-    private fun searchYouTubeInternal(
+    private fun fetchInnerTubePage(
+        query: String?,
+        params: String?,
+        continuation: String?,
+        isMusicHint: Boolean,
+        badgeOverride: String,
+        skipShorts: Boolean
+    ): InnerTubePage {
+        val payload = JSONObject().apply {
+            put(
+                "context",
+                JSONObject().put(
+                    "client",
+                    JSONObject()
+                        .put("clientName", "WEB")
+                        .put("clientVersion", "2.20250301.00.00")
+                        .put("hl", "en")
+                        .put("gl", "BD")
+                )
+            )
+            if (!continuation.isNullOrBlank()) {
+                put("continuation", continuation)
+            } else {
+                put("query", query.orEmpty())
+                if (!params.isNullOrBlank()) {
+                    put("params", params)
+                }
+            }
+        }
+
+        val jsonStr = runCatching {
+            val req = Request.Builder()
+                .url(INNERTUBE_SEARCH_URL)
+                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .header("User-Agent", DESKTOP_USER_AGENT)
+                .header("Origin", "https://www.youtube.com")
+                .header("Referer", "https://www.youtube.com/")
+                .header("Accept-Language", "en-US,en;q=0.9,bn;q=0.8")
+                .build()
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) "" else res.body?.string().orEmpty()
+            }
+        }.onFailure {
+            Log.w(TAG, "InnerTube search failed for '$query': ${it.message}")
+        }.getOrNull().orEmpty()
+
+        if (jsonStr.isBlank()) return InnerTubePage(emptyList(), null)
+        return runCatching {
+            parseYtJsonPage(jsonStr, isMusicHint, badgeOverride, skipShorts)
+        }.onFailure {
+            Log.w(TAG, "InnerTube JSON parse failed for '$query': ${it.message}")
+        }.getOrDefault(InnerTubePage(emptyList(), null))
+    }
+
+    private fun searchYouTubeHtmlFallback(
         query: String,
         isMusicHint: Boolean,
         badgeOverride: String
     ): List<MediaItem> {
         val encoded = runCatching { URLEncoder.encode(query, "UTF-8") }.getOrNull() ?: return emptyList()
-        val url = "https://www.youtube.com/results?search_query=$encoded&sp=EgIQAQ%3D%3D"
+        val url = "https://www.youtube.com/results?search_query=$encoded&sp=$PARAMS_VIDEOS_RELEVANCE"
         val html = runCatching {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
+                .header("User-Agent", DESKTOP_USER_AGENT)
                 .header("Accept-Language", "en-US,en;q=0.9,bn;q=0.8")
                 .build()
             client.newCall(req).execute().use { res ->
@@ -296,14 +614,14 @@ class YouTubeFeedClient {
         if (html.isBlank()) return emptyList()
         val initialJson = extractYtInitialDataJson(html) ?: return emptyList()
         return runCatching {
-            parseYtInitialDataVideos(initialJson, isMusicHint, badgeOverride)
+            parseYtJsonPage(initialJson, isMusicHint, badgeOverride, skipShorts = false).items
         }.onFailure {
-            Log.w(TAG, "Failed parsing ytInitialData for '$query': ${it.message}")
+            Log.w(TAG, "Failed parsing desktop ytInitialData for '$query': ${it.message}")
         }.getOrDefault(emptyList())
     }
 
     /**
-     * Linear balanced-brace JSON extraction from YouTube search HTML (~2ms, zero regex backtracking risk).
+     * Linear balanced-brace JSON extraction from YouTube desktop search HTML (~2ms, zero regex backtracking risk).
      */
     private fun extractYtInitialDataJson(html: String): String? {
         val markers = listOf("var ytInitialData = ", "window[\"ytInitialData\"] = ", "ytInitialData\"] = ")
@@ -311,8 +629,13 @@ class YouTubeFeedClient {
         for (marker in markers) {
             val idx = html.indexOf(marker)
             if (idx >= 0) {
-                val openIdx = html.indexOf('{', idx + marker.length)
-                if (openIdx >= 0) {
+                val after = idx + marker.length
+                if (after < html.length && html[after] == '{') {
+                    braceStart = after
+                    break
+                }
+                val openIdx = html.indexOf('{', after)
+                if (openIdx >= 0 && openIdx - after < 24) {
                     braceStart = openIdx
                     break
                 }
@@ -350,14 +673,16 @@ class YouTubeFeedClient {
         return null
     }
 
-    private fun parseYtInitialDataVideos(
+    private fun parseYtJsonPage(
         jsonStr: String,
         isMusicHint: Boolean,
-        badgeOverride: String
-    ): List<MediaItem> {
+        badgeOverride: String,
+        skipShorts: Boolean
+    ): InnerTubePage {
         val root = JSONObject(jsonStr)
         val out = mutableListOf<MediaItem>()
         val seenIds = mutableSetOf<String>()
+        var nextContToken: String? = null
 
         fun extractRunsText(obj: JSONObject?): String {
             if (obj == null) return ""
@@ -371,57 +696,91 @@ class YouTubeFeedClient {
             return sb.toString().trim()
         }
 
+        fun isShortDuration(durationText: String): Boolean {
+            val parts = durationText.trim().split(":").mapNotNull { it.toIntOrNull() }
+            if (parts.size == 2) {
+                val totalSec = parts[0] * 60 + parts[1]
+                return totalSec in 1..75
+            }
+            return false
+        }
+
+        fun addVideoRenderer(vr: JSONObject) {
+            val videoId = vr.optString("videoId").trim()
+            val title = extractRunsText(vr.optJSONObject("title"))
+                .ifBlank { extractRunsText(vr.optJSONObject("headline")) }
+            if (videoId.length != 11 || title.isBlank()) return
+            if (skipShorts && (title.contains("#shorts", ignoreCase = true) || title.contains("#short", ignoreCase = true))) {
+                return
+            }
+            val durationText = extractRunsText(vr.optJSONObject("lengthText"))
+            if (skipShorts && isShortDuration(durationText)) return
+            if (!seenIds.add(videoId)) return
+
+            val channel = extractRunsText(vr.optJSONObject("ownerText"))
+                .ifBlank { extractRunsText(vr.optJSONObject("longBylineText")) }
+                .ifBlank { extractRunsText(vr.optJSONObject("shortBylineText")) }
+                .ifBlank { "YouTube" }
+            val publishedText = extractRunsText(vr.optJSONObject("publishedTimeText"))
+            val lowerTitle = title.lowercase()
+            val isNatok = !isMusicHint && ("natok" in lowerTitle || "drama" in lowerTitle || "telefilm" in lowerTitle || "নাটক" in title)
+            val inferredBadge = when {
+                isNatok -> "Natok"
+                isMusicHint || "song" in lowerTitle || "music" in lowerTitle || "গান" in title -> "Song"
+                durationText.isNotBlank() -> durationText
+                else -> badgeOverride
+            }
+            out.add(
+                MediaItem(
+                    id = "yt_$videoId",
+                    title = title,
+                    posterUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                    backdropUrl = "https://i.ytimg.com/vi/$videoId/sddefault.jpg",
+                    mediaType = if (isMusicHint && !isNatok) MediaCategoryType.MOVIE else MediaCategoryType.DRAMA,
+                    source = "youtube",
+                    year = Regex("(20\\d{2})").find(title)?.groupValues?.getOrNull(1).orEmpty(),
+                    languageBadge = inferredBadge,
+                    qualityBadge = durationText.ifBlank { "YT" },
+                    genres = listOf(if (isMusicHint) "Music" else if (isNatok) "Bangla Natok" else "YouTube", channel),
+                    country = channel,
+                    releaseDate = publishedText,
+                    detailPath = "https://www.youtube.com/embed/$videoId",
+                    description = buildString {
+                        append(channel)
+                        if (durationText.isNotBlank()) append(" • $durationText")
+                        if (publishedText.isNotBlank()) append(" • $publishedText")
+                    }
+                )
+            )
+        }
+
         fun walk(node: Any?, depth: Int) {
-            if (node == null || depth > 14) return
+            if (node == null || depth > 18) return
             when (node) {
                 is JSONObject -> {
                     val vr = node.optJSONObject("videoRenderer")
+                        ?: node.optJSONObject("videoWithContextRenderer")
                     if (vr != null) {
-                        val videoId = vr.optString("videoId").trim()
-                        val title = extractRunsText(vr.optJSONObject("title"))
-                        if (videoId.length == 11 && title.isNotBlank() && seenIds.add(videoId)) {
-                            val channel = extractRunsText(vr.optJSONObject("ownerText"))
-                                .ifBlank { extractRunsText(vr.optJSONObject("longBylineText")) }
-                                .ifBlank { "YouTube" }
-                            val durationText = extractRunsText(vr.optJSONObject("lengthText"))
-                            val publishedText = extractRunsText(vr.optJSONObject("publishedTimeText"))
-                            val lowerTitle = title.lowercase()
-                            val isNatok = !isMusicHint && ("natok" in lowerTitle || "drama" in lowerTitle || "নাটক" in title)
-                            val inferredBadge = when {
-                                isNatok -> "Natok"
-                                isMusicHint || "song" in lowerTitle || "music" in lowerTitle -> "Song"
-                                durationText.isNotBlank() -> durationText
-                                else -> badgeOverride
-                            }
-                            out.add(
-                                MediaItem(
-                                    id = "yt_$videoId",
-                                    title = title,
-                                    posterUrl = "https://i.ytimg.com/vi/$videoId/mqdefault.jpg",
-                                    backdropUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
-                                    mediaType = if (isMusicHint && !isNatok) MediaCategoryType.MOVIE else MediaCategoryType.DRAMA,
-                                    source = "youtube",
-                                    year = Regex("(20\\d{2})").find(title)?.groupValues?.getOrNull(1).orEmpty(),
-                                    languageBadge = inferredBadge,
-                                    qualityBadge = durationText.ifBlank { "YT" },
-                                    genres = listOf(if (isMusicHint) "Music" else "Bangla Natok", channel),
-                                    country = channel,
-                                    releaseDate = publishedText,
-                                    detailPath = "https://www.youtube.com/embed/$videoId",
-                                    description = buildString {
-                                        append(channel)
-                                        if (durationText.isNotBlank()) append(" • $durationText")
-                                        if (publishedText.isNotBlank()) append(" • $publishedText")
-                                    }
-                                )
-                            )
+                        addVideoRenderer(vr)
+                        return
+                    }
+                    // Capture pagination continuation token from continuationItemRenderer
+                    val contItem = node.optJSONObject("continuationItemRenderer")
+                    if (contItem != null && nextContToken == null) {
+                        val tok = contItem
+                            .optJSONObject("continuationEndpoint")
+                            ?.optJSONObject("continuationCommand")
+                            ?.optString("token")
+                            ?.trim()
+                        if (!tok.isNullOrBlank()) {
+                            nextContToken = tok
                         }
                         return
                     }
                     val keys = node.keys()
                     while (keys.hasNext()) {
                         val k = keys.next()
-                        if (k == "promotedVideoRenderer" || k == "channelRenderer" || k == "shelfRenderer") continue
+                        if (k == "promotedVideoRenderer" || k == "channelRenderer" || k == "shelfRenderer" || k == "reelShelfRenderer") continue
                         val child = node.opt(k)
                         if (child is JSONObject || child is JSONArray) {
                             walk(child, depth + 1)
@@ -437,7 +796,7 @@ class YouTubeFeedClient {
         }
 
         walk(root, 0)
-        return out
+        return InnerTubePage(out, nextContToken)
     }
 
     private fun fetchChannelEntries(channel: ChannelSpec): List<MediaItem> {
@@ -445,7 +804,7 @@ class YouTubeFeedClient {
         val xml = runCatching {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
+                .header("User-Agent", DESKTOP_USER_AGENT)
                 .build()
             client.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) "" else res.body?.string().orEmpty()

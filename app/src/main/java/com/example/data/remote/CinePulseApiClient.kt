@@ -378,13 +378,13 @@ class CinePulseApiClient(
                         .ifEmpty { withTimeoutOrNull(remainingMs(200L)) { upcomingDeferred.await() }.orEmpty() }
                 }
 
-                val ytFeeds = withTimeoutOrNull(remainingMs(1100L)) { youtubeDeferred.await() }
+                val ytFeeds = withTimeoutOrNull(maxOf(remainingMs(2200L), 1400L)) { youtubeDeferred.await() }
                 val ytNatokSection = ytFeeds?.first?.takeIf { it.isNotEmpty() }?.let { natoks ->
                     com.example.data.model.HomeSection(
                         id = "yt_bangla_natok",
                         title = "Bangla Natok & Drama",
                         items = natoks,
-                        categoryPath = ""
+                        categoryPath = "youtube_natok"
                     )
                 }
                 val ytMusicSection = ytFeeds?.second?.takeIf { it.isNotEmpty() }?.let { songs ->
@@ -392,7 +392,7 @@ class CinePulseApiClient(
                         id = "yt_music_songs",
                         title = "Bangla & Hindi Songs",
                         items = songs,
-                        categoryPath = ""
+                        categoryPath = "youtube_music"
                     )
                 }
                 val finalSections = buildList {
@@ -755,6 +755,12 @@ class CinePulseApiClient(
     }
 
     suspend fun getCatalog(category: String, page: Int, source: ContentSource, safeMode: Boolean, lang: String = "en"): List<MediaItem> = supervisorScope {
+        if (category.equals("natok", ignoreCase = true) || category.equals("youtube_natok", ignoreCase = true)) {
+            return@supervisorScope youTubeFeed.fetchNatokCatalog(page = page)
+        }
+        if (category.equals("music", ignoreCase = true) || category.equals("youtube_music", ignoreCase = true)) {
+            return@supervisorScope youTubeFeed.fetchMusicCatalog(page = page)
+        }
         val isMlbdPath = category.startsWith("/ott/") ||
             category.startsWith("/genre/") ||
             category.startsWith("/language/") ||
@@ -866,10 +872,10 @@ class CinePulseApiClient(
         lang: String = "en"
     ): List<MediaItem> = supervisorScope {
         if (category.equals("natok", ignoreCase = true) || category.equals("youtube_natok", ignoreCase = true)) {
-            return@supervisorScope if (page <= 1) youTubeFeed.fetchFeeds().first else emptyList()
+            return@supervisorScope youTubeFeed.fetchNatokCatalog(page = page)
         }
         if (category.equals("music", ignoreCase = true) || category.equals("youtube_music", ignoreCase = true)) {
-            return@supervisorScope if (page <= 1) youTubeFeed.fetchFeeds().second else emptyList()
+            return@supervisorScope youTubeFeed.fetchMusicCatalog(page = page)
         }
         if (source == ContentSource.MOVIEBOX) {
             return@supervisorScope movieBoxDirect.filter(category, genre, year, page, lang, safeMode)
@@ -939,6 +945,29 @@ class CinePulseApiClient(
         }
     }
 
+    suspend fun searchYouTubeOnly(
+        query: String,
+        page: Int = 1,
+        sortByLatest: Boolean = false
+    ): List<MediaItem> = runCatching {
+        youTubeFeed.searchYouTube(
+            query = query.trim(),
+            maxResults = 24,
+            page = page,
+            sortByLatest = sortByLatest
+        )
+    }.getOrDefault(emptyList())
+
+    private fun isYouTubePriorityQuery(query: String): Boolean {
+        val lower = query.lowercase()
+        val hasBanglaScript = query.any { it in '\u0980'..'\u09FF' }
+        return hasBanglaScript ||
+            "natok" in lower || "drama" in lower || "telefilm" in lower ||
+            "song" in lower || "music" in lower || "gaan" in lower || "gan" in lower ||
+            "youtube" in lower || "yt" in lower || "vlog" in lower || "waz" in lower ||
+            "gojol" in lower || "cartoon" in lower || "new" in lower && "bangla" in lower
+    }
+
     suspend fun search(query: String, page: Int, source: ContentSource, safeMode: Boolean, lang: String = "en"): List<MediaItem> =
         supervisorScope {
             val cleanQuery = query.trim()
@@ -991,18 +1020,16 @@ class CinePulseApiClient(
             }
 
             val ytDeferred = async {
-                if (page <= 1) {
-                    runCatching { youTubeFeed.searchYouTube(cleanQuery, maxResults = 18) }.getOrDefault(emptyList())
-                } else {
-                    emptyList()
-                }
+                runCatching {
+                    youTubeFeed.searchYouTube(cleanQuery, maxResults = 24, page = page)
+                }.getOrDefault(emptyList())
             }
 
             val directList = withTimeoutOrNull(5500L) { directDeferred.await() }.orEmpty()
             val directMlbdList = withTimeoutOrNull(7500L) { directMlbdDeferred.await() }.orEmpty()
             val workerAllList = withTimeoutOrNull(6500L) { workerAllDeferred.await() }.orEmpty()
             val workerMlbdOnly = withTimeoutOrNull(6500L) { workerMlbdDeferred.await() }.orEmpty()
-            val ytMatched = withTimeoutOrNull(4500L) { ytDeferred.await() }.orEmpty()
+            val ytMatched = withTimeoutOrNull(5000L) { ytDeferred.await() }.orEmpty()
 
             if (directList.isEmpty() && directMlbdList.isEmpty() && workerAllList.isEmpty() && workerMlbdOnly.isEmpty() && ytMatched.isEmpty()) {
                 return@supervisorScope emptyList()
@@ -1015,8 +1042,13 @@ class CinePulseApiClient(
             val workerMbItems = workerAllList.filterNot { it.source.equals("movielinkbd", ignoreCase = true) }
             val combinedMb = (directList + workerMbItems).distinctBy { it.id.ifBlank { it.title.lowercase() } }
 
-            (interleaveDualSite(combinedMb, mlbdItems) + ytMatched)
-                .distinctBy { "${it.source.lowercase()}:${it.id.ifBlank { it.title.lowercase() }}" }
+            val dualCatalog = interleaveDualSite(combinedMb, mlbdItems)
+            val merged = if (isYouTubePriorityQuery(cleanQuery)) {
+                interleaveDualSite(ytMatched, dualCatalog)
+            } else {
+                interleaveDualSite(dualCatalog, ytMatched)
+            }
+            merged.distinctBy { "${it.source.lowercase()}:${it.id.ifBlank { it.title.lowercase() }}" }
         }
 
     suspend fun suggest(query: String, source: ContentSource, safeMode: Boolean, lang: String = "en"): List<String> =
@@ -1040,9 +1072,19 @@ class CinePulseApiClient(
                     }.orEmpty()
                 }
             }
+            val ytSuggestDef = async {
+                withTimeoutOrNull(2000L) {
+                    runCatching { youTubeFeed.suggestYouTube(cleanQuery, maxSuggestions = 6) }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
             val directRes = directSuggestDef.await()
             val workerRes = workerSuggestDef.await()
-            val merged = (directRes + workerRes).distinctBy { it.lowercase().trim() }
+            val ytRes = ytSuggestDef.await()
+            val merged = if (isYouTubePriorityQuery(cleanQuery)) {
+                (ytRes + directRes + workerRes).distinctBy { it.lowercase().trim() }
+            } else {
+                (directRes + ytRes + workerRes).distinctBy { it.lowercase().trim() }
+            }
             if (merged.isNotEmpty()) {
                 merged
             } else {
@@ -1085,12 +1127,18 @@ class CinePulseApiClient(
             }.orEmpty()
         }
         val ytDef = async {
-            withTimeoutOrNull(2800L) {
-                runCatching { youTubeFeed.searchYouTube(cleanQuery, maxResults = 6) }.getOrDefault(emptyList())
+            withTimeoutOrNull(3000L) {
+                runCatching { youTubeFeed.searchYouTube(cleanQuery, maxResults = 8) }.getOrDefault(emptyList())
             }.orEmpty()
         }
-        (mlbdDef.await() + ytDef.await())
-            .distinctBy { "${it.source.lowercase()}:${it.id}" }
+        val ytRes = ytDef.await()
+        val mlbdRes = mlbdDef.await()
+        val combined = if (isYouTubePriorityQuery(cleanQuery)) {
+            ytRes + mlbdRes
+        } else {
+            mlbdRes + ytRes
+        }
+        combined.distinctBy { "${it.source.lowercase()}:${it.id}" }
     }
 
     suspend fun quickSuggestMovies(

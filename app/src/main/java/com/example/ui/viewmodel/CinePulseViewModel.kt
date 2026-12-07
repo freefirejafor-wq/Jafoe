@@ -514,7 +514,14 @@ class CinePulseViewModel(
 
     fun selectHomeTab(tab: String, prefsOverride: UserPreferences? = null) {
         homeTabJob?.cancel()
-        _homeState.update { it.copy(selectedTab = tab) }
+        _homeState.update {
+            it.copy(
+                selectedTab = tab,
+                homeTabPage = 1,
+                canLoadMoreHomeTab = false,
+                isLoadingMoreHomeTab = false
+            )
+        }
         if (tab == "All" || tab == "Live Sports" || tab == "Upcoming") {
             _homeState.update { it.copy(filteredItems = emptyList(), isCategoryLoading = false) }
             return
@@ -543,7 +550,60 @@ class CinePulseViewModel(
                 )
             }.getOrDefault(emptyList())
             if (_homeState.value.selectedTab == tab) {
-                _homeState.update { it.copy(filteredItems = items, isCategoryLoading = false) }
+                _homeState.update {
+                    it.copy(
+                        filteredItems = items,
+                        isCategoryLoading = false,
+                        homeTabPage = 1,
+                        canLoadMoreHomeTab = items.size >= 8,
+                        isLoadingMoreHomeTab = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadMoreHomeTab() {
+        val current = _homeState.value
+        val tab = current.selectedTab
+        if (current.isLoadingMoreHomeTab || !current.canLoadMoreHomeTab) return
+        if (tab == "All" || tab == "Live Sports" || tab == "Upcoming") return
+
+        val nextPage = current.homeTabPage + 1
+        val catParam = when (tab) {
+            "Movies" -> "movies"
+            "Series" -> "tv"
+            "Anime" -> "anime"
+            "Dramas" -> "drama"
+            "Natok" -> "natok"
+            "Music" -> "music"
+            else -> "movies"
+        }
+        viewModelScope.launch {
+            _homeState.update { it.copy(isLoadingMoreHomeTab = true) }
+            val prefs = preferences.value
+            val fetched = runCatching {
+                apiClient.filterCatalog(
+                    source = prefs.source,
+                    category = catParam,
+                    genre = "",
+                    year = "",
+                    page = nextPage,
+                    safeMode = prefs.safeMode,
+                    lang = prefs.language.code
+                )
+            }.getOrDefault(emptyList())
+            if (_homeState.value.selectedTab == tab) {
+                val merged = (_homeState.value.filteredItems + fetched)
+                    .distinctBy { "${it.source.lowercase()}:${it.id}" }
+                _homeState.update {
+                    it.copy(
+                        filteredItems = merged,
+                        homeTabPage = nextPage,
+                        canLoadMoreHomeTab = fetched.size >= 6,
+                        isLoadingMoreHomeTab = false
+                    )
+                }
             }
         }
     }
@@ -593,6 +653,15 @@ class CinePulseViewModel(
 
     fun setExploreResultSourceFilter(filter: ContentSource) {
         _exploreState.update { it.copy(resultSourceFilter = filter) }
+    }
+
+    fun setExploreSearchScope(scope: String) {
+        val current = _exploreState.value
+        if (current.searchScope == scope) return
+        _exploreState.update { it.copy(searchScope = scope) }
+        if (current.hasSubmittedSearch && current.query.isNotBlank()) {
+            loadFilteredCatalog(reset = true)
+        }
     }
 
     fun loadExploreMetadata(prefsOverride: UserPreferences? = null) {
@@ -899,12 +968,19 @@ class CinePulseViewModel(
         exploreCatalogJob = viewModelScope.launch {
             preferencesRepository.addRecentSearch(q)
             val prefs = preferences.value
+            val activeScope = _exploreState.value.searchScope
             try {
-                val results = apiClient.search(q, 1, prefs.source, prefs.safeMode, prefs.language.code)
+                val results = when (activeScope) {
+                    "YOUTUBE" -> apiClient.searchYouTubeOnly(q, page = 1, sortByLatest = false)
+                    "YOUTUBE_NEW" -> apiClient.searchYouTubeOnly(q, page = 1, sortByLatest = true)
+                    "MOVIES" -> apiClient.search(q, 1, prefs.source, prefs.safeMode, prefs.language.code)
+                        .filterNot { it.source.equals("youtube", ignoreCase = true) || it.id.startsWith("yt_") }
+                    else -> apiClient.search(q, 1, prefs.source, prefs.safeMode, prefs.language.code)
+                }
                 _exploreState.update {
                     it.copy(
                         itemsState = UiState.Success(results),
-                        canLoadMore = results.size >= 10
+                        canLoadMore = results.size >= 8
                     )
                 }
             } catch (e: CancellationException) {
@@ -1064,7 +1140,13 @@ class CinePulseViewModel(
 
             try {
                 val fetched = when {
-                    state.query.isNotBlank() -> apiClient.search(state.query, nextPage, prefs.source, prefs.safeMode, prefs.language.code)
+                    state.query.isNotBlank() -> when (state.searchScope) {
+                        "YOUTUBE" -> apiClient.searchYouTubeOnly(state.query, page = nextPage, sortByLatest = false)
+                        "YOUTUBE_NEW" -> apiClient.searchYouTubeOnly(state.query, page = nextPage, sortByLatest = true)
+                        "MOVIES" -> apiClient.search(state.query, nextPage, prefs.source, prefs.safeMode, prefs.language.code)
+                            .filterNot { it.source.equals("youtube", ignoreCase = true) || it.id.startsWith("yt_") }
+                        else -> apiClient.search(state.query, nextPage, prefs.source, prefs.safeMode, prefs.language.code)
+                    }
                     state.selectedPlatform != null -> apiClient.getPlatformCatalog(
                         platform = state.selectedPlatform,
                         page = nextPage,

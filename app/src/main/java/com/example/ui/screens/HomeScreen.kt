@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -135,6 +136,7 @@ fun HomeScreen(
     onSelectMovieSubTab: (String) -> Unit = {},
     onSelectSeriesSubTab: (String) -> Unit = {},
     onOpenSection: (title: String, categoryPath: String, items: List<MediaItem>) -> Unit = { _, _, _ -> },
+    onLoadMoreHomeTab: () -> Unit = {},
     activeNoticeConfig: RemoteAppConfig? = null,
     onDismissNotice: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -466,6 +468,50 @@ fun HomeScreen(
                                         }
                                         repeat(3 - rowItems.size) {
                                             Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                                if (homeState.canLoadMoreHomeTab) {
+                                    item(key = "home_tab_load_more") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 16.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = ObsidianCard,
+                                                border = BorderStroke(0.9.dp, GlassHairline),
+                                                onClick = {
+                                                    if (!homeState.isLoadingMoreHomeTab) onLoadMoreHomeTab()
+                                                }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    if (homeState.isLoadingMoreHomeTab) {
+                                                        CircularProgressIndicator(
+                                                            color = PureWhite,
+                                                            strokeWidth = 2.dp,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                        Text(
+                                                            text = "Loading more…",
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            color = TextPrimary
+                                                        )
+                                                    } else {
+                                                        Text(
+                                                            text = stringResource(R.string.explore_load_more),
+                                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                            color = PureWhite
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }

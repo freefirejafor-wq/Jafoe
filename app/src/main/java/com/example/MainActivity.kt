@@ -624,6 +624,7 @@ fun CinedorMainShell(
                                     viewModel.openExploreSection(title, path, items)
                                     currentTab = CinedorTab.EXPLORE
                                 },
+                                onLoadMoreHomeTab = { viewModel.loadMoreHomeTab() },
                                 activeNoticeConfig = remoteConfig.takeIf {
                                     it.hasActiveNotice && !remoteConfigState.noticeDismissed
                                 },
@@ -642,6 +643,7 @@ fun CinedorMainShell(
                                 onSelectCategoryChip = { viewModel.selectExploreCategoryChip(it) },
                                 onSelectCategoryGroup = { viewModel.selectExploreCategoryGroup(it) },
                                 onSelectResultSourceFilter = { viewModel.setExploreResultSourceFilter(it) },
+                                onSelectSearchScope = { viewModel.setExploreSearchScope(it) },
                                 onUpdateFilter = { cat, genre, yr -> viewModel.updateFilter(cat, genre, yr) },
                                 onLoadMore = { viewModel.loadFilteredCatalog(reset = false) },
                                 onOpenMedia = { viewModel.openMediaDetail(it) },

@@ -153,6 +153,7 @@ fun ExploreScreen(
     onSelectCategoryChip: (CategoryChip) -> Unit,
     onSelectCategoryGroup: (String) -> Unit = {},
     onSelectResultSourceFilter: (ContentSource) -> Unit = {},
+    onSelectSearchScope: (String) -> Unit = {},
     onUpdateFilter: (category: String?, genre: String?, year: String?) -> Unit,
     onLoadMore: () -> Unit,
     onOpenMedia: (MediaItem) -> Unit,
@@ -1099,6 +1100,65 @@ fun ExploreScreen(
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = PureWhite
                                 )
+                            }
+                        }
+                    }
+                }
+
+                if (state.hasSubmittedSearch) {
+                    item(key = "search_scope_filter_chips") {
+                        val scopeOptions = remember {
+                            listOf(
+                                "ALL" to "All",
+                                "YOUTUBE" to "YouTube",
+                                "YOUTUBE_NEW" to "New on YouTube",
+                                "MOVIES" to "Movies & Series"
+                            )
+                        }
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(bottom = 10.dp)
+                        ) {
+                            items(scopeOptions, key = { it.first }) { (scopeKey, label) ->
+                                val selected = state.searchScope == scopeKey
+                                val isYtChip = scopeKey == "YOUTUBE" || scopeKey == "YOUTUBE_NEW"
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                selected && isYtChip -> CinemaRed
+                                                selected -> PureWhite
+                                                else -> ObsidianCard
+                                            }
+                                        )
+                                        .border(
+                                            width = 0.75.dp,
+                                            color = when {
+                                                selected && isYtChip -> CinemaRed
+                                                selected -> PureWhite
+                                                else -> GlassSoftRim
+                                            },
+                                            shape = CircleShape
+                                        )
+                                        .clickable { onSelectSearchScope(scopeKey) }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                        .testTag("search_scope_$scopeKey")
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 12.5.sp
+                                        ),
+                                        color = when {
+                                            selected && isYtChip -> PureWhite
+                                            selected -> OnPureWhite
+                                            else -> TextPrimary
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
