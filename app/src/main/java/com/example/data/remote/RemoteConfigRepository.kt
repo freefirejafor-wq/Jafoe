@@ -215,7 +215,7 @@ class RemoteConfigRepository {
                     .find(tag)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { it + 10 }
                     ?: return@use null
                 val versionName = tag.removePrefix("v").removePrefix("V").ifBlank { derivedCode.toString() }
-                val directApkUrl = "https://github.com/adriyanmimu-tech/Jafoe/releases/download/$tag/CineNova-release.apk"
+                val directApkUrl = "https://github.com/adriyanmimu-tech/CineNova-Releases/releases/download/$tag/CineNova-release.apk"
                 GitHubReleaseUpdate(
                     versionCode = derivedCode,
                     versionName = versionName,
@@ -286,11 +286,11 @@ class RemoteConfigRepository {
     companion object {
         private const val TAG = "RemoteConfigRepo"
         const val DEFAULT_CONFIG_URL =
-            "https://raw.githubusercontent.com/adriyanmimu-tech/Jafoe/main/config.json"
+            "https://raw.githubusercontent.com/adriyanmimu-tech/CineNova-Releases/main/config.json"
         const val DEFAULT_GITHUB_RELEASES_API =
-            "https://api.github.com/repos/adriyanmimu-tech/Jafoe/releases/latest"
+            "https://api.github.com/repos/adriyanmimu-tech/CineNova-Releases/releases/latest"
         const val DEFAULT_GITHUB_RELEASES_WEB =
-            "https://github.com/adriyanmimu-tech/Jafoe/releases/latest"
+            "https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest"
 
         fun sanitizeHttpsUrl(raw: String): String {
             val trimmed = raw.trim()

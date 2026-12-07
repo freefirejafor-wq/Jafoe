@@ -142,10 +142,11 @@ jobs:
           path: CineDrop-debug.apk
           retention-days: 30
 
-      - name: Publish Release APK to GitHub Releases
+      - name: Publish Release APK to Public Releases Repo
         if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)) && (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || github.token }}
+          RELEASE_REPO: adriyanmimu-tech/CineNova-Releases
         run: |
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             RELEASE_TAG="$GITHUB_REF_NAME"
@@ -154,12 +155,14 @@ jobs:
           fi
           COMMIT_MSG=$(git log -1 --pretty=%s 2>/dev/null || echo "Latest CineNova improvements and bug fixes.")
           NOTES=$(printf "%s\n\nversionCode=%s\nversionName=%s\nInstall directly inside CineNova to update without losing watchlist, watch history, or downloads." "$COMMIT_MSG" "${APP_VERSION_CODE}" "${APP_VERSION_NAME}")
-          echo "Publishing CineNova-release.apk to GitHub Release $RELEASE_TAG (versionCode=${APP_VERSION_CODE})"
-          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" CineNova-release.apk CineDrop-release.apk --clobber
-            gh release edit "$RELEASE_TAG" --notes "$NOTES" --latest
+          echo "Publishing CineNova-release.apk to $RELEASE_REPO Release $RELEASE_TAG (versionCode=${APP_VERSION_CODE})"
+          if gh release view "$RELEASE_TAG" -R "$RELEASE_REPO" > /dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" CineNova-release.apk -R "$RELEASE_REPO" --clobber
+            gh release edit "$RELEASE_TAG" -R "$RELEASE_REPO" --notes "$NOTES" --latest
           else
-            gh release create "$RELEASE_TAG" CineNova-release.apk CineDrop-release.apk \
+            gh release create "$RELEASE_TAG" CineNova-release.apk \
+              -R "$RELEASE_REPO" \
+              --target main \
               --title "CineNova $RELEASE_TAG" \
               --notes "$NOTES" \
               --latest
