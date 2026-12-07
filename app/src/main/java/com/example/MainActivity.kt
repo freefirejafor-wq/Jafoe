@@ -176,15 +176,15 @@ class MainActivity : ComponentActivity() {
                 val imageOkHttp = OkHttpClient.Builder()
                     .dispatcher(
                         Dispatcher().apply {
-                            maxRequests = 128
-                            maxRequestsPerHost = 48
+                            maxRequests = 24
+                            maxRequestsPerHost = 10
                         }
                     )
-                    .connectionPool(ConnectionPool(48, 5, TimeUnit.MINUTES))
+                    .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
                     .dns(MovieBoxDirectClient.TENGINE_CDN_DNS)
                     .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-                    .connectTimeout(3, TimeUnit.SECONDS)
-                    .readTimeout(6, TimeUnit.SECONDS)
+                    .connectTimeout(4, TimeUnit.SECONDS)
+                    .readTimeout(8, TimeUnit.SECONDS)
                     .retryOnConnectionFailure(true)
                     .addInterceptor { chain ->
                         val orig = chain.request()

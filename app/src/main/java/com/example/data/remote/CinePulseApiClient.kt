@@ -20,6 +20,7 @@ import com.example.data.model.StreamOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -280,7 +281,7 @@ class CinePulseApiClient(
                 (mergeDeadlineAt - System.currentTimeMillis()).coerceAtLeast(minMs)
 
             val workerFeed = withTimeoutOrNull(remainingMs(if (hasFastPrimary) 300L else 2800L)) { workerDeferred.await() }
-            val directMlbdFeed = withTimeoutOrNull(remainingMs(if (source == ContentSource.MOVIELINKBD) 3600L else 1600L)) {
+            val directMlbdFeed = withTimeoutOrNull(remainingMs(if (source == ContentSource.MOVIELINKBD) 3600L else 800L)) {
                 directMlbdDeferred.await()
             }
             val workerMlbdFeed = if (directMlbdFeed != null && (directMlbdFeed.sections.isNotEmpty() || directMlbdFeed.banners.isNotEmpty())) {
@@ -378,7 +379,7 @@ class CinePulseApiClient(
                         .ifEmpty { withTimeoutOrNull(remainingMs(200L)) { upcomingDeferred.await() }.orEmpty() }
                 }
 
-                val ytFeeds = withTimeoutOrNull(maxOf(remainingMs(2200L), 1400L)) { youtubeDeferred.await() }
+                val ytFeeds = withTimeoutOrNull(maxOf(remainingMs(1100L), 850L)) { youtubeDeferred.await() }
                 val ytNatokSection = ytFeeds?.first?.takeIf { it.isNotEmpty() }?.let { natoks ->
                     com.example.data.model.HomeSection(
                         id = "yt_bangla_natok",
@@ -755,13 +756,15 @@ class CinePulseApiClient(
     }
 
     /**
-     * Fetches 8 rich curated genre & regional shelves in parallel for the Home screen
-     * so scrolling Home feels like a full Netflix / Apple TV+ streaming catalog.
+     * Fetches curated genre & regional shelves in lightweight 2-at-a-time batches
+     * using fast single-request endpoints so Home stays snappy and never congests
+     * visible posters or video playback.
      */
     suspend fun fetchCuratedHomeShelves(
         source: ContentSource,
         safeMode: Boolean,
-        lang: String = "en"
+        lang: String = "en",
+        onShelfReady: ((com.example.data.model.HomeSection) -> Unit)? = null
     ): List<com.example.data.model.HomeSection> = supervisorScope {
         data class ShelfSpec(
             val id: String,
@@ -772,58 +775,70 @@ class CinePulseApiClient(
 
         val specs = listOf(
             ShelfSpec("curated_bengali", "Bengali & Kolkata Cinema", "genre:bengali") {
-                runCatching { filterCatalog(source, "movies", "Bengali", "", 1, safeMode, lang) }
-                    .getOrDefault(emptyList())
-                    .ifEmpty { runCatching { movieLinkBdDirect.search("Bangla", 1, safeMode) }.getOrDefault(emptyList()) }
+                if (source == ContentSource.MOVIELINKBD) {
+                    runCatching { movieLinkBdDirect.search("Bangla", 1, safeMode) }.getOrDefault(emptyList())
+                } else {
+                    runCatching { movieBoxDirect.filter("movies", "Bengali", "", 1, lang, safeMode) }
+                        .getOrDefault(emptyList())
+                        .ifEmpty { runCatching { movieBoxDirect.search("Bengali", 1, lang, safeMode) }.getOrDefault(emptyList()) }
+                }
             },
             ShelfSpec("curated_bollywood", "Bollywood Blockbusters", "genre:bollywood") {
-                runCatching { filterCatalog(source, "movies", "Bollywood", "", 1, safeMode, lang) }
+                runCatching { movieBoxDirect.filter("movies", "Bollywood", "", 1, lang, safeMode) }
                     .getOrDefault(emptyList())
                     .ifEmpty { runCatching { movieBoxDirect.search("Hindi", 1, lang, safeMode) }.getOrDefault(emptyList()) }
             },
             ShelfSpec("curated_action", "Action & Sci-Fi", "genre:action") {
-                runCatching { filterCatalog(source, "movies", "Action", "", 1, safeMode, lang) }
+                runCatching { movieBoxDirect.filter("movies", "Action", "", 1, lang, safeMode) }
                     .getOrDefault(emptyList())
             },
             ShelfSpec("curated_horror", "Horror & Supernatural", "genre:horror") {
-                runCatching { filterCatalog(source, "movies", "Horror", "", 1, safeMode, lang) }
+                runCatching { movieBoxDirect.filter("movies", "Horror", "", 1, lang, safeMode) }
                     .getOrDefault(emptyList())
             },
             ShelfSpec("curated_thriller", "Thriller & Crime", "genre:thriller") {
-                runCatching { filterCatalog(source, "movies", "Thriller", "", 1, safeMode, lang) }
+                runCatching { movieBoxDirect.filter("movies", "Thriller", "", 1, lang, safeMode) }
                     .getOrDefault(emptyList())
             },
             ShelfSpec("curated_kdrama", "K-Drama & Asian Hits", "genre:kdrama") {
-                runCatching { filterCatalog(source, "drama", "", "", 1, safeMode, lang) }
+                runCatching { movieBoxDirect.filter("drama", "", "", 1, lang, safeMode) }
                     .getOrDefault(emptyList())
             },
             ShelfSpec("curated_anime", "Top Anime Series", "genre:anime") {
-                runCatching { filterCatalog(source, "anime", "", "", 1, safeMode, lang) }
+                runCatching { movieBoxDirect.filter("anime", "", "", 1, lang, safeMode) }
                     .getOrDefault(emptyList())
             },
             ShelfSpec("curated_romance", "Romance & Comedy", "genre:romance") {
-                runCatching { filterCatalog(source, "movies", "Romance", "", 1, safeMode, lang) }
+                runCatching { movieBoxDirect.filter("movies", "Romance", "", 1, lang, safeMode) }
                     .getOrDefault(emptyList())
             }
         )
 
-        val jobs = specs.map { spec ->
-            async {
-                val list = withTimeoutOrNull(4500L) { spec.fetcher() }.orEmpty()
-                    .distinctBy { it.title.lowercase().trim() }
-                if (list.size >= 3) {
-                    com.example.data.model.HomeSection(
-                        id = spec.id,
-                        title = spec.title,
-                        items = list.take(18),
-                        categoryPath = spec.categoryPath
-                    )
-                } else {
-                    null
+        val collected = mutableListOf<com.example.data.model.HomeSection>()
+        for (batch in specs.chunked(2)) {
+            val batchJobs = batch.map { spec ->
+                async {
+                    val list = withTimeoutOrNull(3200L) { spec.fetcher() }.orEmpty()
+                        .distinctBy { it.title.lowercase().trim() }
+                    if (list.size >= 3) {
+                        com.example.data.model.HomeSection(
+                            id = spec.id,
+                            title = spec.title,
+                            items = list.take(15),
+                            categoryPath = spec.categoryPath
+                        )
+                    } else {
+                        null
+                    }
                 }
             }
+            batchJobs.mapNotNull { it.await() }.forEach { shelf ->
+                collected.add(shelf)
+                onShelfReady?.invoke(shelf)
+            }
+            delay(180L)
         }
-        jobs.mapNotNull { it.await() }
+        collected
     }
 
     suspend fun getCatalog(category: String, page: Int, source: ContentSource, safeMode: Boolean, lang: String = "en"): List<MediaItem> = supervisorScope {

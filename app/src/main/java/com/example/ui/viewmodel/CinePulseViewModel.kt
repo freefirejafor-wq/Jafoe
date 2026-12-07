@@ -133,6 +133,7 @@ class CinePulseViewModel(
     val remoteConfigState: StateFlow<RemoteConfigUiState> = _remoteConfigState.asStateFlow()
 
     private var homeJob: Job? = null
+    private var curatedShelvesJob: Job? = null
     private var homeTabJob: Job? = null
     private var movieSubTabJob: Job? = null
     private var seriesSubTabJob: Job? = null
@@ -415,14 +416,6 @@ class CinePulseViewModel(
                             _homeState.update { it.copy(sportsLeagues = leagues) }
                         }
                     }
-                    val curatedShelvesJob = launch {
-                        val shelves = runCatching {
-                            apiClient.fetchCuratedHomeShelves(prefs.source, prefs.safeMode, prefs.language.code)
-                        }.getOrDefault(emptyList())
-                        if (shelves.isNotEmpty()) {
-                            _homeState.update { it.copy(curatedShelves = shelves) }
-                        }
-                    }
                     val feed = apiClient.getHome(prefs.source, prefs.language, prefs.safeMode, forceRefresh)
                     _homeState.update {
                         it.copy(
@@ -433,9 +426,26 @@ class CinePulseViewModel(
                             isLoadingDiscoverMore = false
                         )
                     }
+                    // Load extra curated shelves gently AFTER visible hero & posters finish loading
+                    curatedShelvesJob?.cancel()
+                    curatedShelvesJob = viewModelScope.launch {
+                        delay(650L)
+                        val streamed = mutableListOf<com.example.data.model.HomeSection>()
+                        runCatching {
+                            apiClient.fetchCuratedHomeShelves(
+                                source = prefs.source,
+                                safeMode = prefs.safeMode,
+                                lang = prefs.language.code,
+                                onShelfReady = { shelf ->
+                                    streamed.add(shelf)
+                                    val snapshot = streamed.toList()
+                                    _homeState.update { cur -> cur.copy(curatedShelves = snapshot) }
+                                }
+                            )
+                        }
+                    }
                     updatesJob.join()
                     leaguesJob.join()
-                    curatedShelvesJob.join()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1416,6 +1426,7 @@ class CinePulseViewModel(
         directStreamUrl: String = "",
         explicitEpisodeSelection: Boolean = false
     ) {
+        curatedShelvesJob?.cancel()
         detailJob?.cancel()
         streamJob?.cancel()
         captionResolveJob?.cancel()
@@ -1508,10 +1519,7 @@ class CinePulseViewModel(
 
         val speculativeSe = if (initialIsMovie) 0 else startSeason
         val speculativeEp = if (initialIsMovie) 0 else startEpisode
-        val isMlbdDirectMovie = initialIsMovie &&
-            (item.source.equals("movielinkbd", ignoreCase = true) || item.detailPath.contains("movielinkbd", ignoreCase = true)) &&
-            item.detailPath.isNotBlank()
-        val speculativeStarted = (item.id.isNotBlank() && item.id.all(Char::isDigit)) || isMlbdDirectMovie
+        val speculativeStarted = item.id.isNotBlank() && item.id.all(Char::isDigit)
         if (speculativeStarted) {
             loadStreamForEpisode(
                 item = item,
@@ -2348,6 +2356,7 @@ class CinePulseViewModel(
             emitToast("Offline video file not found. Tap Retry to download again.")
             return
         }
+        curatedShelvesJob?.cancel()
         detailJob?.cancel()
         streamJob?.cancel()
         captionResolveJob?.cancel()

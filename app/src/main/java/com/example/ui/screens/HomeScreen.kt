@@ -163,10 +163,10 @@ fun HomeScreen(
         (homeState.feedState is UiState.Loading || successFeed?.banners?.isNotEmpty() == true)
 
     val context = LocalContext.current
-    LaunchedEffect(successFeed, homeState.curatedShelves.size) {
+    LaunchedEffect(successFeed) {
         val feed = successFeed ?: return@LaunchedEffect
         val loader = Coil.imageLoader(context)
-        feed.banners.take(4).forEach { banner ->
+        feed.banners.firstOrNull()?.let { banner ->
             val heroUrl = banner.backdropUrl.ifBlank { banner.posterUrl }.trim()
             if (heroUrl.isNotBlank()) {
                 loader.enqueue(
@@ -184,13 +184,9 @@ fun HomeScreen(
                 )
             }
         }
-        val firstVisiblePosters = (
-            feed.trendingItems.take(12) +
-                feed.sections.take(4).flatMap { it.items.take(6) } +
-                homeState.curatedShelves.take(4).flatMap { it.items.take(5) }
-            )
+        val firstVisiblePosters = feed.trendingItems
+            .take(6)
             .distinctBy { it.posterUrl }
-            .take(36)
         firstVisiblePosters.forEach { posterItem ->
             val url = posterItem.posterUrl.ifBlank { posterItem.backdropUrl }.trim()
             if (url.isNotBlank()) {
