@@ -18,6 +18,10 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -577,6 +581,8 @@ fun CinePulseVideoPlayer(
     var preservedPositionMs by remember(stream.url) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var ytWebViewRef by remember { mutableStateOf<WebView?>(null) }
+    var ytHasPlayedOnce by remember(stream.url) { mutableStateOf(false) }
+    var ytCoverVisible by remember(stream.url) { mutableStateOf(true) }
     var liveStreamCueRaw by remember(stream.url) { mutableStateOf("") }
     var liveStreamCueBangla by remember(stream.url) { mutableStateOf("") }
 
@@ -970,6 +976,21 @@ fun CinePulseVideoPlayer(
         sleepTimerMinutes = 0
     }
 
+    // Clean Cinema Pause & Startup Shield for YouTube (hides YouTube's forced pause/load chrome)
+    LaunchedEffect(isYouTubeMode, isPlaying, isBuffering, isEnded, ytHasPlayedOnce) {
+        if (!isYouTubeMode) {
+            ytCoverVisible = false
+            return@LaunchedEffect
+        }
+        if (!isPlaying || isEnded || !ytHasPlayedOnce) {
+            ytCoverVisible = true
+        } else if (!isBuffering) {
+            // Brief settle delay so YouTube's post-play title bar fades out underneath before revealing video
+            delay(if (currentPositionMs < 3_500L) 1_100L else 450L)
+            ytCoverVisible = false
+        }
+    }
+
     Box(
         modifier = modifier
             .background(Color.Black)
@@ -989,6 +1010,7 @@ fun CinePulseVideoPlayer(
                     isPlaying = playing
                     isBuffering = buffering
                     isEnded = ended
+                    if (playing) ytHasPlayedOnce = true
                     PipPlaybackBridge.onPlaybackStateChanged?.invoke(playing)
                 },
                 onProgress = { posMs, durMs, bufMs ->
@@ -996,10 +1018,33 @@ fun CinePulseVideoPlayer(
                     if (durMs > 0L) durationMs = durMs
                     if (bufMs > 0L) bufferedPositionMs = bufMs
                     if (posMs > 0L) preservedPositionMs = posMs
+                    if (posMs > 500L) ytHasPlayedOnce = true
                     if (durMs > 0L && posMs > 0L) latestOnProgressUpdate(posMs, durMs, false)
                 },
                 modifier = Modifier.fillMaxSize()
             )
+
+            // Cinema OLED Shield masks YouTube's forced pause/load title, logo, share & related cards
+            AnimatedVisibility(
+                visible = ytCoverVisible && !isInPipMode,
+                enter = fadeIn(tween(100)),
+                exit = fadeOut(tween(240)),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xF809090B),
+                                    Color(0xEE09090B),
+                                    Color(0xFA09090B)
+                                )
+                            )
+                        )
+                )
+            }
         } else if (isWebViewMode) {
             ChromiumFallbackVideoView(
                 streamUrl = activeProfile.url,
