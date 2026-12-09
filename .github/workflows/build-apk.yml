@@ -158,12 +158,12 @@ jobs:
           else
             RELEASE_TAG="v${APP_VERSION_NAME:-1.0}"
           fi
-          COMMIT_MSG=$(git log -1 --pretty=%s 2>/dev/null || echo "Latest CineNova improvements and bug fixes.")
-          NOTES=$(printf "%s\n\nversionCode=%s\nversionName=%s\nInstall directly inside CineNova to update without losing watchlist, watch history, or downloads." "$COMMIT_MSG" "${APP_VERSION_CODE}" "${APP_VERSION_NAME}")
+          CLEAN_VER="${APP_VERSION_NAME:-1.0}"
+          NOTES=$(printf "CineNova v%s — Performance, playback, and stability improvements.\n\nInstall directly inside CineNova to update without losing watchlist, watch history, or downloads." "$CLEAN_VER")
           echo "Publishing CineNova-release.apk to $RELEASE_REPO Release $RELEASE_TAG (versionCode=${APP_VERSION_CODE})"
           if gh release view "$RELEASE_TAG" -R "$RELEASE_REPO" > /dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" CineNova-release.apk -R "$RELEASE_REPO" --clobber
-            gh release edit "$RELEASE_TAG" -R "$RELEASE_REPO" --notes "$NOTES" --latest
+            gh release edit "$RELEASE_TAG" -R "$RELEASE_REPO" --title "CineNova $RELEASE_TAG" --notes "$NOTES" --latest
           else
             gh release create "$RELEASE_TAG" CineNova-release.apk \
               -R "$RELEASE_REPO" \
@@ -172,3 +172,38 @@ jobs:
               --notes "$NOTES" \
               --latest
           fi
+
+          # Sync latest version in public config.json so the download webpage always displays the newest release
+          python3 - << 'PY'
+          import base64, json, os, urllib.request
+          token = os.environ["GH_TOKEN"]
+          repo = os.environ["RELEASE_REPO"]
+          ver_code = int(os.environ.get("APP_VERSION_CODE", "1"))
+          ver_name = os.environ.get("APP_VERSION_NAME", "1.0")
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "CineNova-CI",
+              "Content-Type": "application/json",
+          }
+          url = f"https://api.github.com/repos/{repo}/contents/config.json"
+          try:
+              req = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(req, timeout=15) as r:
+                  meta = json.loads(r.read().decode("utf-8"))
+              cfg = json.loads(base64.b64decode(meta["content"]).decode("utf-8"))
+              cfg["latestVersionCode"] = ver_code
+              cfg["latestVersionName"] = ver_name
+              updated = json.dumps(cfg, indent=2) + "\n"
+              payload = json.dumps({
+                  "message": f"Update release metadata to v{ver_name}",
+                  "content": base64.b64encode(updated.encode("utf-8")).decode("ascii"),
+                  "sha": meta["sha"],
+                  "branch": "main",
+              }).encode("utf-8")
+              put_req = urllib.request.Request(url, data=payload, headers=headers, method="PUT")
+              with urllib.request.urlopen(put_req, timeout=15) as r:
+                  print(f"Synced config.json to v{ver_name} (HTTP {r.status})")
+          except Exception as exc:
+              print(f"Non-fatal config.json sync warning: {exc}")
+          PY

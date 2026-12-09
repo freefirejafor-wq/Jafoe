@@ -648,7 +648,7 @@ fun LibraryProfileScreen(
                         trailingText = null,
                         onClick = {
                             val shareLink = supportUrl.ifBlank {
-                                "https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest"
+                                "https://adriyanmimu-tech.github.io/CineNova-Releases/"
                             }
                             val shareText = "Watch HD movies, series, Bangla natok & anime on $appName:\n$shareLink"
                             runCatching {
