@@ -91,6 +91,13 @@ internal enum class GestureHudType {
     VOLUME
 }
 
+internal enum class SmartPanelTab(val label: String, val headerTitle: String) {
+    ALL("Controls", "Smart Player"),
+    QUALITY("Quality", "Quality & Stream"),
+    SUBTITLES("CC", "Subtitles (CC)"),
+    SPEED("Speed", "Speed & Fit")
+}
+
 internal fun brightnessIconFor(level: Float): ImageVector = when {
     level <= 0.30f -> CinedorIcons.BrightnessLow
     level <= 0.72f -> CinedorIcons.BrightnessMedium
@@ -443,6 +450,8 @@ internal fun DoubleTapSeekOverlay(
 @Composable
 internal fun SmartPlayerSettingsDrawer(
     visible: Boolean,
+    activeTab: SmartPanelTab = SmartPanelTab.ALL,
+    onSelectTab: (SmartPanelTab) -> Unit = {},
     isFullscreen: Boolean,
     brightnessLevel: Float,
     volumeLevel: Float,
@@ -538,7 +547,7 @@ internal fun SmartPlayerSettingsDrawer(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Smart Player",
+                                text = activeTab.headerTitle,
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White
                             )
@@ -558,6 +567,21 @@ internal fun SmartPlayerSettingsDrawer(
                         }
                     }
 
+                    // Quick section tabs so Quality / CC / Speed never get buried in Portrait mode
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    ) {
+                        items(SmartPanelTab.entries) { tab ->
+                            if (tab == SmartPanelTab.QUALITY && streams.isEmpty()) return@items
+                            SmartSettingPill(
+                                text = tab.label,
+                                selected = activeTab == tab,
+                                onClick = { onSelectTab(tab) }
+                            )
+                        }
+                    }
+
                     HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
 
                     Column(
@@ -567,7 +591,13 @@ internal fun SmartPlayerSettingsDrawer(
                             .padding(vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        val showControlsSection = activeTab == SmartPanelTab.ALL
+                        val showSpeedSection = activeTab == SmartPanelTab.ALL || activeTab == SmartPanelTab.SPEED
+                        val showQualitySection = activeTab == SmartPanelTab.ALL || activeTab == SmartPanelTab.QUALITY
+                        val showSubtitlesSection = activeTab == SmartPanelTab.ALL || activeTab == SmartPanelTab.SUBTITLES
+
                         // 1. Brightness & Volume Precision Sliders
+                        if (showControlsSection) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -652,8 +682,10 @@ internal fun SmartPlayerSettingsDrawer(
                                     .testTag("player_volume_slider")
                             )
                         }
+                        }
 
                         // 2. Playback Speed
+                        if (showSpeedSection) {
                         SettingsSectionHeader(
                             icon = CinedorIcons.Speed,
                             title = "Playback Speed",
@@ -672,9 +704,10 @@ internal fun SmartPlayerSettingsDrawer(
                                 )
                             }
                         }
+                        }
 
                         // 3. Video Quality & Original Streams
-                        if (streams.isNotEmpty()) {
+                        if (showQualitySection && streams.isNotEmpty()) {
                             SettingsSectionHeader(
                                 icon = CinedorIcons.HighQuality,
                                 title = "Quality & Stream",
@@ -742,6 +775,7 @@ internal fun SmartPlayerSettingsDrawer(
                         }
 
                         // 4. Subtitles (Auto Bangla, Manual Add, Translate Track, & Live Voice -> Bangla)
+                        if (showSubtitlesSection) {
                         SettingsSectionHeader(
                             icon = CinedorIcons.ClosedCaption,
                             title = "Subtitles (বাংলা)",
@@ -859,8 +893,10 @@ internal fun SmartPlayerSettingsDrawer(
                                 )
                             }
                         }
+                        }
 
                         // 5. Display Aspect Ratio
+                        if (showSpeedSection) {
                         SettingsSectionHeader(
                             icon = CinedorIcons.AspectRatio,
                             title = "Screen Fit",
@@ -895,8 +931,10 @@ internal fun SmartPlayerSettingsDrawer(
                                 )
                             }
                         }
+                        }
 
                         // 7. Background Audio (Keep sound playing when screen locks)
+                        if (showControlsSection) {
                         SettingsSectionHeader(
                             icon = CinedorIcons.VolumeUp,
                             title = "Background Audio",
@@ -909,6 +947,7 @@ internal fun SmartPlayerSettingsDrawer(
                                 onClick = { onToggleBackgroundAudio(!backgroundAudioEnabled) },
                                 modifier = Modifier.weight(1f)
                             )
+                        }
                         }
 
                         Spacer(modifier = Modifier.height(4.dp))

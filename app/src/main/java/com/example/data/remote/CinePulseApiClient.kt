@@ -1900,8 +1900,17 @@ class CinePulseApiClient(
                     "music" in gl || "pop" in gl || "song" in gl || "natok" in gl
                 }
             if (collectedStreams.isEmpty() && looksMusicOrYouTubeResolvable && cleanTitle.length >= 2) {
+                val ytSafeQuery = cleanTitle
+                    .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                    .split(" ")
+                    .filter { it.length >= 2 }
+                    .take(7)
+                    .joinToString(" ")
+                    .ifBlank { cleanTitle }
                 val ytFallback = withTimeoutOrNull(3200L) {
-                    runCatching { youTubeFeed.searchYouTube(cleanTitle, maxResults = 3, page = 1) }
+                    runCatching { youTubeFeed.searchYouTube(ytSafeQuery, maxResults = 3, page = 1) }
                         .getOrDefault(emptyList())
                         .firstOrNull()
                 }

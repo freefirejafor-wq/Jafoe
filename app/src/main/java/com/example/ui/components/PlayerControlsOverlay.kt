@@ -221,7 +221,15 @@ internal fun CinedorPlayerControlsOverlay(
     var controlsVisible by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
     var settingsDrawerOpen by remember { mutableStateOf(false) }
+    var settingsDrawerTab by remember { mutableStateOf(SmartPanelTab.ALL) }
     var interactionTick by remember { mutableIntStateOf(0) }
+
+    fun openPlayerPanel(tab: SmartPanelTab) {
+        interactionTick++
+        pinnedBrightnessSlider = false
+        settingsDrawerTab = tab
+        settingsDrawerOpen = true
+    }
 
     // Seekbar & Gesture Seek state
     var isScrubbing by remember { mutableStateOf(false) }
@@ -733,10 +741,7 @@ internal fun CinedorPlayerControlsOverlay(
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = Color.White.copy(alpha = 0.14f),
-                                onClick = {
-                                    interactionTick++
-                                    settingsDrawerOpen = true
-                                }
+                                onClick = { openPlayerPanel(SmartPanelTab.QUALITY) }
                             ) {
                                 Text(
                                     text = qualBadge,
@@ -754,10 +759,7 @@ internal fun CinedorPlayerControlsOverlay(
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = CinemaGold.copy(alpha = 0.18f),
-                                onClick = {
-                                    interactionTick++
-                                    settingsDrawerOpen = true
-                                },
+                                onClick = { openPlayerPanel(SmartPanelTab.SPEED) },
                                 modifier = Modifier.border(0.65.dp, CinemaGold.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
                             ) {
                                 Row(
@@ -867,11 +869,7 @@ internal fun CinedorPlayerControlsOverlay(
                             icon = CinedorIcons.Tune,
                             contentDescription = "Smart player settings",
                             active = playbackSpeed != 1.0f || sleepRemainingSec > 0,
-                            onClick = {
-                                interactionTick++
-                                pinnedBrightnessSlider = false
-                                settingsDrawerOpen = true
-                            },
+                            onClick = { openPlayerPanel(SmartPanelTab.ALL) },
                             testTag = "player_settings_button"
                         )
                     }
@@ -1052,10 +1050,7 @@ internal fun CinedorPlayerControlsOverlay(
                                     icon = CinedorIcons.Speed,
                                     label = if (playbackSpeed == 1.0f) "1.0x" else "${playbackSpeed}x",
                                     active = playbackSpeed != 1.0f,
-                                    onClick = {
-                                        interactionTick++
-                                        settingsDrawerOpen = true
-                                    },
+                                    onClick = { openPlayerPanel(SmartPanelTab.SPEED) },
                                     testTag = "player_speed_button"
                                 )
                                 val isYouTubeStream = selectedStream.format.equals("YOUTUBE", ignoreCase = true)
@@ -1064,10 +1059,7 @@ internal fun CinedorPlayerControlsOverlay(
                                         icon = CinedorIcons.ClosedCaption,
                                         label = if (isTranslatingBangla) "বাংলা…" else "Subtitles",
                                         active = selectedCaption != null || isTranslatingBangla,
-                                        onClick = {
-                                            interactionTick++
-                                            settingsDrawerOpen = true
-                                        },
+                                        onClick = { openPlayerPanel(SmartPanelTab.SUBTITLES) },
                                         testTag = "player_caption_button"
                                     )
                                     GlassTopPillButton(
@@ -1197,10 +1189,7 @@ internal fun CinedorPlayerControlsOverlay(
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
                                         color = if (selectedCaption != null) PureWhite else Color.White.copy(alpha = 0.14f),
-                                        onClick = {
-                                            interactionTick++
-                                            settingsDrawerOpen = true
-                                        },
+                                        onClick = { openPlayerPanel(SmartPanelTab.SUBTITLES) },
                                         modifier = Modifier.testTag("player_caption_button")
                                     ) {
                                         Text(
@@ -1403,6 +1392,11 @@ internal fun CinedorPlayerControlsOverlay(
         // In-Player Smart Settings Drawer (Brightness, Sound, Speed, Quality, CC, Style, Fit, Sleep Timer)
         SmartPlayerSettingsDrawer(
             visible = settingsDrawerOpen && !isLocked,
+            activeTab = settingsDrawerTab,
+            onSelectTab = { nextTab ->
+                settingsDrawerTab = nextTab
+                interactionTick++
+            },
             isFullscreen = isFullscreen,
             brightnessLevel = brightnessLevel,
             volumeLevel = volumeLevel,
