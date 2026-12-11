@@ -1514,11 +1514,36 @@ class CinePulseViewModel(
                 resumePositionMs = startPos
             )
             detailJob = viewModelScope.launch {
-                val relatedYt = apiClient.fetchYouTubeRelated(instantDetail.item, maxResults = 12)
-                if (relatedYt.isNotEmpty() && _detailState.value.selectedItem?.id == instantDetail.item.id) {
-                    _detailState.update { cur ->
-                        val existing = (cur.detailState as? UiState.Success)?.data ?: instantDetail
-                        cur.copy(detailState = UiState.Success(existing.copy(related = relatedYt)))
+                launch {
+                    val relatedYt = apiClient.fetchYouTubeRelated(instantDetail.item, maxResults = 12)
+                    if (relatedYt.isNotEmpty() && _detailState.value.selectedItem?.id == instantDetail.item.id) {
+                        _detailState.update { cur ->
+                            val existing = (cur.detailState as? UiState.Success)?.data ?: instantDetail
+                            cur.copy(detailState = UiState.Success(existing.copy(related = relatedYt)))
+                        }
+                    }
+                }
+                launch {
+                    val extras = apiClient.fetchYouTubeVideoExtras(instantDetail.item, maxComments = 25)
+                    if (extras != null && _detailState.value.selectedItem?.id == instantDetail.item.id) {
+                        _detailState.update { cur ->
+                            val existing = (cur.detailState as? UiState.Success)?.data ?: instantDetail
+                            val updatedItem = if (existing.item.viewCountText.isBlank() && extras.viewCountText.isNotBlank()) {
+                                existing.item.copy(viewCountText = extras.viewCountText)
+                            } else {
+                                existing.item
+                            }
+                            cur.copy(
+                                selectedItem = updatedItem,
+                                detailState = UiState.Success(
+                                    existing.copy(
+                                        item = updatedItem,
+                                        comments = extras.comments,
+                                        totalCommentsCount = maxOf(extras.totalCommentsCount, extras.comments.size)
+                                    )
+                                )
+                            )
+                        }
                     }
                 }
             }

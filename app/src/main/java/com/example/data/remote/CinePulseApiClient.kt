@@ -1340,22 +1340,22 @@ class CinePulseApiClient(
             runCatching { youTubeFeed.fetchRelated(item, maxResults = maxResults) }.getOrDefault(emptyList())
         }.orEmpty()
 
+    suspend fun fetchYouTubeVideoExtras(
+        item: MediaItem,
+        maxComments: Int = 25
+    ): YouTubeFeedClient.YouTubeVideoExtras? =
+        withTimeoutOrNull(4500L) {
+            val videoId = YouTubeFeedClient.extractRawVideoIdFromMedia(item)
+            runCatching { youTubeFeed.fetchVideoExtras(videoId, maxComments = maxComments) }.getOrNull()
+        }
+
     suspend fun getDetails(item: MediaItem, safeMode: Boolean, lang: String = "en"): MediaDetail =
         withContext(Dispatchers.Default) {
         if (item.source.equals("youtube", ignoreCase = true) || item.id.startsWith("yt_")) {
             val baseDetail = youTubeFeed.buildDetail(item)
-            val videoId = YouTubeFeedClient.extractRawVideoIdFromMedia(item)
             return@withContext supervisorScope {
-                val relatedDef = async {
-                    withTimeoutOrNull(3500L) {
-                        runCatching { youTubeFeed.fetchRelated(item, maxResults = 12) }.getOrDefault(emptyList())
-                    }.orEmpty()
-                }
-                val extrasDef = async {
-                    withTimeoutOrNull(4500L) {
-                        runCatching { youTubeFeed.fetchVideoExtras(videoId, maxComments = 25) }.getOrNull()
-                    }
-                }
+                val relatedDef = async { fetchYouTubeRelated(item, maxResults = 12) }
+                val extrasDef = async { fetchYouTubeVideoExtras(item, maxComments = 25) }
                 val relatedYt = relatedDef.await()
                 val extras = extrasDef.await()
                 val mergedViews = baseDetail.item.viewCountText.ifBlank { extras?.viewCountText.orEmpty() }
