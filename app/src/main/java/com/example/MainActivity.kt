@@ -18,7 +18,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -140,10 +140,16 @@ class MainActivity : ComponentActivity() {
     private var isPipMediaPlaying: Boolean = false
     private var pipReceiverRegistered: Boolean = false
 
-    private val notificationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
+    @Deprecated("Platform permission callback avoids legacy Fragment dependency lint on ActivityResult")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_CODE_NOTIF_PERMISSION &&
+            grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        ) {
             ContentAlertScheduler.schedule(applicationContext)
         }
     }
@@ -160,6 +166,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val REQUEST_CODE_NOTIF_PERMISSION = 4901
         private const val ACTION_PIP_CONTROL = "com.example.ACTION_PIP_CONTROL"
         private const val EXTRA_PIP_CMD = "extra_pip_cmd"
         private const val CMD_PIP_REWIND = 1
@@ -242,7 +249,13 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            runCatching { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            runCatching {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    REQUEST_CODE_NOTIF_PERMISSION
+                )
+            }
         }
     }
 
