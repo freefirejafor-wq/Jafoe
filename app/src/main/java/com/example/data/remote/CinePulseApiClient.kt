@@ -774,7 +774,25 @@ class CinePulseApiClient(
         )
 
         val specs = listOf(
-            ShelfSpec("curated_bengali", "Bengali & Kolkata Cinema", "genre:bengali") {
+            ShelfSpec("curated_new_2026", "New Releases 2026", "genre:new2026") {
+                val movies2026 = runCatching { movieBoxDirect.filter("movies", "", "2026", 1, lang, safeMode) }
+                    .getOrDefault(emptyList())
+                val series2026 = runCatching { movieBoxDirect.filter("tv", "", "2026", 1, lang, safeMode) }
+                    .getOrDefault(emptyList())
+                val merged = interleaveDualSite(movies2026, series2026)
+                // Prefer crisp HD releases ahead of CAM prints
+                val (cleanHd, camPrints) = merged.partition { !it.title.contains("[CAM]", ignoreCase = true) }
+                (cleanHd + camPrints).distinctBy { it.title.lowercase().trim() }
+            },
+            ShelfSpec("curated_anime", "Top Anime Hits", "genre:anime") {
+                runCatching { movieBoxDirect.filter("anime", "", "", 1, lang, safeMode) }
+                    .getOrDefault(emptyList())
+            },
+            ShelfSpec("curated_kdrama", "K-Drama & Asian Hits", "genre:kdrama") {
+                runCatching { movieBoxDirect.filter("kdrama", "", "", 1, lang, safeMode) }
+                    .getOrDefault(emptyList())
+            },
+            ShelfSpec("curated_bengali", "Bangla & Kolkata Cinema", "genre:bengali") {
                 if (source == ContentSource.MOVIELINKBD) {
                     runCatching { movieLinkBdDirect.search("Bangla", 1, safeMode) }.getOrDefault(emptyList())
                 } else {
@@ -788,24 +806,20 @@ class CinePulseApiClient(
                     .getOrDefault(emptyList())
                     .ifEmpty { runCatching { movieBoxDirect.search("Hindi", 1, lang, safeMode) }.getOrDefault(emptyList()) }
             },
-            ShelfSpec("curated_action", "Action & Sci-Fi", "genre:action") {
-                runCatching { movieBoxDirect.filter("movies", "Action", "", 1, lang, safeMode) }
+            ShelfSpec("curated_music", "Trending Songs & Music", "music") {
+                runCatching { movieBoxDirect.filter("music", "", "", 1, lang, safeMode) }
                     .getOrDefault(emptyList())
             },
-            ShelfSpec("curated_horror", "Horror & Supernatural", "genre:horror") {
-                runCatching { movieBoxDirect.filter("movies", "Horror", "", 1, lang, safeMode) }
+            ShelfSpec("curated_action", "Action & Sci-Fi", "genre:action") {
+                runCatching { movieBoxDirect.filter("movies", "Action", "", 1, lang, safeMode) }
                     .getOrDefault(emptyList())
             },
             ShelfSpec("curated_thriller", "Thriller & Crime", "genre:thriller") {
                 runCatching { movieBoxDirect.filter("movies", "Thriller", "", 1, lang, safeMode) }
                     .getOrDefault(emptyList())
             },
-            ShelfSpec("curated_kdrama", "K-Drama & Asian Hits", "genre:kdrama") {
-                runCatching { movieBoxDirect.filter("kdrama", "", "", 1, lang, safeMode) }
-                    .getOrDefault(emptyList())
-            },
-            ShelfSpec("curated_anime", "Top Anime Series", "genre:anime") {
-                runCatching { movieBoxDirect.filter("anime", "", "", 1, lang, safeMode) }
+            ShelfSpec("curated_horror", "Horror & Supernatural", "genre:horror") {
+                runCatching { movieBoxDirect.filter("movies", "Horror", "", 1, lang, safeMode) }
                     .getOrDefault(emptyList())
             },
             ShelfSpec("curated_romance", "Romance & Comedy", "genre:romance") {
@@ -859,6 +873,7 @@ class CinePulseApiClient(
         if (category.startsWith("genre:", ignoreCase = true)) {
             val gKey = category.substringAfter(":").trim().lowercase()
             return@supervisorScope when (gKey) {
+                "new2026" -> filterCatalog(source, "movies", "", "2026", page, safeMode, lang)
                 "anime" -> filterCatalog(source, "anime", "", "", page, safeMode, lang)
                 "kdrama" -> filterCatalog(source, "kdrama", "", "", page, safeMode, lang)
                 "drama" -> filterCatalog(source, "drama", "", "", page, safeMode, lang)

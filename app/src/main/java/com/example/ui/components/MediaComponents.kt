@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -211,7 +212,9 @@ fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     rankNumber: Int? = null,
-    cardWidth: Dp? = 122.dp
+    cardWidth: Dp? = 122.dp,
+    showNewBadge: Boolean = false,
+    highlightRating: Boolean = false
 ) {
     val posterShape = RoundedCornerShape(10.dp)
     val badgeText = remember(item.languageBadge, item.qualityBadge) {
@@ -240,8 +243,8 @@ fun PosterCard(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Bottom subtle vignette when rank badge is present
-            if (rankNumber != null) {
+            // Bottom subtle vignette when rank or highlighted rating pill is present
+            if (rankNumber != null || (highlightRating && item.rating.isNotBlank())) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -253,6 +256,29 @@ fun PosterCard(
                             )
                         )
                 )
+            }
+
+            // Crisp Cinema Red NEW badge top-start on fresh releases
+            if (showNewBadge) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(CinemaRed)
+                        .padding(horizontal = 5.5.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "NEW",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 8.5.sp,
+                            letterSpacing = 0.5.sp
+                        ),
+                        color = PureWhite,
+                        maxLines = 1
+                    )
+                }
             }
 
             // Single crisp top-right badge (DUB / 4K / language)
@@ -272,6 +298,37 @@ fun PosterCard(
                             fontWeight = FontWeight.Bold,
                             fontSize = 9.sp,
                             letterSpacing = 0.3.sp
+                        ),
+                        color = PureWhite,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // Highlighted Gold IMDb rating pill bottom-end for Top Rated showcase
+            if (highlightRating && item.rating.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(ScrimDeep)
+                        .border(0.5.dp, CinemaGold.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 5.5.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = CinemaGold,
+                        modifier = Modifier.size(10.dp)
+                    )
+                    Text(
+                        text = item.rating,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.5.sp
                         ),
                         color = PureWhite,
                         maxLines = 1
@@ -820,7 +877,8 @@ fun SectionHeaderRow(
     title: String,
     actionLabel: String? = null,
     onActionClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subtitle: String? = null
 ) {
     Row(
         modifier = modifier
@@ -829,18 +887,32 @@ fun SectionHeaderRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp,
-                letterSpacing = (-0.3).sp
-            ),
-            color = PureWhite,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    letterSpacing = (-0.3).sp
+                ),
+                color = PureWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
         if (actionLabel != null && onActionClick != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -863,6 +935,212 @@ fun SectionHeaderRow(
                     tint = TextSecondary,
                     modifier = Modifier.size(17.dp)
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Apple TV+ inspired mid-page wide Editorial Spotlight Card.
+ * Breaks vertical poster monotony with a single high-rated cinema feature.
+ */
+@Composable
+fun EditorialSpotlightCard(
+    item: MediaItem,
+    inWatchlist: Boolean,
+    onPlayClick: () -> Unit,
+    onToggleWatchlist: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeLabel: String = "EDITOR'S PICK"
+) {
+    val cardShape = RoundedCornerShape(16.dp)
+    val metaLine = remember(item.year, item.mediaType, item.genres, item.country) {
+        buildList {
+            if (item.year.isNotBlank()) add(item.year)
+            add(item.mediaType.label)
+            item.genres.take(2).forEach { g ->
+                if (g.isNotBlank() && none { it.equals(g, ignoreCase = true) }) add(g)
+            }
+            if (size < 3 && item.country.isNotBlank()) add(item.country)
+        }.joinToString(" • ")
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .aspectRatio(1.55f)
+            .clip(cardShape)
+            .background(ObsidianCard)
+            .border(0.75.dp, GlassHairline, cardShape)
+            .clickable(onClick = onPlayClick)
+            .testTag("editorial_spotlight_card")
+    ) {
+        CinedorPosterImage(
+            primaryUrl = item.backdropUrl.ifBlank { item.posterUrl },
+            fallbackUrl = item.posterUrl,
+            title = item.title,
+            targetWidthPx = 1280,
+            targetHeightPx = 820,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Cinematic dark gradient scrim for crisp editorial legibility
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to ObsidianBackground.copy(alpha = 0.28f),
+                        0.42f to ObsidianBackground.copy(alpha = 0.16f),
+                        0.72f to ObsidianBackground.copy(alpha = 0.80f),
+                        1.0f to ObsidianBackground.copy(alpha = 0.96f)
+                    )
+                )
+        )
+
+        // Top editorial pill + rating
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(14.dp)
+                .clip(CircleShape)
+                .background(ScrimDeep)
+                .border(0.6.dp, GlassHairline, CircleShape)
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(CinemaRed)
+            )
+            Text(
+                text = badgeLabel,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.8.sp
+                ),
+                color = PureWhite
+            )
+            if (item.rating.isNotBlank()) {
+                Text(
+                    text = "•",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
+                Icon(
+                    imageVector = Icons.Rounded.Star,
+                    contentDescription = null,
+                    tint = CinemaGold,
+                    modifier = Modifier.size(11.dp)
+                )
+                Text(
+                    text = item.rating,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.5.sp
+                    ),
+                    color = PureWhite
+                )
+            }
+        }
+
+        // Bottom content block: Title, meta, synopsis, Pure White Watch CTA + Watchlist button
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 20.sp,
+                    lineHeight = 23.sp,
+                    letterSpacing = (-0.4).sp
+                ),
+                color = PureWhite,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (metaLine.isNotBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = metaLine,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = PureWhite.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (item.description.isNotBlank()) {
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(
+                    text = item.description,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp
+                    ),
+                    color = TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = PureWhite,
+                    onClick = onPlayClick
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = OnPureWhite,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Watch Now",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            ),
+                            color = OnPureWhite
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .border(0.7.dp, GlassHairline, RoundedCornerShape(10.dp))
+                        .clickable(onClick = onToggleWatchlist),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (inWatchlist) Icons.Rounded.Check else Icons.Rounded.Add,
+                        contentDescription = if (inWatchlist) "Saved" else "Add to My List",
+                        tint = PureWhite,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
             }
         }
     }

@@ -80,6 +80,7 @@ import com.example.data.remote.RemoteAppConfig
 import com.example.ui.components.ApiErrorOrKeyCard
 import com.example.ui.components.CategoryBannerChip
 import com.example.ui.components.CineNovaBrandMark
+import com.example.ui.components.EditorialSpotlightCard
 import com.example.ui.components.EmptyLibraryCard
 import com.example.ui.components.HeroBannerCarousel
 import com.example.ui.components.HeroLoadingSkeleton
@@ -285,9 +286,64 @@ fun HomeScreen(
         }
     }
 
-    // Items not yet shown in Trending Movies / Series so bottom Most Popular stays clean & non-repetitive
-    val unseenPopularPool = remember(heroPool, trendingMovies, trendingSeries) {
-        val shownKeys = (trendingMovies + trendingSeries).map { it.title.lowercase().trim() }.toSet()
+    // Curated New Releases 2026 (HD-first, combining curated 2026 shelf + Fresh 24h + 2026 feed hits)
+    val newReleases2026 = remember(heroPool, homeState.curatedShelves, homeState.updates24h) {
+        val shelf2026 = homeState.curatedShelves.firstOrNull { it.id == "curated_new_2026" }?.items.orEmpty()
+        val feedFresh = heroPool.filter { it.year == "2026" || it.year == "2025" }
+        val combined = (shelf2026 + homeState.updates24h + feedFresh)
+            .distinctBy { it.title.lowercase().trim() }
+        val (hdFirst, camLast) = combined.partition { !it.title.contains("[CAM]", ignoreCase = true) }
+        (hdFirst + camLast).take(15)
+    }
+
+    // Dedicated Top Anime Showcase (promoted high on Home)
+    val animeShowcaseItems = remember(heroPool, homeState.curatedShelves) {
+        val curated = homeState.curatedShelves.firstOrNull { it.id == "curated_anime" }?.items.orEmpty()
+        val fromPool = heroPool.filter {
+            it.mediaType == MediaCategoryType.ANIME ||
+                it.genres.any { g -> g.equals("anime", ignoreCase = true) }
+        }
+        (curated + fromPool)
+            .distinctBy { it.title.lowercase().trim() }
+            .take(15)
+    }
+
+    // Top Rated Masterpieces (IMDb 7.2+ across Movies, Series & Anime, sorted highest first)
+    val topRatedMasterpieces = remember(heroPool, homeState.curatedShelves, successFeed?.banners) {
+        val allCandidates = (heroPool + homeState.curatedShelves
+            .filterNot { it.id == "curated_music" }
+            .flatMap { it.items })
+            .distinctBy { it.title.lowercase().trim() }
+        val topBannerTitle = successFeed?.banners?.firstOrNull()?.title?.lowercase()?.trim()
+        allCandidates
+            .filter { item ->
+                val score = item.rating.toDoubleOrNull() ?: 0.0
+                score >= 7.2 &&
+                    !item.title.contains("[CAM]", ignoreCase = true) &&
+                    item.title.lowercase().trim() != topBannerTitle
+            }
+            .sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
+            .take(15)
+    }
+
+    // Apple TV+ Mid-Page Editorial Spotlight (highest-rated visual cinema feature with backdrop)
+    val editorialSpotlightItem = remember(topRatedMasterpieces, trendingMovies, animeShowcaseItems, successFeed?.banners) {
+        val bannerTitles = successFeed?.banners.orEmpty().take(2).map { it.title.lowercase().trim() }.toSet()
+        val pool = (topRatedMasterpieces + animeShowcaseItems + trendingMovies)
+            .distinctBy { it.title.lowercase().trim() }
+        pool.firstOrNull {
+            it.backdropUrl.isNotBlank() &&
+                it.title.lowercase().trim() !in bannerTitles &&
+                (it.rating.toDoubleOrNull() ?: 0.0) >= 7.0
+        } ?: pool.firstOrNull { it.backdropUrl.isNotBlank() && it.title.lowercase().trim() !in bannerTitles }
+            ?: pool.firstOrNull()
+    }
+
+    // Items not yet shown in top flagship shelves so bottom Most Popular stays 100% fresh & non-repetitive
+    val unseenPopularPool = remember(heroPool, newReleases2026, trendingMovies, topRatedMasterpieces, trendingSeries, animeShowcaseItems) {
+        val shownKeys = (newReleases2026 + trendingMovies + topRatedMasterpieces + trendingSeries + animeShowcaseItems)
+            .map { it.title.lowercase().trim() }
+            .toSet()
         heroPool.filterNot { it.title.lowercase().trim() in shownKeys }
             .ifEmpty { heroPool }
             .distinctBy { it.title.lowercase().trim() }
@@ -616,10 +672,43 @@ fun HomeScreen(
                                 }
                             }
 
+                            // 1. New Releases 2026 (right below Hero Banner with crisp Cinema Red NEW pills)
+                            if (newReleases2026.isNotEmpty()) {
+                                item(key = "new_releases_2026_shelf") {
+                                    SectionHeaderRow(
+                                        title = "New Releases 2026",
+                                        subtitle = "Fresh cinema movies & series",
+                                        actionLabel = seeAllText,
+                                        onActionClick = {
+                                            onOpenSection("New Releases 2026", "genre:new2026", newReleases2026)
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            newReleases2026,
+                                            key = { idx, item -> "nr26_${item.source}_${item.id}_$idx" }
+                                        ) { _, item ->
+                                            PosterCard(
+                                                item = item,
+                                                showNewBadge = item.year == "2026" || homeState.updates24h.any { it.id == item.id },
+                                                onClick = { onOpenMedia(item) }
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(24.dp))
+                                }
+                            }
+
+                            // 2. Top 10 Trending Movies
                             if (trendingMovies.isNotEmpty() || homeState.isSubTabMoviesLoading) {
                                 item(key = "trending_movies_ranked") {
                                     SectionHeaderRow(
                                         title = stringResource(R.string.trending_movies),
+                                        subtitle = "Most watched right now",
                                         actionLabel = seeAllText,
                                         onActionClick = { onSelectTab("Movies") }
                                     )
@@ -660,10 +749,43 @@ fun HomeScreen(
                                 }
                             }
 
+                            // 3. Top Rated Masterpieces (IMDb 7.2+ High-Rated Movies, Series & Anime)
+                            if (topRatedMasterpieces.size >= 3) {
+                                item(key = "top_rated_masterpieces") {
+                                    SectionHeaderRow(
+                                        title = "Top Rated Masterpieces",
+                                        subtitle = "Critically acclaimed • IMDb 7.2+",
+                                        actionLabel = seeAllText,
+                                        onActionClick = {
+                                            onOpenSection("Top Rated Masterpieces", "", topRatedMasterpieces)
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            topRatedMasterpieces,
+                                            key = { idx, item -> "trm_${item.source}_${item.id}_$idx" }
+                                        ) { _, item ->
+                                            PosterCard(
+                                                item = item,
+                                                highlightRating = true,
+                                                onClick = { onOpenMedia(item) }
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(24.dp))
+                                }
+                            }
+
+                            // 4. Trending Series & K-Drama
                             if (trendingSeries.isNotEmpty() || homeState.isSubTabSeriesLoading) {
                                 item(key = "trending_series_ranked") {
                                     SectionHeaderRow(
                                         title = stringResource(R.string.trending_series),
+                                        subtitle = "Binge-worthy shows, dramas & anime",
                                         actionLabel = seeAllText,
                                         onActionClick = { onSelectTab("Series") }
                                     )
@@ -698,6 +820,50 @@ fun HomeScreen(
                                                     onClick = { onOpenMedia(item) }
                                                 )
                                             }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(24.dp))
+                                }
+                            }
+
+                            // 5. Apple TV+ Mid-Page Editorial Spotlight Card
+                            if (editorialSpotlightItem != null) {
+                                item(key = "editorial_mid_spotlight") {
+                                    val spotDocId = sanitizeLocalDocId(editorialSpotlightItem.id, editorialSpotlightItem.title)
+                                    val spotSaved = watchlistIds.contains(editorialSpotlightItem.id) || watchlistIds.contains(spotDocId)
+                                    EditorialSpotlightCard(
+                                        item = editorialSpotlightItem,
+                                        inWatchlist = spotSaved,
+                                        onPlayClick = { onOpenMedia(editorialSpotlightItem) },
+                                        onToggleWatchlist = { onToggleWatchlist(editorialSpotlightItem) }
+                                    )
+                                    Spacer(modifier = Modifier.height(26.dp))
+                                }
+                            }
+
+                            // 6. Dedicated Top Anime Hits Shelf
+                            if (animeShowcaseItems.size >= 3) {
+                                item(key = "top_anime_showcase") {
+                                    SectionHeaderRow(
+                                        title = "Top Anime Hits",
+                                        subtitle = "Popular Japanese & dubbed anime",
+                                        actionLabel = seeAllText,
+                                        onActionClick = { onSelectTab("Anime") }
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            animeShowcaseItems,
+                                            key = { idx, item -> "anm_${item.source}_${item.id}_$idx" }
+                                        ) { _, item ->
+                                            PosterCard(
+                                                item = item,
+                                                highlightRating = item.rating.isNotBlank(),
+                                                onClick = { onOpenMedia(item) }
+                                            )
                                         }
                                     }
                                     Spacer(modifier = Modifier.height(24.dp))
@@ -815,41 +981,33 @@ fun HomeScreen(
                                 Spacer(modifier = Modifier.height(24.dp))
                             }
 
-                            if (homeState.updates24h.isNotEmpty()) {
-                                item(key = "updates_24h") {
-                                    SectionHeaderRow(
-                                        title = stringResource(R.string.fresh_24h),
-                                        actionLabel = seeAllText,
-                                        onActionClick = {
-                                            onOpenSection("Fresh in Last 24h", "", homeState.updates24h)
-                                        }
-                                    )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(11.dp)
-                                    ) {
-                                        items(
-                                            homeState.updates24h.take(15),
-                                            key = { "u24_${it.source}_${it.id}" }
-                                        ) { item ->
-                                            PosterCard(item = item, onClick = { onOpenMedia(item) })
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(24.dp))
-                                }
-                            }
-
-                            val combinedHomeSections = (feed.sections + homeState.curatedShelves)
+                            val combinedHomeSections = (homeState.curatedShelves + feed.sections)
+                                .filterNot { it.id == "curated_new_2026" || it.id == "curated_anime" }
                                 .distinctBy { it.title.lowercase().trim() }
                                 .distinctBy { it.id }
 
                             items(combinedHomeSections, key = { it.id }) { section ->
+                                val sectionSubtitle = when (section.id) {
+                                    "curated_kdrama" -> "Acclaimed Korean & Asian series"
+                                    "curated_bengali" -> "Bangla & Kolkata cinema hits"
+                                    "curated_bollywood" -> "Popular Hindi blockbusters"
+                                    "curated_music" -> "Direct HD songs • Screen-off audio ready"
+                                    "curated_action" -> "High-octane action & sci-fi"
+                                    "curated_thriller" -> "Edge-of-your-seat suspense & crime"
+                                    "curated_horror" -> "Dark supernatural & horror picks"
+                                    "curated_romance" -> "Feel-good romance & comedy"
+                                    else -> null
+                                }
                                 SectionHeaderRow(
                                     title = section.title,
+                                    subtitle = sectionSubtitle,
                                     actionLabel = seeAllText,
                                     onActionClick = {
-                                        onOpenSection(section.title, section.categoryPath, section.items)
+                                        if (section.id == "curated_music") {
+                                            onSelectTab("Music")
+                                        } else {
+                                            onOpenSection(section.title, section.categoryPath, section.items)
+                                        }
                                     }
                                 )
                                 Spacer(modifier = Modifier.height(12.dp))
