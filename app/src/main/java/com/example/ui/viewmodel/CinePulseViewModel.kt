@@ -797,7 +797,6 @@ class CinePulseViewModel(
     fun resetExploreToHub() {
         suggestJob?.cancel()
         exploreCatalogJob?.cancel()
-        CineNovaAnalytics.logSearch(q)
         _exploreState.update {
             it.copy(
                 query = "",
@@ -1071,7 +1070,6 @@ class CinePulseViewModel(
     fun selectPlatform(platformKey: String?, platformLabel: String) {
         suggestJob?.cancel()
         exploreCatalogJob?.cancel()
-        CineNovaAnalytics.logSearch(q)
         _exploreState.update {
             it.copy(
                 query = "",
@@ -1126,7 +1124,6 @@ class CinePulseViewModel(
         }
         suggestJob?.cancel()
         exploreCatalogJob?.cancel()
-        CineNovaAnalytics.logSearch(q)
         _exploreState.update {
             it.copy(
                 query = "",
@@ -2377,7 +2374,7 @@ class CinePulseViewModel(
         detailJob?.cancel()
         streamJob?.cancel()
         captionResolveJob?.cancel()
-        CineNovaAnalytics.logMediaOpen(item.title, item.mediaType.label, item.source)
+        CineNovaAnalytics.logMediaOpen(download.title, download.mediaType, "offline")
         userDisabledCaptionForSession = false
         lastSavedProgressMs = -1L
 
