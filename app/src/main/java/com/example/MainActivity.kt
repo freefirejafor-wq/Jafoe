@@ -90,6 +90,7 @@ import coil.Coil
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.example.data.local.CineNovaAnalytics
 import com.example.data.local.CinePulseDatabase
 import com.example.data.local.ContentAlertScheduler
 import com.example.data.local.DownloadStatus
@@ -356,6 +357,9 @@ class MainActivity : ComponentActivity() {
         val loader = getOrCreateImageLoader(applicationContext)
         Coil.setImageLoader(loader)
 
+        // Initialize crash-safe Firebase Analytics (Realtime online & install tracking)
+        CineNovaAnalytics.initialize(applicationContext)
+
         // Schedule periodic New Hit Movie / New Bangla Natok / Broadcast notifications
         ContentAlertScheduler.ensureNotificationChannel(applicationContext)
         ContentAlertScheduler.schedule(applicationContext)
@@ -468,6 +472,9 @@ fun CinedorMainShell(
     }
 
     var currentTab by rememberSaveable { mutableStateOf(CinedorTab.HOME) }
+    LaunchedEffect(currentTab) {
+        CineNovaAnalytics.logTabView(currentTab.name)
+    }
     var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
     var isShortsFullScreen by remember { mutableStateOf(false) }
     var showSecretControl by remember { mutableStateOf(false) }

@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.local.CineNovaAnalytics
 import com.example.data.local.DownloadedMediaItem
 import com.example.data.local.LocalLibraryRepository
 import com.example.data.local.UpcomingReminder
@@ -796,6 +797,7 @@ class CinePulseViewModel(
     fun resetExploreToHub() {
         suggestJob?.cancel()
         exploreCatalogJob?.cancel()
+        CineNovaAnalytics.logSearch(q)
         _exploreState.update {
             it.copy(
                 query = "",
@@ -1016,6 +1018,7 @@ class CinePulseViewModel(
         }
         suggestJob?.cancel()
         exploreCatalogJob?.cancel()
+        CineNovaAnalytics.logSearch(q)
         _exploreState.update {
             it.copy(
                 query = q,
@@ -1068,6 +1071,7 @@ class CinePulseViewModel(
     fun selectPlatform(platformKey: String?, platformLabel: String) {
         suggestJob?.cancel()
         exploreCatalogJob?.cancel()
+        CineNovaAnalytics.logSearch(q)
         _exploreState.update {
             it.copy(
                 query = "",
@@ -1122,6 +1126,7 @@ class CinePulseViewModel(
         }
         suggestJob?.cancel()
         exploreCatalogJob?.cancel()
+        CineNovaAnalytics.logSearch(q)
         _exploreState.update {
             it.copy(
                 query = "",
@@ -1438,6 +1443,7 @@ class CinePulseViewModel(
         detailJob?.cancel()
         streamJob?.cancel()
         captionResolveJob?.cancel()
+        CineNovaAnalytics.logMediaOpen(item.title, item.mediaType.label, item.source)
         userDisabledCaptionForSession = false
         lastSavedProgressMs = -1L
 
@@ -2329,6 +2335,7 @@ class CinePulseViewModel(
             wifiOnly = preferences.value.wifiOnlyDownloads
         )
         result.onSuccess {
+            CineNovaAnalytics.logDownloadStarted(item.title, stream.quality)
             val epTag = if (!current.isMovie) " (S${current.selectedSeason} E${current.selectedEpisode})" else ""
             emitToast("Downloading \"${item.title}\"$epTag in ${stream.quality.ifBlank { "HD" }}")
         }.onFailure { err ->
@@ -2370,6 +2377,7 @@ class CinePulseViewModel(
         detailJob?.cancel()
         streamJob?.cancel()
         captionResolveJob?.cancel()
+        CineNovaAnalytics.logMediaOpen(item.title, item.mediaType.label, item.source)
         userDisabledCaptionForSession = false
         lastSavedProgressMs = -1L
 

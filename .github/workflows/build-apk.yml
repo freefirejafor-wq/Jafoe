@@ -96,6 +96,7 @@ jobs:
       - name: Configure .env from GitHub Secrets
         env:
           CINEPULSE_API_KEY: ${{ secrets.CINEPULSE_API_KEY }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           if [ -n "$CINEPULSE_API_KEY" ]; then
             printf 'CINEPULSE_API_KEY=%s\n' "$CINEPULSE_API_KEY" > .env
@@ -103,6 +104,11 @@ jobs:
           else
             printf 'CINEPULSE_API_KEY=YOUR_CINEPULSE_API_KEY\n' > .env
             echo "CINEPULSE_API_KEY secret not set; using Dual-Site Direct mode."
+          fi
+
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+            echo "Configured app/google-services.json from GitHub Secrets."
           fi
 
       - name: Compute automatic release version

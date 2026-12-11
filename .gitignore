@@ -15,5 +15,6 @@
 .cxx
 local.properties
 .env
+app/google-services.json
 debug.keystore
 *-debug.log
