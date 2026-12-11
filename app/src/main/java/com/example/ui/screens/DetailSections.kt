@@ -76,6 +76,7 @@ import com.example.data.model.MediaItem
 import com.example.data.model.SeasonInfo
 import com.example.data.model.StreamOption
 import com.example.data.remote.BanglaSubtitleEngine
+import com.example.data.remote.YouTubeFeedClient
 import com.example.data.remote.CinePulseJsonParser
 import com.example.ui.components.CinedorPosterImage
 import com.example.ui.theme.CinemaGold
@@ -217,6 +218,7 @@ internal fun DetailHeaderMetaSection(
             val metaTail = buildList {
                 if (displayItem.year.isNotBlank()) add(displayItem.year)
                 if (displayItem.country.isNotBlank()) add(displayItem.country)
+                if (displayItem.viewCountText.isNotBlank()) add(displayItem.viewCountText)
                 displayItem.genres.firstOrNull()?.takeIf { it.isNotBlank() }?.let { add(it) }
                 val seasonCount = maxOf(detail?.seasons?.size ?: 0, detail?.seasonCount ?: 0)
                 if (seasonCount > 0) {
@@ -1036,7 +1038,11 @@ internal fun DetailBottomTabsHeader(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(verticalAlignment = Alignment.Top) {
-                    val countLabel = if (totalCommentCount > 99) "99+" else totalCommentCount.toString()
+                    val countLabel = if (totalCommentCount >= 1000) {
+                        YouTubeFeedClient.formatCompactCount(totalCommentCount.toLong())
+                    } else {
+                        totalCommentCount.toString()
+                    }
                     Text(
                         text = "${stringResource(R.string.detail_comments)} ($countLabel)",
                         style = MaterialTheme.typography.titleMedium.copy(
@@ -1309,10 +1315,13 @@ internal fun CommentCard(comment: CommentItem) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
-                if (comment.likes > 0) {
+                val likesLabel = comment.likesText.ifBlank {
+                    if (comment.likes > 0) YouTubeFeedClient.formatCompactCount(comment.likes.toLong()) else ""
+                }
+                if (likesLabel.isNotBlank()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "♥ ${comment.likes}",
+                        text = "♥ $likesLabel",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextMuted
                     )

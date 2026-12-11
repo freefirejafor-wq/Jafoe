@@ -384,9 +384,10 @@ fun PosterCard(
             overflow = TextOverflow.Ellipsis
         )
 
-        val meta = remember(item.rating, item.year, item.mediaType) {
+        val meta = remember(item.rating, item.year, item.viewCountText, item.mediaType) {
             buildList {
                 if (item.rating.isNotBlank()) add("★ ${item.rating}")
+                if (item.viewCountText.isNotBlank()) add(item.viewCountText)
                 if (item.year.isNotBlank()) add(item.year)
                 if (isEmpty()) add(item.mediaType.label)
             }.joinToString(" • ")

@@ -85,6 +85,7 @@ data class MediaItem(
     val country: String = "",
     val releaseDate: String = "",
     val bookedCount: String = "",
+    val viewCountText: String = "",
     val rank: Int? = null,
     val detailPath: String = "",
     val description: String = ""
@@ -161,7 +162,8 @@ data class CommentItem(
     val avatarUrl: String = "",
     val text: String,
     val timeText: String = "",
-    val likes: Int = 0
+    val likes: Int = 0,
+    val likesText: String = ""
 )
 
 data class CastMember(

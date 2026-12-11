@@ -1252,7 +1252,7 @@ fun CinePulseVideoPlayer(
                 initialPositionMs = preservedPositionMs,
                 playbackSpeed = playbackSpeed,
                 backgroundAudioEnabled = backgroundAudioEnabled,
-                keepScreenAwake = isPlaying && playbackError == null,
+                keepScreenAwake = (isPlaying || isBuffering) && !isEnded && playbackError == null,
                 onWebViewReady = { ytWebViewRef = it },
                 onReady = { durMs ->
                     isBuffering = false
@@ -2016,7 +2016,11 @@ private fun ChromiumFallbackVideoView(
 
     AndroidView(
         factory = { ctx ->
-            WebView(ctx).apply {
+            object : WebView(ctx) {
+                override fun onWindowVisibilityChanged(visibility: Int) {
+                    super.onWindowVisibilityChanged(if (latestBackgroundAudio) View.VISIBLE else visibility)
+                }
+            }.apply {
                 setBackgroundColor(android.graphics.Color.BLACK)
                 keepScreenOn = true
                 layoutParams = ViewGroup.LayoutParams(
@@ -2153,15 +2157,22 @@ private fun YouTubeEmbedPlayerView(
             var ytPlayer = null;
             var ytReady = false;
             var fallbackLoaded = false;
+            var userPaused = false;
+            var hasStarted = false;
+            var unexpectedPauseRetries = 0;
+            var bufferingSinceMs = 0;
+            var lastRecoveryAttemptMs = 0;
 
             function ytSetScale(s) {
               var el = document.querySelector('#wrap iframe') || document.getElementById('player');
               if (el) el.style.transform = 'scale(' + s + ')';
             }
             function ytPlay() {
+              userPaused = false;
               try { if (ytPlayer && ytPlayer.playVideo) ytPlayer.playVideo(); } catch (e) {}
             }
             function ytPause() {
+              userPaused = true;
               try { if (ytPlayer && ytPlayer.pauseVideo) ytPlayer.pauseVideo(); } catch (e) {}
             }
             function ytTogglePlay() {
@@ -2169,21 +2180,27 @@ private fun YouTubeEmbedPlayerView(
                 if (!ytPlayer || !ytPlayer.getPlayerState) return;
                 var st = ytPlayer.getPlayerState();
                 if (st === 1 || st === 3) {
+                  userPaused = true;
                   ytPlayer.pauseVideo();
                 } else {
+                  userPaused = false;
                   if (st === 0 && ytPlayer.seekTo) ytPlayer.seekTo(0, true);
                   ytPlayer.playVideo();
                 }
               } catch (e) {}
             }
             function ytSeekTo(sec) {
-              try { if (ytPlayer && ytPlayer.seekTo) ytPlayer.seekTo(Math.max(0, sec), true); } catch (e) {}
+              try {
+                if (ytPlayer && ytPlayer.seekTo) ytPlayer.seekTo(Math.max(0, sec), true);
+                if (!userPaused && ytPlayer && ytPlayer.playVideo) ytPlayer.playVideo();
+              } catch (e) {}
             }
             function ytSeekBy(deltaSec) {
               try {
                 if (ytPlayer && ytPlayer.getCurrentTime && ytPlayer.seekTo) {
                   var cur = ytPlayer.getCurrentTime() || 0;
                   ytPlayer.seekTo(Math.max(0, cur + deltaSec), true);
+                  if (!userPaused && ytPlayer.playVideo) ytPlayer.playVideo();
                 }
               } catch (e) {}
             }
@@ -2233,6 +2250,34 @@ private fun YouTubeEmbedPlayerView(
                     var playing = (st === 1);
                     var buffering = (st === 3 || st === -1);
                     var ended = (st === 0);
+                    if (playing) {
+                      hasStarted = true;
+                      bufferingSinceMs = 0;
+                      unexpectedPauseRetries = 0;
+                    } else if (buffering) {
+                      if (!bufferingSinceMs) bufferingSinceMs = Date.now();
+                    } else {
+                      bufferingSinceMs = 0;
+                    }
+                    if (ended) {
+                      userPaused = true;
+                    }
+                    // Auto-recover if YouTube unexpectedly pauses (mid-roll check / transient audio focus / stall)
+                    if (st === 2 && !userPaused && hasStarted && unexpectedPauseRetries < 5) {
+                      var now = Date.now();
+                      if (now - lastRecoveryAttemptMs > 1200) {
+                        lastRecoveryAttemptMs = now;
+                        unexpectedPauseRetries++;
+                        setTimeout(function() {
+                          try {
+                            if (!userPaused && ytPlayer && ytPlayer.playVideo) {
+                              ytPlayer.playVideo();
+                            }
+                          } catch (e) {}
+                        }, 320);
+                        return;
+                      }
+                    }
                     try { if (window.YtAndroid) YtAndroid.onState(playing, buffering, ended); } catch (e) {}
                   },
                   onError: function() {
@@ -2245,6 +2290,11 @@ private fun YouTubeEmbedPlayerView(
             setInterval(function() {
               try {
                 if (!ytPlayer || !ytReady || !ytPlayer.getCurrentTime) return;
+                // Watchdog: if stuck buffering >8s while user expects playback, nudge playVideo()
+                if (!userPaused && hasStarted && bufferingSinceMs > 0 && (Date.now() - bufferingSinceMs > 8000)) {
+                  bufferingSinceMs = Date.now();
+                  try { ytPlayer.playVideo(); } catch (e) {}
+                }
                 var pos = Math.round((ytPlayer.getCurrentTime() || 0) * 1000);
                 var dur = Math.round((ytPlayer.getDuration() || 0) * 1000);
                 var frac = ytPlayer.getVideoLoadedFraction ? (ytPlayer.getVideoLoadedFraction() || 0) : 0;
@@ -2305,7 +2355,11 @@ private fun YouTubeEmbedPlayerView(
 
     AndroidView(
         factory = { ctx ->
-            WebView(ctx).apply {
+            object : WebView(ctx) {
+                override fun onWindowVisibilityChanged(visibility: Int) {
+                    super.onWindowVisibilityChanged(if (latestBackgroundAudio) View.VISIBLE else visibility)
+                }
+            }.apply {
                 setBackgroundColor(android.graphics.Color.BLACK)
                 keepScreenOn = true
                 isClickable = false

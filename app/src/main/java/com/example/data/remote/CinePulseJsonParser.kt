@@ -149,7 +149,22 @@ object CinePulseJsonParser {
         val qualityBadge = obj.firstNonBlank("quality", "resolution", "hd", "tag").take(16)
         val description = obj.firstNonBlank("description", "overview", "synopsis", "plot", "intro")
         val country = obj.firstNonBlank("countryName", "country", "region")
-        val booked = obj.firstNonBlank("bookedCount", "bookings", "appointments")
+        val booked = obj.firstNonBlank("bookedCount", "bookings", "appointments", "appointmentCnt")
+            .let { if (it == "0") "" else it }
+        val explicitViews = obj.firstNonBlank("viewCount", "views", "playCount", "watchCount", "mediaViewCount")
+            .toLongOrNull()?.takeIf { it > 0L }
+            ?.let { "${YouTubeFeedClient.formatCompactCount(it)} views" }
+            ?: obj.firstNonBlank("viewCountText", "shortViewCountText")
+                .takeIf { it.contains("view", ignoreCase = true) }
+            ?: ""
+        val imdbVotes = obj.optLong("imdbRatingCount", 0L).takeIf { it > 0L }
+        val viewCountText = explicitViews
+            .ifBlank { imdbVotes?.let { "${YouTubeFeedClient.formatCompactCount(it)} IMDb votes" }.orEmpty() }
+            .ifBlank {
+                booked.toLongOrNull()?.takeIf { it > 0L }
+                    ?.let { "${YouTubeFeedClient.formatCompactCount(it)} booked" }
+                    .orEmpty()
+            }
 
         val genres = mutableListOf<String>()
         val genresRaw = obj.opt("genres") ?: obj.opt("genre") ?: obj.opt("tags")
@@ -218,6 +233,7 @@ object CinePulseJsonParser {
             country = country,
             releaseDate = releaseDate,
             bookedCount = booked,
+            viewCountText = viewCountText,
             rank = rankVal,
             detailPath = detailPath,
             description = description

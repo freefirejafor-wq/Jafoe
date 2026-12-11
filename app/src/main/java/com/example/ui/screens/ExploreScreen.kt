@@ -1673,6 +1673,7 @@ private fun RankedChartItemRow(
 
                 val metaParts = buildList {
                     if (item.year.isNotBlank()) add(item.year)
+                    if (item.viewCountText.isNotBlank()) add(item.viewCountText)
                     if (item.country.isNotBlank()) add(item.country.substringBefore(","))
                     item.genres.firstOrNull()?.takeIf { it.isNotBlank() }?.let { add(it) }
                 }

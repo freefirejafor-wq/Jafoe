@@ -1344,10 +1344,32 @@ class CinePulseApiClient(
         withContext(Dispatchers.Default) {
         if (item.source.equals("youtube", ignoreCase = true) || item.id.startsWith("yt_")) {
             val baseDetail = youTubeFeed.buildDetail(item)
-            val relatedYt = withTimeoutOrNull(3500L) {
-                runCatching { youTubeFeed.fetchRelated(item, maxResults = 12) }.getOrDefault(emptyList())
-            }.orEmpty()
-            return@withContext baseDetail.copy(related = relatedYt)
+            val videoId = YouTubeFeedClient.extractRawVideoIdFromMedia(item)
+            return@withContext supervisorScope {
+                val relatedDef = async {
+                    withTimeoutOrNull(3500L) {
+                        runCatching { youTubeFeed.fetchRelated(item, maxResults = 12) }.getOrDefault(emptyList())
+                    }.orEmpty()
+                }
+                val extrasDef = async {
+                    withTimeoutOrNull(4500L) {
+                        runCatching { youTubeFeed.fetchVideoExtras(videoId, maxComments = 25) }.getOrNull()
+                    }
+                }
+                val relatedYt = relatedDef.await()
+                val extras = extrasDef.await()
+                val mergedViews = baseDetail.item.viewCountText.ifBlank { extras?.viewCountText.orEmpty() }
+                baseDetail.copy(
+                    item = if (mergedViews != baseDetail.item.viewCountText) {
+                        baseDetail.item.copy(viewCountText = mergedViews)
+                    } else {
+                        baseDetail.item
+                    },
+                    related = relatedYt,
+                    comments = extras?.comments.orEmpty(),
+                    totalCommentsCount = maxOf(extras?.totalCommentsCount ?: 0, extras?.comments?.size ?: 0)
+                )
+            }
         }
         supervisorScope {
         val cacheKey = "${item.source}:${item.id}:${item.title}:$lang"

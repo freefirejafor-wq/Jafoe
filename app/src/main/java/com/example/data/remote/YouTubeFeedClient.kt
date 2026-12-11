@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import android.util.Log
+import com.example.data.model.CommentItem
 import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaDetail
 import com.example.data.model.MediaItem
@@ -21,6 +22,7 @@ import org.xmlpull.v1.XmlPullParserFactory
 import java.io.StringReader
 import java.net.URLEncoder
 import java.util.Calendar
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -42,6 +44,7 @@ class YouTubeFeedClient {
         private const val SUGGEST_CACHE_TTL_MS = 5 * 60 * 1000L
 
         private const val INNERTUBE_SEARCH_URL = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
+        private const val INNERTUBE_NEXT_URL = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false"
         private const val DESKTOP_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
@@ -95,7 +98,35 @@ class YouTubeFeedClient {
                 ?: extractVideoId(item.id.removePrefix("yt_"))
                 ?: item.id.removePrefix("yt_")
         }
+
+        fun formatCompactCount(count: Long): String = when {
+            count >= 1_000_000_000L -> String.format(Locale.US, "%.1fB", count / 1_000_000_000.0).removeSuffix(".0")
+            count >= 1_000_000L -> String.format(Locale.US, "%.1fM", count / 1_000_000.0).removeSuffix(".0")
+            count >= 1_000L -> String.format(Locale.US, "%.1fK", count / 1_000.0).removeSuffix(".0")
+            else -> count.toString()
+        }
+
+        fun parseCompactCount(raw: String): Int {
+            val clean = raw.trim().uppercase().replace(",", "")
+            val m = Regex("""(\d+(?:\.\d+)?)\s*([KMB])?""").find(clean) ?: return 0
+            val num = m.groupValues[1].toDoubleOrNull() ?: return 0
+            val mult = when (m.groupValues[2]) {
+                "B" -> 1_000_000_000.0
+                "M" -> 1_000_000.0
+                "K" -> 1_000.0
+                else -> 1.0
+            }
+            return (num * mult).coerceAtMost(Int.MAX_VALUE.toDouble()).toInt()
+        }
     }
+
+    data class YouTubeVideoExtras(
+        val viewCountText: String = "",
+        val comments: List<CommentItem> = emptyList(),
+        val totalCommentsCount: Int = 0
+    )
+
+    private data class CachedVideoExtras(val data: YouTubeVideoExtras, val expiresAtMs: Long)
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -115,6 +146,7 @@ class YouTubeFeedClient {
 
     private val searchCache = ConcurrentHashMap<String, CachedSearch>()
     private val suggestCache = ConcurrentHashMap<String, CachedSuggest>()
+    private val videoExtrasCache = ConcurrentHashMap<String, CachedVideoExtras>()
     // Maps "<cacheKey>|p<page>" -> continuation token to fetch page+1
     private val continuationTokens = ConcurrentHashMap<String, String>()
 
@@ -572,14 +604,7 @@ class YouTubeFeedClient {
         )
     }
 
-    private fun fetchInnerTubePage(
-        query: String?,
-        params: String?,
-        continuation: String?,
-        isMusicHint: Boolean,
-        badgeOverride: String,
-        skipShorts: Boolean
-    ): InnerTubePage {
+    private fun postInnerTubeJson(url: String, extraFields: JSONObject.() -> Unit): String {
         val payload = JSONObject().apply {
             put(
                 "context",
@@ -592,19 +617,11 @@ class YouTubeFeedClient {
                         .put("gl", "BD")
                 )
             )
-            if (!continuation.isNullOrBlank()) {
-                put("continuation", continuation)
-            } else {
-                put("query", query.orEmpty())
-                if (!params.isNullOrBlank()) {
-                    put("params", params)
-                }
-            }
+            extraFields()
         }
-
-        val jsonStr = runCatching {
+        return runCatching {
             val req = Request.Builder()
-                .url(INNERTUBE_SEARCH_URL)
+                .url(url)
                 .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .header("User-Agent", DESKTOP_USER_AGENT)
                 .header("Origin", "https://www.youtube.com")
@@ -615,8 +632,250 @@ class YouTubeFeedClient {
                 if (!res.isSuccessful) "" else res.body?.string().orEmpty()
             }
         }.onFailure {
-            Log.w(TAG, "InnerTube search failed for '$query': ${it.message}")
+            Log.w(TAG, "InnerTube request failed ($url): ${it.message}")
         }.getOrNull().orEmpty()
+    }
+
+    /**
+     * Fetches live YouTube public view count and top viewer comments via InnerTube /next API.
+     */
+    suspend fun fetchVideoExtras(videoId: String, maxComments: Int = 25): YouTubeVideoExtras =
+        withContext(Dispatchers.IO) {
+            val cleanId = videoId.trim()
+            if (cleanId.length != 11) return@withContext YouTubeVideoExtras()
+            val now = System.currentTimeMillis()
+            videoExtrasCache[cleanId]?.let { if (now < it.expiresAtMs) return@withContext it.data }
+
+            val nextRaw = postInnerTubeJson(INNERTUBE_NEXT_URL) { put("videoId", cleanId) }
+            if (nextRaw.isBlank()) return@withContext YouTubeVideoExtras()
+
+            val nextRoot = runCatching { JSONObject(nextRaw) }.getOrNull() ?: return@withContext YouTubeVideoExtras()
+            val viewCountText = extractViewCountFromNext(nextRoot)
+            val (commentsHeaderCount, commentsToken) = extractCommentsPanelHeaderAndToken(nextRoot)
+
+            val comments = if (!commentsToken.isNullOrBlank()) {
+                val cmRaw = postInnerTubeJson(INNERTUBE_NEXT_URL) { put("continuation", commentsToken) }
+                if (cmRaw.isNotBlank()) {
+                    runCatching { parseCommentsFromNext(JSONObject(cmRaw), maxComments) }
+                        .onFailure { Log.w(TAG, "YouTube comments parse failed for $cleanId: ${it.message}") }
+                        .getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+            } else {
+                emptyList()
+            }
+
+            val extras = YouTubeVideoExtras(
+                viewCountText = viewCountText,
+                comments = comments,
+                totalCommentsCount = maxOf(commentsHeaderCount, comments.size)
+            )
+            if (extras.viewCountText.isNotBlank() || extras.comments.isNotEmpty()) {
+                videoExtrasCache[cleanId] = CachedVideoExtras(extras, now + 5 * 60 * 1000L)
+            }
+            extras
+        }
+
+    private fun extractRunsTextStatic(obj: JSONObject?): String {
+        if (obj == null) return ""
+        val simple = obj.optString("simpleText").trim()
+        if (simple.isNotBlank()) return simple
+        val runs = obj.optJSONArray("runs") ?: return ""
+        val sb = StringBuilder()
+        for (i in 0 until runs.length()) {
+            sb.append(runs.optJSONObject(i)?.optString("text").orEmpty())
+        }
+        return sb.toString().trim()
+    }
+
+    private fun extractViewCountFromNext(root: JSONObject): String {
+        var shortView = ""
+        var fullView = ""
+        fun walk(node: Any?, depth: Int) {
+            if (node == null || depth > 14 || shortView.isNotBlank()) return
+            when (node) {
+                is JSONObject -> {
+                    val vvc = node.optJSONObject("videoViewCountRenderer")
+                    if (vvc != null) {
+                        shortView = extractRunsTextStatic(vvc.optJSONObject("shortViewCount")).trim()
+                        fullView = extractRunsTextStatic(vvc.optJSONObject("viewCount")).trim()
+                        if (shortView.isNotBlank() || fullView.isNotBlank()) return
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        if (k == "frameworkUpdates" || k == "secondaryResults") continue
+                        val child = node.opt(k)
+                        if (child is JSONObject || child is JSONArray) walk(child, depth + 1)
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) walk(node.opt(i), depth + 1)
+                }
+            }
+        }
+        walk(root, 0)
+        return shortView.ifBlank { fullView }
+    }
+
+    private fun extractCommentsPanelHeaderAndToken(root: JSONObject): Pair<Int, String?> {
+        val panels = root.optJSONArray("engagementPanels") ?: return 0 to null
+        for (i in 0 until panels.length()) {
+            val ep = panels.optJSONObject(i)?.optJSONObject("engagementPanelSectionListRenderer") ?: continue
+            val panelId = ep.optString("panelIdentifier") + " " + ep.optString("targetId")
+            if (!panelId.contains("comments", ignoreCase = true)) continue
+
+            val headerCountText = extractRunsTextStatic(
+                ep.optJSONObject("header")
+                    ?.optJSONObject("engagementPanelTitleHeaderRenderer")
+                    ?.optJSONObject("contextualInfo")
+            )
+            val totalCount = parseCompactCount(headerCountText)
+
+            var token: String? = null
+            fun findToken(node: Any?, depth: Int) {
+                if (node == null || depth > 12 || !token.isNullOrBlank()) return
+                when (node) {
+                    is JSONObject -> {
+                        val contTok = node.optJSONObject("continuationCommand")?.optString("token")?.trim()
+                        if (!contTok.isNullOrBlank() && contTok.length >= 24) {
+                            token = contTok
+                            return
+                        }
+                        val keys = node.keys()
+                        while (keys.hasNext()) {
+                            val child = node.opt(keys.next())
+                            if (child is JSONObject || child is JSONArray) findToken(child, depth + 1)
+                        }
+                    }
+                    is JSONArray -> {
+                        for (j in 0 until node.length()) findToken(node.opt(j), depth + 1)
+                    }
+                }
+            }
+            // Prefer sectionListRenderer continuation (Top comments), fallback to menu sort subMenuItems
+            findToken(ep.optJSONObject("content"), 0)
+            if (token.isNullOrBlank()) findToken(ep.optJSONObject("header"), 0)
+            return totalCount to token
+        }
+        return 0 to null
+    }
+
+    private fun parseCommentsFromNext(root: JSONObject, maxComments: Int): List<CommentItem> {
+        val out = mutableListOf<CommentItem>()
+        val seenIds = mutableSetOf<String>()
+
+        // Modern YouTube format: frameworkUpdates.entityBatchUpdate.mutations[*].payload.commentEntityPayload
+        val mutations = root.optJSONObject("frameworkUpdates")
+            ?.optJSONObject("entityBatchUpdate")
+            ?.optJSONArray("mutations")
+        if (mutations != null) {
+            for (i in 0 until mutations.length()) {
+                if (out.size >= maxComments) break
+                val payload = mutations.optJSONObject(i)
+                    ?.optJSONObject("payload")
+                    ?.optJSONObject("commentEntityPayload")
+                    ?: continue
+                val props = payload.optJSONObject("properties") ?: continue
+                val text = props.optJSONObject("content")?.optString("content")?.trim().orEmpty()
+                if (text.isBlank()) continue
+                val cid = props.optString("commentId").trim().ifBlank { "yt_c_$i" }
+                if (!seenIds.add(cid)) continue
+
+                val authorObj = payload.optJSONObject("author")
+                val authorName = authorObj?.optString("displayName")?.trim().orEmpty()
+                    .ifBlank { "YouTube Viewer" }
+                val avatarUrl = authorObj?.optString("avatarThumbnailUrl")?.trim().orEmpty()
+                val published = props.optString("publishedTime").trim()
+                val toolbar = payload.optJSONObject("toolbar")
+                val likesLabel = toolbar?.optString("likeCountNotliked")?.trim().orEmpty()
+                    .ifBlank { toolbar?.optString("likeCountLiked")?.trim().orEmpty() }
+                    .let { if (it == "0") "" else it }
+                val likesInt = parseCompactCount(likesLabel)
+
+                out.add(
+                    CommentItem(
+                        id = cid,
+                        author = authorName,
+                        avatarUrl = avatarUrl,
+                        text = text,
+                        timeText = published,
+                        likes = likesInt,
+                        likesText = likesLabel
+                    )
+                )
+            }
+        }
+        if (out.isNotEmpty()) return out
+
+        // Legacy fallback: commentRenderer inside onResponseReceivedEndpoints
+        fun walkLegacy(node: Any?, depth: Int) {
+            if (node == null || depth > 14 || out.size >= maxComments) return
+            when (node) {
+                is JSONObject -> {
+                    val cr = node.optJSONObject("commentRenderer")
+                    if (cr != null) {
+                        val text = extractRunsTextStatic(cr.optJSONObject("contentText"))
+                        if (text.isNotBlank()) {
+                            val cid = cr.optString("commentId").trim().ifBlank { "yt_lc_${out.size}" }
+                            if (seenIds.add(cid)) {
+                                val author = extractRunsTextStatic(cr.optJSONObject("authorText")).ifBlank { "YouTube Viewer" }
+                                val avatar = cr.optJSONObject("authorThumbnail")
+                                    ?.optJSONArray("thumbnails")
+                                    ?.optJSONObject(0)
+                                    ?.optString("url")
+                                    ?.trim().orEmpty()
+                                val time = extractRunsTextStatic(cr.optJSONObject("publishedTimeText"))
+                                val likesLabel = extractRunsTextStatic(cr.optJSONObject("voteCount"))
+                                out.add(
+                                    CommentItem(
+                                        id = cid,
+                                        author = author,
+                                        avatarUrl = avatar,
+                                        text = text,
+                                        timeText = time,
+                                        likes = parseCompactCount(likesLabel),
+                                        likesText = likesLabel
+                                    )
+                                )
+                            }
+                        }
+                        return
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        val child = node.opt(keys.next())
+                        if (child is JSONObject || child is JSONArray) walkLegacy(child, depth + 1)
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) walkLegacy(node.opt(i), depth + 1)
+                }
+            }
+        }
+        walkLegacy(root, 0)
+        return out
+    }
+
+    private fun fetchInnerTubePage(
+        query: String?,
+        params: String?,
+        continuation: String?,
+        isMusicHint: Boolean,
+        badgeOverride: String,
+        skipShorts: Boolean
+    ): InnerTubePage {
+        val jsonStr = postInnerTubeJson(INNERTUBE_SEARCH_URL) {
+            if (!continuation.isNullOrBlank()) {
+                put("continuation", continuation)
+            } else {
+                put("query", query.orEmpty())
+                if (!params.isNullOrBlank()) {
+                    put("params", params)
+                }
+            }
+        }
 
         if (jsonStr.isBlank()) return InnerTubePage(emptyList(), null)
         return runCatching {
@@ -717,17 +976,7 @@ class YouTubeFeedClient {
         val seenIds = mutableSetOf<String>()
         var nextContToken: String? = null
 
-        fun extractRunsText(obj: JSONObject?): String {
-            if (obj == null) return ""
-            val simple = obj.optString("simpleText").trim()
-            if (simple.isNotBlank()) return simple
-            val runs = obj.optJSONArray("runs") ?: return ""
-            val sb = StringBuilder()
-            for (i in 0 until runs.length()) {
-                sb.append(runs.optJSONObject(i)?.optString("text").orEmpty())
-            }
-            return sb.toString().trim()
-        }
+        fun extractRunsText(obj: JSONObject?): String = extractRunsTextStatic(obj)
 
         fun isShortDuration(durationText: String): Boolean {
             val parts = durationText.trim().split(":").mapNotNull { it.toIntOrNull() }
@@ -755,6 +1004,10 @@ class YouTubeFeedClient {
                 .ifBlank { extractRunsText(vr.optJSONObject("shortBylineText")) }
                 .ifBlank { "YouTube" }
             val publishedText = extractRunsText(vr.optJSONObject("publishedTimeText"))
+            val rawViewText = extractRunsText(vr.optJSONObject("shortViewCountText"))
+                .ifBlank { extractRunsText(vr.optJSONObject("viewCountText")) }
+                .takeIf { it.contains("view", ignoreCase = true) || it.any(Char::isDigit) }
+                .orEmpty()
             val lowerTitle = title.lowercase()
             val isNatok = !isMusicHint && ("natok" in lowerTitle || "drama" in lowerTitle || "telefilm" in lowerTitle || "নাটক" in title)
             val inferredBadge = when {
@@ -777,9 +1030,11 @@ class YouTubeFeedClient {
                     genres = listOf(if (isMusicHint) "Music" else if (isNatok) "Bangla Natok" else "YouTube", channel),
                     country = channel,
                     releaseDate = publishedText,
+                    viewCountText = rawViewText,
                     detailPath = "https://www.youtube.com/embed/$videoId",
                     description = buildString {
                         append(channel)
+                        if (rawViewText.isNotBlank()) append(" • $rawViewText")
                         if (durationText.isNotBlank()) append(" • $durationText")
                         if (publishedText.isNotBlank()) append(" • $publishedText")
                     }
@@ -862,6 +1117,7 @@ class YouTubeFeedClient {
         var thumb = ""
         var published = ""
         var description = ""
+        var atomViews = ""
         var currentTag = ""
 
         var eventType = parser.eventType
@@ -876,9 +1132,13 @@ class YouTubeFeedClient {
                         thumb = ""
                         published = ""
                         description = ""
+                        atomViews = ""
                     } else if (inEntry && currentTag == "media:thumbnail") {
                         val attrUrl = parser.getAttributeValue(null, "url").orEmpty()
                         if (attrUrl.isNotBlank()) thumb = attrUrl
+                    } else if (inEntry && currentTag == "media:statistics") {
+                        val v = parser.getAttributeValue(null, "views")?.trim()?.toLongOrNull() ?: 0L
+                        if (v > 0L) atomViews = "${formatCompactCount(v)} views"
                     }
                 }
 
@@ -917,6 +1177,7 @@ class YouTubeFeedClient {
                                     genres = listOf(if (channel.isMusic) "Music" else "Bangla Natok", channel.name),
                                     country = channel.name,
                                     releaseDate = published.take(10),
+                                    viewCountText = atomViews,
                                     detailPath = "https://www.youtube.com/embed/$cleanId",
                                     description = description.trim().take(280)
                                 )
