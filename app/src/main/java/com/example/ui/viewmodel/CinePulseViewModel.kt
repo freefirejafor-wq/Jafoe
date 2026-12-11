@@ -1897,8 +1897,8 @@ class CinePulseViewModel(
         captionResolveJob?.cancel()
         val firstStreamId = streams.firstOrNull { !it.id.startsWith("stream_") }?.id.orEmpty()
         captionResolveJob = viewModelScope.launch {
-            // Give the video player 450ms of uncontested bandwidth so the first video frame starts instantly
-            delay(450L)
+            // Give the video player 950ms of uncontested bandwidth so the MP4 moov header & first frame start immediately
+            delay(950L)
             _detailState.update {
                 it.copy(
                     isTranslatingBangla = true,

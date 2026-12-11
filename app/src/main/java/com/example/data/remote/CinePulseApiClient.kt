@@ -1712,7 +1712,7 @@ class CinePulseApiClient(
                 collectedCaptions.addAll(c)
             }
             val workerRes = if (collectedStreams.isNotEmpty()) {
-                withTimeoutOrNull(1400L) { workerDeferred.await() }
+                withTimeoutOrNull(150L) { workerDeferred.await() }
             } else {
                 workerDeferred.await()
             }
@@ -1743,7 +1743,7 @@ class CinePulseApiClient(
                 collectedCaptions.addAll(directRes.second)
             }
             val workerRes = if (collectedStreams.isNotEmpty()) {
-                withTimeoutOrNull(1300L) { workerDeferred.await() }
+                withTimeoutOrNull(150L) { workerDeferred.await() }
             } else {
                 workerDeferred.await()
             }

@@ -83,10 +83,14 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import java.io.File
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -134,6 +138,26 @@ private const val PLAYER_TAG = "CinePulsePlayer"
 // Remembers the last proven-working CDN transport so subsequent videos connect immediately on attempt #1
 @Volatile
 private var lastWorkingHakunaEngine: TransportEngine? = null
+
+@OptIn(UnstableApi::class)
+private object Media3PlaybackCache {
+    @Volatile
+    private var cache: SimpleCache? = null
+
+    fun get(context: Context): SimpleCache? {
+        cache?.let { return it }
+        return synchronized(this) {
+            cache?.let { return@synchronized it }
+            runCatching {
+                SimpleCache(
+                    File(context.applicationContext.cacheDir, "cinedor_media_cache"),
+                    LeastRecentlyUsedCacheEvictor(120L * 1024L * 1024L),
+                    StandaloneDatabaseProvider(context.applicationContext)
+                )
+            }.getOrNull()?.also { cache = it }
+        }
+    }
+}
 
 object PipPlaybackBridge {
     @Volatile var onTogglePlayPause: (() -> Unit)? = null
@@ -711,7 +735,7 @@ fun CinePulseVideoPlayer(
     var resizeOption by remember { mutableStateOf(VideoResizeOption.FIT) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
     var sleepRemainingSec by remember { mutableIntStateOf(0) }
-    var preservedPositionMs by remember(stream.url) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
+    var preservedPositionMs by remember(title) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var ytWebViewRef by remember { mutableStateOf<WebView?>(null) }
     var ytHasPlayedOnce by remember(stream.url) { mutableStateOf(false) }
@@ -761,7 +785,7 @@ fun CinePulseVideoPlayer(
 
             // Wrap HTTP factories in DefaultDataSource.Factory so local file:// and content:// .vtt subtitles
             // always load alongside https:// video streams!
-            val dataSourceFactory: DataSource.Factory = when (activeProfile.engine) {
+            val rawDataSourceFactory: DataSource.Factory = when (activeProfile.engine) {
                 TransportEngine.LOCAL_FILE -> {
                     DefaultDataSource.Factory(context)
                 }
@@ -793,15 +817,34 @@ fun CinePulseVideoPlayer(
                     DefaultDataSource.Factory(context, httpFactory)
                 }
             }
+            val isProgressiveRemote = activeProfile.engine != TransportEngine.LOCAL_FILE &&
+                !stream.format.equals("HLS", ignoreCase = true) &&
+                !stream.format.equals("DASH", ignoreCase = true) &&
+                !stream.format.equals("LIVE", ignoreCase = true) &&
+                !activeProfile.url.contains(".m3u8", ignoreCase = true) &&
+                !activeProfile.url.contains(".mpd", ignoreCase = true)
+            val dataSourceFactory: DataSource.Factory = if (isProgressiveRemote) {
+                val diskCache = Media3PlaybackCache.get(context)
+                if (diskCache != null) {
+                    CacheDataSource.Factory()
+                        .setCache(diskCache)
+                        .setUpstreamDataSourceFactory(rawDataSourceFactory)
+                        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                } else {
+                    rawDataSourceFactory
+                }
+            } else {
+                rawDataSourceFactory
+            }
 
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
             val fastLoadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    12_000,
+                    10_000,
                     45_000,
-                    250,
-                    1_000
+                    120,
+                    750
                 )
                 .setBackBuffer(15_000, true)
                 .setPrioritizeTimeOverSizeThresholds(true)
@@ -1375,14 +1418,62 @@ fun CinePulseVideoPlayer(
             )
         }
 
+        var slowNetworkHint by remember(stream.url, profileIndex, retryNonce) { mutableStateOf(false) }
+        LaunchedEffect(isBuffering, playbackError, stream.url, profileIndex) {
+            if (!isBuffering || playbackError != null || isYouTubeMode) {
+                slowNetworkHint = false
+                return@LaunchedEffect
+            }
+            delay(5_000L)
+            if (isBuffering && playbackError == null) {
+                slowNetworkHint = true
+            }
+        }
+
         if (isBuffering && playbackError == null) {
-            CircularProgressIndicator(
-                color = PureWhite,
-                strokeWidth = 2.6.dp,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(34.dp)
-            )
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = PureWhite,
+                    strokeWidth = 2.6.dp,
+                    modifier = Modifier.size(34.dp)
+                )
+                val lighterFallback = remember(streams, stream.url) {
+                    val curRes = Regex("""\d+""").find(stream.quality)?.value?.toIntOrNull() ?: 9999
+                    streams
+                        .filter { it.url != stream.url && !it.format.equals("YOUTUBE", true) }
+                        .mapNotNull { opt ->
+                            val r = Regex("""\d+""").find(opt.quality.ifBlank { opt.label })?.value?.toIntOrNull()
+                            if (r != null && r < curRes) r to opt else null
+                        }
+                        .maxByOrNull { it.first }
+                        ?.second
+                }
+                if (slowNetworkHint && lighterFallback != null && !isInPipMode) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xD909090B),
+                        modifier = Modifier
+                            .border(0.75.dp, GlassHairline, CircleShape)
+                            .clickable {
+                                exoPlayer?.let { p ->
+                                    if (p.currentPosition > 0L) preservedPositionMs = p.currentPosition
+                                }
+                                onSelectStream(lighterFallback)
+                            }
+                    ) {
+                        Text(
+                            text = "Slow net? Switch to ${lighterFallback.quality.ifBlank { "480p" }} Fast",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = PureWhite,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
         }
 
         val err = playbackError
