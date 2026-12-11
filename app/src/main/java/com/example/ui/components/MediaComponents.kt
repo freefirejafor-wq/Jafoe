@@ -56,7 +56,6 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
-import com.example.data.local.WatchHistoryItem
 import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaItem
 import com.example.data.model.SportsMatch
@@ -402,129 +401,6 @@ fun PosterCard(
                 overflow = TextOverflow.Ellipsis
             )
         }
-    }
-}
-
-@Composable
-fun ContinueWatchingCard(
-    history: WatchHistoryItem,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val remainingMin = remember(history.durationMs, history.positionMs) {
-        val rem = (history.durationMs - history.positionMs).coerceAtLeast(0L) / 60_000L
-        if (rem > 0L) "${rem}m left" else "Resume"
-    }
-    val epBadge = remember(history.mediaType, history.season, history.episode) {
-        if (history.mediaType.equals(MediaCategoryType.MOVIE.wireValue, ignoreCase = true)) {
-            "Movie"
-        } else {
-            "S${history.season} E${history.episode}"
-        }
-    }
-
-    val cardShape = RoundedCornerShape(10.dp)
-    Column(
-        modifier = modifier
-            .width(204.dp)
-            .clip(cardShape)
-            .clickable(onClick = onClick)
-            .testTag("continue_watching_${history.id}")
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(cardShape)
-                .background(ObsidianCard)
-                .border(0.5.dp, GlassSoftRim, cardShape)
-        ) {
-            CinedorPosterImage(
-                primaryUrl = history.posterUrl,
-                title = history.title,
-                targetWidthPx = 360,
-                targetHeightPx = 202,
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, ObsidianBackground.copy(alpha = 0.84f))
-                        )
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(PureWhite.copy(alpha = 0.92f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "Resume",
-                    tint = OnPureWhite,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(7.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(ScrimDeep)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = epBadge,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.5.sp
-                    ),
-                    color = PureWhite
-                )
-            }
-            Text(
-                text = remainingMin,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium
-                ),
-                color = PureWhite.copy(alpha = 0.90f),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(horizontal = 8.dp, vertical = 8.dp)
-            )
-            // Signature Netflix Cinema Red progress bar
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(Color.White.copy(alpha = 0.24f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(history.progressFraction.coerceIn(0.04f, 1f))
-                        .height(3.dp)
-                        .background(CinemaRed)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = history.title,
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 12.5.sp
-            ),
-            color = TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 

@@ -37,6 +37,19 @@
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
 -dontwarn kotlinx.coroutines.**
 
+# Repackage obfuscated classes to shrink DEX class/method descriptor strings
+-repackageclasses 'o'
+
+# Strip Kotlin compile-time-verified nullability parameter strings & checks in release builds
+-assumenosideeffects class kotlin.jvm.internal.Intrinsics {
+    public static void checkParameterIsNotNull(...);
+    public static void checkNotNullParameter(...);
+    public static void checkExpressionValueIsNotNull(...);
+    public static void checkNotNullExpressionValue(...);
+    public static void checkReturnedValueIsNotNull(...);
+    public static void checkFieldIsNotNull(...);
+}
+
 # Strip debug/verbose/info logs in release builds
 -assumenosideeffects class android.util.Log {
     public static int v(...);

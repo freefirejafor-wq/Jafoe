@@ -227,27 +227,6 @@ internal fun VerticalEdgeMeterHud(
 }
 
 /**
- * Legacy top pill alias kept for compatibility.
- */
-@Composable
-internal fun SmartTopPillMeterHud(
-    visible: Boolean,
-    type: GestureHudType,
-    level: Float,
-    isFullscreen: Boolean,
-    modifier: Modifier = Modifier
-) {
-    VerticalEdgeMeterHud(
-        visible = visible,
-        type = type,
-        level = level,
-        isFullscreen = isFullscreen,
-        onLevelChange = {},
-        modifier = modifier
-    )
-}
-
-/**
  * Sleek center glass preview card shown during horizontal swipe-to-seek or timeline scrubbing.
  */
 @Composable
