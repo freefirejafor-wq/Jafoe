@@ -487,9 +487,9 @@ class CinePulseViewModel(
                 when (subTab) {
                     "TOP Movies" -> apiClient.getRanking(prefs.source, prefs.safeMode, prefs.language.code)
                         .ifEmpty { apiClient.filterCatalog(prefs.source, "movies", "", "", 1, prefs.safeMode, prefs.language.code) }
-                    "New Bengali" -> apiClient.getCatalog("/lang/bengali", 1, prefs.source, prefs.safeMode, prefs.language.code)
+                    "New Bengali" -> apiClient.filterCatalog(prefs.source, "movies", "Bengali", "", 1, prefs.safeMode, prefs.language.code)
                         .ifEmpty { apiClient.search("Bengali", 1, prefs.source, prefs.safeMode, "bn") }
-                    "Bollywood" -> apiClient.getCatalog("/lang/hindi", 1, prefs.source, prefs.safeMode, prefs.language.code)
+                    "Bollywood" -> apiClient.filterCatalog(prefs.source, "movies", "Bollywood", "", 1, prefs.safeMode, prefs.language.code)
                         .ifEmpty { apiClient.search("Hindi", 1, prefs.source, prefs.safeMode, "hi") }
                     else -> emptyList()
                 }
@@ -522,9 +522,9 @@ class CinePulseViewModel(
             val items = runCatching {
                 when (subTab) {
                     "Anime" -> apiClient.filterCatalog(prefs.source, "anime", "", "", 1, prefs.safeMode, prefs.language.code)
-                    "Asian Drama" -> apiClient.filterCatalog(prefs.source, "drama", "", "", 1, prefs.safeMode, prefs.language.code)
-                    "Indian Drama" -> apiClient.getCatalog("/lang/hindi", 1, prefs.source, prefs.safeMode, "hi")
-                        .ifEmpty { apiClient.filterCatalog(prefs.source, "tv", "", "", 1, prefs.safeMode, "hi") }
+                    "Asian Drama" -> apiClient.filterCatalog(prefs.source, "kdrama", "", "", 1, prefs.safeMode, prefs.language.code)
+                    "Indian Drama" -> apiClient.filterCatalog(prefs.source, "drama", "Hindi", "", 1, prefs.safeMode, prefs.language.code)
+                        .ifEmpty { apiClient.filterCatalog(prefs.source, "drama", "", "", 1, prefs.safeMode, prefs.language.code) }
                     else -> emptyList()
                 }
             }.getOrDefault(emptyList())

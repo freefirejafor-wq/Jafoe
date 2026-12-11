@@ -225,7 +225,7 @@ data class CategoryChip(
 )
 
 data class FilterOptions(
-    val genres: List<String> = listOf("Action", "Drama", "Anime", "Sci-Fi", "Thriller", "Comedy", "Romance", "Horror", "Fantasy"),
+    val genres: List<String> = listOf("Action", "Drama", "Anime", "Sci-Fi", "Thriller", "Comedy", "Romance", "Horror", "Adventure"),
     val years: List<String> = listOf("2026", "2025", "2024", "2023", "2022", "2021", "2020"),
     val categories: List<Pair<String, String>> = listOf(
         "movies" to "Movies",

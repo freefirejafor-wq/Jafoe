@@ -239,13 +239,14 @@ fun HomeScreen(
                     it.title.contains("bengali", true) ||
                         it.title.contains("bangla", true) ||
                         it.languageBadge.contains("ben", true) ||
+                        it.country.contains("bangladesh", true) ||
                         it.source.equals("movielinkbd", true)
-                }.ifEmpty { moviesOnly }
+                }
                 "Bollywood" -> moviesOnly.filter {
                     it.title.contains("hindi", true) ||
                         it.languageBadge.contains("hindi", true) ||
                         it.country.contains("india", true)
-                }.ifEmpty { moviesOnly }
+                }
                 "TOP Movies" -> moviesOnly.sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
                 else -> moviesOnly
             }.take(12)
@@ -268,16 +269,17 @@ fun HomeScreen(
                 "Anime" -> seriesOnly.filter {
                     it.mediaType == MediaCategoryType.ANIME ||
                         it.genres.any { g -> g.contains("anim", true) }
-                }.ifEmpty { seriesOnly }
+                }
                 "Asian Drama" -> seriesOnly.filter {
-                    it.country.contains("korea", true) ||
+                    it.mediaType == MediaCategoryType.DRAMA ||
+                        it.country.contains("korea", true) ||
                         it.country.contains("china", true) ||
                         it.genres.any { g -> g.contains("drama", true) }
-                }.ifEmpty { seriesOnly }
+                }
                 "Indian Drama" -> seriesOnly.filter {
                     it.country.contains("india", true) ||
                         it.languageBadge.contains("hindi", true)
-                }.ifEmpty { seriesOnly }
+                }
                 else -> seriesOnly.ifEmpty { prioritizedPool.reversed() }
             }.take(12)
         }

@@ -523,21 +523,63 @@ class MovieBoxDirectClient {
         year: String,
         page: Int = 1,
         lang: String = "en",
-        safeMode: Boolean = true
+        safeMode: Boolean = true,
+        country: String = ""
     ): List<MediaItem> {
-        val channelId = when (category.lowercase()) {
-            "tv", "series", "drama", "dramas" -> 2
-            "anime" -> 6
+        val catLower = category.trim().lowercase()
+        val rawGenre = genre.trim().takeUnless { it.equals("All", ignoreCase = true) }.orEmpty()
+        var effectiveCountry = country.trim().takeUnless { it.equals("All", ignoreCase = true) }.orEmpty()
+        var effectiveGenre = rawGenre
+
+        var channelId = when (catLower) {
+            "tv", "series", "drama", "dramas", "kdrama", "k-drama", "anime" -> 2
+            "music", "song", "songs" -> 6
             "short", "shorts" -> 7
             else -> 1
         }
+
+        when (catLower) {
+            "anime" -> {
+                if (effectiveGenre.isBlank()) effectiveGenre = "Anime"
+            }
+            "kdrama", "k-drama" -> {
+                if (effectiveCountry.isBlank()) effectiveCountry = "Korea"
+                if (effectiveGenre.isBlank()) effectiveGenre = "Drama"
+            }
+            "drama", "dramas" -> {
+                if (effectiveGenre.isBlank()) effectiveGenre = "Drama"
+            }
+        }
+
+        // MovieBox uses country filters for Bollywood/Bengali and channelId=2 for Anime; Fantasy maps to Adventure
+        when (effectiveGenre.lowercase()) {
+            "bollywood", "hindi" -> {
+                effectiveGenre = if (catLower in setOf("drama", "dramas")) "Drama" else ""
+                if (effectiveCountry.isBlank()) effectiveCountry = "India"
+            }
+            "bengali", "bangla" -> {
+                effectiveGenre = ""
+                if (effectiveCountry.isBlank()) effectiveCountry = "Bangladesh"
+            }
+            "anime" -> {
+                channelId = 2
+                effectiveGenre = "Anime"
+            }
+            "fantasy" -> {
+                effectiveGenre = "Adventure"
+            }
+        }
+
         val payload = JSONObject().apply {
             put("channelId", channelId)
             put("page", page)
             put("perPage", 24)
-            put("sort", "ForYou")
-            if (genre.isNotBlank() && !genre.equals("All", ignoreCase = true)) {
-                put("genre", genre)
+            put("sort", "Hottest")
+            if (effectiveGenre.isNotBlank()) {
+                put("genre", effectiveGenre)
+            }
+            if (effectiveCountry.isNotBlank()) {
+                put("country", effectiveCountry)
             }
             if (year.isNotBlank() && !year.equals("All", ignoreCase = true)) {
                 put("year", year)

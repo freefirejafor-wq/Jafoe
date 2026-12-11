@@ -131,24 +131,6 @@ object CinePulseJsonParser {
                 looksLikeMlbdId -> "movielinkbd"
             else -> "moviebox"
         }
-        val rawType = obj.firstNonBlank("subjectType", "type", "mediaType", "category", "contentType")
-        val type = when (rawType) {
-            "1" -> MediaCategoryType.MOVIE
-            "2" -> MediaCategoryType.SERIES
-            "6" -> MediaCategoryType.SHORT
-            else -> {
-                val pathHint = when {
-                    lowerPath.contains("/series/") || lowerPath.contains("/tv/") || lowerPath.contains("/show/") -> "series"
-                    lowerPath.contains("/anime/") -> "anime"
-                    lowerPath.contains("/drama/") -> "drama"
-                    else -> ""
-                }
-                MediaCategoryType.fromRaw(
-                    rawType.ifBlank { pathHint }.ifBlank { obj.firstNonBlank("genre", "genres") }
-                )
-            }
-        }
-
         val ratingRaw = obj.firstNonBlank("imdbRatingValue", "rating", "score", "imdb", "voteAverage")
         val rating = if (ratingRaw == "0" || ratingRaw == "0.0") "" else ratingRaw.take(5)
 
@@ -185,6 +167,37 @@ object CinePulseJsonParser {
             }
             is String -> {
                 genresRaw.split(",", "/", "|").map { it.trim() }.filter { it.isNotBlank() }.forEach { genres.add(it) }
+            }
+        }
+
+        val rawType = obj.firstNonBlank("subjectType", "type", "mediaType", "category", "contentType")
+        val hasAnimeGenre = genres.any { it.equals("anime", ignoreCase = true) }
+        val hasDramaGenre = genres.any { it.equals("drama", ignoreCase = true) || it.contains("k-drama", ignoreCase = true) }
+        val isAsianCountry = country.contains("korea", ignoreCase = true) ||
+            country.contains("china", ignoreCase = true) ||
+            country.contains("japan", ignoreCase = true) ||
+            country.contains("thailand", ignoreCase = true)
+        val type = when (rawType) {
+            "1" -> if (hasAnimeGenre) MediaCategoryType.ANIME else MediaCategoryType.MOVIE
+            "2" -> when {
+                hasAnimeGenre -> MediaCategoryType.ANIME
+                hasDramaGenre && isAsianCountry -> MediaCategoryType.DRAMA
+                else -> MediaCategoryType.SERIES
+            }
+            "6", "7" -> MediaCategoryType.SHORT
+            else -> {
+                val pathHint = when {
+                    lowerPath.contains("/anime/") -> "anime"
+                    lowerPath.contains("/drama/") -> "drama"
+                    lowerPath.contains("/series/") || lowerPath.contains("/tv/") || lowerPath.contains("/show/") -> "series"
+                    else -> ""
+                }
+                when {
+                    hasAnimeGenre -> MediaCategoryType.ANIME
+                    else -> MediaCategoryType.fromRaw(
+                        rawType.ifBlank { pathHint }.ifBlank { obj.firstNonBlank("genre", "genres") }
+                    )
+                }
             }
         }
 

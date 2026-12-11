@@ -801,7 +801,7 @@ class CinePulseApiClient(
                     .getOrDefault(emptyList())
             },
             ShelfSpec("curated_kdrama", "K-Drama & Asian Hits", "genre:kdrama") {
-                runCatching { movieBoxDirect.filter("drama", "", "", 1, lang, safeMode) }
+                runCatching { movieBoxDirect.filter("kdrama", "", "", 1, lang, safeMode) }
                     .getOrDefault(emptyList())
             },
             ShelfSpec("curated_anime", "Top Anime Series", "genre:anime") {
@@ -846,13 +846,22 @@ class CinePulseApiClient(
             return@supervisorScope youTubeFeed.fetchNatokCatalog(page = page)
         }
         if (category.equals("music", ignoreCase = true) || category.equals("youtube_music", ignoreCase = true)) {
-            return@supervisorScope youTubeFeed.fetchMusicCatalog(page = page)
+            val directMusicDef = async {
+                runCatching { movieBoxDirect.filter("music", "", "", page, lang, safeMode) }.getOrDefault(emptyList())
+            }
+            val ytMusicDef = async {
+                runCatching { youTubeFeed.fetchMusicCatalog(page = page) }.getOrDefault(emptyList())
+            }
+            val directMusic = withTimeoutOrNull(4500L) { directMusicDef.await() }.orEmpty()
+            val ytMusic = withTimeoutOrNull(4500L) { ytMusicDef.await() }.orEmpty()
+            return@supervisorScope interleaveDualSite(directMusic, ytMusic)
         }
         if (category.startsWith("genre:", ignoreCase = true)) {
             val gKey = category.substringAfter(":").trim().lowercase()
             return@supervisorScope when (gKey) {
                 "anime" -> filterCatalog(source, "anime", "", "", page, safeMode, lang)
-                "kdrama", "drama" -> filterCatalog(source, "drama", "", "", page, safeMode, lang)
+                "kdrama" -> filterCatalog(source, "kdrama", "", "", page, safeMode, lang)
+                "drama" -> filterCatalog(source, "drama", "", "", page, safeMode, lang)
                 "series", "tv" -> filterCatalog(source, "tv", "", "", page, safeMode, lang)
                 "bengali" -> filterCatalog(source, "movies", "Bengali", "", page, safeMode, lang)
                     .ifEmpty { runCatching { movieLinkBdDirect.search("Bangla", page, safeMode) }.getOrDefault(emptyList()) }
@@ -977,10 +986,34 @@ class CinePulseApiClient(
             return@supervisorScope youTubeFeed.fetchNatokCatalog(page = page)
         }
         if (category.equals("music", ignoreCase = true) || category.equals("youtube_music", ignoreCase = true)) {
-            return@supervisorScope youTubeFeed.fetchMusicCatalog(page = page)
+            val directMusicDef = async {
+                runCatching { movieBoxDirect.filter("music", "", "", page, lang, safeMode) }.getOrDefault(emptyList())
+            }
+            val ytMusicDef = async {
+                runCatching { youTubeFeed.fetchMusicCatalog(page = page) }.getOrDefault(emptyList())
+            }
+            val directMusic = withTimeoutOrNull(4500L) { directMusicDef.await() }.orEmpty()
+            val ytMusic = withTimeoutOrNull(4500L) { ytMusicDef.await() }.orEmpty()
+            return@supervisorScope interleaveDualSite(directMusic, ytMusic)
         }
-        if (source == ContentSource.MOVIEBOX) {
-            return@supervisorScope movieBoxDirect.filter(category, genre, year, page, lang, safeMode)
+        val catLower = category.trim().lowercase()
+        val genreLower = genre.trim().lowercase()
+        val preferDirectMovieBox = catLower in setOf("anime", "kdrama", "k-drama", "drama", "dramas") ||
+            genreLower in setOf("anime", "bollywood", "bengali", "bangla", "hindi", "fantasy")
+        if (source == ContentSource.MOVIEBOX || preferDirectMovieBox) {
+            val directMb = runCatching {
+                movieBoxDirect.filter(category, genre, year, page, lang, safeMode)
+            }.getOrDefault(emptyList())
+            if (directMb.isNotEmpty() || source == ContentSource.MOVIEBOX) {
+                // For Bengali/Bollywood, optionally interleave verified MovieLinkBD items without stale Worker mix-ups
+                if (genreLower in setOf("bengali", "bangla") && source != ContentSource.MOVIEBOX) {
+                    val mlbdBangla = withTimeoutOrNull(4000L) {
+                        runCatching { movieLinkBdDirect.filter("bangla", "", year, page, safeMode) }.getOrDefault(emptyList())
+                    }.orEmpty()
+                    return@supervisorScope interleaveDualSite(directMb, mlbdBangla)
+                }
+                return@supervisorScope directMb
+            }
         }
         fun buildFilterParams(srcValue: String) = buildMap {
             put("source", srcValue)

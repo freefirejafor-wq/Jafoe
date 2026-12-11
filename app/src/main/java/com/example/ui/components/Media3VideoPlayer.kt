@@ -70,6 +70,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -96,6 +97,7 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import com.example.R
+import com.example.data.local.BackgroundPlaybackService
 import com.example.data.model.CaptionTrack
 import com.example.data.model.StreamOption
 import com.example.data.remote.BanglaSubtitleEngine
@@ -132,6 +134,7 @@ object PipPlaybackBridge {
     @Volatile var onTogglePlayPause: (() -> Unit)? = null
     @Volatile var onSeekBy: ((Long) -> Unit)? = null
     @Volatile var onPlaybackStateChanged: ((Boolean) -> Unit)? = null
+    @Volatile var onStopBackgroundPlayback: (() -> Unit)? = null
 }
 
 /**
@@ -589,8 +592,21 @@ fun CinePulseVideoPlayer(
     var activeSubtitleScale by remember(subtitleScale) { mutableFloatStateOf(subtitleScale) }
     var subtitleColorKey by remember { mutableStateOf("WHITE") }
     var subtitlePillBg by remember { mutableStateOf(true) }
-    var backgroundAudioEnabled by remember { mutableStateOf(false) }
+    val playerPrefs = remember(context) {
+        context.applicationContext.getSharedPreferences("cinepulse_player_prefs", Context.MODE_PRIVATE)
+    }
+    var backgroundAudioEnabled by remember {
+        mutableStateOf(playerPrefs.getBoolean("background_audio_enabled", true))
+    }
     val latestBackgroundAudio by rememberUpdatedState(backgroundAudioEnabled)
+    val latestTitle by rememberUpdatedState(title)
+    val persistBackgroundAudio: (Boolean) -> Unit = { enabled ->
+        backgroundAudioEnabled = enabled
+        playerPrefs.edit().putBoolean("background_audio_enabled", enabled).apply()
+        if (!enabled) {
+            BackgroundPlaybackService.stop(context)
+        }
+    }
     var isTempBoosted by remember(stream.url) { mutableStateOf(false) }
     var resizeOption by remember { mutableStateOf(VideoResizeOption.FIT) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
@@ -691,9 +707,15 @@ fun CinePulseVideoPlayer(
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
 
+            val mediaAudioAttributes = AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .build()
+
             ExoPlayer.Builder(context)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(fastLoadControl)
+                .setAudioAttributes(mediaAudioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build()
@@ -781,6 +803,12 @@ fun CinePulseVideoPlayer(
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
                 PipPlaybackBridge.onPlaybackStateChanged?.invoke(playing)
+                BackgroundPlaybackService.updateIfRunning(
+                    context = context,
+                    title = latestTitle,
+                    subtitle = if (playing) "Playing in background" else "Paused",
+                    isPlaying = playing
+                )
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -882,6 +910,9 @@ fun CinePulseVideoPlayer(
             val clamped = if (dur > 0L) rawTarget.coerceAtMost(dur) else rawTarget
             exoPlayer.seekTo(clamped)
         }
+        PipPlaybackBridge.onStopBackgroundPlayback = {
+            exoPlayer.pause()
+        }
         PipPlaybackBridge.onPlaybackStateChanged?.invoke(exoPlayer.isPlaying || exoPlayer.playWhenReady)
 
         val lifecycleObserver = LifecycleEventObserver { _, event ->
@@ -894,6 +925,9 @@ fun CinePulseVideoPlayer(
                 (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
                     hostActivity?.isInPictureInPictureMode == true)
             when (event) {
+                Lifecycle.Event.ON_START -> {
+                    BackgroundPlaybackService.stop(context)
+                }
                 Lifecycle.Event.ON_PAUSE -> {
                     // Save playback position on pause, NEVER pause here so PiP plays continuously
                     val pos = exoPlayer.currentPosition
@@ -908,9 +942,17 @@ fun CinePulseVideoPlayer(
                     if (dur > 0L && pos > 0L) {
                         latestOnProgressUpdate(pos, dur, true)
                     }
-                    // Only pause when actually stopped outside PiP and Background Audio is OFF
+                    // Keep playing with Foreground Media Service when Screen-Off Audio is ON
                     if (!inAndroidPip && !latestBackgroundAudio) {
                         exoPlayer.pause()
+                        BackgroundPlaybackService.stop(context)
+                    } else if (!inAndroidPip && latestBackgroundAudio && (exoPlayer.isPlaying || exoPlayer.playWhenReady)) {
+                        BackgroundPlaybackService.startOrUpdate(
+                            context = context,
+                            title = latestTitle,
+                            subtitle = "Playing in background",
+                            isPlaying = exoPlayer.isPlaying
+                        )
                     }
                 }
                 else -> Unit
@@ -921,7 +963,9 @@ fun CinePulseVideoPlayer(
         onDispose {
             PipPlaybackBridge.onTogglePlayPause = null
             PipPlaybackBridge.onSeekBy = null
+            PipPlaybackBridge.onStopBackgroundPlayback = null
             PipPlaybackBridge.onPlaybackStateChanged?.invoke(false)
+            BackgroundPlaybackService.stop(context)
             val pos = exoPlayer.currentPosition
             val dur = exoPlayer.duration
             if (pos > 0L) {
@@ -963,7 +1007,8 @@ fun CinePulseVideoPlayer(
     val latestWebView by rememberUpdatedState(webViewRef)
     val latestYtWebView by rememberUpdatedState(ytWebViewRef)
 
-    // Wire PiP RemoteAction controls for YouTube mode as well
+    // Wire PiP RemoteAction & Foreground Background Audio controls for YouTube mode as well
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
     DisposableEffect(isYouTubeMode, ytWebViewRef) {
         if (!isYouTubeMode || ytWebViewRef == null) {
             return@DisposableEffect onDispose { }
@@ -976,11 +1021,42 @@ fun CinePulseVideoPlayer(
             val sec = deltaMs / 1000.0
             ytWv?.evaluateJavascript("if(window.ytSeekBy){window.ytSeekBy($sec);}", null)
         }
+        PipPlaybackBridge.onStopBackgroundPlayback = {
+            ytWv?.evaluateJavascript("if(window.ytPause){window.ytPause();}", null)
+        }
         PipPlaybackBridge.onPlaybackStateChanged?.invoke(isPlaying)
+        val ytLifecycleObserver = LifecycleEventObserver { _, event ->
+            var ctxRef: Context = context
+            while (ctxRef is android.content.ContextWrapper && ctxRef !is android.app.Activity) {
+                ctxRef = ctxRef.baseContext
+            }
+            val hostActivity = ctxRef as? android.app.Activity
+            val inAndroidPip = latestIsInPipMode ||
+                (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
+                    hostActivity?.isInPictureInPictureMode == true)
+            when (event) {
+                Lifecycle.Event.ON_START -> BackgroundPlaybackService.stop(context)
+                Lifecycle.Event.ON_STOP -> {
+                    if (!inAndroidPip && latestBackgroundAudio && latestIsPlaying) {
+                        BackgroundPlaybackService.startOrUpdate(
+                            context = context,
+                            title = latestTitle,
+                            subtitle = "Playing in background",
+                            isPlaying = true
+                        )
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(ytLifecycleObserver)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(ytLifecycleObserver)
             PipPlaybackBridge.onTogglePlayPause = null
             PipPlaybackBridge.onSeekBy = null
+            PipPlaybackBridge.onStopBackgroundPlayback = null
             PipPlaybackBridge.onPlaybackStateChanged?.invoke(false)
+            BackgroundPlaybackService.stop(context)
         }
     }
 
@@ -1353,7 +1429,7 @@ fun CinePulseVideoPlayer(
                 onSelectSubtitleColor = { subtitleColorKey = it },
                 onToggleSubtitleBg = { subtitlePillBg = it },
                 backgroundAudioEnabled = backgroundAudioEnabled,
-                onToggleBackgroundAudio = { backgroundAudioEnabled = it },
+                onToggleBackgroundAudio = persistBackgroundAudio,
                 modifier = Modifier.fillMaxSize()
             )
         } else if (isYouTubeMode && !isInPipMode) {
@@ -1429,7 +1505,7 @@ fun CinePulseVideoPlayer(
                 onEnterPip = onEnterPip,
                 onControlsVisibilityChanged = { playerControlsShown = it },
                 backgroundAudioEnabled = backgroundAudioEnabled,
-                onToggleBackgroundAudio = { backgroundAudioEnabled = it },
+                onToggleBackgroundAudio = persistBackgroundAudio,
                 modifier = Modifier.fillMaxSize()
             )
         } else if (isWebViewMode && playbackError == null && !isInPipMode) {
