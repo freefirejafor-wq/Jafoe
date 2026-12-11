@@ -36,6 +36,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class CinePulseApiException(
     message: String,
@@ -1177,69 +1178,84 @@ class CinePulseApiClient(
         val ytPriority = isYouTubePriorityQuery(cleanQuery)
         val signal = Channel<Unit>(Channel.CONFLATED)
 
-        @Volatile var directList: List<MediaItem> = emptyList()
-        @Volatile var directMlbdList: List<MediaItem> = emptyList()
-        @Volatile var workerAllList: List<MediaItem> = emptyList()
-        @Volatile var workerMlbdOnly: List<MediaItem> = emptyList()
-        @Volatile var ytMatched: List<MediaItem> = emptyList()
+        val directListRef = AtomicReference<List<MediaItem>>(emptyList())
+        val directMlbdListRef = AtomicReference<List<MediaItem>>(emptyList())
+        val workerAllListRef = AtomicReference<List<MediaItem>>(emptyList())
+        val workerMlbdOnlyRef = AtomicReference<List<MediaItem>>(emptyList())
+        val ytMatchedRef = AtomicReference<List<MediaItem>>(emptyList())
 
         val fastJobs = listOf(
             launch {
-                ytMatched = withTimeoutOrNull(3800L) {
-                    runCatching { youTubeFeed.searchYouTube(cleanQuery, maxResults = 24, page = page) }
-                        .getOrDefault(emptyList())
-                }.orEmpty()
+                ytMatchedRef.set(
+                    withTimeoutOrNull(3800L) {
+                        runCatching { youTubeFeed.searchYouTube(cleanQuery, maxResults = 24, page = page) }
+                            .getOrDefault(emptyList())
+                    }.orEmpty()
+                )
                 signal.trySend(Unit)
             },
             launch {
-                directList = withTimeoutOrNull(4000L) {
-                    runCatching { movieBoxDirect.search(cleanQuery, page, lang, safeMode) }
-                        .getOrDefault(emptyList())
-                }.orEmpty()
+                directListRef.set(
+                    withTimeoutOrNull(4000L) {
+                        runCatching { movieBoxDirect.search(cleanQuery, page, lang, safeMode) }
+                            .getOrDefault(emptyList())
+                    }.orEmpty()
+                )
                 signal.trySend(Unit)
             }
         )
 
         val slowJobs = listOf(
             launch {
-                directMlbdList = withTimeoutOrNull(2600L) {
-                    runCatching { movieLinkBdDirect.search(cleanQuery, page, safeMode) }
-                        .onFailure { err -> Log.w(TAG, "Direct MovieLinkBD search failed: ${err.message}") }
-                        .getOrDefault(emptyList())
-                }.orEmpty()
+                directMlbdListRef.set(
+                    withTimeoutOrNull(2600L) {
+                        runCatching { movieLinkBdDirect.search(cleanQuery, page, safeMode) }
+                            .onFailure { err -> Log.w(TAG, "Direct MovieLinkBD search failed: ${err.message}") }
+                            .getOrDefault(emptyList())
+                    }.orEmpty()
+                )
                 signal.trySend(Unit)
             },
             launch {
                 if (isApiKeyConfigured) {
-                    workerAllList = withTimeoutOrNull(2800L) {
-                        runCatching {
-                            val (body, _) = getJson(
-                                "/api/v1/search",
-                                mapOf("q" to cleanQuery, "page" to page.toString(), "source" to "all")
-                            )
-                            CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox")
-                        }.getOrDefault(emptyList())
-                    }.orEmpty()
+                    workerAllListRef.set(
+                        withTimeoutOrNull(2800L) {
+                            runCatching {
+                                val (body, _) = getJson(
+                                    "/api/v1/search",
+                                    mapOf("q" to cleanQuery, "page" to page.toString(), "source" to "all")
+                                )
+                                CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox")
+                            }.getOrDefault(emptyList())
+                        }.orEmpty()
+                    )
                     signal.trySend(Unit)
                 }
             },
             launch {
                 if (isApiKeyConfigured) {
-                    workerMlbdOnly = withTimeoutOrNull(2800L) {
-                        runCatching {
-                            val (body, _) = getJson(
-                                "/api/v1/search",
-                                mapOf("q" to cleanQuery, "page" to page.toString(), "source" to "movielinkbd")
-                            )
-                            CinePulseJsonParser.parseMediaList(body, safeMode, "movielinkbd")
-                        }.getOrDefault(emptyList())
-                    }.orEmpty()
+                    workerMlbdOnlyRef.set(
+                        withTimeoutOrNull(2800L) {
+                            runCatching {
+                                val (body, _) = getJson(
+                                    "/api/v1/search",
+                                    mapOf("q" to cleanQuery, "page" to page.toString(), "source" to "movielinkbd")
+                                )
+                                CinePulseJsonParser.parseMediaList(body, safeMode, "movielinkbd")
+                            }.getOrDefault(emptyList())
+                        }.orEmpty()
+                    )
                     signal.trySend(Unit)
                 }
             }
         )
 
         fun buildMerged(): List<MediaItem> {
+            val directList = directListRef.get()
+            val directMlbdList = directMlbdListRef.get()
+            val workerAllList = workerAllListRef.get()
+            val workerMlbdOnly = workerMlbdOnlyRef.get()
+            val ytMatched = ytMatchedRef.get()
             if (directList.isEmpty() && directMlbdList.isEmpty() && workerAllList.isEmpty() && workerMlbdOnly.isEmpty() && ytMatched.isEmpty()) {
                 return emptyList()
             }
@@ -1265,9 +1281,9 @@ class CinePulseApiClient(
             for (ignored in signal) {
                 val snap = buildMerged()
                 val readyForFirstEmit = if (ytPriority) {
-                    ytMatched.isNotEmpty() || snap.isNotEmpty()
+                    ytMatchedRef.get().isNotEmpty() || snap.isNotEmpty()
                 } else {
-                    directList.isNotEmpty() || ytMatched.isNotEmpty() || snap.isNotEmpty()
+                    directListRef.get().isNotEmpty() || ytMatchedRef.get().isNotEmpty() || snap.isNotEmpty()
                 }
                 if (readyForFirstEmit && snap.size > lastEmittedCount) {
                     lastEmittedCount = snap.size
