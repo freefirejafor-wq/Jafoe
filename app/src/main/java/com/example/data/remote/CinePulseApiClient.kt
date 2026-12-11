@@ -20,7 +20,9 @@ import com.example.data.model.StreamOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -106,6 +108,7 @@ class CinePulseApiClient(
             homeCache.clear()
             detailCache.clear()
             streamCache.clear()
+            searchCache.clear()
         }
     }
 
@@ -119,6 +122,7 @@ class CinePulseApiClient(
     private val homeCache = ConcurrentHashMap<String, TimedCacheEntry<HomeFeed>>()
     private val detailCache = ConcurrentHashMap<String, TimedCacheEntry<MediaDetail>>()
     private val streamCache = ConcurrentHashMap<String, TimedCacheEntry<Pair<List<StreamOption>, List<CaptionTrack>>>>()
+    private val searchCache = ConcurrentHashMap<String, TimedCacheEntry<List<MediaItem>>>()
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
@@ -1119,72 +1123,126 @@ class CinePulseApiClient(
     }
 
     suspend fun search(query: String, page: Int, source: ContentSource, safeMode: Boolean, lang: String = "en"): List<MediaItem> =
-        supervisorScope {
-            val cleanQuery = query.trim()
-            if (source == ContentSource.MOVIEBOX) {
-                return@supervisorScope movieBoxDirect.search(cleanQuery, page, lang, safeMode)
+        searchProgressive(query, page, source, safeMode, lang)
+
+    /**
+     * Progressive Instant Search:
+     * - 2-minute TTL cache for 0ms repeat searches
+     * - Emits fast tier results (YouTube ~0.4s / MovieBox ~0.8s) immediately via [onPartialResults]
+     *   so UI switches out of loading skeletons in <1s without waiting for slow scrapers.
+     */
+    suspend fun searchProgressive(
+        query: String,
+        page: Int,
+        source: ContentSource,
+        safeMode: Boolean,
+        lang: String = "en",
+        onPartialResults: suspend (List<MediaItem>) -> Unit = {}
+    ): List<MediaItem> = supervisorScope {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return@supervisorScope emptyList()
+
+        val cacheKey = "${cleanQuery.lowercase()}|$page|${source.apiValue}|$lang|$safeMode"
+        searchCache.getFresh(cacheKey)?.let { cached ->
+            onPartialResults(cached)
+            return@supervisorScope cached
+        }
+
+        if (source == ContentSource.MOVIEBOX) {
+            val res = movieBoxDirect.search(cleanQuery, page, lang, safeMode)
+            if (res.isNotEmpty()) {
+                searchCache[cacheKey] = TimedCacheEntry(res, System.currentTimeMillis() + 120_000L)
             }
-            if (source == ContentSource.MOVIELINKBD) {
-                val directMlbd = runCatching { movieLinkBdDirect.search(cleanQuery, page, safeMode) }
-                    .getOrDefault(emptyList())
-                if (directMlbd.isNotEmpty() || !isApiKeyConfigured) return@supervisorScope directMlbd
+            return@supervisorScope res
+        }
+        if (source == ContentSource.MOVIELINKBD) {
+            val directMlbd = runCatching {
+                withTimeoutOrNull(3800L) { movieLinkBdDirect.search(cleanQuery, page, safeMode) }
+            }.getOrNull().orEmpty()
+            val res = if (directMlbd.isNotEmpty() || !isApiKeyConfigured) {
+                directMlbd
+            } else {
                 val (body, _) = getJson(
                     "/api/v1/search",
                     mapOf("q" to cleanQuery, "page" to page.toString(), "source" to "movielinkbd")
                 )
-                return@supervisorScope CinePulseJsonParser.parseMediaList(body, safeMode, "movielinkbd")
+                CinePulseJsonParser.parseMediaList(body, safeMode, "movielinkbd")
             }
+            if (res.isNotEmpty()) {
+                searchCache[cacheKey] = TimedCacheEntry(res, System.currentTimeMillis() + 120_000L)
+            }
+            return@supervisorScope res
+        }
 
-            // Dual-Site Parallel Search (ALL): query BOTH MovieBox Direct + MovieLinkBD Direct (+ Worker if configured)!
-            val directDeferred = async {
-                runCatching { movieBoxDirect.search(cleanQuery, page, lang, safeMode) }.getOrNull()
-            }
-            val directMlbdDeferred = async {
-                runCatching { movieLinkBdDirect.search(cleanQuery, page, safeMode) }
-                    .onFailure { err -> Log.w(TAG, "Direct MovieLinkBD search failed: ${err.message}") }
-                    .getOrNull()
-            }
-            val workerAllDeferred = async {
-                if (!isApiKeyConfigured) return@async null
-                runCatching {
-                    val (body, _) = getJson(
-                        "/api/v1/search",
-                        mapOf("q" to cleanQuery, "page" to page.toString(), "source" to "all")
-                    )
-                    CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox")
-                }.onFailure { err ->
-                    Log.w(TAG, "Worker search(all) failed: ${err.message}")
-                }.getOrNull()
-            }
-            val workerMlbdDeferred = async {
-                if (!isApiKeyConfigured) return@async null
-                runCatching {
-                    val (body, _) = getJson(
-                        "/api/v1/search",
-                        mapOf("q" to cleanQuery, "page" to page.toString(), "source" to "movielinkbd")
-                    )
-                    CinePulseJsonParser.parseMediaList(body, safeMode, "movielinkbd")
-                }.onFailure { err ->
-                    Log.w(TAG, "Worker search(movielinkbd) failed: ${err.message}")
-                }.getOrNull()
-            }
+        val ytPriority = isYouTubePriorityQuery(cleanQuery)
+        val signal = Channel<Unit>(Channel.CONFLATED)
 
-            val ytDeferred = async {
-                runCatching {
-                    youTubeFeed.searchYouTube(cleanQuery, maxResults = 24, page = page)
-                }.getOrDefault(emptyList())
+        @Volatile var directList: List<MediaItem> = emptyList()
+        @Volatile var directMlbdList: List<MediaItem> = emptyList()
+        @Volatile var workerAllList: List<MediaItem> = emptyList()
+        @Volatile var workerMlbdOnly: List<MediaItem> = emptyList()
+        @Volatile var ytMatched: List<MediaItem> = emptyList()
+
+        val fastJobs = listOf(
+            launch {
+                ytMatched = withTimeoutOrNull(3800L) {
+                    runCatching { youTubeFeed.searchYouTube(cleanQuery, maxResults = 24, page = page) }
+                        .getOrDefault(emptyList())
+                }.orEmpty()
+                signal.trySend(Unit)
+            },
+            launch {
+                directList = withTimeoutOrNull(4000L) {
+                    runCatching { movieBoxDirect.search(cleanQuery, page, lang, safeMode) }
+                        .getOrDefault(emptyList())
+                }.orEmpty()
+                signal.trySend(Unit)
             }
+        )
 
-            val directList = withTimeoutOrNull(5500L) { directDeferred.await() }.orEmpty()
-            val directMlbdList = withTimeoutOrNull(7500L) { directMlbdDeferred.await() }.orEmpty()
-            val workerAllList = withTimeoutOrNull(6500L) { workerAllDeferred.await() }.orEmpty()
-            val workerMlbdOnly = withTimeoutOrNull(6500L) { workerMlbdDeferred.await() }.orEmpty()
-            val ytMatched = withTimeoutOrNull(5000L) { ytDeferred.await() }.orEmpty()
+        val slowJobs = listOf(
+            launch {
+                directMlbdList = withTimeoutOrNull(2600L) {
+                    runCatching { movieLinkBdDirect.search(cleanQuery, page, safeMode) }
+                        .onFailure { err -> Log.w(TAG, "Direct MovieLinkBD search failed: ${err.message}") }
+                        .getOrDefault(emptyList())
+                }.orEmpty()
+                signal.trySend(Unit)
+            },
+            launch {
+                if (isApiKeyConfigured) {
+                    workerAllList = withTimeoutOrNull(2800L) {
+                        runCatching {
+                            val (body, _) = getJson(
+                                "/api/v1/search",
+                                mapOf("q" to cleanQuery, "page" to page.toString(), "source" to "all")
+                            )
+                            CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox")
+                        }.getOrDefault(emptyList())
+                    }.orEmpty()
+                    signal.trySend(Unit)
+                }
+            },
+            launch {
+                if (isApiKeyConfigured) {
+                    workerMlbdOnly = withTimeoutOrNull(2800L) {
+                        runCatching {
+                            val (body, _) = getJson(
+                                "/api/v1/search",
+                                mapOf("q" to cleanQuery, "page" to page.toString(), "source" to "movielinkbd")
+                            )
+                            CinePulseJsonParser.parseMediaList(body, safeMode, "movielinkbd")
+                        }.getOrDefault(emptyList())
+                    }.orEmpty()
+                    signal.trySend(Unit)
+                }
+            }
+        )
 
+        fun buildMerged(): List<MediaItem> {
             if (directList.isEmpty() && directMlbdList.isEmpty() && workerAllList.isEmpty() && workerMlbdOnly.isEmpty() && ytMatched.isEmpty()) {
-                return@supervisorScope emptyList()
+                return emptyList()
             }
-
             val mlbdFromAll = workerAllList.filter { it.source.equals("movielinkbd", ignoreCase = true) }
             val mlbdItems = (directMlbdList + workerMlbdOnly + mlbdFromAll)
                 .map { if (it.source.equals("movielinkbd", ignoreCase = true)) it else it.copy(source = "movielinkbd") }
@@ -1193,13 +1251,42 @@ class CinePulseApiClient(
             val combinedMb = (directList + workerMbItems).distinctBy { it.id.ifBlank { it.title.lowercase() } }
 
             val dualCatalog = interleaveDualSite(combinedMb, mlbdItems)
-            val merged = if (isYouTubePriorityQuery(cleanQuery)) {
+            val merged = if (ytPriority) {
                 interleaveDualSite(ytMatched, dualCatalog)
             } else {
                 interleaveDualSite(dualCatalog, ytMatched)
             }
-            merged.distinctBy { "${it.source.lowercase()}:${it.id.ifBlank { it.title.lowercase() }}" }
+            return merged.distinctBy { "${it.source.lowercase()}:${it.id.ifBlank { it.title.lowercase() }}" }
         }
+
+        // Emit partial fast results the instant YouTube or MovieBox responds (~0.4-0.9s)
+        var lastEmittedCount = 0
+        val updaterJob = launch {
+            for (ignored in signal) {
+                val snap = buildMerged()
+                val readyForFirstEmit = if (ytPriority) {
+                    ytMatched.isNotEmpty() || snap.isNotEmpty()
+                } else {
+                    directList.isNotEmpty() || ytMatched.isNotEmpty() || snap.isNotEmpty()
+                }
+                if (readyForFirstEmit && snap.size > lastEmittedCount) {
+                    lastEmittedCount = snap.size
+                    onPartialResults(snap)
+                }
+            }
+        }
+
+        fastJobs.forEach { it.join() }
+        slowJobs.forEach { it.join() }
+        signal.close()
+        updaterJob.join()
+
+        val finalResults = buildMerged()
+        if (finalResults.isNotEmpty()) {
+            searchCache[cacheKey] = TimedCacheEntry(finalResults, System.currentTimeMillis() + 120_000L)
+        }
+        finalResults
+    }
 
     suspend fun suggest(query: String, source: ContentSource, safeMode: Boolean, lang: String = "en"): List<String> =
         supervisorScope {
@@ -1787,6 +1874,23 @@ class CinePulseApiClient(
                         collectedStreams.addAll(fallbackPlay.first.map(::decorateStream))
                         collectedCaptions.addAll(fallbackPlay.second)
                     }
+                }
+            }
+
+            // Music / Jukebox / Song / Natok fallback to YouTube HD stream when MovieBox has no MP4 file
+            val looksMusicOrYouTubeResolvable = isYouTubePriorityQuery(item.title) ||
+                item.genres.any { g ->
+                    val gl = g.lowercase()
+                    "music" in gl || "pop" in gl || "song" in gl || "natok" in gl
+                }
+            if (collectedStreams.isEmpty() && looksMusicOrYouTubeResolvable && cleanTitle.length >= 2) {
+                val ytFallback = withTimeoutOrNull(3200L) {
+                    runCatching { youTubeFeed.searchYouTube(cleanTitle, maxResults = 3, page = 1) }
+                        .getOrDefault(emptyList())
+                        .firstOrNull()
+                }
+                if (ytFallback != null) {
+                    collectedStreams.addAll(youTubeFeed.buildStreams(ytFallback))
                 }
             }
         }

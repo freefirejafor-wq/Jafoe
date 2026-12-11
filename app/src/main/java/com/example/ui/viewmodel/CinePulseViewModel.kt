@@ -1043,9 +1043,27 @@ class CinePulseViewModel(
                 val results = when (activeScope) {
                     "YOUTUBE" -> apiClient.searchYouTubeOnly(q, page = 1, sortByLatest = false)
                     "YOUTUBE_NEW" -> apiClient.searchYouTubeOnly(q, page = 1, sortByLatest = true)
-                    "MOVIES" -> apiClient.search(q, 1, prefs.source, prefs.safeMode, prefs.language.code)
-                        .filterNot { it.source.equals("youtube", ignoreCase = true) || it.id.startsWith("yt_") }
-                    else -> apiClient.search(q, 1, prefs.source, prefs.safeMode, prefs.language.code)
+                    else -> {
+                        val excludeYt = activeScope == "MOVIES"
+                        fun filterScope(items: List<MediaItem>): List<MediaItem> =
+                            if (!excludeYt) items
+                            else items.filterNot { it.source.equals("youtube", ignoreCase = true) || it.id.startsWith("yt_") }
+
+                        val raw = apiClient.searchProgressive(q, 1, prefs.source, prefs.safeMode, prefs.language.code) { partial ->
+                            val scopedPartial = filterScope(partial)
+                            if (scopedPartial.isNotEmpty()) {
+                                _exploreState.update { cur ->
+                                    if (cur.query == q && cur.hasSubmittedSearch) {
+                                        cur.copy(
+                                            itemsState = UiState.Success(scopedPartial),
+                                            canLoadMore = scopedPartial.size >= 8
+                                        )
+                                    } else cur
+                                }
+                            }
+                        }
+                        filterScope(raw)
+                    }
                 }
                 _exploreState.update {
                     it.copy(
@@ -1577,7 +1595,7 @@ class CinePulseViewModel(
             try {
                 val detail = apiClient.getDetails(item, prefs.safeMode, prefs.language.code)
                 val resolvedIsMovie = detail.seasons.isEmpty() &&
-                    detail.item.mediaType == MediaCategoryType.MOVIE
+                    detail.item.mediaType != MediaCategoryType.SERIES
                 val firstSeasonNum = detail.seasons.firstOrNull()?.seasonNumber ?: 1
                 val firstEpNum = detail.seasons.firstOrNull()?.episodes?.firstOrNull()?.episode ?: 1
                 val effectiveSeason = if (resolvedIsMovie) 0 else if (detail.seasons.any { it.seasonNumber == startSeason }) startSeason else firstSeasonNum
@@ -1789,14 +1807,16 @@ class CinePulseViewModel(
                     )
                 }
 
-                startBanglaCaptionResolution(
-                    item = item,
-                    season = season,
-                    episode = episode,
-                    isMovie = isMovie,
-                    initialCaptions = orderedCaptions,
-                    streams = resolvedStreams
-                )
+                if (resolvedStreams.isNotEmpty()) {
+                    startBanglaCaptionResolution(
+                        item = item,
+                        season = season,
+                        episode = episode,
+                        isMovie = isMovie,
+                        initialCaptions = orderedCaptions,
+                        streams = resolvedStreams
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
