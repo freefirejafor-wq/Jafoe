@@ -1453,8 +1453,15 @@ class CinePulseViewModel(
         val startEpisode = if (useExplicit) initialEpisode.coerceAtLeast(1) else (historyMatch?.episode?.coerceAtLeast(1) ?: 1)
         val startPos = if (resumeMs > 0L) resumeMs else (historyMatch?.positionMs ?: 0L)
 
-        if (directStreamUrl.startsWith("http")) {
-            val lower = directStreamUrl.lowercase()
+        val effectiveDirectStreamUrl = directStreamUrl.ifBlank {
+            if (item.source.equals("direct", ignoreCase = true) && item.detailPath.startsWith("http", ignoreCase = true)) {
+                item.detailPath
+            } else {
+                ""
+            }
+        }
+        if (effectiveDirectStreamUrl.startsWith("http")) {
+            val lower = effectiveDirectStreamUrl.lowercase()
             val detectedFormat = when {
                 lower.contains(".m3u8") || lower.contains("/hls/") -> "HLS"
                 lower.contains(".mpd") -> "DASH"
@@ -1464,13 +1471,13 @@ class CinePulseViewModel(
             }
             val directHeaders = buildMap {
                 put("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
-                if (directStreamUrl.contains("hakunaymatata.com", ignoreCase = true) ||
-                    directStreamUrl.contains("aoneroom.com", ignoreCase = true)
+                if (effectiveDirectStreamUrl.contains("hakunaymatata.com", ignoreCase = true) ||
+                    effectiveDirectStreamUrl.contains("aoneroom.com", ignoreCase = true)
                 ) {
                     put("Referer", MovieBoxDirectClient.DEFAULT_REFERER)
                 }
                 val activeKey = CinePulseApiClient.currentActiveApiKey
-                if (directStreamUrl.startsWith(CinePulseApiClient.BASE_URL, ignoreCase = true) && activeKey.isNotBlank()) {
+                if (effectiveDirectStreamUrl.startsWith(CinePulseApiClient.BASE_URL, ignoreCase = true) && activeKey.isNotBlank()) {
                     put("x-api-key", activeKey)
                 }
             }
@@ -1478,7 +1485,7 @@ class CinePulseViewModel(
                 id = "direct_${item.id}",
                 label = "Live Stream • HD",
                 quality = "HD",
-                url = directStreamUrl,
+                url = effectiveDirectStreamUrl,
                 format = detectedFormat,
                 headers = directHeaders
             )

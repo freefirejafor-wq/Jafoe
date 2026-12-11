@@ -2,6 +2,8 @@ package com.example.data.remote
 
 import android.util.Log
 import com.example.BuildConfig
+import com.example.data.model.MediaCategoryType
+import com.example.data.model.MediaItem
 import com.google.android.gms.tasks.Task
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 import com.google.firebase.remoteconfig.FirebaseRemoteConfigSettings
@@ -14,6 +16,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -42,7 +45,12 @@ data class RemoteAppConfig(
     val sponsorTitle: String = "",
     val sponsorSubtitle: String = "",
     val sponsorActionLabel: String = "Open",
-    val sponsorUrl: String = ""
+    val sponsorUrl: String = "",
+    val pinnedHeroItems: List<MediaItem> = emptyList(),
+    val featuredShelfTitle: String = "Featured Picks",
+    val pinnedShelfItems: List<MediaItem> = emptyList(),
+    val homeLayoutOrder: List<String> = DEFAULT_HOME_LAYOUT_ORDER,
+    val hiddenHomeSections: Set<String> = emptySet()
 ) {
     val hasUpdateAvailable: Boolean
         get() = latestVersionCode > BuildConfig.VERSION_CODE && updateUrl.startsWith("https://")
@@ -52,6 +60,24 @@ data class RemoteAppConfig(
 
     val hasActiveSponsor: Boolean
         get() = sponsorEnabled && sponsorTitle.isNotBlank() && sponsorUrl.startsWith("https://")
+
+    companion object {
+        val DEFAULT_HOME_LAYOUT_ORDER = listOf(
+            "featured",
+            "sports",
+            "new2026",
+            "trending_movies",
+            "top_rated",
+            "trending_series",
+            "spotlight",
+            "anime",
+            "genres",
+            "sponsor",
+            "curated",
+            "upcoming",
+            "popular"
+        )
+    }
 }
 
 data class RemoteConfigFetchResult(
@@ -309,8 +335,61 @@ class RemoteConfigRepository {
             sponsorTitle = obj.optString("sponsorTitle", "").trim(),
             sponsorSubtitle = obj.optString("sponsorSubtitle", "").trim(),
             sponsorActionLabel = obj.optString("sponsorActionLabel", "Open").trim().ifBlank { "Open" },
-            sponsorUrl = sanitizeHttpsUrl(obj.optString("sponsorUrl", ""))
+            sponsorUrl = sanitizeHttpsUrl(obj.optString("sponsorUrl", "")),
+            pinnedHeroItems = parsePinnedItems(obj.optJSONArray("pinnedHero")),
+            featuredShelfTitle = obj.optString("featuredShelfTitle", "Featured Picks").trim()
+                .ifBlank { "Featured Picks" },
+            pinnedShelfItems = parsePinnedItems(obj.optJSONArray("pinnedShelf")),
+            homeLayoutOrder = parseStringList(obj.optJSONArray("homeLayoutOrder"))
+                .ifEmpty { RemoteAppConfig.DEFAULT_HOME_LAYOUT_ORDER },
+            hiddenHomeSections = parseStringList(obj.optJSONArray("hiddenHomeSections"))
+                .map { it.lowercase() }
+                .toSet()
         )
+    }
+
+    private fun parseStringList(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i, "").trim()
+                if (s.isNotBlank()) add(s)
+            }
+        }
+    }
+
+    private fun parsePinnedItems(arr: JSONArray?): List<MediaItem> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val title = o.optString("title", "").trim()
+                if (title.isBlank()) continue
+                val id = o.optString("id", "").trim()
+                    .ifBlank { "pin_${title.lowercase().replace(Regex("[^a-z0-9]+"), "_").take(24)}_$i" }
+                val rawType = o.optString("mediaType", "MOVIE").trim()
+                val source = o.optString("source", "moviebox").trim().ifBlank { "moviebox" }
+                val genres = parseStringList(o.optJSONArray("genres"))
+                add(
+                    MediaItem(
+                        id = id,
+                        title = title,
+                        posterUrl = sanitizeHttpsUrl(o.optString("posterUrl", "")),
+                        backdropUrl = sanitizeHttpsUrl(o.optString("backdropUrl", "")),
+                        mediaType = MediaCategoryType.fromRaw(rawType),
+                        source = source,
+                        year = o.optString("year", "").trim(),
+                        rating = o.optString("rating", "").trim(),
+                        languageBadge = o.optString("languageBadge", "").trim(),
+                        qualityBadge = o.optString("qualityBadge", "").trim(),
+                        genres = genres,
+                        country = o.optString("country", "").trim(),
+                        detailPath = o.optString("detailPath", "").trim(),
+                        description = o.optString("description", "").trim()
+                    )
+                )
+            }
+        }
     }
 
     private suspend fun <T> awaitPlayTask(task: Task<T>): T? =
@@ -393,7 +472,22 @@ class RemoteConfigRepository {
             sponsorTitle = remoteString("sponsor_title") ?: base.sponsorTitle,
             sponsorSubtitle = remoteString("sponsor_subtitle") ?: base.sponsorSubtitle,
             sponsorActionLabel = remoteString("sponsor_action_label") ?: base.sponsorActionLabel,
-            sponsorUrl = remoteString("sponsor_url")?.let(::sanitizeHttpsUrl) ?: base.sponsorUrl
+            sponsorUrl = remoteString("sponsor_url")?.let(::sanitizeHttpsUrl) ?: base.sponsorUrl,
+            pinnedHeroItems = remoteString("pinned_hero_json")
+                ?.let { raw -> runCatching { parsePinnedItems(JSONArray(raw)) }.getOrNull() }
+                ?: base.pinnedHeroItems,
+            featuredShelfTitle = remoteString("featured_shelf_title") ?: base.featuredShelfTitle,
+            pinnedShelfItems = remoteString("pinned_shelf_json")
+                ?.let { raw -> runCatching { parsePinnedItems(JSONArray(raw)) }.getOrNull() }
+                ?: base.pinnedShelfItems,
+            homeLayoutOrder = remoteString("home_layout_order")
+                ?.split(",")?.map { it.trim().lowercase() }?.filter { it.isNotBlank() }
+                ?.takeIf { it.isNotEmpty() }
+                ?: base.homeLayoutOrder,
+            hiddenHomeSections = remoteString("hidden_home_sections")
+                ?.split(",")?.map { it.trim().lowercase() }?.filter { it.isNotBlank() }
+                ?.toSet()
+                ?: base.hiddenHomeSections
         )
     }
 

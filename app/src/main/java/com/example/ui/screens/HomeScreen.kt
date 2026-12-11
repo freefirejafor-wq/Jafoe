@@ -148,6 +148,7 @@ fun HomeScreen(
     activeNoticeConfig: RemoteAppConfig? = null,
     onDismissNotice: () -> Unit = {},
     activeSponsorConfig: RemoteAppConfig? = null,
+    remoteConfig: RemoteAppConfig? = null,
     modifier: Modifier = Modifier
 ) {
     val watchlistIds = remember(watchlist) {
@@ -162,14 +163,26 @@ fun HomeScreen(
     val selectedSeriesSubTab = homeState.selectedSeriesSubTab
 
     val successFeed = (homeState.feedState as? UiState.Success)?.data
+    val heroBanners = remember(successFeed?.banners, remoteConfig?.pinnedHeroItems) {
+        val pinned = remoteConfig?.pinnedHeroItems.orEmpty()
+        val base = successFeed?.banners.orEmpty()
+        (pinned + base).distinctBy { it.title.lowercase().trim() }.take(10)
+    }
+    val effectiveSectionOrder = remember(remoteConfig?.homeLayoutOrder, remoteConfig?.hiddenHomeSections) {
+        val configured = remoteConfig?.homeLayoutOrder.orEmpty()
+        val hidden = remoteConfig?.hiddenHomeSections.orEmpty()
+        (configured + RemoteAppConfig.DEFAULT_HOME_LAYOUT_ORDER)
+            .distinct()
+            .filterNot { it in hidden }
+    }
     val isFullHomeWithHero = homeState.selectedTab == "All" &&
-        (homeState.feedState is UiState.Loading || successFeed?.banners?.isNotEmpty() == true)
+        (homeState.feedState is UiState.Loading || heroBanners.isNotEmpty())
 
     val context = LocalContext.current
-    LaunchedEffect(successFeed) {
+    LaunchedEffect(successFeed, heroBanners) {
         val feed = successFeed ?: return@LaunchedEffect
         val loader = Coil.imageLoader(context)
-        feed.banners.firstOrNull()?.let { banner ->
+        heroBanners.firstOrNull()?.let { banner ->
             val heroUrl = banner.backdropUrl.ifBlank { banner.posterUrl }.trim()
             if (heroUrl.isNotBlank()) {
                 loader.enqueue(
@@ -628,10 +641,10 @@ fun HomeScreen(
                         }
 
                         else -> {
-                            if (feed.banners.isNotEmpty()) {
+                            if (heroBanners.isNotEmpty()) {
                                 item(key = "hero_banner") {
                                     HeroBannerCarousel(
-                                        banners = feed.banners,
+                                        banners = heroBanners,
                                         watchlistIds = watchlistIds,
                                         onPlayClick = onOpenMedia,
                                         onToggleWatchlist = onToggleWatchlist
@@ -654,445 +667,483 @@ fun HomeScreen(
                                 }
                             }
 
-                            if (feed.sportsMatches.isNotEmpty()) {
-                                item(key = "live_sports_shelf") {
-                                    SectionHeaderRow(
-                                        title = stringResource(R.string.live_sports),
-                                        actionLabel = seeAllText,
-                                        onActionClick = { onSelectTab("Live Sports") }
-                                    )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        items(feed.sportsMatches.distinctBy { it.id }.take(10), key = { it.id }) { match ->
-                                            SportsMatchCard(match = match, onClick = { onSportsClick(match) })
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(24.dp))
-                                }
-                            }
-
-                            // 1. New Releases 2026 (right below Hero Banner with crisp Cinema Red NEW pills)
-                            if (newReleases2026.isNotEmpty()) {
-                                item(key = "new_releases_2026_shelf") {
-                                    SectionHeaderRow(
-                                        title = "New Releases 2026",
-                                        subtitle = "Fresh cinema movies & series",
-                                        actionLabel = seeAllText,
-                                        onActionClick = {
-                                            onOpenSection("New Releases 2026", "genre:new2026", newReleases2026)
-                                        }
-                                    )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(11.dp)
-                                    ) {
-                                        itemsIndexed(
-                                            newReleases2026,
-                                            key = { idx, item -> "nr26_${item.source}_${item.id}_$idx" }
-                                        ) { _, item ->
-                                            PosterCard(
-                                                item = item,
-                                                showNewBadge = item.year == "2026" || homeState.updates24h.any { it.id == item.id },
-                                                onClick = { onOpenMedia(item) }
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(24.dp))
-                                }
-                            }
-
-                            // 2. Top 10 Trending Movies
-                            if (trendingMovies.isNotEmpty() || homeState.isSubTabMoviesLoading) {
-                                item(key = "trending_movies_ranked") {
-                                    SectionHeaderRow(
-                                        title = stringResource(R.string.trending_movies),
-                                        subtitle = "Most watched right now",
-                                        actionLabel = seeAllText,
-                                        onActionClick = { onSelectTab("Movies") }
-                                    )
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    ModernSubFilterRow(
-                                        tabs = MovieSubTabs,
-                                        selected = selectedMovieSubTab,
-                                        onSelect = onSelectMovieSubTab
-                                    )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    if (homeState.isSubTabMoviesLoading) {
-                                        ProvideCinemaShimmer { ShimmerPosterRow() }
-                                    } else if (trendingMovies.isEmpty()) {
-                                        Text(
-                                            text = "No titles available for $selectedMovieSubTab right now.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TextSecondary,
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                                        )
-                                    } else {
-                                        LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(11.dp)
-                                        ) {
-                                            itemsIndexed(
-                                                trendingMovies,
-                                                key = { idx, item -> "tm_${selectedMovieSubTab}_${item.id}_$idx" }
-                                            ) { idx, item ->
-                                                PosterCard(
-                                                    item = item,
-                                                    rankNumber = idx + 1,
-                                                    onClick = { onOpenMedia(item) }
+                            effectiveSectionOrder.forEach { sectionKey ->
+                                when (sectionKey) {
+                                    "featured" -> {
+                                        val pinnedShelf = remoteConfig?.pinnedShelfItems.orEmpty()
+                                        if (pinnedShelf.isNotEmpty()) {
+                                            item(key = "admin_featured_shelf") {
+                                                val shelfTitle = remoteConfig?.featuredShelfTitle
+                                                    ?.takeIf { it.isNotBlank() }
+                                                    ?: "Featured Picks"
+                                                SectionHeaderRow(
+                                                    title = shelfTitle,
+                                                    subtitle = "Handpicked for you",
+                                                    actionLabel = seeAllText,
+                                                    onActionClick = {
+                                                        onOpenSection(shelfTitle, "", pinnedShelf)
+                                                    }
                                                 )
+                                                Spacer(modifier = Modifier.height(12.dp))
+                                                LazyRow(
+                                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                                ) {
+                                                    itemsIndexed(
+                                                        pinnedShelf,
+                                                        key = { idx, item -> "pin_${item.source}_${item.id}_$idx" }
+                                                    ) { _, item ->
+                                                        PosterCard(
+                                                            item = item,
+                                                            highlightRating = item.rating.isNotBlank(),
+                                                            onClick = { onOpenMedia(item) }
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(modifier = Modifier.height(24.dp))
                                             }
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(24.dp))
-                                }
-                            }
 
-                            // 3. Top Rated Masterpieces (IMDb 7.2+ High-Rated Movies, Series & Anime)
-                            if (topRatedMasterpieces.size >= 3) {
-                                item(key = "top_rated_masterpieces") {
-                                    SectionHeaderRow(
-                                        title = "Top Rated Masterpieces",
-                                        subtitle = "Critically acclaimed • IMDb 7.2+",
-                                        actionLabel = seeAllText,
-                                        onActionClick = {
-                                            onOpenSection("Top Rated Masterpieces", "", topRatedMasterpieces)
-                                        }
-                                    )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(11.dp)
-                                    ) {
-                                        itemsIndexed(
-                                            topRatedMasterpieces,
-                                            key = { idx, item -> "trm_${item.source}_${item.id}_$idx" }
-                                        ) { _, item ->
-                                            PosterCard(
-                                                item = item,
-                                                highlightRating = true,
-                                                onClick = { onOpenMedia(item) }
+                                    "sports" -> if (feed.sportsMatches.isNotEmpty()) {
+                                        item(key = "live_sports_shelf") {
+                                            SectionHeaderRow(
+                                                title = stringResource(R.string.live_sports),
+                                                actionLabel = seeAllText,
+                                                onActionClick = { onSelectTab("Live Sports") }
                                             )
+                                            Spacer(modifier = Modifier.height(12.dp))
+                                            LazyRow(
+                                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                items(feed.sportsMatches.distinctBy { it.id }.take(10), key = { it.id }) { match ->
+                                                    SportsMatchCard(match = match, onClick = { onSportsClick(match) })
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(24.dp))
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(24.dp))
-                                }
-                            }
 
-                            // 4. Trending Series & K-Drama
-                            if (trendingSeries.isNotEmpty() || homeState.isSubTabSeriesLoading) {
-                                item(key = "trending_series_ranked") {
-                                    SectionHeaderRow(
-                                        title = stringResource(R.string.trending_series),
-                                        subtitle = "Binge-worthy shows, dramas & anime",
-                                        actionLabel = seeAllText,
-                                        onActionClick = { onSelectTab("Series") }
-                                    )
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    ModernSubFilterRow(
-                                        tabs = SeriesSubTabs,
-                                        selected = selectedSeriesSubTab,
-                                        onSelect = onSelectSeriesSubTab
-                                    )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    if (homeState.isSubTabSeriesLoading) {
-                                        ProvideCinemaShimmer { ShimmerPosterRow() }
-                                    } else if (trendingSeries.isEmpty()) {
-                                        Text(
-                                            text = "No titles available for $selectedSeriesSubTab right now.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TextSecondary,
-                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                    "new2026" -> if (newReleases2026.isNotEmpty()) {
+                                        item(key = "new_releases_2026_shelf") {
+                                            SectionHeaderRow(
+                                                title = "New Releases 2026",
+                                                subtitle = "Fresh cinema movies & series",
+                                                actionLabel = seeAllText,
+                                                onActionClick = {
+                                                    onOpenSection("New Releases 2026", "genre:new2026", newReleases2026)
+                                                }
+                                            )
+                                            Spacer(modifier = Modifier.height(12.dp))
+                                            LazyRow(
+                                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                            ) {
+                                                itemsIndexed(
+                                                    newReleases2026,
+                                                    key = { idx, item -> "nr26_${item.source}_${item.id}_$idx" }
+                                                ) { _, item ->
+                                                    PosterCard(
+                                                        item = item,
+                                                        showNewBadge = item.year == "2026" || homeState.updates24h.any { it.id == item.id },
+                                                        onClick = { onOpenMedia(item) }
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(24.dp))
+                                        }
+                                    }
+
+                                    "trending_movies" -> if (trendingMovies.isNotEmpty() || homeState.isSubTabMoviesLoading) {
+                                        item(key = "trending_movies_ranked") {
+                                            SectionHeaderRow(
+                                                title = stringResource(R.string.trending_movies),
+                                                subtitle = "Most watched right now",
+                                                actionLabel = seeAllText,
+                                                onActionClick = { onSelectTab("Movies") }
+                                            )
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            ModernSubFilterRow(
+                                                tabs = MovieSubTabs,
+                                                selected = selectedMovieSubTab,
+                                                onSelect = onSelectMovieSubTab
+                                            )
+                                            Spacer(modifier = Modifier.height(12.dp))
+                                            if (homeState.isSubTabMoviesLoading) {
+                                                ProvideCinemaShimmer { ShimmerPosterRow() }
+                                            } else if (trendingMovies.isEmpty()) {
+                                                Text(
+                                                    text = "No titles available for $selectedMovieSubTab right now.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = TextSecondary,
+                                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                                )
+                                            } else {
+                                                LazyRow(
+                                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                                ) {
+                                                    itemsIndexed(
+                                                        trendingMovies,
+                                                        key = { idx, item -> "tm_${selectedMovieSubTab}_${item.id}_$idx" }
+                                                    ) { idx, item ->
+                                                        PosterCard(
+                                                            item = item,
+                                                            rankNumber = idx + 1,
+                                                            onClick = { onOpenMedia(item) }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(24.dp))
+                                        }
+                                    }
+
+                                    "top_rated" -> if (topRatedMasterpieces.size >= 3) {
+                                        item(key = "top_rated_masterpieces") {
+                                            SectionHeaderRow(
+                                                title = "Top Rated Masterpieces",
+                                                subtitle = "Critically acclaimed • IMDb 7.2+",
+                                                actionLabel = seeAllText,
+                                                onActionClick = {
+                                                    onOpenSection("Top Rated Masterpieces", "", topRatedMasterpieces)
+                                                }
+                                            )
+                                            Spacer(modifier = Modifier.height(12.dp))
+                                            LazyRow(
+                                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                            ) {
+                                                itemsIndexed(
+                                                    topRatedMasterpieces,
+                                                    key = { idx, item -> "trm_${item.source}_${item.id}_$idx" }
+                                                ) { _, item ->
+                                                    PosterCard(
+                                                        item = item,
+                                                        highlightRating = true,
+                                                        onClick = { onOpenMedia(item) }
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(24.dp))
+                                        }
+                                    }
+
+                                    "trending_series" -> if (trendingSeries.isNotEmpty() || homeState.isSubTabSeriesLoading) {
+                                        item(key = "trending_series_ranked") {
+                                            SectionHeaderRow(
+                                                title = stringResource(R.string.trending_series),
+                                                subtitle = "Binge-worthy shows, dramas & anime",
+                                                actionLabel = seeAllText,
+                                                onActionClick = { onSelectTab("Series") }
+                                            )
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            ModernSubFilterRow(
+                                                tabs = SeriesSubTabs,
+                                                selected = selectedSeriesSubTab,
+                                                onSelect = onSelectSeriesSubTab
+                                            )
+                                            Spacer(modifier = Modifier.height(12.dp))
+                                            if (homeState.isSubTabSeriesLoading) {
+                                                ProvideCinemaShimmer { ShimmerPosterRow() }
+                                            } else if (trendingSeries.isEmpty()) {
+                                                Text(
+                                                    text = "No titles available for $selectedSeriesSubTab right now.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = TextSecondary,
+                                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                                )
+                                            } else {
+                                                LazyRow(
+                                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                                ) {
+                                                    itemsIndexed(
+                                                        trendingSeries,
+                                                        key = { idx, item -> "ts_${selectedSeriesSubTab}_${item.id}_$idx" }
+                                                    ) { idx, item ->
+                                                        PosterCard(
+                                                            item = item,
+                                                            rankNumber = idx + 1,
+                                                            onClick = { onOpenMedia(item) }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(24.dp))
+                                        }
+                                    }
+
+                                    "spotlight" -> if (editorialSpotlightItem != null) {
+                                        item(key = "editorial_mid_spotlight") {
+                                            val spotDocId = sanitizeLocalDocId(editorialSpotlightItem.id, editorialSpotlightItem.title)
+                                            val spotSaved = watchlistIds.contains(editorialSpotlightItem.id) || watchlistIds.contains(spotDocId)
+                                            EditorialSpotlightCard(
+                                                item = editorialSpotlightItem,
+                                                inWatchlist = spotSaved,
+                                                onPlayClick = { onOpenMedia(editorialSpotlightItem) },
+                                                onToggleWatchlist = { onToggleWatchlist(editorialSpotlightItem) }
+                                            )
+                                            Spacer(modifier = Modifier.height(26.dp))
+                                        }
+                                    }
+
+                                    "anime" -> if (animeShowcaseItems.size >= 3) {
+                                        item(key = "top_anime_showcase") {
+                                            SectionHeaderRow(
+                                                title = "Top Anime Hits",
+                                                subtitle = "Popular Japanese & dubbed anime",
+                                                actionLabel = seeAllText,
+                                                onActionClick = { onSelectTab("Anime") }
+                                            )
+                                            Spacer(modifier = Modifier.height(12.dp))
+                                            LazyRow(
+                                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                            ) {
+                                                itemsIndexed(
+                                                    animeShowcaseItems,
+                                                    key = { idx, item -> "anm_${item.source}_${item.id}_$idx" }
+                                                ) { _, item ->
+                                                    PosterCard(
+                                                        item = item,
+                                                        highlightRating = item.rating.isNotBlank(),
+                                                        onClick = { onOpenMedia(item) }
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(24.dp))
+                                        }
+                                    }
+
+                                    "genres" -> item(key = "moviebox_categories_strip") {
+                                        SectionHeaderRow(
+                                            title = stringResource(R.string.browse_genres),
+                                            actionLabel = seeAllText,
+                                            onActionClick = onOpenSearch
                                         )
-                                    } else {
+                                        Spacer(modifier = Modifier.height(12.dp))
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            itemsIndexed(
-                                                trendingSeries,
-                                                key = { idx, item -> "ts_${selectedSeriesSubTab}_${item.id}_$idx" }
-                                            ) { idx, item ->
-                                                PosterCard(
-                                                    item = item,
-                                                    rankNumber = idx + 1,
-                                                    onClick = { onOpenMedia(item) }
+                                            item {
+                                                CategoryBannerChip(
+                                                    label = "Bangla Natok",
+                                                    previewImageUrl = genrePreviews.getOrNull(0),
+                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    onClick = { onSelectTab("Natok") }
+                                                )
+                                            }
+                                            item {
+                                                CategoryBannerChip(
+                                                    label = "Songs & Music",
+                                                    previewImageUrl = genrePreviews.getOrNull(1),
+                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    onClick = { onSelectTab("Music") }
+                                                )
+                                            }
+                                            item {
+                                                CategoryBannerChip(
+                                                    label = "Bengali Cinema",
+                                                    previewImageUrl = genrePreviews.getOrNull(2),
+                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    onClick = { onOpenSection("Bengali & Kolkata Cinema", "genre:bengali", emptyList()) }
+                                                )
+                                            }
+                                            item {
+                                                CategoryBannerChip(
+                                                    label = "Bollywood",
+                                                    previewImageUrl = genrePreviews.getOrNull(3),
+                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    onClick = { onOpenSection("Bollywood Blockbusters", "genre:bollywood", emptyList()) }
+                                                )
+                                            }
+                                            item {
+                                                CategoryBannerChip(
+                                                    label = "Action & Sci-Fi",
+                                                    previewImageUrl = genrePreviews.getOrNull(4),
+                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    onClick = { onOpenSection("Action & Sci-Fi", "genre:action", emptyList()) }
+                                                )
+                                            }
+                                            item {
+                                                CategoryBannerChip(
+                                                    label = "Horror",
+                                                    previewImageUrl = genrePreviews.getOrNull(5),
+                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    onClick = { onOpenSection("Horror & Supernatural", "genre:horror", emptyList()) }
+                                                )
+                                            }
+                                            item {
+                                                CategoryBannerChip(
+                                                    label = "Thriller",
+                                                    previewImageUrl = genrePreviews.getOrNull(6),
+                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    onClick = { onOpenSection("Thriller & Crime", "genre:thriller", emptyList()) }
+                                                )
+                                            }
+                                            item {
+                                                CategoryBannerChip(
+                                                    label = "Romance",
+                                                    previewImageUrl = genrePreviews.getOrNull(7),
+                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    onClick = { onOpenSection("Romance & Comedy", "genre:romance", emptyList()) }
+                                                )
+                                            }
+                                            item {
+                                                CategoryBannerChip(
+                                                    label = "K-Drama",
+                                                    previewImageUrl = genrePreviews.getOrNull(8),
+                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    onClick = { onSelectTab("Dramas") }
+                                                )
+                                            }
+                                            item {
+                                                CategoryBannerChip(
+                                                    label = "Top Anime",
+                                                    previewImageUrl = genrePreviews.getOrNull(9),
+                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    onClick = { onSelectTab("Anime") }
+                                                )
+                                            }
+                                            item {
+                                                CategoryBannerChip(
+                                                    label = "Binge Series",
+                                                    previewImageUrl = genrePreviews.getOrNull(10),
+                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    onClick = { onSelectTab("Series") }
+                                                )
+                                            }
+                                            item {
+                                                CategoryBannerChip(
+                                                    label = "Explore All",
+                                                    previewImageUrl = genrePreviews.getOrNull(11),
+                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    onClick = onOpenSearch
                                                 )
                                             }
                                         }
+                                        Spacer(modifier = Modifier.height(24.dp))
                                     }
-                                    Spacer(modifier = Modifier.height(24.dp))
-                                }
-                            }
 
-                            // 5. Apple TV+ Mid-Page Editorial Spotlight Card
-                            if (editorialSpotlightItem != null) {
-                                item(key = "editorial_mid_spotlight") {
-                                    val spotDocId = sanitizeLocalDocId(editorialSpotlightItem.id, editorialSpotlightItem.title)
-                                    val spotSaved = watchlistIds.contains(editorialSpotlightItem.id) || watchlistIds.contains(spotDocId)
-                                    EditorialSpotlightCard(
-                                        item = editorialSpotlightItem,
-                                        inWatchlist = spotSaved,
-                                        onPlayClick = { onOpenMedia(editorialSpotlightItem) },
-                                        onToggleWatchlist = { onToggleWatchlist(editorialSpotlightItem) }
-                                    )
-                                    Spacer(modifier = Modifier.height(26.dp))
-                                }
-                            }
+                                    "sponsor" -> if (activeSponsorConfig != null) {
+                                        item(key = "remote_sponsor_promo") {
+                                            RemoteSponsorPromoCard(config = activeSponsorConfig)
+                                            Spacer(modifier = Modifier.height(24.dp))
+                                        }
+                                    }
 
-                            // 6. Dedicated Top Anime Hits Shelf
-                            if (animeShowcaseItems.size >= 3) {
-                                item(key = "top_anime_showcase") {
-                                    SectionHeaderRow(
-                                        title = "Top Anime Hits",
-                                        subtitle = "Popular Japanese & dubbed anime",
-                                        actionLabel = seeAllText,
-                                        onActionClick = { onSelectTab("Anime") }
-                                    )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(11.dp)
-                                    ) {
-                                        itemsIndexed(
-                                            animeShowcaseItems,
-                                            key = { idx, item -> "anm_${item.source}_${item.id}_$idx" }
-                                        ) { _, item ->
-                                            PosterCard(
-                                                item = item,
-                                                highlightRating = item.rating.isNotBlank(),
-                                                onClick = { onOpenMedia(item) }
+                                    "curated" -> {
+                                        val combinedHomeSections = (homeState.curatedShelves + feed.sections)
+                                            .filterNot { it.id == "curated_new_2026" || it.id == "curated_anime" }
+                                            .distinctBy { it.title.lowercase().trim() }
+                                            .distinctBy { it.id }
+
+                                        items(combinedHomeSections, key = { it.id }) { section ->
+                                            val sectionSubtitle = when (section.id) {
+                                                "curated_kdrama" -> "Acclaimed Korean & Asian series"
+                                                "curated_bengali" -> "Bangla & Kolkata cinema hits"
+                                                "curated_bollywood" -> "Popular Hindi blockbusters"
+                                                "curated_music" -> "Direct HD songs • Screen-off audio ready"
+                                                "curated_action" -> "High-octane action & sci-fi"
+                                                "curated_thriller" -> "Edge-of-your-seat suspense & crime"
+                                                "curated_horror" -> "Dark supernatural & horror picks"
+                                                "curated_romance" -> "Feel-good romance & comedy"
+                                                else -> null
+                                            }
+                                            SectionHeaderRow(
+                                                title = section.title,
+                                                subtitle = sectionSubtitle,
+                                                actionLabel = seeAllText,
+                                                onActionClick = {
+                                                    if (section.id == "curated_music") {
+                                                        onSelectTab("Music")
+                                                    } else {
+                                                        onOpenSection(section.title, section.categoryPath, section.items)
+                                                    }
+                                                }
                                             )
+                                            Spacer(modifier = Modifier.height(12.dp))
+                                            LazyRow(
+                                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                            ) {
+                                                itemsIndexed(
+                                                    section.items.take(18),
+                                                    key = { idx, item -> "${section.id}_${item.id}_$idx" }
+                                                ) { idx, item ->
+                                                    PosterCard(
+                                                        item = item,
+                                                        rankNumber = if (section.isRanked && idx < 10) idx + 1 else null,
+                                                        onClick = { onOpenMedia(item) }
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(24.dp))
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(24.dp))
-                                }
-                            }
 
-                                item(key = "moviebox_categories_strip") {
-                                SectionHeaderRow(
-                                    title = stringResource(R.string.browse_genres),
-                                    actionLabel = seeAllText,
-                                    onActionClick = onOpenSearch
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    item {
-                                        CategoryBannerChip(
-                                            label = "Bangla Natok",
-                                            previewImageUrl = genrePreviews.getOrNull(0),
-                                            accentColors = listOf(ObsidianCard, ObsidianCard),
-                                            onClick = { onSelectTab("Natok") }
-                                        )
-                                    }
-                                    item {
-                                        CategoryBannerChip(
-                                            label = "Songs & Music",
-                                            previewImageUrl = genrePreviews.getOrNull(1),
-                                            accentColors = listOf(ObsidianCard, ObsidianCard),
-                                            onClick = { onSelectTab("Music") }
-                                        )
-                                    }
-                                    item {
-                                        CategoryBannerChip(
-                                            label = "Bengali Cinema",
-                                            previewImageUrl = genrePreviews.getOrNull(2),
-                                            accentColors = listOf(ObsidianCard, ObsidianCard),
-                                            onClick = { onOpenSection("Bengali & Kolkata Cinema", "genre:bengali", emptyList()) }
-                                        )
-                                    }
-                                    item {
-                                        CategoryBannerChip(
-                                            label = "Bollywood",
-                                            previewImageUrl = genrePreviews.getOrNull(3),
-                                            accentColors = listOf(ObsidianCard, ObsidianCard),
-                                            onClick = { onOpenSection("Bollywood Blockbusters", "genre:bollywood", emptyList()) }
-                                        )
-                                    }
-                                    item {
-                                        CategoryBannerChip(
-                                            label = "Action & Sci-Fi",
-                                            previewImageUrl = genrePreviews.getOrNull(4),
-                                            accentColors = listOf(ObsidianCard, ObsidianCard),
-                                            onClick = { onOpenSection("Action & Sci-Fi", "genre:action", emptyList()) }
-                                        )
-                                    }
-                                    item {
-                                        CategoryBannerChip(
-                                            label = "Horror",
-                                            previewImageUrl = genrePreviews.getOrNull(5),
-                                            accentColors = listOf(ObsidianCard, ObsidianCard),
-                                            onClick = { onOpenSection("Horror & Supernatural", "genre:horror", emptyList()) }
-                                        )
-                                    }
-                                    item {
-                                        CategoryBannerChip(
-                                            label = "Thriller",
-                                            previewImageUrl = genrePreviews.getOrNull(6),
-                                            accentColors = listOf(ObsidianCard, ObsidianCard),
-                                            onClick = { onOpenSection("Thriller & Crime", "genre:thriller", emptyList()) }
-                                        )
-                                    }
-                                    item {
-                                        CategoryBannerChip(
-                                            label = "Romance",
-                                            previewImageUrl = genrePreviews.getOrNull(7),
-                                            accentColors = listOf(ObsidianCard, ObsidianCard),
-                                            onClick = { onOpenSection("Romance & Comedy", "genre:romance", emptyList()) }
-                                        )
-                                    }
-                                    item {
-                                        CategoryBannerChip(
-                                            label = "K-Drama",
-                                            previewImageUrl = genrePreviews.getOrNull(8),
-                                            accentColors = listOf(ObsidianCard, ObsidianCard),
-                                            onClick = { onSelectTab("Dramas") }
-                                        )
-                                    }
-                                    item {
-                                        CategoryBannerChip(
-                                            label = "Top Anime",
-                                            previewImageUrl = genrePreviews.getOrNull(9),
-                                            accentColors = listOf(ObsidianCard, ObsidianCard),
-                                            onClick = { onSelectTab("Anime") }
-                                        )
-                                    }
-                                    item {
-                                        CategoryBannerChip(
-                                            label = "Binge Series",
-                                            previewImageUrl = genrePreviews.getOrNull(10),
-                                            accentColors = listOf(ObsidianCard, ObsidianCard),
-                                            onClick = { onSelectTab("Series") }
-                                        )
-                                    }
-                                    item {
-                                        CategoryBannerChip(
-                                            label = "Explore All",
-                                            previewImageUrl = genrePreviews.getOrNull(11),
-                                            accentColors = listOf(ObsidianCard, ObsidianCard),
-                                            onClick = onOpenSearch
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(24.dp))
-                            }
-
-                            if (activeSponsorConfig != null) {
-                                item(key = "remote_sponsor_promo") {
-                                    RemoteSponsorPromoCard(config = activeSponsorConfig)
-                                    Spacer(modifier = Modifier.height(24.dp))
-                                }
-                            }
-
-                            val combinedHomeSections = (homeState.curatedShelves + feed.sections)
-                                .filterNot { it.id == "curated_new_2026" || it.id == "curated_anime" }
-                                .distinctBy { it.title.lowercase().trim() }
-                                .distinctBy { it.id }
-
-                            items(combinedHomeSections, key = { it.id }) { section ->
-                                val sectionSubtitle = when (section.id) {
-                                    "curated_kdrama" -> "Acclaimed Korean & Asian series"
-                                    "curated_bengali" -> "Bangla & Kolkata cinema hits"
-                                    "curated_bollywood" -> "Popular Hindi blockbusters"
-                                    "curated_music" -> "Direct HD songs • Screen-off audio ready"
-                                    "curated_action" -> "High-octane action & sci-fi"
-                                    "curated_thriller" -> "Edge-of-your-seat suspense & crime"
-                                    "curated_horror" -> "Dark supernatural & horror picks"
-                                    "curated_romance" -> "Feel-good romance & comedy"
-                                    else -> null
-                                }
-                                SectionHeaderRow(
-                                    title = section.title,
-                                    subtitle = sectionSubtitle,
-                                    actionLabel = seeAllText,
-                                    onActionClick = {
-                                        if (section.id == "curated_music") {
-                                            onSelectTab("Music")
-                                        } else {
-                                            onOpenSection(section.title, section.categoryPath, section.items)
-                                        }
-                                    }
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(11.dp)
-                                ) {
-                                    itemsIndexed(
-                                        section.items.take(18),
-                                        key = { idx, item -> "${section.id}_${item.id}_$idx" }
-                                    ) { idx, item ->
-                                        PosterCard(
-                                            item = item,
-                                            rankNumber = if (section.isRanked && idx < 10) idx + 1 else null,
-                                            onClick = { onOpenMedia(item) }
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(24.dp))
-                            }
-
-                            if (feed.upcomingItems.isNotEmpty()) {
-                                item(key = "coming_soon_shelf") {
-                                    SectionHeaderRow(
-                                        title = stringResource(R.string.coming_soon),
-                                        actionLabel = seeAllText,
-                                        onActionClick = { onSelectTab("Upcoming") }
-                                    )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(11.dp)
-                                    ) {
-                                        items(feed.upcomingItems.take(12), key = { "up_${it.id}" }) { item ->
-                                            val docId = sanitizeLocalDocId(item.id, item.title)
-                                            UpcomingReleaseCard(
-                                                item = item,
-                                                isReminded = reminderIds.contains(item.id) || reminderIds.contains(docId),
-                                                onToggleReminder = { onToggleReminder(item) },
-                                                onClick = { onOpenMedia(item) }
+                                    "upcoming" -> if (feed.upcomingItems.isNotEmpty()) {
+                                        item(key = "coming_soon_shelf") {
+                                            SectionHeaderRow(
+                                                title = stringResource(R.string.coming_soon),
+                                                actionLabel = seeAllText,
+                                                onActionClick = { onSelectTab("Upcoming") }
                                             )
+                                            Spacer(modifier = Modifier.height(12.dp))
+                                            LazyRow(
+                                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                            ) {
+                                                items(feed.upcomingItems.take(12), key = { "up_${it.id}" }) { item ->
+                                                    val docId = sanitizeLocalDocId(item.id, item.title)
+                                                    UpcomingReleaseCard(
+                                                        item = item,
+                                                        isReminded = reminderIds.contains(item.id) || reminderIds.contains(docId),
+                                                        onToggleReminder = { onToggleReminder(item) },
+                                                        onClick = { onOpenMedia(item) }
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(24.dp))
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(24.dp))
-                                }
-                            }
 
-                            val combinedDiscoverGrid = (unseenPopularPool.take(24) + homeState.discoverMoreItems)
-                                .distinctBy { it.title.lowercase().trim() }
+                                    "popular" -> {
+                                        val combinedDiscoverGrid = (unseenPopularPool.take(24) + homeState.discoverMoreItems)
+                                            .distinctBy { it.title.lowercase().trim() }
 
-                            if (combinedDiscoverGrid.size >= 3) {
-                                item(key = "most_trending_header") {
-                                    SectionHeaderRow(title = stringResource(R.string.most_popular))
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                }
-                                val popularRows = combinedDiscoverGrid.chunked(3)
-                                itemsIndexed(
-                                    popularRows,
-                                    key = { idx, row -> "pop_${idx}_${row.firstOrNull()?.id.orEmpty()}" }
-                                ) { _, rowItems ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        rowItems.forEach { media ->
-                                            PosterCard(
-                                                item = media,
-                                                onClick = { onOpenMedia(media) },
-                                                cardWidth = null,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                        repeat(3 - rowItems.size) {
-                                            Spacer(modifier = Modifier.weight(1f))
+                                        if (combinedDiscoverGrid.size >= 3) {
+                                            item(key = "most_trending_header") {
+                                                SectionHeaderRow(title = stringResource(R.string.most_popular))
+                                                Spacer(modifier = Modifier.height(12.dp))
+                                            }
+                                            val popularRows = combinedDiscoverGrid.chunked(3)
+                                            itemsIndexed(
+                                                popularRows,
+                                                key = { idx, row -> "pop_${idx}_${row.firstOrNull()?.id.orEmpty()}" }
+                                            ) { _, rowItems ->
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    rowItems.forEach { media ->
+                                                        PosterCard(
+                                                            item = media,
+                                                            onClick = { onOpenMedia(media) },
+                                                            cardWidth = null,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                    }
+                                                    repeat(3 - rowItems.size) {
+                                                        Spacer(modifier = Modifier.weight(1f))
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
