@@ -64,8 +64,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -111,8 +113,10 @@ import com.example.ui.theme.OnPureWhite
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.CipherSuite
 import okhttp3.ConnectionPool
 import okhttp3.ConnectionSpec
@@ -120,6 +124,7 @@ import okhttp3.Dns
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.Request
 import okhttp3.TlsVersion
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -205,8 +210,8 @@ private fun buildMediaOkHttpClient(
 ): OkHttpClient {
     return OkHttpClient.Builder()
         .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .retryOnConnectionFailure(true)
@@ -457,11 +462,133 @@ private fun describePlaybackError(error: PlaybackException): Triple<String, Stri
     }
 }
 
+private data class ParsedSubtitleCue(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String
+)
+
+private fun parseSubtitleTimestampMs(raw: String): Long? {
+    val clean = raw.trim().replace(',', '.')
+    val parts = clean.split(":")
+    return when (parts.size) {
+        3 -> {
+            val h = parts[0].toLongOrNull() ?: return null
+            val m = parts[1].toLongOrNull() ?: return null
+            val secParts = parts[2].split(".")
+            val s = secParts[0].toLongOrNull() ?: return null
+            val ms = secParts.getOrNull(1)?.padEnd(3, '0')?.take(3)?.toLongOrNull() ?: 0L
+            ((h * 3600L) + (m * 60L) + s) * 1000L + ms
+        }
+        2 -> {
+            val m = parts[0].toLongOrNull() ?: return null
+            val secParts = parts[1].split(".")
+            val s = secParts[0].toLongOrNull() ?: return null
+            val ms = secParts.getOrNull(1)?.padEnd(3, '0')?.take(3)?.toLongOrNull() ?: 0L
+            ((m * 60L) + s) * 1000L + ms
+        }
+        else -> null
+    }
+}
+
+private fun parseSrtOrVttCues(rawText: String): List<ParsedSubtitleCue> {
+    if (rawText.isBlank()) return emptyList()
+    val cues = ArrayList<ParsedSubtitleCue>(256)
+    val lines = rawText.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    var idx = 0
+    while (idx < lines.size) {
+        val line = lines[idx].trim()
+        if (line.contains("-->")) {
+            val halves = line.split("-->", limit = 2)
+            val startMs = parseSubtitleTimestampMs(halves[0])
+            val endToken = halves.getOrNull(1)?.trim()?.substringBefore(" ")?.substringBefore("\t").orEmpty()
+            val endMs = parseSubtitleTimestampMs(endToken)
+            idx++
+            val body = StringBuilder()
+            while (idx < lines.size && lines[idx].isNotBlank()) {
+                val cleaned = lines[idx]
+                    .replace(Regex("<[^>]+>"), "")
+                    .replace(Regex("\\{\\\\[^}]+\\}"), "")
+                    .trim()
+                if (cleaned.isNotBlank()) {
+                    if (body.isNotEmpty()) body.append('\n')
+                    body.append(cleaned)
+                }
+                idx++
+            }
+            if (startMs != null && endMs != null && endMs > startMs && body.isNotEmpty()) {
+                cues.add(ParsedSubtitleCue(startMs, endMs, body.toString()))
+            }
+        } else {
+            idx++
+        }
+    }
+    return cues.sortedBy { it.startMs }
+}
+
+private suspend fun loadExternalSubtitleCues(context: Context, captionUrl: String): List<ParsedSubtitleCue> =
+    withContext(Dispatchers.IO) {
+        val trimmed = captionUrl.trim()
+        if (trimmed.isBlank()) return@withContext emptyList()
+        val rawText = runCatching {
+            when {
+                trimmed.startsWith("file://", ignoreCase = true) -> {
+                    val path = Uri.parse(trimmed).path ?: return@runCatching ""
+                    File(path).takeIf { it.exists() }?.readText(Charsets.UTF_8).orEmpty()
+                }
+                trimmed.startsWith("content://", ignoreCase = true) -> {
+                    context.contentResolver.openInputStream(Uri.parse(trimmed))?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    }.orEmpty()
+                }
+                trimmed.startsWith("http", ignoreCase = true) -> {
+                    val req = Request.Builder()
+                        .url(trimmed)
+                        .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
+                        .get()
+                        .build()
+                    sharedMediaOkHttpClient.newCall(req).execute().use { resp ->
+                        if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+                    }
+                }
+                else -> ""
+            }
+        }.getOrDefault("")
+        parseSrtOrVttCues(rawText)
+    }
+
+private fun findActiveCueText(cues: List<ParsedSubtitleCue>, positionMs: Long): String {
+    if (cues.isEmpty()) return ""
+    var lo = 0
+    var hi = cues.lastIndex
+    var candidate = -1
+    while (lo <= hi) {
+        val mid = (lo + hi) ushr 1
+        if (cues[mid].startMs <= positionMs) {
+            candidate = mid
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    if (candidate < 0) return ""
+    // Check candidate and immediate neighbors for overlapping cues
+    var i = candidate
+    while (i >= 0 && positionMs - cues[i].startMs <= 15_000L) {
+        val c = cues[i]
+        if (positionMs in c.startMs..c.endMs) return c.text
+        i--
+    }
+    return ""
+}
+
 private fun buildConfiguredMediaItem(
     activeProfile: PlaybackProfile,
     stream: StreamOption,
-    caption: CaptionTrack?
+    @Suppress("UNUSED_PARAMETER") caption: CaptionTrack?
 ): MediaItem {
+    // Keep ExoPlayer MediaItem purely video/audio so external subtitles NEVER stall startup
+    // or force player.prepare() buffer resets when Bangla subtitles finish translating.
     val itemBuilder = MediaItem.Builder().setUri(Uri.parse(activeProfile.url))
     when {
         stream.format.equals("HLS", ignoreCase = true) ||
@@ -472,33 +599,6 @@ private fun buildConfiguredMediaItem(
         stream.format.equals("DASH", ignoreCase = true) ||
             activeProfile.url.contains(".mpd", ignoreCase = true) -> {
             itemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
-        }
-    }
-    if (caption != null && caption.url.isNotBlank()) {
-        val capUrl = caption.url.trim()
-        val isSupportedUri = capUrl.startsWith("http", ignoreCase = true) ||
-            capUrl.startsWith("file://", ignoreCase = true) ||
-            capUrl.startsWith("content://", ignoreCase = true)
-        if (isSupportedUri) {
-            val cleanPath = capUrl.substringBefore('?').substringBefore('#')
-            val mime = when {
-                caption.id.startsWith("bn_auto_") ||
-                    cleanPath.endsWith(".vtt", ignoreCase = true) ||
-                    capUrl.contains(".vtt", ignoreCase = true) -> MimeTypes.TEXT_VTT
-                cleanPath.endsWith(".ass", ignoreCase = true) ||
-                    cleanPath.endsWith(".ssa", ignoreCase = true) ||
-                    capUrl.contains(".ass", ignoreCase = true) ||
-                    capUrl.contains(".ssa", ignoreCase = true) -> MimeTypes.TEXT_SSA
-                else -> MimeTypes.APPLICATION_SUBRIP
-            }
-            val subtitleConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(capUrl))
-                .setId("cinedor_sub_${caption.id}")
-                .setMimeType(mime)
-                .setLanguage(caption.language.ifBlank { "bn" })
-                .setLabel(caption.label)
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED)
-                .build()
-            itemBuilder.setSubtitleConfigurations(listOf(subtitleConfig))
         }
     }
     return itemBuilder.build()
@@ -698,10 +798,10 @@ fun CinePulseVideoPlayer(
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
             val fastLoadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    20_000,
-                    60_000,
-                    400,
-                    1_500
+                    12_000,
+                    45_000,
+                    250,
+                    1_000
                 )
                 .setBackBuffer(15_000, true)
                 .setPrioritizeTimeOverSizeThresholds(true)
@@ -733,20 +833,26 @@ fun CinePulseVideoPlayer(
         }
     }
 
-    // In-place caption switching without tearing down ExoPlayer
-    var initialCaptionBound by remember(exoPlayer) { mutableStateOf(false) }
-    LaunchedEffect(exoPlayer, effectiveCaption?.url, effectiveCaption?.id) {
-        val player = exoPlayer ?: return@LaunchedEffect
-        applyCaptionTrackSelection(player, effectiveCaption, latestStreamDialogueTranslateEnabled)
-        if (!initialCaptionBound) {
-            initialCaptionBound = true
-            return@LaunchedEffect
+    // Load external subtitles asynchronously on Dispatchers.IO with ZERO ExoPlayer buffer reset or stall
+    var externalSubCues by remember(stream.url) { mutableStateOf<List<ParsedSubtitleCue>>(emptyList()) }
+    LaunchedEffect(effectiveCaption?.url, effectiveCaption?.id) {
+        val capUrl = effectiveCaption?.url.orEmpty()
+        externalSubCues = if (capUrl.isBlank()) {
+            emptyList()
+        } else {
+            loadExternalSubtitleCues(context, capUrl)
         }
-        val resumeAt = player.currentPosition.coerceAtLeast(0L)
-        val wasPlaying = player.playWhenReady
-        player.setMediaItem(buildConfiguredMediaItem(activeProfile, stream, effectiveCaption), resumeAt)
-        player.playWhenReady = wasPlaying
-        player.prepare()
+    }
+
+    // Zero-frame startup watchdog: if a CDN POP stalls at 00:00 for >6.5s, immediately jump to next mirror/transport
+    LaunchedEffect(exoPlayer, profileIndex, retryNonce, isBuffering, playbackError) {
+        if (exoPlayer == null || !isBuffering || playbackError != null) return@LaunchedEffect
+        if (currentPositionMs > 500L || profileIndex >= profiles.lastIndex) return@LaunchedEffect
+        delay(6_500L)
+        if (exoPlayer.currentPosition <= 500L && exoPlayer.playbackState == Player.STATE_BUFFERING && playbackError == null) {
+            Log.w(PLAYER_TAG, "Startup stall watchdog triggered on ${activeProfile.name}; switching transport (${profileIndex + 1}/${profiles.size})")
+            profileIndex += 1
+        }
     }
 
     LaunchedEffect(exoPlayer, streamDialogueTranslateEnabled, effectiveCaption?.id) {
@@ -1645,7 +1751,44 @@ fun CinePulseVideoPlayer(
             }
         }
 
-            if (!isInPipMode && playbackError == null && liveCueOverlayActive) {
+            val activeExternalSubText = remember(externalSubCues, currentPositionMs) {
+                findActiveCueText(externalSubCues, currentPositionMs)
+            }
+            if (!isInPipMode && playbackError == null && activeExternalSubText.isNotBlank()) {
+                val subTextColor = when (subtitleColorKey) {
+                    "GOLD" -> Color(0xFFFFD54F)
+                    "CYAN" -> Color(0xFF4DD0E1)
+                    else -> PureWhite
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            start = 18.dp,
+                            end = 18.dp,
+                            bottom = when {
+                                playerControlsShown && isFullscreen -> 92.dp
+                                playerControlsShown -> 78.dp
+                                isFullscreen -> 28.dp
+                                else -> 16.dp
+                            }
+                        )
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (subtitlePillBg) Color(0xD9090C12) else Color.Transparent)
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = activeExternalSubText,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = (14.5f * activeSubtitleScale).sp,
+                            lineHeight = (19.5f * activeSubtitleScale).sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = subTextColor,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            } else if (!isInPipMode && playbackError == null && liveCueOverlayActive) {
                 MovieDialogueBanglaOverlay(
                     banglaText = liveStreamCueBangla,
                     sourceText = liveStreamCueRaw,
