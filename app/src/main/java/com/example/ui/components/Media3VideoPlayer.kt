@@ -2016,11 +2016,7 @@ private fun ChromiumFallbackVideoView(
 
     AndroidView(
         factory = { ctx ->
-            object : WebView(ctx) {
-                override fun onWindowVisibilityChanged(visibility: Int) {
-                    super.onWindowVisibilityChanged(if (latestBackgroundAudio) View.VISIBLE else visibility)
-                }
-            }.apply {
+            WebView(ctx).apply {
                 setBackgroundColor(android.graphics.Color.BLACK)
                 keepScreenOn = true
                 layoutParams = ViewGroup.LayoutParams(
