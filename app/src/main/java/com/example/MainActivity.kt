@@ -732,7 +732,8 @@ fun CinedorMainShell(
                                 activeNoticeConfig = remoteConfig.takeIf {
                                     it.hasActiveNotice && !remoteConfigState.noticeDismissed
                                 },
-                                onDismissNotice = { viewModel.dismissRemoteNotice() }
+                                onDismissNotice = { viewModel.dismissRemoteNotice() },
+                                activeSponsorConfig = remoteConfig.takeIf { it.hasActiveSponsor }
                             )
 
                             CinedorTab.EXPLORE -> ExploreScreen(

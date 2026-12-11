@@ -2,15 +2,21 @@ package com.example.data.remote
 
 import android.util.Log
 import com.example.BuildConfig
+import com.google.android.gms.tasks.Task
+import com.google.firebase.remoteconfig.FirebaseRemoteConfig
+import com.google.firebase.remoteconfig.FirebaseRemoteConfigSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 data class RemoteAppConfig(
     val appName: String = "CineNova",
@@ -30,13 +36,22 @@ data class RemoteAppConfig(
     val noticeActionUrl: String = "",
     val defaultSource: String = "",
     val supportUrl: String = "",
-    val supportLabel: String = "Join Community"
+    val supportLabel: String = "Join Community",
+    val sponsorEnabled: Boolean = false,
+    val sponsorBadge: String = "SPONSORED",
+    val sponsorTitle: String = "",
+    val sponsorSubtitle: String = "",
+    val sponsorActionLabel: String = "Open",
+    val sponsorUrl: String = ""
 ) {
     val hasUpdateAvailable: Boolean
         get() = latestVersionCode > BuildConfig.VERSION_CODE && updateUrl.startsWith("https://")
 
     val hasActiveNotice: Boolean
         get() = noticeEnabled && noticeMessage.isNotBlank()
+
+    val hasActiveSponsor: Boolean
+        get() = sponsorEnabled && sponsorTitle.isNotBlank() && sponsorUrl.startsWith("https://")
 }
 
 data class RemoteConfigFetchResult(
@@ -68,6 +83,9 @@ class RemoteConfigRepository {
 
         coroutineScope {
             val releaseDeferred = async { fetchLatestGitHubRelease() }
+            val firebaseRcDeferred = async {
+                withTimeoutOrNull(3_500L) { fetchFirebaseRemoteConfig() }
+            }
 
             var parsedConfig: RemoteAppConfig? = null
             var resolvedUrl = baseUrl
@@ -105,8 +123,9 @@ class RemoteConfigRepository {
             }
 
             val ghRelease = releaseDeferred.await()
+            val firebaseRc = firebaseRcDeferred.await()
             val baseConfig = parsedConfig ?: RemoteAppConfig()
-            val mergedConfig = if (ghRelease != null && ghRelease.versionCode > baseConfig.latestVersionCode) {
+            val mergedRelease = if (ghRelease != null && ghRelease.versionCode > baseConfig.latestVersionCode) {
                 baseConfig.copy(
                     latestVersionCode = ghRelease.versionCode,
                     latestVersionName = ghRelease.versionName,
@@ -122,8 +141,13 @@ class RemoteConfigRepository {
             } else {
                 baseConfig
             }
+            val mergedConfig = if (firebaseRc != null) {
+                overlayFirebaseRemoteConfig(mergedRelease, firebaseRc)
+            } else {
+                mergedRelease
+            }
 
-            val isLive = parsedConfig != null || ghRelease != null
+            val isLive = parsedConfig != null || ghRelease != null || firebaseRc != null
             RemoteConfigFetchResult(
                 config = mergedConfig,
                 resolvedUrl = resolvedUrl,
@@ -279,7 +303,97 @@ class RemoteConfigRepository {
             defaultSource = validSource,
             supportUrl = sanitizeHttpsUrl(obj.optString("supportUrl", "")),
             supportLabel = obj.optString("supportLabel", "Join Community").trim()
-                .ifBlank { "Join Community" }
+                .ifBlank { "Join Community" },
+            sponsorEnabled = obj.optBoolean("sponsorEnabled", false),
+            sponsorBadge = obj.optString("sponsorBadge", "SPONSORED").trim().ifBlank { "SPONSORED" },
+            sponsorTitle = obj.optString("sponsorTitle", "").trim(),
+            sponsorSubtitle = obj.optString("sponsorSubtitle", "").trim(),
+            sponsorActionLabel = obj.optString("sponsorActionLabel", "Open").trim().ifBlank { "Open" },
+            sponsorUrl = sanitizeHttpsUrl(obj.optString("sponsorUrl", ""))
+        )
+    }
+
+    private suspend fun <T> awaitPlayTask(task: Task<T>): T? =
+        suspendCancellableCoroutine { cont ->
+            task.addOnCompleteListener { done ->
+                if (cont.isActive) {
+                    cont.resume(if (done.isSuccessful) done.result else null)
+                }
+            }
+        }
+
+    private suspend fun fetchFirebaseRemoteConfig(): FirebaseRemoteConfig? {
+        return runCatching {
+            val rc = FirebaseRemoteConfig.getInstance()
+            val settings = FirebaseRemoteConfigSettings.Builder()
+                .setMinimumFetchIntervalInSeconds(120L)
+                .build()
+            rc.setConfigSettingsAsync(settings)
+            awaitPlayTask(rc.fetchAndActivate())
+            rc
+        }.onFailure {
+            Log.w(TAG, "Firebase Remote Config fetch skipped: ${it.message}")
+        }.getOrNull()
+    }
+
+    private fun overlayFirebaseRemoteConfig(base: RemoteAppConfig, rc: FirebaseRemoteConfig): RemoteAppConfig {
+        fun remoteString(key: String): String? {
+            val v = rc.getValue(key)
+            return if (v.source == FirebaseRemoteConfig.VALUE_SOURCE_REMOTE) {
+                v.asString().trim().takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        }
+
+        fun remoteBool(key: String): Boolean? {
+            val v = rc.getValue(key)
+            return if (v.source == FirebaseRemoteConfig.VALUE_SOURCE_REMOTE) v.asBoolean() else null
+        }
+
+        fun remoteInt(key: String): Int? {
+            val v = rc.getValue(key)
+            return if (v.source == FirebaseRemoteConfig.VALUE_SOURCE_REMOTE) {
+                v.asLong().toInt().takeIf { it > 0 }
+            } else {
+                null
+            }
+        }
+
+        val remoteSource = remoteString("default_source")?.lowercase()?.takeIf {
+            it in setOf("all", "moviebox", "movielinkbd")
+        }
+        val remoteLatestCode = remoteInt("latest_version_code") ?: base.latestVersionCode
+
+        return base.copy(
+            appName = remoteString("app_name") ?: base.appName,
+            latestVersionCode = maxOf(base.latestVersionCode, remoteLatestCode),
+            latestVersionName = if (remoteLatestCode > base.latestVersionCode) {
+                remoteString("latest_version_name") ?: base.latestVersionName
+            } else {
+                base.latestVersionName
+            },
+            forceUpdate = remoteBool("force_update") ?: base.forceUpdate,
+            updateTitle = remoteString("update_title") ?: base.updateTitle,
+            updateMessage = remoteString("update_message") ?: base.updateMessage,
+            updateUrl = remoteString("update_url")?.let(::sanitizeHttpsUrl)?.ifBlank { null } ?: base.updateUrl,
+            maintenanceMode = remoteBool("maintenance_mode") ?: base.maintenanceMode,
+            maintenanceTitle = remoteString("maintenance_title") ?: base.maintenanceTitle,
+            maintenanceMessage = remoteString("maintenance_message") ?: base.maintenanceMessage,
+            noticeEnabled = remoteBool("notice_enabled") ?: base.noticeEnabled,
+            noticeTitle = remoteString("notice_title") ?: base.noticeTitle,
+            noticeMessage = remoteString("notice_message") ?: base.noticeMessage,
+            noticeActionLabel = remoteString("notice_action_label") ?: base.noticeActionLabel,
+            noticeActionUrl = remoteString("notice_action_url")?.let(::sanitizeHttpsUrl) ?: base.noticeActionUrl,
+            defaultSource = remoteSource ?: base.defaultSource,
+            supportUrl = remoteString("support_url")?.let(::sanitizeHttpsUrl) ?: base.supportUrl,
+            supportLabel = remoteString("support_label") ?: base.supportLabel,
+            sponsorEnabled = remoteBool("sponsor_enabled") ?: base.sponsorEnabled,
+            sponsorBadge = remoteString("sponsor_badge") ?: base.sponsorBadge,
+            sponsorTitle = remoteString("sponsor_title") ?: base.sponsorTitle,
+            sponsorSubtitle = remoteString("sponsor_subtitle") ?: base.sponsorSubtitle,
+            sponsorActionLabel = remoteString("sponsor_action_label") ?: base.sponsorActionLabel,
+            sponsorUrl = remoteString("sponsor_url")?.let(::sanitizeHttpsUrl) ?: base.sponsorUrl
         )
     }
 

@@ -87,6 +87,7 @@ import com.example.ui.components.HeroLoadingSkeleton
 import com.example.ui.components.PosterCard
 import com.example.ui.components.ProvideCinemaShimmer
 import com.example.ui.components.RemoteNoticeBanner
+import com.example.ui.components.RemoteSponsorPromoCard
 import com.example.ui.components.SectionHeaderRow
 import com.example.ui.components.ShimmerPosterRow
 import com.example.ui.components.SportsMatchCard
@@ -146,6 +147,7 @@ fun HomeScreen(
     onLoadMoreHomeDiscover: () -> Unit = {},
     activeNoticeConfig: RemoteAppConfig? = null,
     onDismissNotice: () -> Unit = {},
+    activeSponsorConfig: RemoteAppConfig? = null,
     modifier: Modifier = Modifier
 ) {
     val watchlistIds = remember(watchlist) {
@@ -979,6 +981,13 @@ fun HomeScreen(
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(24.dp))
+                            }
+
+                            if (activeSponsorConfig != null) {
+                                item(key = "remote_sponsor_promo") {
+                                    RemoteSponsorPromoCard(config = activeSponsorConfig)
+                                    Spacer(modifier = Modifier.height(24.dp))
+                                }
                             }
 
                             val combinedHomeSections = (homeState.curatedShelves + feed.sections)

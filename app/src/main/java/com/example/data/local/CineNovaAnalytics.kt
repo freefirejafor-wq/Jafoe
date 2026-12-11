@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.analytics.FirebaseAnalytics
+import com.google.firebase.messaging.FirebaseMessaging
 
 /**
  * Lightweight, crash-safe Firebase Analytics wrapper for tracking:
@@ -38,6 +39,9 @@ object CineNovaAnalytics {
                 putString("version_name", BuildConfig.VERSION_NAME)
                 putLong("version_code", BuildConfig.VERSION_CODE.toLong())
             })
+            runCatching {
+                FirebaseMessaging.getInstance().subscribeToTopic("cinenova_all")
+            }
         }.onFailure { err ->
             Log.w(TAG, "Firebase Analytics init skipped: ${err.message}")
         }

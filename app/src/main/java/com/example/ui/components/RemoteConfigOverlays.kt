@@ -217,6 +217,92 @@ fun RemoteNoticeBanner(
 }
 
 @Composable
+fun RemoteSponsorPromoCard(
+    config: RemoteAppConfig,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = ObsidianCard,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .border(0.75.dp, GlassHairline, RoundedCornerShape(14.dp))
+            .clickable { openExternalHttpsUrl(context, config.sponsorUrl) }
+            .testTag("remote_sponsor_promo_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(CinemaGold.copy(alpha = 0.16f))
+                        .border(0.5.dp, CinemaGold.copy(alpha = 0.45f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = config.sponsorBadge.ifBlank { "SPONSORED" },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            letterSpacing = 0.5.sp
+                        ),
+                        color = CinemaGold
+                    )
+                }
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(
+                    text = config.sponsorTitle,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = PureWhite,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (config.sponsorSubtitle.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = config.sponsorSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(PureWhite)
+                    .clickable { openExternalHttpsUrl(context, config.sponsorUrl) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = config.sponsorActionLabel.ifBlank { "Open" },
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = OnPureWhite
+                )
+                Icon(
+                    imageVector = CinedorIcons.OpenInNew,
+                    contentDescription = null,
+                    tint = OnPureWhite,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun RemoteUpdateDialog(
     config: RemoteAppConfig,
     onDismiss: () -> Unit
