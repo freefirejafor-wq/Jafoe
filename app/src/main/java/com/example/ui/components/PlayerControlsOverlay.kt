@@ -224,13 +224,6 @@ internal fun CinedorPlayerControlsOverlay(
     var settingsDrawerTab by remember { mutableStateOf(SmartPanelTab.ALL) }
     var interactionTick by remember { mutableIntStateOf(0) }
 
-    fun openPlayerPanel(tab: SmartPanelTab) {
-        interactionTick++
-        pinnedBrightnessSlider = false
-        settingsDrawerTab = tab
-        settingsDrawerOpen = true
-    }
-
     // Seekbar & Gesture Seek state
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableLongStateOf(0L) }
@@ -246,6 +239,13 @@ internal fun CinedorPlayerControlsOverlay(
     var hudHideTick by remember { mutableIntStateOf(0) }
     var isDraggingVerticalHud by remember { mutableStateOf(false) }
     var pinnedBrightnessSlider by remember { mutableStateOf(false) }
+
+    fun openPlayerPanel(tab: SmartPanelTab) {
+        interactionTick++
+        pinnedBrightnessSlider = false
+        settingsDrawerTab = tab
+        settingsDrawerOpen = true
+    }
 
     val effectiveControlsVisible = controlsVisible && !isLocked && !settingsDrawerOpen && !gestureSeekActive && !isDraggingVerticalHud
     LaunchedEffect(effectiveControlsVisible) {
