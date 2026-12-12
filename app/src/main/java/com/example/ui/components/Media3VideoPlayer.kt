@@ -2218,13 +2218,24 @@ private fun YouTubeEmbedPlayerView(
         <body>
           <div id="wrap"><div id="player"></div></div>
           <script>
+            // Keep YouTube IFrame active in screen-off / background audio mode by spoofing page visibility
+            try {
+              Object.defineProperty(document, 'hidden', { get: function() { return false; }, configurable: true });
+              Object.defineProperty(document, 'webkitHidden', { get: function() { return false; }, configurable: true });
+              Object.defineProperty(document, 'visibilityState', { get: function() { return 'visible'; }, configurable: true });
+              ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'freeze'].forEach(function(evtName) {
+                window.addEventListener(evtName, function(e) { e.stopImmediatePropagation(); }, true);
+                document.addEventListener(evtName, function(e) { e.stopImmediatePropagation(); }, true);
+              });
+            } catch (e) {}
+
             var ytPlayer = null;
             var ytReady = false;
             var fallbackLoaded = false;
             var userPaused = false;
             var hasStarted = false;
-            var unexpectedPauseRetries = 0;
             var bufferingSinceMs = 0;
+            var pausedSinceMs = 0;
             var lastRecoveryAttemptMs = 0;
 
             function ytSetScale(s) {
@@ -2317,30 +2328,34 @@ private fun YouTubeEmbedPlayerView(
                     if (playing) {
                       hasStarted = true;
                       bufferingSinceMs = 0;
-                      unexpectedPauseRetries = 0;
+                      pausedSinceMs = 0;
                     } else if (buffering) {
                       if (!bufferingSinceMs) bufferingSinceMs = Date.now();
+                      pausedSinceMs = 0;
                     } else {
                       bufferingSinceMs = 0;
                     }
                     if (ended) {
                       userPaused = true;
+                      pausedSinceMs = 0;
                     }
-                    // Auto-recover if YouTube unexpectedly pauses (mid-roll check / transient audio focus / stall)
-                    if (st === 2 && !userPaused && hasStarted && unexpectedPauseRetries < 5) {
+                    // Auto-recover if YouTube unexpectedly pauses (background throttle / mid-roll check / focus dip)
+                    if (st === 2 && !userPaused && hasStarted) {
+                      if (!pausedSinceMs) pausedSinceMs = Date.now();
                       var now = Date.now();
-                      if (now - lastRecoveryAttemptMs > 1200) {
+                      if (now - lastRecoveryAttemptMs > 1500) {
                         lastRecoveryAttemptMs = now;
-                        unexpectedPauseRetries++;
                         setTimeout(function() {
                           try {
                             if (!userPaused && ytPlayer && ytPlayer.playVideo) {
                               ytPlayer.playVideo();
                             }
                           } catch (e) {}
-                        }, 320);
+                        }, 300);
                         return;
                       }
+                    } else {
+                      pausedSinceMs = 0;
                     }
                     try { if (window.YtAndroid) YtAndroid.onState(playing, buffering, ended); } catch (e) {}
                   },
@@ -2354,10 +2369,16 @@ private fun YouTubeEmbedPlayerView(
             setInterval(function() {
               try {
                 if (!ytPlayer || !ytReady || !ytPlayer.getCurrentTime) return;
-                // Watchdog: if stuck buffering >8s while user expects playback, nudge playVideo()
-                if (!userPaused && hasStarted && bufferingSinceMs > 0 && (Date.now() - bufferingSinceMs > 8000)) {
-                  bufferingSinceMs = Date.now();
-                  try { ytPlayer.playVideo(); } catch (e) {}
+                // Watchdog: if stuck buffering >7s OR unexpectedly paused in background while !userPaused, nudge playVideo()
+                if (!userPaused && hasStarted) {
+                  var nowMs = Date.now();
+                  if (bufferingSinceMs > 0 && (nowMs - bufferingSinceMs > 7000)) {
+                    bufferingSinceMs = nowMs;
+                    try { ytPlayer.playVideo(); } catch (e) {}
+                  } else if (ytPlayer.getPlayerState && ytPlayer.getPlayerState() === 2 && (nowMs - lastRecoveryAttemptMs > 2200)) {
+                    lastRecoveryAttemptMs = nowMs;
+                    try { ytPlayer.playVideo(); } catch (e) {}
+                  }
                 }
                 var pos = Math.round((ytPlayer.getCurrentTime() || 0) * 1000);
                 var dur = Math.round((ytPlayer.getDuration() || 0) * 1000);
@@ -2421,7 +2442,13 @@ private fun YouTubeEmbedPlayerView(
         factory = { ctx ->
             object : WebView(ctx) {
                 override fun onWindowVisibilityChanged(visibility: Int) {
-                    super.onWindowVisibilityChanged(if (latestBackgroundAudio) View.VISIBLE else visibility)
+                    val effective = if (latestBackgroundAudio && isAttachedToWindow) View.VISIBLE else visibility
+                    super.onWindowVisibilityChanged(effective)
+                }
+
+                override fun dispatchWindowVisibilityChanged(visibility: Int) {
+                    val effective = if (latestBackgroundAudio && isAttachedToWindow) View.VISIBLE else visibility
+                    super.dispatchWindowVisibilityChanged(effective)
                 }
             }.apply {
                 setBackgroundColor(android.graphics.Color.BLACK)
