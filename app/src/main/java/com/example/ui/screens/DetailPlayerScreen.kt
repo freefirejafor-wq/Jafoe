@@ -260,8 +260,18 @@ fun DetailPlayerScreen(
             }
 
             if (activeStream != null) {
+                val playerSubtitle = listOfNotNull(
+                    (detailForTitle?.item ?: item).country.takeIf { it.isNotBlank() },
+                    activeStream.quality.takeIf { it.isNotBlank() },
+                    "CineNova"
+                ).distinct().joinToString(" • ")
+                val playerArtwork = (detailForTitle?.item ?: item).posterUrl
+                    .ifBlank { (detailForTitle?.item ?: item).backdropUrl }
+
                 CinePulseVideoPlayer(
                     title = playerTitle,
+                    subtitle = playerSubtitle,
+                    artworkUrl = playerArtwork,
                     stream = activeStream,
                     streams = state.streams,
                     caption = state.selectedCaption,

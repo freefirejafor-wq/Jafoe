@@ -162,6 +162,8 @@ private object Media3PlaybackCache {
 object PipPlaybackBridge {
     @Volatile var onTogglePlayPause: (() -> Unit)? = null
     @Volatile var onSeekBy: ((Long) -> Unit)? = null
+    @Volatile var onSeekTo: ((Long) -> Unit)? = null
+    @Volatile var onNextEpisode: (() -> Unit)? = null
     @Volatile var onPlaybackStateChanged: ((Boolean) -> Unit)? = null
     @Volatile var onStopBackgroundPlayback: (() -> Unit)? = null
 }
@@ -660,6 +662,8 @@ private fun applyCaptionTrackSelection(
 @Composable
 fun CinePulseVideoPlayer(
     title: String,
+    subtitle: String = "",
+    artworkUrl: String = "",
     stream: StreamOption,
     streams: List<StreamOption>,
     caption: CaptionTrack?,
@@ -724,6 +728,8 @@ fun CinePulseVideoPlayer(
     }
     val latestBackgroundAudio by rememberUpdatedState(backgroundAudioEnabled)
     val latestTitle by rememberUpdatedState(title)
+    val latestSubtitle by rememberUpdatedState(subtitle.ifBlank { "CineNova Cinema" })
+    val latestArtworkUrl by rememberUpdatedState(artworkUrl)
     val persistBackgroundAudio: (Boolean) -> Unit = { enabled ->
         backgroundAudioEnabled = enabled
         playerPrefs.edit().putBoolean("background_audio_enabled", enabled).apply()
@@ -955,8 +961,11 @@ fun CinePulseVideoPlayer(
                 BackgroundPlaybackService.updateIfRunning(
                     context = context,
                     title = latestTitle,
-                    subtitle = if (playing) "Playing in background" else "Paused",
-                    isPlaying = playing
+                    subtitle = latestSubtitle,
+                    isPlaying = playing,
+                    artworkUrl = latestArtworkUrl,
+                    positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
                 )
             }
 
@@ -1059,6 +1068,11 @@ fun CinePulseVideoPlayer(
             val clamped = if (dur > 0L) rawTarget.coerceAtMost(dur) else rawTarget
             exoPlayer.seekTo(clamped)
         }
+        PipPlaybackBridge.onSeekTo = { targetMs ->
+            val dur = exoPlayer.duration
+            val clamped = if (dur > 0L) targetMs.coerceIn(0L, dur) else targetMs.coerceAtLeast(0L)
+            exoPlayer.seekTo(clamped)
+        }
         PipPlaybackBridge.onStopBackgroundPlayback = {
             exoPlayer.pause()
         }
@@ -1074,9 +1088,6 @@ fun CinePulseVideoPlayer(
                 (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
                     hostActivity?.isInPictureInPictureMode == true)
             when (event) {
-                Lifecycle.Event.ON_START -> {
-                    BackgroundPlaybackService.stop(context)
-                }
                 Lifecycle.Event.ON_PAUSE -> {
                     // Save playback position on pause, NEVER pause here so PiP plays continuously
                     val pos = exoPlayer.currentPosition
@@ -1099,8 +1110,11 @@ fun CinePulseVideoPlayer(
                         BackgroundPlaybackService.startOrUpdate(
                             context = context,
                             title = latestTitle,
-                            subtitle = "Playing in background",
-                            isPlaying = exoPlayer.isPlaying
+                            subtitle = latestSubtitle,
+                            isPlaying = exoPlayer.isPlaying,
+                            artworkUrl = latestArtworkUrl,
+                            positionMs = pos.coerceAtLeast(0L),
+                            durationMs = dur.coerceAtLeast(0L)
                         )
                     }
                 }
@@ -1112,6 +1126,7 @@ fun CinePulseVideoPlayer(
         onDispose {
             PipPlaybackBridge.onTogglePlayPause = null
             PipPlaybackBridge.onSeekBy = null
+            PipPlaybackBridge.onSeekTo = null
             PipPlaybackBridge.onStopBackgroundPlayback = null
             PipPlaybackBridge.onPlaybackStateChanged?.invoke(false)
             BackgroundPlaybackService.stop(context)
@@ -1170,6 +1185,10 @@ fun CinePulseVideoPlayer(
             val sec = deltaMs / 1000.0
             ytWv?.evaluateJavascript("if(window.ytSeekBy){window.ytSeekBy($sec);}", null)
         }
+        PipPlaybackBridge.onSeekTo = { targetMs ->
+            val sec = targetMs / 1000.0
+            ytWv?.evaluateJavascript("if(window.ytSeekTo){window.ytSeekTo($sec);}", null)
+        }
         PipPlaybackBridge.onStopBackgroundPlayback = {
             ytWv?.evaluateJavascript("if(window.ytPause){window.ytPause();}", null)
         }
@@ -1184,14 +1203,16 @@ fun CinePulseVideoPlayer(
                 (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
                     hostActivity?.isInPictureInPictureMode == true)
             when (event) {
-                Lifecycle.Event.ON_START -> BackgroundPlaybackService.stop(context)
                 Lifecycle.Event.ON_STOP -> {
                     if (!inAndroidPip && latestBackgroundAudio && latestIsPlaying) {
                         BackgroundPlaybackService.startOrUpdate(
                             context = context,
                             title = latestTitle,
-                            subtitle = "Playing in background",
-                            isPlaying = true
+                            subtitle = latestSubtitle,
+                            isPlaying = true,
+                            artworkUrl = latestArtworkUrl,
+                            positionMs = currentPositionMs,
+                            durationMs = durationMs
                         )
                     }
                 }
@@ -1203,9 +1224,56 @@ fun CinePulseVideoPlayer(
             lifecycleOwner.lifecycle.removeObserver(ytLifecycleObserver)
             PipPlaybackBridge.onTogglePlayPause = null
             PipPlaybackBridge.onSeekBy = null
+            PipPlaybackBridge.onSeekTo = null
             PipPlaybackBridge.onStopBackgroundPlayback = null
             PipPlaybackBridge.onPlaybackStateChanged?.invoke(false)
             BackgroundPlaybackService.stop(context)
+        }
+    }
+
+    // Keep System Media Card (Notification Shade & Lock Screen) live with poster, play/pause & seekbar
+    LaunchedEffect(
+        backgroundAudioEnabled,
+        isInPipMode,
+        playbackError,
+        isPlaying,
+        title,
+        subtitle,
+        artworkUrl,
+        durationMs,
+        hasNextEpisode
+    ) {
+        PipPlaybackBridge.onNextEpisode = if (hasNextEpisode) ({ latestOnNextEpisode() }) else null
+        if (!backgroundAudioEnabled || isInPipMode || playbackError != null) {
+            if (!backgroundAudioEnabled || isInPipMode) {
+                BackgroundPlaybackService.stop(context)
+            }
+            return@LaunchedEffect
+        }
+        if (isPlaying || BackgroundPlaybackService.isServiceRunning) {
+            BackgroundPlaybackService.startOrUpdate(
+                context = context,
+                title = latestTitle,
+                subtitle = latestSubtitle,
+                isPlaying = isPlaying,
+                artworkUrl = latestArtworkUrl,
+                positionMs = currentPositionMs,
+                durationMs = durationMs
+            )
+        }
+        if (isPlaying) {
+            while (true) {
+                delay(2500L)
+                BackgroundPlaybackService.updateIfRunning(
+                    context = context,
+                    title = latestTitle,
+                    subtitle = latestSubtitle,
+                    isPlaying = true,
+                    artworkUrl = latestArtworkUrl,
+                    positionMs = currentPositionMs,
+                    durationMs = durationMs
+                )
+            }
         }
     }
 

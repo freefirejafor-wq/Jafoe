@@ -8,12 +8,16 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.ServiceCompat
@@ -21,6 +25,9 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.ui.components.PipPlaybackBridge
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 
 /**
  * True Foreground Media Playback Service (FOREGROUND_SERVICE_MEDIA_PLAYBACK) that keeps
@@ -31,9 +38,17 @@ class BackgroundPlaybackService : Service() {
 
     private var mediaSession: MediaSession? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val artworkExecutor = Executors.newSingleThreadExecutor()
+
     private var currentTitle: String = "CineNova"
-    private var currentSubtitle: String = "Playing in background"
+    private var currentSubtitle: String = "CineNova Cinema"
     private var currentIsPlaying: Boolean = true
+    private var currentPositionMs: Long = 0L
+    private var currentDurationMs: Long = 0L
+    private var currentArtworkUrl: String = ""
+    private var currentArtworkBitmap: Bitmap? = null
+    private var loadingArtworkUrl: String = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -65,18 +80,46 @@ class BackgroundPlaybackService : Service() {
             ACTION_UPDATE_STATE -> {
                 val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
                 val subtitle = intent.getStringExtra(EXTRA_SUBTITLE)?.takeIf { it.isNotBlank() }
+                val artUrl = intent.getStringExtra(EXTRA_ARTWORK_URL)?.trim().orEmpty()
+                val posMs = intent.getLongExtra(EXTRA_POSITION_MS, currentPositionMs).coerceAtLeast(0L)
+                val durMs = intent.getLongExtra(EXTRA_DURATION_MS, currentDurationMs).coerceAtLeast(0L)
+                val nextPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, currentIsPlaying)
+
+                val metaChanged = (title != null && title != currentTitle) ||
+                    (subtitle != null && subtitle != currentSubtitle) ||
+                    (artUrl.isNotBlank() && artUrl != currentArtworkUrl) ||
+                    nextPlaying != currentIsPlaying ||
+                    (durMs > 0L && kotlin.math.abs(durMs - currentDurationMs) > 1500L)
+
                 if (title != null) currentTitle = title
                 if (subtitle != null) currentSubtitle = subtitle
-                currentIsPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, currentIsPlaying)
-                updateSessionAndNotification()
+                currentPositionMs = posMs
+                currentDurationMs = durMs
+                currentIsPlaying = nextPlaying
+                if (artUrl.isNotBlank() && artUrl != currentArtworkUrl) {
+                    loadArtworkAsync(artUrl)
+                }
+
+                updateWakeLock(currentIsPlaying)
+                updateMediaSessionState()
+                if (metaChanged) {
+                    val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    runCatching { mgr?.notify(NOTIFICATION_ID, buildMediaNotification()) }
+                }
                 return START_STICKY
             }
             else -> {
                 val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
                 val subtitle = intent?.getStringExtra(EXTRA_SUBTITLE)?.takeIf { it.isNotBlank() }
+                val artUrl = intent?.getStringExtra(EXTRA_ARTWORK_URL)?.trim().orEmpty()
                 if (title != null) currentTitle = title
                 if (subtitle != null) currentSubtitle = subtitle
+                currentPositionMs = intent?.getLongExtra(EXTRA_POSITION_MS, 0L)?.coerceAtLeast(0L) ?: 0L
+                currentDurationMs = intent?.getLongExtra(EXTRA_DURATION_MS, 0L)?.coerceAtLeast(0L) ?: 0L
                 currentIsPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, true) ?: true
+                if (artUrl.isNotBlank() && artUrl != currentArtworkUrl) {
+                    loadArtworkAsync(artUrl)
+                }
                 isServiceRunning = true
                 updateWakeLock(currentIsPlaying)
                 val notification = buildMediaNotification()
@@ -125,15 +168,67 @@ class BackgroundPlaybackService : Service() {
                     PipPlaybackBridge.onSeekBy?.invoke(-10_000L)
                 }
 
+                override fun onSeekTo(pos: Long) {
+                    currentPositionMs = pos.coerceAtLeast(0L)
+                    PipPlaybackBridge.onSeekTo?.invoke(currentPositionMs)
+                    updateMediaSessionState()
+                }
+
+                override fun onSkipToNext() {
+                    val nextCb = PipPlaybackBridge.onNextEpisode
+                    if (nextCb != null) {
+                        nextCb.invoke()
+                    } else {
+                        PipPlaybackBridge.onSeekBy?.invoke(10_000L)
+                    }
+                }
+
                 override fun onStop() {
                     PipPlaybackBridge.onStopBackgroundPlayback?.invoke()
                     stopSelfSafely()
                 }
-            })
+            }, mainHandler)
             session.isActive = true
             mediaSession = session
         }.onFailure {
             Log.w(TAG, "MediaSession init failed: ${it.message}")
+        }
+    }
+
+    private fun loadArtworkAsync(url: String) {
+        if (url.isBlank() || url == loadingArtworkUrl) return
+        loadingArtworkUrl = url
+        artworkExecutor.execute {
+            val bmp = runCatching {
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 6000
+                    setRequestProperty("User-Agent", "Mozilla/5.0")
+                    doInput = true
+                }
+                conn.inputStream.use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                }?.let { raw ->
+                    // Center-crop cleanly to crisp square 256x256 for MediaStyle lock-screen artwork
+                    val size = minOf(raw.width, raw.height).coerceAtLeast(1)
+                    val x = (raw.width - size) / 2
+                    val y = (raw.height - size) / 2
+                    val square = Bitmap.createBitmap(raw, x, y, size, size)
+                    val scaled = if (size > 256) Bitmap.createScaledBitmap(square, 256, 256, true) else square
+                    if (square !== raw && square !== scaled) square.recycle()
+                    if (raw !== scaled) raw.recycle()
+                    scaled
+                }
+            }.getOrNull()
+            if (bmp != null) {
+                mainHandler.post {
+                    if (loadingArtworkUrl == url) {
+                        currentArtworkUrl = url
+                        currentArtworkBitmap = bmp
+                        updateSessionAndNotification()
+                    }
+                }
+            }
         }
     }
 
@@ -147,11 +242,16 @@ class BackgroundPlaybackService : Service() {
     private fun updateMediaSessionState() {
         val session = mediaSession ?: return
         runCatching {
-            val metadata = MediaMetadata.Builder()
+            val metaBuilder = MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, currentSubtitle)
-                .build()
-            session.setMetadata(metadata)
+            if (currentDurationMs > 0L) {
+                metaBuilder.putLong(MediaMetadata.METADATA_KEY_DURATION, currentDurationMs)
+            }
+            currentArtworkBitmap?.let { art ->
+                metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
+            }
+            session.setMetadata(metaBuilder.build())
 
             val stateCode = if (currentIsPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
             val actions = PlaybackState.ACTION_PLAY or
@@ -159,10 +259,12 @@ class BackgroundPlaybackService : Service() {
                 PlaybackState.ACTION_PLAY_PAUSE or
                 PlaybackState.ACTION_REWIND or
                 PlaybackState.ACTION_FAST_FORWARD or
+                PlaybackState.ACTION_SKIP_TO_NEXT or
+                PlaybackState.ACTION_SEEK_TO or
                 PlaybackState.ACTION_STOP
             val state = PlaybackState.Builder()
                 .setActions(actions)
-                .setState(stateCode, PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (currentIsPlaying) 1.0f else 0f)
+                .setState(stateCode, currentPositionMs.coerceAtLeast(0L), if (currentIsPlaying) 1.0f else 0f)
                 .build()
             session.setPlaybackState(state)
         }
@@ -216,6 +318,9 @@ class BackgroundPlaybackService : Service() {
             .setColor(0xFFE50914.toInt())
             .setContentTitle(currentTitle)
             .setContentText(currentSubtitle)
+            .apply {
+                currentArtworkBitmap?.let { setLargeIcon(it) }
+            }
             .setContentIntent(contentPi)
             .setOngoing(currentIsPlaying)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -305,6 +410,7 @@ class BackgroundPlaybackService : Service() {
             mediaSession?.release()
             mediaSession = null
         }
+        runCatching { artworkExecutor.shutdownNow() }
         super.onDestroy()
     }
 
@@ -325,6 +431,9 @@ class BackgroundPlaybackService : Service() {
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_SUBTITLE = "extra_subtitle"
         const val EXTRA_IS_PLAYING = "extra_is_playing"
+        const val EXTRA_ARTWORK_URL = "extra_artwork_url"
+        const val EXTRA_POSITION_MS = "extra_position_ms"
+        const val EXTRA_DURATION_MS = "extra_duration_ms"
 
         @Volatile
         var isServiceRunning: Boolean = false
@@ -334,14 +443,20 @@ class BackgroundPlaybackService : Service() {
             context: Context,
             title: String,
             subtitle: String,
-            isPlaying: Boolean
+            isPlaying: Boolean,
+            artworkUrl: String = "",
+            positionMs: Long = 0L,
+            durationMs: Long = 0L
         ) {
             val appCtx = context.applicationContext
             val intent = Intent(appCtx, BackgroundPlaybackService::class.java).apply {
                 action = if (isServiceRunning) ACTION_UPDATE_STATE else ACTION_START
                 putExtra(EXTRA_TITLE, title.ifBlank { "CineNova" })
-                putExtra(EXTRA_SUBTITLE, subtitle.ifBlank { "Playing in background" })
+                putExtra(EXTRA_SUBTITLE, subtitle.ifBlank { "CineNova Cinema" })
                 putExtra(EXTRA_IS_PLAYING, isPlaying)
+                putExtra(EXTRA_ARTWORK_URL, artworkUrl)
+                putExtra(EXTRA_POSITION_MS, positionMs.coerceAtLeast(0L))
+                putExtra(EXTRA_DURATION_MS, durationMs.coerceAtLeast(0L))
             }
             runCatching {
                 if (isServiceRunning) {
@@ -358,10 +473,13 @@ class BackgroundPlaybackService : Service() {
             context: Context,
             title: String,
             subtitle: String,
-            isPlaying: Boolean
+            isPlaying: Boolean,
+            artworkUrl: String = "",
+            positionMs: Long = 0L,
+            durationMs: Long = 0L
         ) {
             if (!isServiceRunning) return
-            startOrUpdate(context, title, subtitle, isPlaying)
+            startOrUpdate(context, title, subtitle, isPlaying, artworkUrl, positionMs, durationMs)
         }
 
         fun stop(context: Context) {
