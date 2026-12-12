@@ -11,6 +11,7 @@ import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -2237,6 +2238,7 @@ private fun YouTubeEmbedPlayerView(
             var bufferingSinceMs = 0;
             var pausedSinceMs = 0;
             var lastRecoveryAttemptMs = 0;
+            var bufferStallRecoveries = 0;
 
             function ytSetScale(s) {
               var el = document.querySelector('#wrap iframe') || document.getElementById('player');
@@ -2329,6 +2331,7 @@ private fun YouTubeEmbedPlayerView(
                       hasStarted = true;
                       bufferingSinceMs = 0;
                       pausedSinceMs = 0;
+                      bufferStallRecoveries = 0;
                     } else if (buffering) {
                       if (!bufferingSinceMs) bufferingSinceMs = Date.now();
                       pausedSinceMs = 0;
@@ -2369,12 +2372,24 @@ private fun YouTubeEmbedPlayerView(
             setInterval(function() {
               try {
                 if (!ytPlayer || !ytReady || !ytPlayer.getCurrentTime) return;
-                // Watchdog: if stuck buffering >7s OR unexpectedly paused in background while !userPaused, nudge playVideo()
+                // Watchdog: break infinite ~45s buffer stalls by nudging seekTo or reloading fresh stream at curPos
                 if (!userPaused && hasStarted) {
                   var nowMs = Date.now();
-                  if (bufferingSinceMs > 0 && (nowMs - bufferingSinceMs > 7000)) {
+                  if (bufferingSinceMs > 0 && (nowMs - bufferingSinceMs > 5500)) {
                     bufferingSinceMs = nowMs;
-                    try { ytPlayer.playVideo(); } catch (e) {}
+                    bufferStallRecoveries++;
+                    try {
+                      var curSec = ytPlayer.getCurrentTime ? (ytPlayer.getCurrentTime() || 0) : 0;
+                      if (bufferStallRecoveries >= 2 && $qVideoId && ytPlayer.loadVideoById) {
+                        bufferStallRecoveries = 0;
+                        ytPlayer.loadVideoById({ videoId: $qVideoId, startSeconds: Math.max(0, Math.floor(curSec)) });
+                      } else if (ytPlayer.seekTo) {
+                        ytPlayer.seekTo(Math.max(0, curSec + 0.15), true);
+                        if (ytPlayer.playVideo) ytPlayer.playVideo();
+                      } else if (ytPlayer.playVideo) {
+                        ytPlayer.playVideo();
+                      }
+                    } catch (e) {}
                   } else if (ytPlayer.getPlayerState && ytPlayer.getPlayerState() === 2 && (nowMs - lastRecoveryAttemptMs > 2200)) {
                     lastRecoveryAttemptMs = nowMs;
                     try { ytPlayer.playVideo(); } catch (e) {}
@@ -2464,7 +2479,14 @@ private fun YouTubeEmbedPlayerView(
                     domStorageEnabled = true
                     mediaPlaybackRequiresUserGesture = false
                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    userAgentString = MovieBoxDirectClient.CHROME_USER_AGENT
+                    // Match native Android Chromium engine cleanly (avoids Desktop UA vs Sec-CH-UA mismatch)
+                    userAgentString = WebSettings.getDefaultUserAgent(ctx)
+                        .replace("; wv)", ")")
+                        .replace("Version/4.0 ", "")
+                }
+                runCatching {
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                 }
                 addJavascriptInterface(jsBridge, "YtAndroid")
                 webChromeClient = WebChromeClient()
