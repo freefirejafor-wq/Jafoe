@@ -411,7 +411,7 @@ internal fun DetailResourcesSection(
     subtitlesExpanded: Boolean,
     allEpisodesExpanded: Boolean,
     sportsChannelDropdownExpanded: Boolean,
-    streamDialogueTranslateEnabled: Boolean = true,
+    streamDialogueTranslateEnabled: Boolean = false,
     onToggleSportsDropdown: (Boolean) -> Unit,
     onOpenResourceInfo: () -> Unit,
     onOpenLanguageSheet: () -> Unit,

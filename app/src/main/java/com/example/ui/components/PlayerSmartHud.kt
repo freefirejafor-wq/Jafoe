@@ -473,7 +473,7 @@ internal fun SmartPlayerSettingsDrawer(
     onOpenAddSubtitle: () -> Unit = {},
     onTranslateCaptionToBangla: (CaptionTrack) -> Unit = {},
     isTranslatingBangla: Boolean = false,
-    streamDialogueTranslateEnabled: Boolean = true,
+    streamDialogueTranslateEnabled: Boolean = false,
     onToggleStreamDialogueTranslate: () -> Unit = {},
     onTranslateMovieToBangla: () -> Unit = {},
     subtitleScale: Float = 1.0f,

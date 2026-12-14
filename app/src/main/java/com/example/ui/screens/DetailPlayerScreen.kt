@@ -139,7 +139,7 @@ fun DetailPlayerScreen(
     var downloadSheetVisible by remember { mutableStateOf(false) }
     var addSubtitleDialogVisible by remember { mutableStateOf(false) }
     var selectedBottomTab by remember { mutableIntStateOf(0) }
-    var streamDialogueTranslateEnabled by rememberSaveable { mutableStateOf(true) }
+    var streamDialogueTranslateEnabled by rememberSaveable { mutableStateOf(false) }
 
     val toggleStreamDialogueTranslate: () -> Unit = {
         streamDialogueTranslateEnabled = !streamDialogueTranslateEnabled

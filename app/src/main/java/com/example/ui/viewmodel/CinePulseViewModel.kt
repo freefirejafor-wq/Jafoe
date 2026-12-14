@@ -147,7 +147,7 @@ class CinePulseViewModel(
     private var streamJob: Job? = null
     private var captionResolveJob: Job? = null
     private var staffJob: Job? = null
-    private var userDisabledCaptionForSession: Boolean = false
+    private var userDisabledCaptionForSession: Boolean = true
     private var lastSavedProgressMs: Long = -1L
 
     init {
@@ -1459,7 +1459,7 @@ class CinePulseViewModel(
         streamJob?.cancel()
         captionResolveJob?.cancel()
         CineNovaAnalytics.logMediaOpen(item.title, item.mediaType.label, item.source)
-        userDisabledCaptionForSession = false
+        userDisabledCaptionForSession = true
         lastSavedProgressMs = -1L
 
         val historyMatch = (historyState.value as? UiState.Success)?.data?.firstOrNull {
@@ -1648,14 +1648,16 @@ class CinePulseViewModel(
                             streamError = null
                         )
                     }
-                    startBanglaCaptionResolution(
-                        item = detail.item,
-                        season = effectiveSeason,
-                        episode = effectiveEpisode,
-                        isMovie = resolvedIsMovie,
-                        initialCaptions = orderedEmbedded,
-                        streams = detail.streams
-                    )
+                    if (!userDisabledCaptionForSession) {
+                        startBanglaCaptionResolution(
+                            item = detail.item,
+                            season = effectiveSeason,
+                            episode = effectiveEpisode,
+                            isMovie = resolvedIsMovie,
+                            initialCaptions = orderedEmbedded,
+                            streams = detail.streams
+                        )
+                    }
                 } else if (!speculativeStarted || (currentStreams.isEmpty() && !_detailState.value.isStreamLoading)) {
                     loadStreamForEpisode(
                         item = detail.item,
@@ -1718,7 +1720,7 @@ class CinePulseViewModel(
 
     fun selectEpisode(season: Int, episode: Int) {
         val item = _detailState.value.selectedItem ?: return
-        userDisabledCaptionForSession = false
+        userDisabledCaptionForSession = true
         captionResolveJob?.cancel()
         _detailState.update {
             it.copy(
@@ -1807,7 +1809,7 @@ class CinePulseViewModel(
                     )
                 }
 
-                if (resolvedStreams.isNotEmpty()) {
+                if (resolvedStreams.isNotEmpty() && !userDisabledCaptionForSession) {
                     startBanglaCaptionResolution(
                         item = item,
                         season = season,
@@ -2427,7 +2429,7 @@ class CinePulseViewModel(
         streamJob?.cancel()
         captionResolveJob?.cancel()
         CineNovaAnalytics.logMediaOpen(download.title, download.mediaType, "offline")
-        userDisabledCaptionForSession = false
+        userDisabledCaptionForSession = true
         lastSavedProgressMs = -1L
 
         val historyMatch = (historyState.value as? UiState.Success)?.data?.firstOrNull {

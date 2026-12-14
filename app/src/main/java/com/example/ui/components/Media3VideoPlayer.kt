@@ -678,7 +678,7 @@ fun CinePulseVideoPlayer(
     onOpenAddSubtitle: () -> Unit = {},
     onTranslateCaptionToBangla: (CaptionTrack) -> Unit = {},
     isTranslatingBangla: Boolean = false,
-    streamDialogueTranslateEnabled: Boolean = true,
+    streamDialogueTranslateEnabled: Boolean = false,
     onToggleStreamDialogueTranslate: () -> Unit = {},
     onTranslateMovieToBangla: () -> Unit = {},
     onProgressUpdate: (positionMs: Long, durationMs: Long, force: Boolean) -> Unit,
