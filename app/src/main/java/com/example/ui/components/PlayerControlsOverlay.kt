@@ -1327,7 +1327,7 @@ internal fun CinedorPlayerControlsOverlay(
                 .padding(end = if (isFullscreen) 18.dp else 10.dp)
         )
 
-        // Netflix-style One-Tap "Skip Intro (+85s)" pill: appears cleanly for 10s inside 8s..90s intro window
+        // Netflix-style One-Tap "Skip Intro (+85s)" pill: appears cleanly for 5s inside 8s..90s intro window
         var introSkipped by remember(selectedStream.url) { mutableStateOf(false) }
         var introAutoHidden by remember(selectedStream.url) { mutableStateOf(false) }
         val inIntroWindow = !introSkipped &&
@@ -1338,7 +1338,7 @@ internal fun CinedorPlayerControlsOverlay(
             currentPositionMs in 8_000L..90_000L
         LaunchedEffect(inIntroWindow) {
             if (inIntroWindow && !introAutoHidden) {
-                delay(10_000L)
+                delay(5_000L)
                 introAutoHidden = true
             }
         }

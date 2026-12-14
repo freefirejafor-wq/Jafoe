@@ -354,9 +354,39 @@ fun HomeScreen(
             ?: pool.firstOrNull()
     }
 
+    // Smart Recommended Movies & Hot Picks (excludes watched items, balances MovieBox + MovieLinkBD)
+    val recommendedForYou = remember(
+        heroPool,
+        homeState.curatedShelves,
+        homeState.updates24h,
+        history,
+        watchlist,
+        newReleases2026,
+        trendingMovies,
+        successFeed?.banners
+    ) {
+        buildRecommendedHomeMovies(
+            candidates = heroPool +
+                homeState.curatedShelves
+                    .filterNot { it.id == "curated_music" || it.id == "yt_music_songs" || it.id == "yt_bangla_natok" }
+                    .flatMap { it.items } +
+                homeState.updates24h,
+            history = history,
+            watchlist = watchlist,
+            alreadyShownLeadTitles = (
+                successFeed?.banners.orEmpty().take(2).map { it.title } +
+                    newReleases2026.take(5).map { it.title } +
+                    trendingMovies.take(5).map { it.title }
+                ).map { it.lowercase().trim() }.toSet()
+        )
+    }
+    val hasTasteHistory = remember(history, watchlist) {
+        history.isNotEmpty() || watchlist.isNotEmpty()
+    }
+
     // Items not yet shown in top flagship shelves so bottom Most Popular stays 100% fresh & non-repetitive
-    val unseenPopularPool = remember(heroPool, newReleases2026, trendingMovies, topRatedMasterpieces, trendingSeries, animeShowcaseItems) {
-        val shownKeys = (newReleases2026 + trendingMovies + topRatedMasterpieces + trendingSeries + animeShowcaseItems)
+    val unseenPopularPool = remember(heroPool, newReleases2026, trendingMovies, recommendedForYou, topRatedMasterpieces, trendingSeries, animeShowcaseItems) {
+        val shownKeys = (newReleases2026 + trendingMovies + recommendedForYou + topRatedMasterpieces + trendingSeries + animeShowcaseItems)
             .map { it.title.lowercase().trim() }
             .toSet()
         heroPool.filterNot { it.title.lowercase().trim() in shownKeys }
@@ -794,6 +824,41 @@ fun HomeScreen(
                                                             onClick = { onOpenMedia(item) }
                                                         )
                                                     }
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(24.dp))
+                                        }
+                                    }
+
+                                    "recommended" -> if (recommendedForYou.size >= 3) {
+                                        item(key = "recommended_for_you") {
+                                            SectionHeaderRow(
+                                                title = "Recommended For You",
+                                                subtitle = if (hasTasteHistory) {
+                                                    "Movies & hot hits tailored to your taste"
+                                                } else {
+                                                    "Hot trending movies & dual-server picks"
+                                                },
+                                                actionLabel = seeAllText,
+                                                onActionClick = {
+                                                    onOpenSection("Recommended For You", "", recommendedForYou)
+                                                }
+                                            )
+                                            Spacer(modifier = Modifier.height(12.dp))
+                                            LazyRow(
+                                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                            ) {
+                                                itemsIndexed(
+                                                    recommendedForYou,
+                                                    key = { idx, item -> "rec_${item.source}_${item.id}_$idx" }
+                                                ) { _, item ->
+                                                    PosterCard(
+                                                        item = item,
+                                                        showNewBadge = item.year == "2026",
+                                                        highlightRating = (item.rating.toDoubleOrNull() ?: 0.0) >= 7.0,
+                                                        onClick = { onOpenMedia(item) }
+                                                    )
                                                 }
                                             }
                                             Spacer(modifier = Modifier.height(24.dp))
@@ -1379,6 +1444,75 @@ private fun FloatingHomeTopBar(
             }
         }
     }
+}
+
+private val TASTE_KEYWORDS = listOf(
+    "bengali", "bangla", "hindi", "bollywood", "south", "tamil", "telugu",
+    "action", "thriller", "horror", "romance", "comedy", "crime", "anime", "drama", "sci-fi"
+)
+
+/**
+ * Scores unwatched movie-first recommendations from MovieBox & MovieLinkBD using the user's
+ * watch history and watchlist types/keywords, while ensuring dual-server variety and avoiding
+ * repeating the top posters immediately above.
+ */
+private fun buildRecommendedHomeMovies(
+    candidates: List<MediaItem>,
+    history: List<WatchHistoryItem>,
+    watchlist: List<WatchlistItem>,
+    alreadyShownLeadTitles: Set<String>
+): List<MediaItem> {
+    val watchedIds = (history.map { it.contentId } + history.map { it.id }).toSet()
+    val watchedTitles = history.map { it.title.lowercase().trim() }.toSet()
+    val preferredMediaTypes = (history.take(12).map { it.mediaType } + watchlist.take(12).map { it.mediaType }).toSet()
+    val tasteBlob = buildString {
+        history.take(12).forEach { append(' ').append(it.title.lowercase()) }
+        watchlist.take(12).forEach {
+            append(' ').append(it.title.lowercase()).append(' ').append(it.languageBadge.lowercase())
+        }
+    }
+    val preferredKeywords = TASTE_KEYWORDS.filter { tasteBlob.contains(it) }
+
+    val scored = candidates
+        .asSequence()
+        .filter {
+            it.posterUrl.isNotBlank() &&
+                !it.source.equals("youtube", ignoreCase = true) &&
+                it.genres.none { g -> g.equals("music", ignoreCase = true) }
+        }
+        .filterNot { it.id in watchedIds || it.title.lowercase().trim() in watchedTitles }
+        .filterNot { it.title.lowercase().trim() in alreadyShownLeadTitles }
+        .distinctBy { it.title.lowercase().trim() }
+        .map { item ->
+            val text = "${item.title} ${item.languageBadge} ${item.country} ${item.genres.joinToString(" ")}".lowercase()
+            var score = 0
+            if (item.mediaType == MediaCategoryType.MOVIE) score += 16
+            if (item.mediaType.wireValue in preferredMediaTypes) score += 14
+            if (preferredKeywords.any { text.contains(it) }) score += 26
+            when (item.year) {
+                "2026" -> score += 22
+                "2025" -> score += 14
+                "2024" -> score += 6
+            }
+            val rating = item.rating.toDoubleOrNull() ?: 0.0
+            if (rating >= 7.5) score += 18 else if (rating >= 6.8) score += 10
+            if (item.source.equals("movielinkbd", ignoreCase = true)) score += 12
+            if (!item.title.contains("[CAM]", ignoreCase = true)) score += 10
+            item to score
+        }
+        .sortedByDescending { it.second }
+        .map { it.first }
+        .toList()
+
+    val mbRecs = scored.filterNot { it.source.equals("movielinkbd", ignoreCase = true) }
+    val mlbdRecs = scored.filter { it.source.equals("movielinkbd", ignoreCase = true) }
+    return buildList {
+        val maxLen = maxOf(mbRecs.size, mlbdRecs.size)
+        for (i in 0 until maxLen) {
+            if (i < mbRecs.size) add(mbRecs[i])
+            if (i < mlbdRecs.size) add(mlbdRecs[i])
+        }
+    }.take(16)
 }
 
 @Composable

@@ -59,11 +59,12 @@ class MovieLinkBdDirectClient {
         private const val CACHE_TTL_MS = 180_000L
 
         val HOSTS = listOf(
+            "https://movielinkbd.tv",
             "https://movielinkbd.at",
             "https://wth3zq.movielinkbd.at"
         )
 
-        const val DEFAULT_REFERER = "https://movielinkbd.at/"
+        const val DEFAULT_REFERER = "https://movielinkbd.tv/"
 
         private val CARD_START_REGEX = Regex("""<div\s+class="movie-card"[^>]*>""", RegexOption.IGNORE_CASE)
         private val HREF_REGEX = Regex("""href=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
@@ -220,7 +221,8 @@ class MovieLinkBdDirectClient {
                         val looksBlocked = res.code == 403 || body.contains("Just a moment...", ignoreCase = true)
                         if (res.isSuccessful && body.isNotBlank() && !looksBlocked) {
                             preferredHostIndex = idx
-                            return@withContext body to host
+                            val finalHost = "${res.request.url.scheme}://${res.request.url.host}"
+                            return@withContext body to finalHost
                         }
                         lastErr = IOException("Server 2 returned HTTP ${res.code}")
                     }
@@ -411,9 +413,15 @@ class MovieLinkBdDirectClient {
             .distinctBy { it.id }
             .take(8)
 
-        val trending = (topRanked + sections.firstOrNull()?.items.orEmpty())
+        val newPopular = sections.firstOrNull {
+            it.title.contains("new", ignoreCase = true) || it.title.contains("popular", ignoreCase = true)
+        }?.items.orEmpty()
+        val moviesShelf = sections.firstOrNull {
+            it.title.equals("Movies", ignoreCase = true)
+        }?.items.orEmpty()
+        val trending = (topRanked + newPopular + moviesShelf + sections.firstOrNull()?.items.orEmpty())
             .distinctBy { it.id }
-            .take(20)
+            .take(28)
 
         val feed = HomeFeed(
             banners = banners,
@@ -454,8 +462,12 @@ class MovieLinkBdDirectClient {
         }
 
     suspend fun getTrending(safeMode: Boolean = true): List<MediaItem> = withContext(Dispatchers.Default) {
-        val (html, baseHost) = fetchHtml("/mostwatch/7d")
-        parseMovieCards(html, baseHost, safeMode, maxItems = 30)
+        val mostWatched = runCatching {
+            val (html, baseHost) = fetchHtml("/mostwatch/7d")
+            parseMovieCards(html, baseHost, safeMode, maxItems = 30)
+        }.getOrDefault(emptyList())
+        if (mostWatched.isNotEmpty()) return@withContext mostWatched
+        runCatching { getHome(safeMode).trendingItems }.getOrDefault(emptyList())
     }
 
     suspend fun getCatalog(path: String, page: Int = 1, safeMode: Boolean = true): List<MediaItem> =

@@ -67,6 +67,7 @@ data class RemoteAppConfig(
             "sports",
             "new2026",
             "trending_movies",
+            "recommended",
             "top_rated",
             "trending_series",
             "spotlight",

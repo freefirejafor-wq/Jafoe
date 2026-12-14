@@ -207,7 +207,40 @@ class CinePulseApiClient(
                 if (i < mbClean.size) add(mbClean[i])
                 if (i < mlbdClean.size) add(mlbdClean[i])
             }
-        }.distinctBy { "${it.source.lowercase()}:${it.id.ifBlank { it.title.lowercase() }}" }
+            }.distinctBy { "${it.source.lowercase()}:${it.id.ifBlank { it.title.lowercase() }}" }
+    }
+
+    private fun normalizeMlbdSections(mlbdFeed: HomeFeed?): List<com.example.data.model.HomeSection> =
+        mlbdFeed?.sections.orEmpty().map { sec ->
+            sec.copy(
+                id = if (sec.id.startsWith("movielinkbd:")) sec.id else "movielinkbd:${sec.id}",
+                items = sec.items.map { it.copy(source = "movielinkbd") }
+            )
+        }
+
+    private fun interleaveHomeSections(
+        rawSections: List<com.example.data.model.HomeSection>,
+        hasTrending: Boolean
+    ): List<com.example.data.model.HomeSection> {
+        val deduped = rawSections
+            .map { sec ->
+                sec.copy(items = sec.items.distinctBy { it.title.lowercase().trim() })
+            }
+            .filter { sec ->
+                val lowerTitle = sec.title.lowercase()
+                sec.items.size >= 3 &&
+                    !(hasTrending && (lowerTitle == "trending" || lowerTitle == "trending now"))
+            }
+            .distinctBy { sec -> sec.title.lowercase().trim() }
+        val mbSecs = deduped.filterNot { it.items.firstOrNull()?.source.equals("movielinkbd", ignoreCase = true) }
+        val mlbdSecs = deduped.filter { it.items.firstOrNull()?.source.equals("movielinkbd", ignoreCase = true) }
+        return buildList {
+            val maxLen = maxOf(mbSecs.size, mlbdSecs.size)
+            for (i in 0 until maxLen) {
+                if (i < mbSecs.size) add(mbSecs[i])
+                if (i < mlbdSecs.size) add(mlbdSecs[i])
+            }
+        }
     }
 
     suspend fun getHome(
@@ -280,13 +313,13 @@ class CinePulseApiClient(
             // Wait for fast MovieBox Direct first, then apply ONE shared deadline so both sites merge cleanly
             val directFeed = withTimeoutOrNull(2800L) { directDeferred.await() }
             val hasFastPrimary = directFeed != null && (directFeed.sections.isNotEmpty() || directFeed.banners.isNotEmpty())
-            val sharedGraceMs = if (hasFastPrimary) 1600L else 4200L
+            val sharedGraceMs = if (hasFastPrimary) 2600L else 4800L
             val mergeDeadlineAt = System.currentTimeMillis() + sharedGraceMs
             fun remainingMs(minMs: Long = 120L): Long =
                 (mergeDeadlineAt - System.currentTimeMillis()).coerceAtLeast(minMs)
 
             val workerFeed = withTimeoutOrNull(remainingMs(if (hasFastPrimary) 300L else 2800L)) { workerDeferred.await() }
-            val directMlbdFeed = withTimeoutOrNull(remainingMs(if (source == ContentSource.MOVIELINKBD) 3600L else 800L)) {
+            val directMlbdFeed = withTimeoutOrNull(remainingMs(if (source == ContentSource.MOVIELINKBD) 5200L else 2400L)) {
                 directMlbdDeferred.await()
             }
             val workerMlbdFeed = if (directMlbdFeed != null && (directMlbdFeed.sections.isNotEmpty() || directMlbdFeed.banners.isNotEmpty())) {
@@ -312,12 +345,7 @@ class CinePulseApiClient(
             if (primary != null) {
                 val mergeBothSites = source == ContentSource.ALL
                 val mlbdBanners = mlbdFeed?.banners.orEmpty().map { it.copy(source = "movielinkbd") }
-                val mlbdSections = mlbdFeed?.sections.orEmpty().map { sec ->
-                    sec.copy(
-                        id = if (sec.id.startsWith("movielinkbd:")) sec.id else "movielinkbd:${sec.id}",
-                        items = sec.items.map { it.copy(source = "movielinkbd") }
-                    )
-                }
+                val mlbdSections = normalizeMlbdSections(mlbdFeed)
 
                 val mergedBanners = if (mergeBothSites) {
                     val primaryMbBanners = (primary.banners + directFeed?.banners.orEmpty())
@@ -342,26 +370,10 @@ class CinePulseApiClient(
                 }
 
                 val cleanedSections = if (mergeBothSites) {
-                    val allRawSections = primary.sections + directFeed?.sections.orEmpty() + mlbdSections
-                    val deduped = allRawSections
-                        .map { sec ->
-                            sec.copy(items = sec.items.distinctBy { it.title.lowercase().trim() })
-                        }
-                        .filter { sec ->
-                            val lowerTitle = sec.title.lowercase()
-                            sec.items.size >= 3 &&
-                                !(mergedTrending.isNotEmpty() && (lowerTitle == "trending" || lowerTitle == "trending now"))
-                        }
-                        .distinctBy { sec -> sec.title.lowercase().trim() }
-                    val mbSecs = deduped.filterNot { it.items.firstOrNull()?.source.equals("movielinkbd", ignoreCase = true) }
-                    val mlbdSecs = deduped.filter { it.items.firstOrNull()?.source.equals("movielinkbd", ignoreCase = true) }
-                    buildList {
-                        val maxLen = maxOf(mbSecs.size, mlbdSecs.size)
-                        for (i in 0 until maxLen) {
-                            if (i < mbSecs.size) add(mbSecs[i])
-                            if (i < mlbdSecs.size) add(mlbdSecs[i])
-                        }
-                    }
+                    interleaveHomeSections(
+                        rawSections = primary.sections + directFeed?.sections.orEmpty() + mlbdSections,
+                        hasTrending = mergedTrending.isNotEmpty()
+                    )
                 } else {
                     primary.sections
                         .map { sec -> sec.copy(items = sec.items.distinctBy { it.title.lowercase().trim() }) }
@@ -449,6 +461,65 @@ class CinePulseApiClient(
         }
         feed
         }
+    }
+
+    /**
+     * Background supplement if MovieLinkBD timed out during a cold fast primary load so Server 2
+     * movies & series still merge silently into Home on slow networks.
+     */
+    suspend fun enrichHomeFeedWithMovieLinkBd(
+        baseFeed: HomeFeed,
+        source: ContentSource,
+        language: ContentLanguage,
+        safeMode: Boolean
+    ): HomeFeed? = withContext(Dispatchers.Default) {
+        if (source != ContentSource.ALL) return@withContext null
+        val alreadyHasMlbd = baseFeed.trendingItems.any { it.source.equals("movielinkbd", ignoreCase = true) } &&
+            baseFeed.sections.any { sec -> sec.items.any { it.source.equals("movielinkbd", ignoreCase = true) } }
+        if (alreadyHasMlbd) return@withContext null
+
+        val mlbdHome = runCatching { movieLinkBdDirect.getHome(safeMode) }.getOrNull() ?: return@withContext null
+        if (mlbdHome.sections.isEmpty() && mlbdHome.trendingItems.isEmpty()) return@withContext null
+
+        val mlbdTrendingExtra = runCatching { movieLinkBdDirect.getTrending(safeMode) }.getOrDefault(emptyList())
+        val mlbdBanners = mlbdHome.banners.map { it.copy(source = "movielinkbd") }
+        val mlbdSections = normalizeMlbdSections(mlbdHome)
+
+        val mergedBanners = interleaveDualSite(
+            baseFeed.banners.filterNot { it.source.equals("movielinkbd", ignoreCase = true) },
+            baseFeed.banners.filter { it.source.equals("movielinkbd", ignoreCase = true) } + mlbdBanners
+        ).take(10)
+
+        val mergedTrending = interleaveDualSite(
+            baseFeed.trendingItems.filterNot { it.source.equals("movielinkbd", ignoreCase = true) },
+            baseFeed.trendingItems.filter { it.source.equals("movielinkbd", ignoreCase = true) } +
+                mlbdHome.trendingItems + mlbdTrendingExtra
+        )
+
+        val ytSections = baseFeed.sections.filter { it.id.startsWith("yt_") }
+        val nonYtSections = baseFeed.sections.filterNot { it.id.startsWith("yt_") }
+        val cleanedNonYt = interleaveHomeSections(nonYtSections + mlbdSections, mergedTrending.isNotEmpty())
+        val finalSections = buildList {
+            if (cleanedNonYt.isNotEmpty()) add(cleanedNonYt.first())
+            addAll(ytSections)
+            if (cleanedNonYt.size > 1) addAll(cleanedNonYt.drop(1))
+        }
+
+        val mergedUpcoming = interleaveDualSite(
+            baseFeed.upcomingItems.filterNot { it.source.equals("movielinkbd", ignoreCase = true) },
+            baseFeed.upcomingItems.filter { it.source.equals("movielinkbd", ignoreCase = true) } + mlbdHome.upcomingItems
+        )
+
+        val enriched = baseFeed.copy(
+            banners = mergedBanners,
+            sections = finalSections,
+            upcomingItems = mergedUpcoming,
+            trendingItems = mergedTrending
+        )
+        val cacheKey = "${source.apiValue}:${language.code}:$safeMode"
+        homeCache[cacheKey] = TimedCacheEntry(enriched, System.currentTimeMillis() + CACHE_TTL_MS)
+        saveHomeToDiskCache(cacheKey, enriched)
+        enriched
     }
 
     suspend fun getCachedHome(
@@ -780,11 +851,24 @@ class CinePulseApiClient(
 
         val specs = listOf(
             ShelfSpec("curated_new_2026", "New Releases 2026", "genre:new2026") {
-                val movies2026 = runCatching { movieBoxDirect.filter("movies", "", "2026", 1, lang, safeMode) }
-                    .getOrDefault(emptyList())
-                val series2026 = runCatching { movieBoxDirect.filter("tv", "", "2026", 1, lang, safeMode) }
-                    .getOrDefault(emptyList())
-                val merged = interleaveDualSite(movies2026, series2026)
+                val movies2026 = runCatching {
+                    if (source == ContentSource.MOVIELINKBD) emptyList()
+                    else movieBoxDirect.filter("movies", "", "2026", 1, lang, safeMode)
+                }.getOrDefault(emptyList())
+                val series2026 = runCatching {
+                    if (source == ContentSource.MOVIELINKBD) emptyList()
+                    else movieBoxDirect.filter("tv", "", "2026", 1, lang, safeMode)
+                }.getOrDefault(emptyList())
+                val mlbdFresh = runCatching {
+                    if (source == ContentSource.MOVIEBOX) emptyList()
+                    else {
+                        val mlbdHome = movieLinkBdDirect.getHome(safeMode)
+                        (mlbdHome.trendingItems + mlbdHome.sections.flatMap { it.items })
+                            .filter { it.year == "2026" || it.year == "2025" }
+                    }
+                }.getOrDefault(emptyList())
+                val mbMerged = interleaveDualSite(movies2026, series2026)
+                val merged = interleaveDualSite(mbMerged, mlbdFresh)
                 // Prefer crisp HD releases ahead of CAM prints
                 val (cleanHd, camPrints) = merged.partition { !it.title.contains("[CAM]", ignoreCase = true) }
                 (cleanHd + camPrints).distinctBy { it.title.lowercase().trim() }
@@ -801,15 +885,33 @@ class CinePulseApiClient(
                 if (source == ContentSource.MOVIELINKBD) {
                     runCatching { movieLinkBdDirect.search("Bangla", 1, safeMode) }.getOrDefault(emptyList())
                 } else {
-                    runCatching { movieBoxDirect.filter("movies", "Bengali", "", 1, lang, safeMode) }
+                    val mbBangla = runCatching { movieBoxDirect.filter("movies", "Bengali", "", 1, lang, safeMode) }
                         .getOrDefault(emptyList())
                         .ifEmpty { runCatching { movieBoxDirect.search("Bengali", 1, lang, safeMode) }.getOrDefault(emptyList()) }
+                    val mlbdBangla = if (source == ContentSource.ALL) {
+                        runCatching { movieLinkBdDirect.search("Bangla", 1, safeMode) }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+                    interleaveDualSite(mbBangla, mlbdBangla)
                 }
             },
-            ShelfSpec("curated_bollywood", "Bollywood Blockbusters", "genre:bollywood") {
-                runCatching { movieBoxDirect.filter("movies", "Bollywood", "", 1, lang, safeMode) }
-                    .getOrDefault(emptyList())
-                    .ifEmpty { runCatching { movieBoxDirect.search("Hindi", 1, lang, safeMode) }.getOrDefault(emptyList()) }
+            ShelfSpec("curated_bollywood", "Bollywood & South Hits", "genre:bollywood") {
+                val mbBollywood = runCatching {
+                    if (source == ContentSource.MOVIELINKBD) emptyList()
+                    else movieBoxDirect.filter("movies", "Bollywood", "", 1, lang, safeMode)
+                        .ifEmpty { movieBoxDirect.search("Hindi", 1, lang, safeMode) }
+                }.getOrDefault(emptyList())
+                val mlbdIndian = if (source != ContentSource.MOVIEBOX) {
+                    runCatching {
+                        movieLinkBdDirect.getHome(safeMode).sections.firstOrNull {
+                            it.title.contains("south", ignoreCase = true) || it.title.contains("hindi", ignoreCase = true)
+                        }?.items.orEmpty()
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                interleaveDualSite(mbBollywood, mlbdIndian)
             },
             ShelfSpec("curated_music", "Trending Songs & Music", "music") {
                 runCatching { movieBoxDirect.filter("music", "", "", 1, lang, safeMode) }

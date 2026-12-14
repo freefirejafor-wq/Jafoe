@@ -427,6 +427,23 @@ class CinePulseViewModel(
                             isLoadingDiscoverMore = false
                         )
                     }
+                    // If Server 2 (MovieLinkBD) timed out during cold fast load, merge it silently in background
+                    val mlbdSupplementJob = launch {
+                        val enriched = runCatching {
+                            apiClient.enrichHomeFeedWithMovieLinkBd(
+                                baseFeed = feed,
+                                source = prefs.source,
+                                language = prefs.language,
+                                safeMode = prefs.safeMode
+                            )
+                        }.getOrNull()
+                        if (enriched != null) {
+                            _homeState.update { cur ->
+                                val currentData = (cur.feedState as? UiState.Success)?.data
+                                if (currentData != null) cur.copy(feedState = UiState.Success(enriched)) else cur
+                            }
+                        }
+                    }
                     // Load extra curated shelves gently AFTER visible hero & posters finish loading
                     curatedShelvesJob?.cancel()
                     curatedShelvesJob = viewModelScope.launch {
@@ -447,6 +464,7 @@ class CinePulseViewModel(
                     }
                     updatesJob.join()
                     leaguesJob.join()
+                    mlbdSupplementJob.join()
                 }
             } catch (e: CancellationException) {
                 throw e
