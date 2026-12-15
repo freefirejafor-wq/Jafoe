@@ -237,7 +237,7 @@ class MainActivity : ComponentActivity() {
                             .build()
                     }
                     .respectCacheHeaders(false)
-                    .crossfade(60)
+                    .crossfade(false)
                     .build()
                     .also { sharedImageLoader = it }
             }

@@ -147,7 +147,7 @@ fun CinedorPosterImage(
                     .allowHardware(true)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
-                    .crossfade(60)
+                    .crossfade(false)
                     .build()
             }
             AsyncImage(
@@ -237,7 +237,7 @@ fun PosterCard(
     showNewBadge: Boolean = false,
     highlightRating: Boolean = false
 ) {
-    val posterShape = RoundedCornerShape(10.dp)
+    val posterShape = RoundedCornerShape(8.dp)
     val badgeText = remember(item.languageBadge, item.qualityBadge) {
         formatShortPosterBadge(item.languageBadge.ifBlank { item.qualityBadge })
     }
@@ -256,7 +256,7 @@ fun PosterCard(
                 .aspectRatio(0.67f)
                 .clip(posterShape)
                 .background(ObsidianCard)
-                .border(0.5.dp, GlassSoftRim, posterShape)
+                .border(0.6.dp, Color.White.copy(alpha = 0.11f), posterShape)
         ) {
             CinedorPosterImage(
                 primaryUrl = item.posterUrl,

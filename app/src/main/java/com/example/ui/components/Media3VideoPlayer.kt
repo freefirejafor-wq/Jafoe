@@ -690,6 +690,7 @@ fun CinePulseVideoPlayer(
     autoPlayNextEpisode: Boolean = true,
     isInPipMode: Boolean = false,
     onEnterPip: (() -> Unit)? = null,
+    isMovieLinkBdSource: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1145,9 +1146,17 @@ fun CinePulseVideoPlayer(
         }
     }
 
-    LaunchedEffect(exoPlayer) {
+    LaunchedEffect(exoPlayer, stream.url, isMovieLinkBdSource, initialPositionMs) {
         if (exoPlayer == null) return@LaunchedEffect
         var lastSavedAtMs = System.currentTimeMillis()
+        var mlbdIntroAudioMuted = false
+        var mlbdIntroCleared = initialPositionMs >= 6_500L
+        if (isMovieLinkBdSource && !mlbdIntroCleared) {
+            exoPlayer.volume = 0f
+            mlbdIntroAudioMuted = true
+        } else {
+            exoPlayer.volume = 1f
+        }
         while (true) {
             val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
             val buf = exoPlayer.bufferedPosition.coerceAtLeast(0L)
@@ -1156,6 +1165,19 @@ fun CinePulseVideoPlayer(
             bufferedPositionMs = buf
             if (dur > 0L) durationMs = dur
             if (pos > 0L) preservedPositionMs = pos
+
+            if (isMovieLinkBdSource) {
+                if (!mlbdIntroCleared && pos >= 7_000L) {
+                    mlbdIntroCleared = true
+                    if (mlbdIntroAudioMuted) {
+                        mlbdIntroAudioMuted = false
+                        exoPlayer.volume = 1f
+                    }
+                } else if (!mlbdIntroCleared && pos in 0L..6_999L && !mlbdIntroAudioMuted) {
+                    mlbdIntroAudioMuted = true
+                    exoPlayer.volume = 0f
+                }
+            }
 
             val now = System.currentTimeMillis()
             if (exoPlayer.isPlaying && dur > 0L && now - lastSavedAtMs >= 8_000L) {

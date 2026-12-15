@@ -182,7 +182,7 @@ fun HomeScreen(
     LaunchedEffect(successFeed, heroBanners) {
         val feed = successFeed ?: return@LaunchedEffect
         val loader = Coil.imageLoader(context)
-        heroBanners.firstOrNull()?.let { banner ->
+        heroBanners.take(2).forEach { banner ->
             val heroUrl = banner.backdropUrl.ifBlank { banner.posterUrl }.trim()
             if (heroUrl.isNotBlank()) {
                 loader.enqueue(
@@ -200,9 +200,9 @@ fun HomeScreen(
                 )
             }
         }
-        val firstVisiblePosters = feed.trendingItems
-            .take(6)
+        val firstVisiblePosters = (feed.trendingItems + feed.sections.flatMap { it.items })
             .distinctBy { it.posterUrl }
+            .take(14)
         firstVisiblePosters.forEach { posterItem ->
             val url = posterItem.posterUrl.ifBlank { posterItem.backdropUrl }.trim()
             if (url.isNotBlank()) {

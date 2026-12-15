@@ -321,9 +321,21 @@ internal fun DetailHeaderMetaSection(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item {
-                DetailActionPill(
+        // Full-width Netflix-style uniform action bar (zero right-edge clipping)
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = ObsidianCard,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(0.7.dp, GlassSoftRim, RoundedCornerShape(14.dp))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                DetailQuickAction(
                     icon = if (isInWatchlist) Icons.Rounded.Check else CinedorIcons.PlaylistAdd,
                     label = stringResource(if (isInWatchlist) R.string.in_my_list else R.string.my_list),
                     active = isInWatchlist,
@@ -331,69 +343,57 @@ internal fun DetailHeaderMetaSection(
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         onToggleWatchlist()
                     },
-                    testTag = "detail_watchlist_button"
+                    testTag = "detail_watchlist_button",
+                    modifier = Modifier.weight(1f)
                 )
-            }
-            item {
-                DetailActionPill(
-                    icon = Icons.Rounded.Share,
-                    label = stringResource(R.string.share),
-                    active = false,
-                    onClick = onShare,
-                    testTag = "detail_share_button"
-                )
-            }
-            if (!isSportsLiveItem && !isYouTubeItem) {
-                item {
+                if (!isSportsLiveItem && !isYouTubeItem) {
                     val dlLabel = when {
-                        isDownloadDone -> "Downloaded"
+                        isDownloadDone -> "Vault"
                         isDownloadActive -> "${currentDownloadRecord?.progressPercent ?: 0}%"
                         else -> stringResource(R.string.detail_download)
                     }
-                    DetailActionPill(
+                    DetailQuickAction(
                         icon = if (isDownloadDone) CinedorIcons.DownloadDone else CinedorIcons.Download,
                         label = dlLabel,
                         active = isDownloadDone || isDownloadActive,
-                        onClick = onDownloadClick,
-                        testTag = "detail_download_pill"
+                        onClick = if (isDownloadDone) onViewDownloads else onDownloadClick,
+                        testTag = "detail_download_pill",
+                        modifier = Modifier.weight(1f)
                     )
                 }
-                item {
-                    DetailActionPill(
-                        icon = CinedorIcons.FolderCopy,
-                        label = stringResource(R.string.nav_downloads),
-                        active = false,
-                        onClick = onViewDownloads,
-                        testTag = "detail_view_downloads_pill"
-                    )
-                }
-            }
-            if (!isPlayingOfflineNow && !isYouTubeItem) {
-                item {
-                    DetailActionPill(
+                if (!isPlayingOfflineNow && !isYouTubeItem) {
+                    DetailQuickAction(
                         icon = Icons.Rounded.Refresh,
-                        label = if (isSportsLiveItem) "Refresh Live" else "Switch Server",
+                        label = if (isSportsLiveItem) "Refresh" else "Server",
                         active = false,
                         onClick = onRetryStream,
-                        testTag = "detail_refresh_stream"
+                        testTag = "detail_refresh_stream",
+                        modifier = Modifier.weight(1f)
                     )
                 }
-            }
-            if (!isYouTubeItem) {
-                item {
+                if (!isYouTubeItem) {
                     val ccPillLabel = when {
-                        isTranslatingBangla -> "বাংলা হচ্ছে…"
-                        selectedCaption != null -> selectedCaption.label
-                        else -> stringResource(R.string.detail_subtitles)
+                        isTranslatingBangla -> "বাংলা…"
+                        selectedCaption != null -> "CC On"
+                        else -> "Subtitles"
                     }
-                    DetailActionPill(
+                    DetailQuickAction(
                         icon = CinedorIcons.ClosedCaption,
                         label = ccPillLabel,
                         active = selectedCaption != null || isTranslatingBangla,
                         onClick = onToggleSubtitlesPanel,
-                        testTag = "detail_subtitles_toggle"
+                        testTag = "detail_subtitles_toggle",
+                        modifier = Modifier.weight(1f)
                     )
                 }
+                DetailQuickAction(
+                    icon = Icons.Rounded.Share,
+                    label = stringResource(R.string.share),
+                    active = false,
+                    onClick = onShare,
+                    testTag = "detail_share_button",
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -448,7 +448,15 @@ internal fun DetailResourcesSection(
     }
     val activeDub = availableDubs.firstOrNull { it.isCurrent } ?: availableDubs.first()
 
-    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = ObsidianCard.copy(alpha = 0.72f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .border(0.7.dp, GlassSoftRim, RoundedCornerShape(14.dp))
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -457,7 +465,7 @@ internal fun DetailResourcesSection(
                 text = if (isSportsLiveItem) "Live Channels" else "Resources",
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
+                    fontSize = 17.sp
                 ),
                 color = TextPrimary
             )
@@ -499,12 +507,10 @@ internal fun DetailResourcesSection(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (isSportsLiveItem) {
                 if (state.streams.size > 1) {
@@ -990,6 +996,7 @@ internal fun DetailResourcesSection(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1205,47 +1212,47 @@ private fun ResourceSelectorChip(
 }
 
 @Composable
-private fun DetailActionPill(
+private fun DetailQuickAction(
     icon: ImageVector,
     label: String,
     active: Boolean,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (active) PureWhite else ObsidianCard,
-        modifier = Modifier
-            .height(38.dp)
-            .border(
-                0.7.dp,
-                if (active) PureWhite else GlassSoftRim,
-                RoundedCornerShape(10.dp)
-            )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
             .clip(RoundedCornerShape(10.dp))
+            .then(
+                if (active) {
+                    Modifier.background(PureWhite.copy(alpha = 0.12f))
+                } else {
+                    Modifier
+                }
+            )
             .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 4.dp)
             .testTag(testTag)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (active) OnPureWhite else PureWhite,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = 13.sp
-                ),
-                color = if (active) OnPureWhite else PureWhite
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (active) CinemaRed else PureWhite,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 11.sp
+            ),
+            color = if (active) PureWhite else TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

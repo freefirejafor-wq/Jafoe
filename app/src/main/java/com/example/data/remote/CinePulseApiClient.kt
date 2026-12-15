@@ -67,7 +67,7 @@ class CinePulseApiClient(
         const val BASE_URL = "https://inepulse-edge.siamvai9474737.workers.dev"
         private const val PLACEHOLDER_KEY = "YOUR_CINEPULSE_API_KEY"
         private const val CACHE_TTL_MS = 180_000L
-        private const val DISK_HOME_CACHE_MAX_AGE_MS = 6L * 60L * 60L * 1000L
+        private const val DISK_HOME_CACHE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
 
         @Volatile
         var currentActiveApiKey: String = sanitizeKey(BuildConfig.CINEPULSE_API_KEY)
@@ -310,16 +310,16 @@ class CinePulseApiClient(
             val trendingDeferred = async { runCatching { getTrending(source, safeMode, language.code) }.getOrDefault(emptyList()) }
             val youtubeDeferred = async { runCatching { youTubeFeed.fetchFeeds(forceRefresh) }.getOrNull() }
 
-            // Wait for fast MovieBox Direct first, then apply ONE shared deadline so both sites merge cleanly
-            val directFeed = withTimeoutOrNull(2800L) { directDeferred.await() }
+            // Wait for fast MovieBox Direct first, then keep cold wait ultra-snappy (background supplement merges slower sites)
+            val directFeed = withTimeoutOrNull(2200L) { directDeferred.await() }
             val hasFastPrimary = directFeed != null && (directFeed.sections.isNotEmpty() || directFeed.banners.isNotEmpty())
-            val sharedGraceMs = if (hasFastPrimary) 2600L else 4800L
+            val sharedGraceMs = if (hasFastPrimary) 450L else 3800L
             val mergeDeadlineAt = System.currentTimeMillis() + sharedGraceMs
-            fun remainingMs(minMs: Long = 120L): Long =
+            fun remainingMs(minMs: Long = 100L): Long =
                 (mergeDeadlineAt - System.currentTimeMillis()).coerceAtLeast(minMs)
 
-            val workerFeed = withTimeoutOrNull(remainingMs(if (hasFastPrimary) 300L else 2800L)) { workerDeferred.await() }
-            val directMlbdFeed = withTimeoutOrNull(remainingMs(if (source == ContentSource.MOVIELINKBD) 5200L else 2400L)) {
+            val workerFeed = withTimeoutOrNull(remainingMs(if (hasFastPrimary) 180L else 2400L)) { workerDeferred.await() }
+            val directMlbdFeed = withTimeoutOrNull(remainingMs(if (source == ContentSource.MOVIELINKBD) 4500L else 350L)) {
                 directMlbdDeferred.await()
             }
             val workerMlbdFeed = if (directMlbdFeed != null && (directMlbdFeed.sections.isNotEmpty() || directMlbdFeed.banners.isNotEmpty())) {

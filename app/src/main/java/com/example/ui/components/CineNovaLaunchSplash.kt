@@ -68,36 +68,36 @@ fun CineNovaLaunchSplash(
     LaunchedEffect(isExiting) {
         if (!isExiting) {
             launch {
-                logoAlpha.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
+                logoAlpha.animateTo(1f, tween(160, easing = FastOutSlowInEasing))
             }
             launch {
                 logoScale.animateTo(
                     targetValue = 1f,
                     animationSpec = spring(
-                        dampingRatio = 0.78f,
-                        stiffness = Spring.StiffnessMediumLow
+                        dampingRatio = 0.82f,
+                        stiffness = Spring.StiffnessMedium
                     )
                 )
             }
             launch {
-                delay(120)
-                wordmarkAlpha.animateTo(1f, tween(320, easing = FastOutSlowInEasing))
+                delay(50)
+                wordmarkAlpha.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
             }
             launch {
-                delay(120)
-                wordmarkOffsetY.animateTo(0f, tween(340, easing = FastOutSlowInEasing))
+                delay(50)
+                wordmarkOffsetY.animateTo(0f, tween(180, easing = FastOutSlowInEasing))
             }
             launch {
-                delay(160)
-                lineProgress.animateTo(1f, tween(680, easing = FastOutSlowInEasing))
+                delay(60)
+                lineProgress.animateTo(1f, tween(280, easing = FastOutSlowInEasing))
             }
-            delay(920)
+            delay(320)
             isExiting = true
         } else {
             launch {
-                exitScale.animateTo(1.03f, tween(220, easing = FastOutSlowInEasing))
+                exitScale.animateTo(1.03f, tween(140, easing = FastOutSlowInEasing))
             }
-            exitAlpha.animateTo(0f, tween(220, easing = FastOutSlowInEasing))
+            exitAlpha.animateTo(0f, tween(140, easing = FastOutSlowInEasing))
             onFinished()
         }
     }
