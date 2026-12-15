@@ -10,6 +10,7 @@ import com.example.data.model.ContentLanguage
 import com.example.data.model.ContentSource
 import com.example.data.model.FilterOptions
 import com.example.data.model.HomeFeed
+import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaDetail
 import com.example.data.model.MediaItem
 import com.example.data.model.CastMember

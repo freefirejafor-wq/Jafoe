@@ -37,6 +37,7 @@ import java.net.InetAddress
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Direct MovieBox + Sports API engine with sticky fastest-host selection, 4-host failover,
@@ -287,7 +288,7 @@ class MovieBoxDirectClient {
         }
         var lastError: Exception? = null
         var retriedTokenRefresh = false
-        @Volatile var terminalNotFound = false
+        val terminalNotFound = AtomicBoolean(false)
 
         fun buildReq(host: String): Request {
             val urlBuilder = (host + path).toHttpUrl().newBuilder()
@@ -355,7 +356,7 @@ class MovieBoxDirectClient {
                                 shouldRetryWithFreshToken = true
                             } else {
                                 if (res.code == 404 && body.contains("TARGET_NOT_FOUND", ignoreCase = true)) {
-                                    terminalNotFound = true
+                                    terminalNotFound.set(true)
                                 }
                                 lastError = IOException("Host $host returned HTTP ${res.code}")
                             }
@@ -411,11 +412,11 @@ class MovieBoxDirectClient {
                 firstWin
             }
             if (racedWinner != null) return@withContext racedWinner
-            if (!terminalNotFound) {
+            if (!terminalNotFound.get()) {
                 for ((hostIdx, host) in hosts.drop(2)) {
                     val res = tryHost(hostIdx, host)
                     if (res != null) return@withContext res
-                    if (terminalNotFound) break
+                    if (terminalNotFound.get()) break
                 }
             }
         } else {
