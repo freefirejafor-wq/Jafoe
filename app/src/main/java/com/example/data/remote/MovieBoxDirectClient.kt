@@ -374,7 +374,7 @@ class MovieBoxDirectClient {
         // Hedged fastest-mirror race: tries primary host immediately; if >700ms slow, races backup mirror in parallel
         if (hosts.size >= 2) {
             val winner = CompletableDeferred<Pair<String, Long>?>()
-            supervisorScope {
+            val racedWinner = supervisorScope {
                 val primaryJob = launch(Dispatchers.IO) {
                     val res = tryHost(hosts[0].first, hosts[0].second)
                     if (res != null) winner.complete(res)
@@ -395,8 +395,9 @@ class MovieBoxDirectClient {
                 primaryJob.cancel()
                 hedgeJob.cancel()
                 watcher.cancel()
-                if (firstWin != null) return@withContext firstWin
+                firstWin
             }
+            if (racedWinner != null) return@withContext racedWinner
             for ((hostIdx, host) in hosts.drop(2)) {
                 val res = tryHost(hostIdx, host)
                 if (res != null) return@withContext res
