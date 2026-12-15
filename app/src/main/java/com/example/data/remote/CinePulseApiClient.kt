@@ -1666,9 +1666,17 @@ class CinePulseApiClient(
             else emptyList<CommentItem>() to 0
         }
 
+        val dubsDeferred = async {
+            if (!isMovieLinkBdSource && item.title.isNotBlank()) {
+                runCatching { movieBoxDirect.discoverSiblingDubs(item, lang, safeMode) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+        }
+
         val workerDetail = detailDeferred.await()
         if (workerDetail != null) {
-            val baseWorkerDetail = if (
+            val withSeasons = if (
                 !isMovieLinkBdSource &&
                 hasNumericId &&
                 item.mediaType != MediaCategoryType.MOVIE &&
@@ -1685,6 +1693,12 @@ class CinePulseApiClient(
             } else {
                 workerDetail
             }
+            val resolvedDubs = if (withSeasons.dubs.size > 1) {
+                withSeasons.dubs
+            } else {
+                dubsDeferred.await().ifEmpty { withSeasons.dubs }
+            }
+            val baseWorkerDetail = withSeasons.copy(dubs = resolvedDubs)
             val decoratedStreams = if (baseWorkerDetail.streams.isNotEmpty() && isMovieBoxSource) {
                 MovieBoxDirectClient.attachPlaybackHeaders(baseWorkerDetail.streams, baseWorkerDetail.item.id, baseWorkerDetail.item.detailPath)
             } else {

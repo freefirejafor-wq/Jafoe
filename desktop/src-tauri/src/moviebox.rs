@@ -514,6 +514,15 @@ async fn probe_play_seasons(client: &Client, subject_id: &str, dp: &str) -> Vec<
             }
         }
     }
+    if active.contains(&15) {
+        let extra_futs: Vec<_> = (16..=25).map(|se| probe_episode_exists(client, subject_id, dp, se, 1)).collect();
+        let extra_hits = futures_util::future::join_all(extra_futs).await;
+        for (se, ok) in (16..=25).zip(extra_hits) {
+            if ok {
+                active.push(se);
+            }
+        }
+    }
     if active.is_empty() {
         return Vec::new();
     }
