@@ -11,8 +11,11 @@ import com.example.data.model.MediaItem
 import com.example.data.model.ReelItem
 import com.example.data.model.SportsMatch
 import com.example.data.model.StreamOption
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -39,8 +42,8 @@ class MovieBoxDirectClient {
         private const val TAG = "MovieBoxDirect"
 
         val PRIMARY_HOSTS = listOf(
-            "https://movie-box.co",
             "https://themoviebox.xyz",
+            "https://movie-box.co",
             "https://moviebox01.com",
             "https://h5-api.aoneroom.com"
         )
@@ -228,8 +231,8 @@ class MovieBoxDirectClient {
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(7, TimeUnit.SECONDS)
+        .connectTimeout(2500, TimeUnit.MILLISECONDS)
+        .readTimeout(4500, TimeUnit.MILLISECONDS)
         .followRedirects(true)
         .build()
 
@@ -320,13 +323,14 @@ class MovieBoxDirectClient {
             return reqBuilder.build()
         }
 
-        for ((hostIdx, host) in hosts) {
+        suspend fun tryHost(hostIdx: Int, host: String): Pair<String, Long>? {
             try {
                 var attempt = 0
                 while (attempt < 2) {
                     attempt++
                     val start = System.currentTimeMillis()
                     var shouldRetryWithFreshToken = false
+                    var hit: Pair<String, Long>? = null
                     httpClient.newCall(buildReq(host)).execute().use { res ->
                         val latency = System.currentTimeMillis() - start
                         captureSessionToken(res)
@@ -347,10 +351,12 @@ class MovieBoxDirectClient {
                         val parsed = runCatching { JSONObject(body) }.getOrNull()
                         if (parsed != null && (parsed.optInt("code", -1) == 0 || parsed.has("data"))) {
                             if (!sports && customHosts == null) preferredHostIndex = hostIdx
-                            return@withContext body to latency
+                            hit = body to latency
+                        } else {
+                            lastError = IOException("Host $host returned unexpected payload")
                         }
-                        lastError = IOException("Host $host returned unexpected payload")
                     }
+                    if (hit != null) return hit
                     if (shouldRetryWithFreshToken) {
                         bootstrapSessionToken(lang)
                         if (sessionBearerToken.isBlank()) break
@@ -361,6 +367,44 @@ class MovieBoxDirectClient {
             } catch (e: Exception) {
                 Log.d(TAG, "MovieBox host $host failed for $path: ${e.message}")
                 lastError = e
+            }
+            return null
+        }
+
+        // Hedged fastest-mirror race: tries primary host immediately; if >700ms slow, races backup mirror in parallel
+        if (hosts.size >= 2) {
+            val winner = CompletableDeferred<Pair<String, Long>?>()
+            supervisorScope {
+                val primaryJob = launch(Dispatchers.IO) {
+                    val res = tryHost(hosts[0].first, hosts[0].second)
+                    if (res != null) winner.complete(res)
+                }
+                val hedgeJob = launch(Dispatchers.IO) {
+                    delay(700L)
+                    if (!winner.isCompleted) {
+                        val res = tryHost(hosts[1].first, hosts[1].second)
+                        if (res != null) winner.complete(res)
+                    }
+                }
+                val watcher = launch {
+                    primaryJob.join()
+                    hedgeJob.join()
+                    if (!winner.isCompleted) winner.complete(null)
+                }
+                val firstWin = winner.await()
+                primaryJob.cancel()
+                hedgeJob.cancel()
+                watcher.cancel()
+                if (firstWin != null) return@withContext firstWin
+            }
+            for ((hostIdx, host) in hosts.drop(2)) {
+                val res = tryHost(hostIdx, host)
+                if (res != null) return@withContext res
+            }
+        } else {
+            for ((hostIdx, host) in hosts) {
+                val res = tryHost(hostIdx, host)
+                if (res != null) return@withContext res
             }
         }
 
@@ -716,14 +760,14 @@ class MovieBoxDirectClient {
         val allStreams = mutableListOf<StreamOption>()
         val allCaptions = mutableListOf<CaptionTrack>()
 
-        // Return promptly when /subject/play succeeds; allow 600ms so /subject/download 1080p/4K streams aren't missed
+        // Return immediately when /subject/play already returns HD streams; cap extra /download wait at 180ms
         val playRes = playDeferred.await()
         if (playRes != null) {
             allStreams.addAll(playRes.first)
             allCaptions.addAll(playRes.second)
         }
         val downloadRes = if (allStreams.isNotEmpty()) {
-            withTimeoutOrNull(600L) { downloadDeferred.await() }
+            withTimeoutOrNull(180L) { downloadDeferred.await() }
         } else {
             downloadDeferred.await()
         }

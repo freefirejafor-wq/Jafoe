@@ -884,15 +884,15 @@ fun CinePulseVideoPlayer(
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
             val fastLoadControl = if (!isProgressiveRemote) {
-                // Live HLS/DASH streams need ~1.8s-3.8s segment cushion to stop endless stutter-rebuffering
+                // Fast-start HLS/DASH buffer thresholds (~450ms initial playback, ~1.2s rebuffer cushion)
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(18_000, 60_000, 1_800, 3_800)
+                    .setBufferDurationsMs(12_000, 40_000, 450, 1_200)
                     .setBackBuffer(10_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(10_000, 45_000, 120, 750)
+                    .setBufferDurationsMs(10_000, 35_000, 100, 500)
                     .setBackBuffer(15_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()

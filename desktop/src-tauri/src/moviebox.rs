@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const HOSTS: &[&str] = &[
-    "https://movie-box.co",
     "https://themoviebox.xyz",
+    "https://movie-box.co",
     "https://moviebox01.com",
     "https://h5-api.aoneroom.com",
 ];
@@ -149,8 +149,9 @@ async fn mb_get(client: &Client, path: &str, query: &[(&str, &str)], referer: &s
     let tok = client_token();
     let mut last_err = String::from("Request failed");
     for host in HOSTS {
-        let mut req = client
+        let req = client
             .get(format!("{host}{path}"))
+            .timeout(std::time::Duration::from_secs(4))
             .query(query)
             .header("User-Agent", UA)
             .header("Accept", "application/json")
@@ -183,6 +184,7 @@ async fn mb_post(client: &Client, path: &str, body: Value) -> Result<Value, Stri
     for host in HOSTS {
         let res = client
             .post(format!("{host}{path}"))
+            .timeout(std::time::Duration::from_secs(4))
             .json(&body)
             .header("User-Agent", UA)
             .header("Accept", "application/json")
