@@ -149,6 +149,7 @@ class CinePulseViewModel(
     private var staffJob: Job? = null
     private var userDisabledCaptionForSession: Boolean = true
     private var lastSavedProgressMs: Long = -1L
+    private var activeDetailSeq: Long = 0L
 
     init {
         viewModelScope.launch {
@@ -1528,6 +1529,7 @@ class CinePulseViewModel(
         directStreamUrl: String,
         explicitEpisodeSelection: Boolean
     ) {
+        val reqSeq = ++activeDetailSeq
         curatedShelvesJob?.cancel()
         detailJob?.cancel()
         streamJob?.cancel()
@@ -1535,6 +1537,14 @@ class CinePulseViewModel(
         CineNovaAnalytics.logMediaOpen(item.title, item.mediaType.label, item.source)
         userDisabledCaptionForSession = true
         lastSavedProgressMs = -1L
+        if (item.detailPath.isNotBlank() || item.languageBadge.isNotBlank()) {
+            preferencesRepository.saveResumeAudioHint(
+                contentId = item.id,
+                title = item.title,
+                detailPath = item.detailPath,
+                audioLabel = item.languageBadge
+            )
+        }
 
         val historyMatch = (historyState.value as? UiState.Success)?.data?.firstOrNull {
             it.id == sanitizeLocalDocId(item.id, item.title) || it.contentId == item.id
@@ -1668,6 +1678,15 @@ class CinePulseViewModel(
             val prefs = preferences.value
             try {
                 val detail = apiClient.getDetails(item, prefs.safeMode, prefs.language.code)
+                if (activeDetailSeq != reqSeq) return@launch
+                if (detail.item.detailPath.isNotBlank() || detail.item.languageBadge.isNotBlank()) {
+                    preferencesRepository.saveResumeAudioHint(
+                        contentId = detail.item.id,
+                        title = detail.item.title,
+                        detailPath = detail.item.detailPath,
+                        audioLabel = detail.item.languageBadge
+                    )
+                }
                 val resolvedIsMovie = detail.seasons.isEmpty() &&
                     detail.item.mediaType != MediaCategoryType.SERIES
                 val firstSeasonNum = detail.seasons.firstOrNull()?.seasonNumber ?: 1
@@ -1864,6 +1883,7 @@ class CinePulseViewModel(
         fallbackStreams: List<StreamOption> = emptyList(),
         forceRefresh: Boolean = false
     ) {
+        val reqSeq = activeDetailSeq
         streamJob?.cancel()
         streamJob = viewModelScope.launch {
             _detailState.update { it.copy(isStreamLoading = true, streamError = null) }
@@ -1877,6 +1897,7 @@ class CinePulseViewModel(
                     lang = lang,
                     forceRefresh = forceRefresh
                 )
+                if (activeDetailSeq != reqSeq) return@launch
                 val detailFallback = fallbackStreams.ifEmpty {
                     (_detailState.value.detailState as? UiState.Success)?.data?.streams.orEmpty()
                 }
@@ -2415,11 +2436,13 @@ class CinePulseViewModel(
     }
 
     fun closeDetail() {
+        activeDetailSeq++
         detailJob?.cancel()
         streamJob?.cancel()
         staffJob?.cancel()
+        captionResolveJob?.cancel()
         _staffState.value = null
-        _detailState.update { it.copy(selectedItem = null) }
+        _detailState.value = DetailUiState()
     }
 
     fun onPlaybackProgress(positionMs: Long, durationMs: Long, force: Boolean = false) {

@@ -141,13 +141,6 @@ class UserPreferencesRepository(context: Context) {
         dataStore.edit { it.remove(Keys.RECENT_SEARCHES) }
     }
 
-    private fun normalizeTitleKey(raw: String): String =
-        raw.replace(Regex("""\[[^\]]*\]|\([^)]*\)"""), " ")
-            .lowercase()
-            .replace(Regex("""[^a-z0-9]+"""), "_")
-            .trim('_')
-            .take(64)
-
     fun saveResumeAudioHint(
         contentId: String,
         title: String,
@@ -156,44 +149,29 @@ class UserPreferencesRepository(context: Context) {
         dubSubjectId: String = "",
         dubDetailPath: String = ""
     ) {
-        val keys = buildList {
-            if (contentId.isNotBlank()) add("id_${contentId.trim()}")
-            val tKey = normalizeTitleKey(title)
-            if (tKey.isNotBlank()) add("title_$tKey")
-        }
-        if (keys.isEmpty()) return
-        val editor = resumeHintsPrefs.edit()
-        for (k in keys) {
-            val prev = readHintByKey(k)
-            val merged = ResumeAudioHint(
-                detailPath = detailPath.trim().ifBlank { prev?.detailPath.orEmpty() },
-                audioLabel = audioLabel.trim().ifBlank { prev?.audioLabel.orEmpty() },
-                dubSubjectId = dubSubjectId.trim().ifBlank { prev?.dubSubjectId.orEmpty() },
-                dubDetailPath = dubDetailPath.trim().ifBlank { prev?.dubDetailPath.orEmpty() }
-            )
-            val packed = listOf(
-                merged.detailPath,
-                merged.audioLabel,
-                merged.dubSubjectId,
-                merged.dubDetailPath
-            ).joinToString("\u001F")
-            editor.putString(k, packed)
-        }
-        editor.apply()
+        val cleanId = contentId.trim()
+        if (cleanId.isBlank()) return
+        val k = "id_$cleanId"
+        val prev = readHintByKey(k)
+        val merged = ResumeAudioHint(
+            detailPath = detailPath.trim().ifBlank { prev?.detailPath.orEmpty() },
+            audioLabel = audioLabel.trim().ifBlank { prev?.audioLabel.orEmpty() },
+            dubSubjectId = dubSubjectId.trim().ifBlank { prev?.dubSubjectId.orEmpty() },
+            dubDetailPath = dubDetailPath.trim().ifBlank { prev?.dubDetailPath.orEmpty() }
+        )
+        val packed = listOf(
+            merged.detailPath,
+            merged.audioLabel,
+            merged.dubSubjectId,
+            merged.dubDetailPath
+        ).joinToString("\u001F")
+        resumeHintsPrefs.edit().putString(k, packed).apply()
     }
 
     fun getResumeAudioHint(contentId: String, title: String): ResumeAudioHint? {
-        val byId = if (contentId.isNotBlank()) readHintByKey("id_${contentId.trim()}") else null
-        val tKey = normalizeTitleKey(title)
-        val byTitle = if (tKey.isNotBlank()) readHintByKey("title_$tKey") else null
-        if (byId == null) return byTitle
-        if (byTitle == null) return byId
-        return ResumeAudioHint(
-            detailPath = byId.detailPath.ifBlank { byTitle.detailPath },
-            audioLabel = byId.audioLabel.ifBlank { byTitle.audioLabel },
-            dubSubjectId = byId.dubSubjectId.ifBlank { byTitle.dubSubjectId },
-            dubDetailPath = byId.dubDetailPath.ifBlank { byTitle.dubDetailPath }
-        )
+        val cleanId = contentId.trim()
+        if (cleanId.isBlank()) return null
+        return readHintByKey("id_$cleanId")
     }
 
     private fun readHintByKey(key: String): ResumeAudioHint? {

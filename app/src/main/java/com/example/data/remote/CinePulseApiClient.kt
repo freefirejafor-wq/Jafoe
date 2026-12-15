@@ -1587,12 +1587,17 @@ class CinePulseApiClient(
         }
 
         if (!isApiKeyConfigured) {
-            val fallback = if (hasNumericId) {
+            val fallback = if (hasNumericId && !isMovieLinkBdSource) {
                 movieBoxDirect.getDetails(item, lang, safeMode)
-            } else {
-                val found = movieBoxDirect.search(MovieBoxDirectClient.cleanSearchTitle(item.title), 1, lang, safeMode)
-                    .firstOrNull()
+            } else if (!isMovieLinkBdSource) {
+                val cleanTarget = MovieBoxDirectClient.cleanSearchTitle(item.title)
+                val found = movieBoxDirect.search(cleanTarget, 1, lang, safeMode)
+                    .firstOrNull { cand ->
+                        MovieBoxDirectClient.cleanSearchTitle(cand.title).equals(cleanTarget, ignoreCase = true)
+                    }
                 if (found != null) movieBoxDirect.getDetails(found, lang, safeMode) else MediaDetail(item = item)
+            } else {
+                MediaDetail(item = item)
             }
             detailCache[cacheKey] = TimedCacheEntry(fallback, System.currentTimeMillis() + CACHE_TTL_MS)
             return@supervisorScope fallback
@@ -1669,12 +1674,18 @@ class CinePulseApiClient(
         // Failover to Direct MovieBox if Worker returned HTTP 502 / error
         val directFallback = if (hasNumericId) {
             runCatching { movieBoxDirect.getDetails(item, lang, safeMode) }.getOrNull()
-        } else {
+        } else if (!isMovieLinkBdSource) {
             runCatching {
-                val found = movieBoxDirect.search(MovieBoxDirectClient.cleanSearchTitle(item.title), 1, lang, safeMode)
-                    .firstOrNull()
+                val cleanTarget = MovieBoxDirectClient.cleanSearchTitle(item.title)
+                val candidates = movieBoxDirect.search(cleanTarget, 1, lang, safeMode)
+                val found = candidates.firstOrNull { cand ->
+                    val cClean = MovieBoxDirectClient.cleanSearchTitle(cand.title)
+                    cClean.equals(cleanTarget, ignoreCase = true)
+                }
                 if (found != null) movieBoxDirect.getDetails(found, lang, safeMode) else null
             }.getOrNull()
+        } else {
+            null
         }
 
         val resolved = if (directFallback != null) {
