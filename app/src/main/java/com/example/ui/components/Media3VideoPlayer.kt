@@ -433,7 +433,7 @@ private fun buildPlaybackProfiles(stream: StreamOption): List<PlaybackProfile> {
  * handing control immediately to our multi-transport failover.
  */
 @OptIn(UnstableApi::class)
-class CinedorLoadErrorHandlingPolicy : DefaultLoadErrorHandlingPolicy(2) {
+class CinedorLoadErrorHandlingPolicy : DefaultLoadErrorHandlingPolicy(4) {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val httpCode = findHttpStatusCode(loadErrorInfo.exception)
         if (httpCode in setOf(426, 428, 429, 403, 401, 404, 410)) {
@@ -619,13 +619,28 @@ private fun buildConfiguredMediaItem(
     val itemBuilder = MediaItem.Builder().setUri(Uri.parse(activeProfile.url))
     when {
         stream.format.equals("HLS", ignoreCase = true) ||
+            stream.format.equals("LIVE", ignoreCase = true) ||
             activeProfile.url.contains(".m3u8", ignoreCase = true) ||
             activeProfile.url.contains("/hls/", ignoreCase = true) -> {
             itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            itemBuilder.setLiveConfiguration(
+                MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(4_000L)
+                    .setMinPlaybackSpeed(0.97f)
+                    .setMaxPlaybackSpeed(1.03f)
+                    .build()
+            )
         }
         stream.format.equals("DASH", ignoreCase = true) ||
             activeProfile.url.contains(".mpd", ignoreCase = true) -> {
             itemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+            itemBuilder.setLiveConfiguration(
+                MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(4_000L)
+                    .setMinPlaybackSpeed(0.97f)
+                    .setMaxPlaybackSpeed(1.03f)
+                    .build()
+            )
         }
     }
     return itemBuilder.build()
@@ -848,16 +863,20 @@ fun CinePulseVideoPlayer(
 
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
-            val fastLoadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(
-                    10_000,
-                    45_000,
-                    120,
-                    750
-                )
-                .setBackBuffer(15_000, true)
-                .setPrioritizeTimeOverSizeThresholds(true)
-                .build()
+            val fastLoadControl = if (!isProgressiveRemote) {
+                // Live HLS/DASH streams need ~1.8s-3.8s segment cushion to stop endless stutter-rebuffering
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(18_000, 60_000, 1_800, 3_800)
+                    .setBackBuffer(10_000, true)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build()
+            } else {
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(10_000, 45_000, 120, 750)
+                    .setBackBuffer(15_000, true)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build()
+            }
 
             val mediaAudioAttributes = AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)

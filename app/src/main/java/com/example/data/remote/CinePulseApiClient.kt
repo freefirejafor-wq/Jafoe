@@ -327,7 +327,6 @@ class CinePulseApiClient(
                     }.getOrNull()
                 }
             }
-            val sportsDeferred = async { runCatching { getSportsMatches() }.getOrDefault(emptyList()) }
             val upcomingDeferred = async { runCatching { getUpcoming(source, safeMode, language.code) }.getOrDefault(emptyList()) }
             val trendingDeferred = async { runCatching { getTrending(source, safeMode, language.code) }.getOrDefault(emptyList()) }
             val youtubeDeferred = async { runCatching { youTubeFeed.fetchFeeds(forceRefresh) }.getOrNull() }
@@ -446,9 +445,7 @@ class CinePulseApiClient(
                 primary.copy(
                     banners = mergedBanners,
                     sections = finalSections,
-                    sportsMatches = primary.sportsMatches
-                        .ifEmpty { if (source != ContentSource.MOVIELINKBD) directFeed?.sportsMatches.orEmpty() else emptyList() }
-                        .ifEmpty { if (source != ContentSource.MOVIELINKBD) withTimeoutOrNull(remainingMs(120L)) { sportsDeferred.await() }.orEmpty() else emptyList() },
+                    sportsMatches = emptyList(),
                     upcomingItems = mergedUpcoming,
                     trendingItems = mergedTrending
                 )
@@ -461,7 +458,7 @@ class CinePulseApiClient(
                     HomeFeed(
                         banners = fallbackTrending.take(6),
                         trendingItems = fallbackTrending,
-                        sportsMatches = if (source != ContentSource.MOVIELINKBD) sportsDeferred.await() else emptyList(),
+                        sportsMatches = emptyList(),
                         upcomingItems = upcomingDeferred.await()
                     )
                 } else {
@@ -817,9 +814,125 @@ class CinePulseApiClient(
         )
     }
 
-    suspend fun getSportsMatches(): List<SportsMatch> = supervisorScope {
+    private fun sportsCacheFile(): File? {
+        val dir = cacheDir ?: return null
+        return File(dir, "cinedor_sports_cache.json")
+    }
+
+    suspend fun getCachedSportsMatches(): List<SportsMatch> = withContext(Dispatchers.IO) {
         sportsCache.get()?.takeIf { System.currentTimeMillis() < it.expiresAtMs }?.let {
-            return@supervisorScope it.value
+            return@withContext it.value
+        }
+        val file = sportsCacheFile() ?: return@withContext emptyList()
+        if (!file.exists()) return@withContext emptyList()
+        if (System.currentTimeMillis() - file.lastModified() > DISK_HOME_CACHE_MAX_AGE_MS) {
+            return@withContext emptyList()
+        }
+        runCatching {
+            val arr = JSONArray(file.readText())
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val streamArr = o.optJSONArray("streamOptions")
+                    val streams = buildList {
+                        if (streamArr != null) {
+                            for (j in 0 until streamArr.length()) {
+                                val sObj = streamArr.optJSONObject(j) ?: continue
+                                val headersObj = sObj.optJSONObject("headers")
+                                val headers = LinkedHashMap<String, String>()
+                                if (headersObj != null) {
+                                    val ks = headersObj.keys()
+                                    while (ks.hasNext()) {
+                                        val k = ks.next()
+                                        val v = headersObj.optString(k)
+                                        if (v.isNotBlank()) headers[k] = v
+                                    }
+                                }
+                                val url = sObj.optString("url")
+                                if (url.startsWith("http", ignoreCase = true)) {
+                                    add(
+                                        StreamOption(
+                                            id = sObj.optString("id"),
+                                            label = sObj.optString("label"),
+                                            quality = sObj.optString("quality").ifBlank { "HD" },
+                                            url = url,
+                                            format = sObj.optString("format").ifBlank { "HLS" },
+                                            headers = headers
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    add(
+                        SportsMatch(
+                            id = o.optString("id"),
+                            league = o.optString("league"),
+                            homeTeam = o.optString("homeTeam"),
+                            awayTeam = o.optString("awayTeam"),
+                            homeLogo = o.optString("homeLogo"),
+                            awayLogo = o.optString("awayLogo"),
+                            scoreText = o.optString("scoreText"),
+                            statusText = o.optString("statusText"),
+                            startTime = o.optString("startTime"),
+                            isLive = o.optBoolean("isLive", false),
+                            streamUrl = o.optString("streamUrl"),
+                            streamOptions = streams
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun saveSportsToDiskCache(matches: List<SportsMatch>) = withContext(Dispatchers.IO) {
+        val file = sportsCacheFile() ?: return@withContext
+        runCatching {
+            val arr = JSONArray()
+            matches.take(140).forEach { m ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", m.id)
+                        put("league", m.league)
+                        put("homeTeam", m.homeTeam)
+                        put("awayTeam", m.awayTeam)
+                        put("homeLogo", m.homeLogo)
+                        put("awayLogo", m.awayLogo)
+                        put("scoreText", m.scoreText)
+                        put("statusText", m.statusText)
+                        put("startTime", m.startTime)
+                        put("isLive", m.isLive)
+                        put("streamUrl", m.streamUrl)
+                        put("streamOptions", JSONArray().apply {
+                            m.streamOptions.forEach { s ->
+                                put(
+                                    JSONObject().apply {
+                                        put("id", s.id)
+                                        put("label", s.label)
+                                        put("quality", s.quality)
+                                        put("url", s.url)
+                                        put("format", s.format)
+                                        if (s.headers.isNotEmpty()) {
+                                            put("headers", JSONObject().apply {
+                                                s.headers.forEach { (k, v) -> put(k, v) }
+                                            })
+                                        }
+                                    }
+                                )
+                            }
+                        })
+                    }
+                )
+            }
+            file.writeText(arr.toString())
+        }
+    }
+
+    suspend fun getSportsMatches(forceRefresh: Boolean = false): List<SportsMatch> = supervisorScope {
+        if (!forceRefresh) {
+            sportsCache.get()?.takeIf { System.currentTimeMillis() < it.expiresAtMs }?.let {
+                return@supervisorScope it.value
+            }
         }
 
         val jaforEventsDef = async {
@@ -855,6 +968,7 @@ class CinePulseApiClient(
 
         if (combined.isNotEmpty()) {
             sportsCache.set(TimedCacheEntry(combined, System.currentTimeMillis() + 120_000L))
+            saveSportsToDiskCache(combined)
         }
         combined
     }

@@ -211,7 +211,7 @@ fun CinedorPosterImage(
 }
 
 @Composable
-private fun Modifier.tvFocusableCard(shape: Shape): Modifier {
+internal fun Modifier.tvFocusableCard(shape: Shape): Modifier {
     var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.045f else 1f,

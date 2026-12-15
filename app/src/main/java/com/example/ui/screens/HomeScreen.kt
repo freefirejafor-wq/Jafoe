@@ -115,7 +115,6 @@ private val HomeTopTabs = listOf(
     "Dramas" to R.string.home_tab_dramas,
     "Natok" to R.string.home_tab_natok,
     "Music" to R.string.home_tab_music,
-    "Live Sports" to R.string.home_tab_sports,
     "Upcoming" to R.string.home_tab_upcoming
 )
 
@@ -173,7 +172,7 @@ fun HomeScreen(
         val hidden = remoteConfig?.hiddenHomeSections.orEmpty()
         (configured + RemoteAppConfig.DEFAULT_HOME_LAYOUT_ORDER)
             .distinct()
-            .filterNot { it in hidden }
+            .filterNot { it in hidden || it == "sports" }
     }
     val isFullHomeWithHero = homeState.selectedTab == "All" &&
         (homeState.feedState is UiState.Loading || heroBanners.isNotEmpty())
@@ -1087,15 +1086,6 @@ fun HomeScreen(
                                                     previewImageUrl = genrePreviews.getOrNull(10),
                                                     accentColors = listOf(ObsidianCard, ObsidianCard),
                                                     onClick = { onSelectTab("Series") }
-                                                )
-                                            }
-                                            item {
-                                                CategoryBannerChip(
-                                                    label = "Live Sports",
-                                                    previewImageUrl = successFeed?.sportsMatches?.firstOrNull()?.homeLogo
-                                                        ?.ifBlank { genrePreviews.getOrNull(10) } ?: genrePreviews.getOrNull(10),
-                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
-                                                    onClick = { onSelectTab("Live Sports") }
                                                 )
                                             }
                                             item {

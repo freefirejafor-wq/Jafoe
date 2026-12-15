@@ -115,6 +115,7 @@ import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryProfileScreen
 import com.example.ui.screens.ReelsScreen
+import com.example.ui.screens.SportsScreen
 import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinePulseTheme
 import com.example.ui.theme.CinedorIcons
@@ -412,6 +413,7 @@ private enum class CinedorTab(
     val tag: String
 ) {
     HOME(R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
+    SPORTS(R.string.nav_sports, CinedorIcons.SportsSoccer, CinedorIcons.SportsSoccer, "nav_sports"),
     EXPLORE(R.string.nav_explore, CinedorIcons.Explore, CinedorIcons.ExploreOutlined, "nav_explore"),
     REELS(R.string.nav_reels, CinedorIcons.PlayCircle, CinedorIcons.PlayCircleOutlined, "nav_reels"),
     DOWNLOADS(R.string.nav_downloads, CinedorIcons.DownloadForOffline, CinedorIcons.DownloadForOfflineOutlined, "nav_downloads"),
@@ -448,6 +450,7 @@ fun CinedorMainShell(
     val homeState by viewModel.homeState.collectAsStateWithLifecycle()
     val exploreState by viewModel.exploreState.collectAsStateWithLifecycle()
     val reelsState by viewModel.reelsState.collectAsStateWithLifecycle()
+    val sportsState by viewModel.sportsState.collectAsStateWithLifecycle()
     val detailState by viewModel.detailState.collectAsStateWithLifecycle()
     val watchlistState by viewModel.watchlistState.collectAsStateWithLifecycle()
     val historyState by viewModel.historyState.collectAsStateWithLifecycle()
@@ -750,6 +753,15 @@ fun CinedorMainShell(
                                 remoteConfig = remoteConfig
                             )
 
+                            CinedorTab.SPORTS -> SportsScreen(
+                                state = sportsState,
+                                onEnsureLoaded = { viewModel.ensureSportsLoaded() },
+                                onSelectSport = { viewModel.selectSportCategory(it) },
+                                onSelectStatusFilter = { viewModel.selectSportsStatusFilter(it) },
+                                onRefresh = { viewModel.loadSports(forceRefresh = true) },
+                                onOpenMatch = { match -> viewModel.openSportsMatch(match) }
+                            )
+
                             CinedorTab.EXPLORE -> ExploreScreen(
                                 state = exploreState,
                                 recentSearches = preferences.recentSearches,
@@ -916,6 +928,7 @@ fun CinedorMainShell(
                 if (!useNavRail && !(currentTab == CinedorTab.REELS && isShortsFullScreen)) {
                     val activeDestination = when (currentTab) {
                         CinedorTab.HOME -> CinedorNavDestination.HOME
+                        CinedorTab.SPORTS -> CinedorNavDestination.SPORTS
                         CinedorTab.EXPLORE -> CinedorNavDestination.EXPLORE
                         CinedorTab.REELS -> CinedorNavDestination.REELS
                         CinedorTab.DOWNLOADS -> CinedorNavDestination.DOWNLOADS
@@ -929,6 +942,7 @@ fun CinedorMainShell(
                             shellHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             currentTab = when (dest) {
                                 CinedorNavDestination.HOME -> CinedorTab.HOME
+                                CinedorNavDestination.SPORTS -> CinedorTab.SPORTS
                                 CinedorNavDestination.EXPLORE -> CinedorTab.EXPLORE
                                 CinedorNavDestination.REELS -> CinedorTab.REELS
                                 CinedorNavDestination.DOWNLOADS -> CinedorTab.DOWNLOADS

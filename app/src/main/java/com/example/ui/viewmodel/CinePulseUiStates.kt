@@ -8,6 +8,7 @@ import com.example.data.model.HomeFeed
 import com.example.data.model.HomeSection
 import com.example.data.model.MediaItem
 import com.example.data.model.ReelItem
+import com.example.data.model.SportsMatch
 import com.example.data.model.StreamOption
 import com.example.data.remote.RemoteAppConfig
 import com.example.data.remote.RemoteConfigRepository
@@ -73,6 +74,12 @@ data class ReelsUiState(
     val reelsState: UiState<List<ReelItem>> = UiState.Loading,
     val page: Int = 1,
     val isLoadingMore: Boolean = false
+)
+
+data class SportsUiState(
+    val matchesState: UiState<List<SportsMatch>> = UiState.Loading,
+    val selectedSport: String = "All",
+    val selectedStatusFilter: String = "All"
 )
 
 data class DetailUiState(
