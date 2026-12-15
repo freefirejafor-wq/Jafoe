@@ -1797,7 +1797,6 @@ fun CinePulseVideoPlayer(
                 onControlsVisibilityChanged = { playerControlsShown = it },
                 backgroundAudioEnabled = backgroundAudioEnabled,
                 onToggleBackgroundAudio = persistBackgroundAudio,
-                allowSkipIntro = allowSkipIntro,
                 modifier = Modifier.fillMaxSize()
             )
         } else if (isWebViewMode && playbackError == null && !isInPipMode) {

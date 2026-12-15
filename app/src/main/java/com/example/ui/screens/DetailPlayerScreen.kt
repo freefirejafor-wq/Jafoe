@@ -270,6 +270,7 @@ fun DetailPlayerScreen(
                 val isMovieLinkBdSource = (detailForTitle?.item ?: item).source.equals("movielinkbd", ignoreCase = true) ||
                     activeStream.url.contains("movielink", ignoreCase = true) ||
                     activeStream.label.contains("Server 2", ignoreCase = true)
+                val isSportsStream = (detailForTitle?.item ?: item).source.equals("sports", ignoreCase = true)
 
                 CinePulseVideoPlayer(
                     title = playerTitle,
@@ -282,7 +283,7 @@ fun DetailPlayerScreen(
                     initialPositionMs = state.resumePositionMs,
                     isFullscreen = isFullscreen,
                     isMovieLinkBdSource = isMovieLinkBdSource,
-                    allowSkipIntro = !state.isMovie && !isSportsLiveItem,
+                    allowSkipIntro = !state.isMovie && !isSportsStream,
                     onBack = {
                         if (isFullscreen) isFullscreen = false else onBack()
                     },
