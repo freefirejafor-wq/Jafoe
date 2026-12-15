@@ -98,6 +98,20 @@ internal enum class SmartPanelTab(val label: String, val headerTitle: String) {
     SPEED("Speed", "Speed & Fit")
 }
 
+internal enum class AudioBoostLevel(val label: String, val gainMb: Int) {
+    OFF("Off", 0),
+    MEDIUM("+50%", 600),
+    HIGH("+100%", 1150),
+    MAX("+150%", 1650)
+}
+
+internal enum class DolbyAudioProfile(val label: String) {
+    OFF("Standard"),
+    DOLBY_CINEMA("Dolby Cinema"),
+    VOICE_CLARITY("Voice Clear"),
+    BASS_BOOST("Deep Bass")
+}
+
 internal fun brightnessIconFor(level: Float): ImageVector = when {
     level <= 0.30f -> CinedorIcons.BrightnessLow
     level <= 0.72f -> CinedorIcons.BrightnessMedium
@@ -484,6 +498,10 @@ internal fun SmartPlayerSettingsDrawer(
     onToggleSubtitleBg: (Boolean) -> Unit = {},
     backgroundAudioEnabled: Boolean = false,
     onToggleBackgroundAudio: (Boolean) -> Unit = {},
+    audioBoostLevel: AudioBoostLevel = AudioBoostLevel.OFF,
+    onSelectAudioBoost: (AudioBoostLevel) -> Unit = {},
+    dolbyAudioProfile: DolbyAudioProfile = DolbyAudioProfile.OFF,
+    onSelectDolbyProfile: (DolbyAudioProfile) -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -682,6 +700,43 @@ internal fun SmartPlayerSettingsDrawer(
                                     .testTag("player_volume_slider")
                             )
                         }
+                        }
+
+                        // 1B. Dolby Spatial Audio & Audio Boost (Hardware Equalizer + LoudnessEnhancer)
+                        if (showControlsSection) {
+                            SettingsSectionHeader(
+                                icon = CinedorIcons.HighQuality,
+                                title = "Dolby Cinema Audio",
+                                badge = dolbyAudioProfile.label
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                contentPadding = PaddingValues(end = 4.dp)
+                            ) {
+                                items(DolbyAudioProfile.entries) { profile ->
+                                    SmartSettingPill(
+                                        text = profile.label,
+                                        selected = dolbyAudioProfile == profile,
+                                        onClick = { onSelectDolbyProfile(profile) }
+                                    )
+                                }
+                            }
+
+                            SettingsSectionHeader(
+                                icon = CinedorIcons.VolumeUp,
+                                title = "Audio Boost",
+                                badge = audioBoostLevel.label
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                AudioBoostLevel.entries.forEach { level ->
+                                    SmartSettingPill(
+                                        text = level.label,
+                                        selected = audioBoostLevel == level,
+                                        onClick = { onSelectAudioBoost(level) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
                         }
 
                         // 2. Playback Speed

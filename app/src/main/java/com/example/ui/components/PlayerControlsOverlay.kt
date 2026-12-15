@@ -219,6 +219,10 @@ internal fun CinedorPlayerControlsOverlay(
     onToggleSubtitleBg: (Boolean) -> Unit = {},
     backgroundAudioEnabled: Boolean = false,
     onToggleBackgroundAudio: (Boolean) -> Unit = {},
+    audioBoostLevel: AudioBoostLevel = AudioBoostLevel.OFF,
+    onSelectAudioBoost: (AudioBoostLevel) -> Unit = {},
+    dolbyAudioProfile: DolbyAudioProfile = DolbyAudioProfile.OFF,
+    onSelectDolbyProfile: (DolbyAudioProfile) -> Unit = {},
     allowSkipIntro: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -1533,6 +1537,18 @@ internal fun CinedorPlayerControlsOverlay(
             onToggleBackgroundAudio = { enabled ->
                 onToggleBackgroundAudio(enabled)
                 statusToastText = if (enabled) "Background Audio: ON" else "Background Audio: OFF"
+                statusToastTick++
+            },
+            audioBoostLevel = audioBoostLevel,
+            onSelectAudioBoost = { lvl ->
+                onSelectAudioBoost(lvl)
+                statusToastText = if (lvl == AudioBoostLevel.OFF) "Audio Boost: Off" else "Audio Boost: ${lvl.label}"
+                statusToastTick++
+            },
+            dolbyAudioProfile = dolbyAudioProfile,
+            onSelectDolbyProfile = { prof ->
+                onSelectDolbyProfile(prof)
+                statusToastText = "Audio Mode: ${prof.label}"
                 statusToastTick++
             },
             onDismiss = {

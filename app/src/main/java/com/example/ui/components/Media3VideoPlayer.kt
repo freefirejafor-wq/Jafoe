@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
+import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -755,6 +757,26 @@ fun CinePulseVideoPlayer(
             BackgroundPlaybackService.stop(context)
         }
     }
+    var audioBoostLevel by remember {
+        val savedName = playerPrefs.getString("audio_boost_level", AudioBoostLevel.OFF.name)
+        mutableStateOf(
+            AudioBoostLevel.entries.firstOrNull { it.name == savedName } ?: AudioBoostLevel.OFF
+        )
+    }
+    var dolbyAudioProfile by remember {
+        val savedProf = playerPrefs.getString("dolby_audio_profile", DolbyAudioProfile.DOLBY_CINEMA.name)
+        mutableStateOf(
+            DolbyAudioProfile.entries.firstOrNull { it.name == savedProf } ?: DolbyAudioProfile.DOLBY_CINEMA
+        )
+    }
+    val persistAudioBoost: (AudioBoostLevel) -> Unit = { lvl ->
+        audioBoostLevel = lvl
+        playerPrefs.edit().putString("audio_boost_level", lvl.name).apply()
+    }
+    val persistDolbyProfile: (DolbyAudioProfile) -> Unit = { prof ->
+        dolbyAudioProfile = prof
+        playerPrefs.edit().putString("dolby_audio_profile", prof.name).apply()
+    }
     var isTempBoosted by remember(stream.url) { mutableStateOf(false) }
     var resizeOption by remember { mutableStateOf(VideoResizeOption.FIT) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
@@ -880,7 +902,8 @@ fun CinePulseVideoPlayer(
 
             val mediaAudioAttributes = AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_AUTO)
                 .build()
 
             ExoPlayer.Builder(context)
@@ -957,11 +980,82 @@ fun CinePulseVideoPlayer(
         }
     }
 
+    var activeAudioSessionId by remember(exoPlayer) {
+        mutableIntStateOf(exoPlayer?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET)
+    }
+
+    // Hardware Dolby Cinema EQ + Loudness Audio Boost attached to ExoPlayer's active audio session
+    DisposableEffect(exoPlayer, activeAudioSessionId, audioBoostLevel, dolbyAudioProfile) {
+        if (exoPlayer == null || activeAudioSessionId == 0 || activeAudioSessionId == C.AUDIO_SESSION_ID_UNSET) {
+            return@DisposableEffect onDispose { }
+        }
+        val enhancer = runCatching {
+            LoudnessEnhancer(activeAudioSessionId).apply {
+                if (audioBoostLevel != AudioBoostLevel.OFF) {
+                    setTargetGain(audioBoostLevel.gainMb)
+                    enabled = true
+                } else {
+                    enabled = false
+                }
+            }
+        }.getOrNull()
+
+        val equalizer = runCatching {
+            Equalizer(0, activeAudioSessionId).apply {
+                if (dolbyAudioProfile == DolbyAudioProfile.OFF) {
+                    enabled = false
+                } else {
+                    val range = bandLevelRange
+                    val minMb = range?.getOrNull(0)?.toInt() ?: -1500
+                    val maxMb = range?.getOrNull(1)?.toInt() ?: 1500
+                    val bands = numberOfBands.toInt()
+                    for (b in 0 until bands) {
+                        val freqHz = getCenterFreq(b.toShort()) / 1000
+                        val targetMb = when (dolbyAudioProfile) {
+                            DolbyAudioProfile.DOLBY_CINEMA -> when {
+                                freqHz <= 120 -> 350
+                                freqHz <= 400 -> 100
+                                freqHz <= 1000 -> 50
+                                freqHz <= 4000 -> 260
+                                else -> 420
+                            }
+                            DolbyAudioProfile.VOICE_CLARITY -> when {
+                                freqHz <= 150 -> -200
+                                freqHz in 800..4000 -> 450
+                                freqHz > 4000 -> 160
+                                else -> 80
+                            }
+                            DolbyAudioProfile.BASS_BOOST -> when {
+                                freqHz <= 150 -> 600
+                                freqHz <= 350 -> 300
+                                freqHz > 4000 -> 150
+                                else -> 0
+                            }
+                            DolbyAudioProfile.OFF -> 0
+                        }
+                        setBandLevel(b.toShort(), targetMb.coerceIn(minMb, maxMb).toShort())
+                    }
+                    enabled = true
+                }
+            }
+        }.getOrNull()
+
+        onDispose {
+            runCatching { enhancer?.release() }
+            runCatching { equalizer?.release() }
+        }
+    }
+
     DisposableEffect(exoPlayer) {
         if (exoPlayer == null) {
             return@DisposableEffect onDispose { }
         }
+        activeAudioSessionId = exoPlayer.audioSessionId
         val listener = object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                activeAudioSessionId = audioSessionId
+            }
+
             override fun onPlaybackStateChanged(state: Int) {
                 isBuffering = state == Player.STATE_BUFFERING
                 isEnded = state == Player.STATE_ENDED
@@ -1738,6 +1832,10 @@ fun CinePulseVideoPlayer(
                 onToggleSubtitleBg = { subtitlePillBg = it },
                 backgroundAudioEnabled = backgroundAudioEnabled,
                 onToggleBackgroundAudio = persistBackgroundAudio,
+                audioBoostLevel = audioBoostLevel,
+                onSelectAudioBoost = persistAudioBoost,
+                dolbyAudioProfile = dolbyAudioProfile,
+                onSelectDolbyProfile = persistDolbyProfile,
                 allowSkipIntro = allowSkipIntro,
                 modifier = Modifier.fillMaxSize()
             )
