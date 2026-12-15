@@ -1,4 +1,4 @@
-name: Build CineNova Windows Installer (.exe)
+name: Build CineNova Windows Installer (.msi)
 
 on:
   push:
@@ -44,29 +44,29 @@ jobs:
           }
           Get-Item "desktop/ui/hls.min.js"
 
-      - name: Build CineNova Windows NSIS Installer (.exe)
+      - name: Build CineNova Windows MSI Installer (.msi)
         working-directory: desktop/src-tauri
         shell: pwsh
         run: |
-          npx --yes @tauri-apps/cli@2 build --bundles nsis
+          npx --yes @tauri-apps/cli@2 build --bundles msi
 
-      - name: Stage CineNova-Windows-Setup.exe
+      - name: Stage CineNova-Windows-Setup.msi
         shell: pwsh
         run: |
-          $exe = Get-ChildItem -Path "desktop/src-tauri/target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
-          if (-not $exe) {
-            throw "No NSIS setup.exe generated!"
+          $msi = Get-ChildItem -Path "desktop/src-tauri/target/release/bundle/msi" -Filter "*.msi" | Select-Object -First 1
+          if (-not $msi) {
+            throw "No MSI installer generated!"
           }
-          Copy-Item $exe.FullName -Destination "CineNova-Windows-Setup.exe" -Force
-          Get-Item "CineNova-Windows-Setup.exe"
+          Copy-Item $msi.FullName -Destination "CineNova-Windows-Setup.msi" -Force
+          Get-Item "CineNova-Windows-Setup.msi"
 
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CineNova-Windows-Setup
-          path: CineNova-Windows-Setup.exe
+          name: CineNova-Windows-Setup-MSI
+          path: CineNova-Windows-Setup.msi
 
-      - name: Publish CineNova-Windows-Setup.exe to CineNova-Releases
+      - name: Publish CineNova-Windows-Setup.msi to CineNova-Releases
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || github.token }}
@@ -75,13 +75,14 @@ jobs:
           LATEST_TAG=$(gh release view -R "$RELEASE_REPO" --json tagName -q .tagName 2>/dev/null || true)
           if [ -z "$LATEST_TAG" ]; then
             LATEST_TAG="v1.0.0-pc"
-            gh release create "$LATEST_TAG" CineNova-Windows-Setup.exe \
+            gh release create "$LATEST_TAG" CineNova-Windows-Setup.msi \
               -R "$RELEASE_REPO" \
               --target main \
               --title "CineNova Desktop v1.0.0 (Windows)" \
-              --notes "CineNova Windows PC Desktop App (.exe)" \
+              --notes "CineNova Windows PC Desktop App (.msi)" \
               --latest
           else
-            gh release upload "$LATEST_TAG" CineNova-Windows-Setup.exe -R "$RELEASE_REPO" --clobber
+            gh release upload "$LATEST_TAG" CineNova-Windows-Setup.msi -R "$RELEASE_REPO" --clobber
+            gh release delete-asset "$LATEST_TAG" CineNova-Windows-Setup.exe -R "$RELEASE_REPO" -y 2>/dev/null || true
           fi
-          echo "Uploaded CineNova-Windows-Setup.exe to release $LATEST_TAG"
+          echo "Uploaded CineNova-Windows-Setup.msi to release $LATEST_TAG"
