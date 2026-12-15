@@ -1,9 +1,14 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -206,6 +211,23 @@ fun CinedorPosterImage(
 }
 
 @Composable
+private fun Modifier.tvFocusableCard(shape: Shape): Modifier {
+    var isFocused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.045f else 1f,
+        animationSpec = tween(durationMillis = 140),
+        label = "tvCardFocusScale"
+    )
+    return this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .onFocusChanged { isFocused = it.isFocused }
+        .then(if (isFocused) Modifier.border(2.dp, PureWhite, shape) else Modifier)
+}
+
+@Composable
 fun PosterCard(
     item: MediaItem,
     onClick: () -> Unit,
@@ -223,6 +245,7 @@ fun PosterCard(
 
     Column(
         modifier = sizeMod
+            .tvFocusableCard(posterShape)
             .clip(posterShape)
             .clickable(onClick = onClick)
             .testTag("poster_card_${item.id}")
@@ -603,6 +626,7 @@ fun CategoryBannerChip(
     Box(
         modifier = modifier
             .size(width = 148.dp, height = 72.dp)
+            .tvFocusableCard(chipShape)
             .clip(chipShape)
             .background(ObsidianCard)
             .border(0.6.dp, GlassSoftRim, chipShape)
@@ -664,6 +688,7 @@ fun UpcomingReleaseCard(
 
     Column(
         modifier = sizeMod
+            .tvFocusableCard(posterShape)
             .clip(posterShape)
             .clickable(onClick = onClick)
             .testTag("upcoming_card_${item.id}")
@@ -847,6 +872,7 @@ fun EditorialSpotlightCard(
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .aspectRatio(1.55f)
+            .tvFocusableCard(cardShape)
             .clip(cardShape)
             .background(ObsidianCard)
             .border(0.75.dp, GlassHairline, cardShape)
