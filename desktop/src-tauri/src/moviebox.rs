@@ -1,0 +1,429 @@
+use crate::models::{
+    CaptionTrack, CommentItem, EpisodeInfo, HomeFeed, HomeSection, MediaDetail, MediaItem,
+    SeasonInfo, StreamOption, StreamsResult,
+};
+use reqwest::Client;
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const HOSTS: &[&str] = &[
+    "https://movie-box.co",
+    "https://themoviebox.xyz",
+    "https://moviebox01.com",
+    "https://h5-api.aoneroom.com",
+];
+
+const UA: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+fn client_token() -> String {
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(1700000000);
+    let ts_str = ts.to_string();
+    let rev: String = ts_str.chars().rev().collect();
+    let digest = format!("{:x}", md5::compute(rev.as_bytes()));
+    format!("{ts_str},{digest}")
+}
+
+fn s(v: &Value, keys: &[&str]) -> String {
+    for k in keys {
+        if let Some(val) = v.get(*k) {
+            if let Some(txt) = val.as_str() {
+                let t = txt.trim();
+                if !t.is_empty() && !t.eq_ignore_ascii_case("null") {
+                    return t.to_string();
+                }
+            } else if let Some(num) = val.as_i64() {
+                return num.to_string();
+            } else if let Some(num) = val.as_f64() {
+                return format!("{num:.1}");
+            }
+        }
+    }
+    String::new()
+}
+
+fn img(v: &Value, keys: &[&str]) -> String {
+    for k in keys {
+        if let Some(val) = v.get(*k) {
+            if let Some(u) = val.as_str() {
+                let t = u.trim();
+                if t.starts_with("http") {
+                    return t.to_string();
+                }
+            } else if val.is_object() {
+                let nested = s(val, &["url", "src", "image", "cover"]);
+                if nested.starts_with("http") {
+                    return nested;
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+fn parse_subject(v: &Value) -> Option<MediaItem> {
+    let subj = v.get("subject").unwrap_or(v);
+    let title = s(subj, &["title", "name", "subjectTitle"]);
+    let id = s(subj, &["subjectId", "id", "slug"]);
+    if title.is_empty() || id.is_empty() {
+        return None;
+    }
+    let stype = subj.get("subjectType").and_then(|x| x.as_i64()).unwrap_or(1);
+    let detail_path = s(subj, &["detailPath", "url", "slug"]);
+    let lower_dp = detail_path.to_lowercase();
+    let media_type = if stype == 2 {
+        "SERIES"
+    } else if stype == 7 || lower_dp.contains("anime") {
+        "ANIME"
+    } else if lower_dp.contains("drama") {
+        "DRAMA"
+    } else {
+        "MOVIE"
+    }
+    .to_string();
+
+    let genres = subj
+        .get("genre")
+        .or_else(|| subj.get("genres"))
+        .and_then(|g| {
+            if let Some(arr) = g.as_array() {
+                Some(
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(|t| t.trim().to_string()))
+                        .filter(|t| !t.is_empty())
+                        .collect(),
+                )
+            } else {
+                g.as_str().map(|raw| {
+                    raw.split(',')
+                        .map(|t| t.trim().to_string())
+                        .filter(|t| !t.is_empty())
+                        .collect()
+                })
+            }
+        })
+        .unwrap_or_default();
+
+    let poster_url = img(subj, &["cover", "poster", "posterUrl", "image"]).if_empty_or(|| img(v, &["image", "cover"]));
+    let backdrop_url = img(v, &["image", "banner", "backdrop", "cover"]).if_empty_or(|| poster_url.clone());
+
+    let release_date = s(subj, &["releaseDate", "date"]);
+    let year = s(subj, &["year", "releaseYear"])
+        .if_empty_or(|| release_date.chars().take(4).collect());
+
+    Some(MediaItem {
+        id,
+        title,
+        poster_url,
+        backdrop_url,
+        media_type,
+        rating: s(subj, &["imdbRatingValue", "rating", "score"]),
+        year,
+        country: s(subj, &["countryName", "country"]),
+        genres,
+        description: s(subj, &["description", "overview", "synopsis"]),
+        source: "moviebox".to_string(),
+        detail_path,
+        quality_badge: s(subj, &["quality", "resolution"]),
+        language_badge: s(subj, &["dubs", "language", "lang"]),
+        view_count_text: String::new(),
+        duration_text: s(subj, &["duration"]),
+        rank: None,
+    })
+}
+
+trait StrExt {
+    fn if_empty_or<F: FnOnce() -> String>(self, f: F) -> String;
+}
+impl StrExt for String {
+    fn if_empty_or<F: FnOnce() -> String>(self, f: F) -> String {
+        if self.is_empty() { f() } else { self }
+    }
+}
+
+async fn mb_get(client: &Client, path: &str, query: &[(&str, &str)], referer: &str) -> Result<Value, String> {
+    let tok = client_token();
+    let mut last_err = String::from("Request failed");
+    for host in HOSTS {
+        let mut req = client
+            .get(format!("{host}{path}"))
+            .query(query)
+            .header("User-Agent", UA)
+            .header("Accept", "application/json")
+            .header("Referer", referer)
+            .header("Origin", "https://movie-box.co")
+            .header("X-Client-Info", r#"{"timezone":"Asia/Dhaka"}"#)
+            .header("X-Vip-Restrict", "0")
+            .header("X-No-High-Risk-Restrict", "1")
+            .header("X-Request-Lang", "en")
+            .header("X-Client-Token", &tok)
+            .header("X-Forwarded-For", "103.106.238.10")
+            .header("X-Real-IP", "103.106.238.10");
+        if let Ok(resp) = req.send().await {
+            if resp.status().is_success() {
+                if let Ok(val) = resp.json::<Value>().await {
+                    if val.get("data").is_some() {
+                        return Ok(val);
+                    }
+                }
+            } else {
+                last_err = format!("{host} HTTP {}", resp.status());
+            }
+        }
+    }
+    Err(last_err)
+}
+
+async fn mb_post(client: &Client, path: &str, body: Value) -> Result<Value, String> {
+    let tok = client_token();
+    for host in HOSTS {
+        let res = client
+            .post(format!("{host}{path}"))
+            .json(&body)
+            .header("User-Agent", UA)
+            .header("Accept", "application/json")
+            .header("Referer", "https://movie-box.co/")
+            .header("Origin", "https://movie-box.co")
+            .header("X-Client-Info", r#"{"timezone":"Asia/Dhaka"}"#)
+            .header("X-Client-Token", &tok)
+            .header("X-Forwarded-For", "103.106.238.10")
+            .send()
+            .await;
+        if let Ok(resp) = res {
+            if resp.status().is_success() {
+                if let Ok(val) = resp.json::<Value>().await {
+                    if val.get("data").is_some() {
+                        return Ok(val);
+                    }
+                }
+            }
+        }
+    }
+    Err("All MovieBox hosts failed".into())
+}
+
+pub async fn fetch_home(client: &Client) -> HomeFeed {
+    let val = match mb_get(client, "/wefeed-h5api-bff/home", &[("host", "movie-box.co")], "https://movie-box.co/").await {
+        Ok(v) => v,
+        Err(_) => return HomeFeed::default(),
+    };
+    let mut banners = Vec::new();
+    let mut sections = Vec::new();
+    let mut trending = Vec::new();
+
+    if let Some(ops) = val.pointer("/data/operatingList").and_then(|x| x.as_array()) {
+        for (idx, op) in ops.iter().enumerate() {
+            let typ = s(op, &["type"]).to_uppercase();
+            let title = s(op, &["title", "name"]);
+            if typ == "BANNER" {
+                if let Some(items) = op.pointer("/banner/items").and_then(|x| x.as_array()) {
+                    for b in items {
+                        if let Some(m) = parse_subject(b) {
+                            banners.push(m);
+                        }
+                    }
+                }
+            } else if let Some(subjects) = op.get("subjects").and_then(|x| x.as_array()) {
+                let items: Vec<MediaItem> = subjects.iter().filter_map(parse_subject).collect();
+                if items.len() >= 3 && !title.is_empty() {
+                    if idx <= 2 {
+                        trending.extend(items.iter().cloned());
+                    }
+                    sections.push(HomeSection {
+                        id: format!("mb_sec_{idx}"),
+                        title,
+                        items,
+                        category_path: String::new(),
+                        is_ranked: typ.contains("RANK") || idx == 1,
+                    });
+                }
+            }
+        }
+    }
+    HomeFeed {
+        banners: banners.into_iter().take(10).collect(),
+        trending_items: trending,
+        sections,
+    }
+}
+
+pub async fn search(client: &Client, query: &str, page: i32) -> Vec<MediaItem> {
+    let body = serde_json::json!({
+        "keyword": query,
+        "page": page,
+        "perPage": 24,
+        "subjectType": 0
+    });
+    match mb_post(client, "/wefeed-h5api-bff/subject/search", body).await {
+        Ok(val) => val
+            .pointer("/data/items")
+            .and_then(|x| x.as_array())
+            .map(|arr| arr.iter().filter_map(parse_subject).collect())
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+pub async fn filter_catalog(client: &Client, category: &str, genre: &str, year: &str, page: i32) -> Vec<MediaItem> {
+    let channel_id = match category.to_lowercase().as_str() {
+        "tv" | "series" => "2",
+        "anime" => "1006",
+        "kdrama" | "drama" => "11",
+        "music" => "1007",
+        _ => "1",
+    };
+    let mut body = serde_json::json!({
+        "channelId": channel_id,
+        "page": page,
+        "perPage": 24,
+        "sort": "Hottest"
+    });
+    if !genre.is_empty() && !genre.eq_ignore_ascii_case("All") {
+        body["genre"] = Value::String(genre.to_string());
+    }
+    if !year.is_empty() && !year.eq_ignore_ascii_case("All") {
+        body["year"] = Value::String(year.to_string());
+    }
+    match mb_post(client, "/wefeed-h5api-bff/subject/filter", body).await {
+        Ok(val) => val
+            .pointer("/data/items")
+            .and_then(|x| x.as_array())
+            .map(|arr| arr.iter().filter_map(parse_subject).collect())
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
+    let dp = item.detail_path.trim_start_matches('/');
+    let dp_arg = if dp.is_empty() { "movie" } else { dp };
+    let referer = format!("https://movie-box.co/movies/{dp_arg}?id={}", item.id);
+
+    let (det_res, rel_res) = tokio::join!(
+        mb_get(client, "/wefeed-h5api-bff/detail", &[("detailPath", dp_arg), ("subjectId", &item.id)], &referer),
+        mb_get(client, "/wefeed-h5api-bff/subject/detail-rec", &[("subjectId", &item.id), ("page", "1"), ("perPage", "12")], "https://movie-box.co/")
+    );
+
+    let mut out_item = item.clone();
+    let mut synopsis = item.description.clone();
+    let mut seasons = Vec::new();
+
+    if let Ok(val) = det_res {
+        if let Some(subj) = val.pointer("/data/subject") {
+            if let Some(parsed) = parse_subject(subj) {
+                out_item = parsed;
+            }
+            let desc = s(subj, &["description", "overview"]);
+            if !desc.is_empty() {
+                synopsis = desc;
+            }
+        }
+        if let Some(s_arr) = val.pointer("/data/resource/seasons").and_then(|x| x.as_array()) {
+            for s_obj in s_arr {
+                let s_num = s_obj.get("se").and_then(|x| x.as_i64()).unwrap_or(1) as i32;
+                let max_ep = s_obj.get("maxEp").and_then(|x| x.as_i64()).unwrap_or(1) as i32;
+                let mut eps = Vec::new();
+                for e in 1..=max_ep.clamp(1, 200) {
+                    eps.push(EpisodeInfo {
+                        season: s_num,
+                        episode: e,
+                        title: format!("Episode {e}"),
+                    });
+                }
+                seasons.push(SeasonInfo {
+                    season_number: s_num,
+                    title: format!("Season {s_num}"),
+                    episodes: eps,
+                });
+            }
+        }
+    }
+
+    let related = rel_res
+        .ok()
+        .and_then(|v| v.pointer("/data/items").and_then(|x| x.as_array()).cloned())
+        .map(|arr| arr.iter().filter_map(parse_subject).collect())
+        .unwrap_or_default();
+
+    MediaDetail {
+        item: out_item,
+        synopsis,
+        seasons,
+        related,
+        comments: Vec::new(),
+        total_comments_count: 0,
+    }
+}
+
+pub async fn get_streams(client: &Client, item: &MediaItem, se: i32, ep: i32) -> StreamsResult {
+    let dp = item.detail_path.trim_start_matches('/');
+    let dp_arg = if dp.is_empty() { "movie" } else { dp };
+    let referer = format!("https://movie-box.co/movies/{dp_arg}?id={}", item.id);
+    let se_str = se.to_string();
+    let ep_str = ep.to_string();
+    let qp = [
+        ("subjectId", item.id.as_str()),
+        ("se", se_str.as_str()),
+        ("ep", ep_str.as_str()),
+        ("detailPath", dp_arg),
+        ("streamSignType", "1"),
+    ];
+
+    let (play_res, dl_res) = tokio::join!(
+        mb_get(client, "/wefeed-h5api-bff/subject/play", &qp, &referer),
+        mb_get(client, "/wefeed-h5api-bff/subject/download", &qp, &referer)
+    );
+
+    let mut streams = Vec::new();
+    let mut captions = Vec::new();
+    let mut seen_urls = HashSet::new();
+    let mut seen_caps = HashSet::new();
+
+    for res in [play_res, dl_res].into_iter().flatten() {
+        for key in ["streams", "downloads"] {
+            if let Some(arr) = res.pointer(&format!("/data/{key}")).and_then(|x| x.as_array()) {
+                for obj in arr {
+                    let url = s(obj, &["url", "streamUrl", "playUrl", "mp4", "hls"]);
+                    if !url.starts_with("http") || !seen_urls.insert(url.clone()) {
+                        continue;
+                    }
+                    let q = s(obj, &["resolutions", "resolution", "quality"]).if_empty_or(|| "HD".into());
+                    let fmt = if url.contains(".m3u8") { "HLS" } else { "MP4" }.to_string();
+                    let mut headers = HashMap::new();
+                    headers.insert("Referer".to_string(), "https://movie-box.co/".to_string());
+                    headers.insert("User-Agent".to_string(), UA.to_string());
+                    streams.push(StreamOption {
+                        id: format!("mb_{}", streams.len()),
+                        label: format!("Server 1 • {q}p"),
+                        quality: if q.ends_with('p') { q } else { format!("{q}p") },
+                        url,
+                        format: fmt,
+                        headers,
+                    });
+                }
+            }
+        }
+        if let Some(c_arr) = res.pointer("/data/captions").and_then(|x| x.as_array()) {
+            for c_obj in c_arr {
+                let url = s(c_obj, &["url", "src"]);
+                if !url.starts_with("http") || !seen_caps.insert(url.clone()) {
+                    continue;
+                }
+                let lang = s(c_obj, &["lan", "lang"]).if_empty_or(|| "en".into());
+                let label = s(c_obj, &["lanName", "label"]).if_empty_or(|| lang.to_uppercase());
+                captions.push(CaptionTrack {
+                    id: format!("cap_{}", captions.len()),
+                    language: lang,
+                    label,
+                    url,
+                });
+            }
+        }
+    }
+
+    StreamsResult { streams, captions }
+}

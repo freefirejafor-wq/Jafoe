@@ -1,0 +1,27 @@
+[package]
+name = "cinenova-desktop"
+version = "1.0.0"
+description = "CineNova Cinema Desktop App for Windows"
+authors = ["CineNova"]
+edition = "2021"
+
+[lib]
+name = "cinenova_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+tokio = { version = "1", features = ["full"] }
+axum = "0.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+md5 = "0.7"
+urlencoding = "2"
+regex = "1"
+futures-util = "0.3"
+url = "2"
+dirs = "5"

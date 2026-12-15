@@ -1,0 +1,87 @@
+name: Build CineNova Windows Installer (.exe)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "desktop/**"
+      - ".github/workflows/build-windows.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust build cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "desktop/src-tauri -> target"
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Bundle hls.js for desktop HLS playback
+        shell: pwsh
+        run: |
+          try {
+            Invoke-WebRequest -Uri "https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" -OutFile "desktop/ui/hls.min.js" -UseBasicParsing
+          } catch {
+            Invoke-WebRequest -Uri "https://unpkg.com/hls.js@1/dist/hls.min.js" -OutFile "desktop/ui/hls.min.js" -UseBasicParsing
+          }
+          Get-Item "desktop/ui/hls.min.js"
+
+      - name: Build CineNova Windows NSIS Installer (.exe)
+        working-directory: desktop/src-tauri
+        shell: pwsh
+        run: |
+          npx --yes @tauri-apps/cli@2 build --bundles nsis
+
+      - name: Stage CineNova-Windows-Setup.exe
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path "desktop/src-tauri/target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $exe) {
+            throw "No NSIS setup.exe generated!"
+          }
+          Copy-Item $exe.FullName -Destination "CineNova-Windows-Setup.exe" -Force
+          Get-Item "CineNova-Windows-Setup.exe"
+
+      - name: Upload Windows Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CineNova-Windows-Setup
+          path: CineNova-Windows-Setup.exe
+
+      - name: Publish CineNova-Windows-Setup.exe to CineNova-Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || github.token }}
+          RELEASE_REPO: adriyanmimu-tech/CineNova-Releases
+        run: |
+          LATEST_TAG=$(gh release view -R "$RELEASE_REPO" --json tagName -q .tagName 2>/dev/null || true)
+          if [ -z "$LATEST_TAG" ]; then
+            LATEST_TAG="v1.0.0-pc"
+            gh release create "$LATEST_TAG" CineNova-Windows-Setup.exe \
+              -R "$RELEASE_REPO" \
+              --target main \
+              --title "CineNova Desktop v1.0.0 (Windows)" \
+              --notes "CineNova Windows PC Desktop App (.exe)" \
+              --latest
+          else
+            gh release upload "$LATEST_TAG" CineNova-Windows-Setup.exe -R "$RELEASE_REPO" --clobber
+          fi
+          echo "Uploaded CineNova-Windows-Setup.exe to release $LATEST_TAG"

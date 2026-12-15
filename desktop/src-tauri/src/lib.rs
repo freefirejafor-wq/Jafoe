@@ -1,0 +1,281 @@
+mod models;
+mod moviebox;
+mod movielinkbd;
+mod proxy;
+mod youtube;
+
+use models::{HomeFeed, HomeSection, MediaDetail, MediaItem, StreamsResult};
+use reqwest::Client;
+use std::collections::HashSet;
+use std::sync::OnceLock;
+use std::time::Duration;
+use tokio::io::AsyncWriteExt;
+use tokio::sync::Mutex;
+
+pub struct AppState {
+    pub client: Client,
+    pub proxy_port: OnceLock<u16>,
+    pub proxy_init: Mutex<()>,
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        let client = Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(25))
+            .redirect(reqwest::redirect::Policy::limited(6))
+            .build()
+            .unwrap_or_else(|_| Client::new());
+
+        Self {
+            client,
+            proxy_port: OnceLock::new(),
+            proxy_init: Mutex::new(()),
+        }
+    }
+
+    pub async fn ensure_proxy(&self) -> u16 {
+        if let Some(&p) = self.proxy_port.get() {
+            return p;
+        }
+        let _guard = self.proxy_init.lock().await;
+        if let Some(&p) = self.proxy_port.get() {
+            return p;
+        }
+        let port = proxy::start_proxy_server(self.client.clone()).await;
+        let _ = self.proxy_port.set(port);
+        port
+    }
+}
+
+#[tauri::command]
+async fn get_proxy_port(state: tauri::State<'_, AppState>) -> Result<u16, String> {
+    Ok(state.ensure_proxy().await)
+}
+
+#[tauri::command]
+async fn get_home(
+    source: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<HomeFeed, String> {
+    let _ = state.ensure_proxy().await;
+    let src = source.unwrap_or_else(|| "all".to_string());
+    let client = &state.client;
+
+    if src == "movielinkbd" {
+        return Ok(movielinkbd::fetch_home(client).await);
+    }
+    if src == "moviebox" {
+        return Ok(moviebox::fetch_home(client).await);
+    }
+
+    let (mb_feed, ml_feed, (yt_natok, yt_music)) = tokio::join!(
+        moviebox::fetch_home(client),
+        movielinkbd::fetch_home(client),
+        youtube::fetch_natok_and_music(client)
+    );
+
+    let mut hero = Vec::new();
+    hero.extend(mb_feed.hero);
+    hero.extend(ml_feed.hero.into_iter().take(4));
+
+    let mut sections: Vec<HomeSection> = Vec::new();
+    let mut ml_iter = ml_feed.sections.into_iter();
+    let mut mb_iter = mb_feed.sections.into_iter();
+
+    if let Some(s) = mb_iter.next() {
+        sections.push(s);
+    }
+    if let Some(s) = ml_iter.next() {
+        sections.push(s);
+    }
+    if !yt_natok.is_empty() {
+        sections.push(HomeSection {
+            title: "Bangla Natok & Drama".to_string(),
+            items: yt_natok,
+        });
+    }
+    if !yt_music.is_empty() {
+        sections.push(HomeSection {
+            title: "Bangla & Hindi Songs".to_string(),
+            items: yt_music,
+        });
+    }
+
+    for s in mb_iter {
+        sections.push(s);
+    }
+    for s in ml_iter {
+        sections.push(s);
+    }
+
+    Ok(HomeFeed { hero, sections })
+}
+
+#[tauri::command]
+async fn search_media(
+    query: String,
+    source: Option<String>,
+    page: Option<i32>,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<MediaItem>, String> {
+    let q = query.trim().to_string();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let p = page.unwrap_or(1).max(1);
+    let src = source.unwrap_or_else(|| "all".to_string());
+    let client = &state.client;
+
+    let mut items = if src == "movielinkbd" {
+        movielinkbd::search(client, &q, p).await
+    } else if src == "moviebox" {
+        moviebox::search(client, &q, p).await
+    } else {
+        let (mb, ml) = tokio::join!(moviebox::search(client, &q, p), movielinkbd::search(client, &q, p));
+        let mut combined = Vec::new();
+        combined.extend(mb);
+        combined.extend(ml);
+        combined
+    };
+
+    let mut seen = HashSet::new();
+    items.retain(|it| seen.insert(format!("{}:{}", it.source, it.id)));
+    Ok(items)
+}
+
+#[tauri::command]
+async fn get_catalog(
+    category: String,
+    genre: Option<String>,
+    year: Option<String>,
+    page: Option<i32>,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<MediaItem>, String> {
+    let p = page.unwrap_or(1).max(1);
+    let g = genre.unwrap_or_default();
+    let y = year.unwrap_or_default();
+    Ok(moviebox::filter_catalog(&state.client, &category, &g, &y, p).await)
+}
+
+#[tauri::command]
+async fn get_detail(
+    item: MediaItem,
+    state: tauri::State<'_, AppState>,
+) -> Result<MediaDetail, String> {
+    if item.source == "youtube" {
+        return Ok(MediaDetail {
+            item,
+            seasons: Vec::new(),
+            comments: Vec::new(),
+        });
+    }
+    if item.source == "movielinkbd" {
+        return Ok(movielinkbd::get_detail(&state.client, &item).await);
+    }
+    Ok(moviebox::get_detail(&state.client, &item).await)
+}
+
+#[tauri::command]
+async fn get_streams(
+    item: MediaItem,
+    se: Option<i32>,
+    ep: Option<i32>,
+    state: tauri::State<'_, AppState>,
+) -> Result<StreamsResult, String> {
+    let _ = state.ensure_proxy().await;
+    let s = se.unwrap_or(0);
+    let e = ep.unwrap_or(0);
+    if item.source == "movielinkbd" {
+        return Ok(movielinkbd::get_streams(&state.client, &item, s, e).await);
+    }
+    Ok(moviebox::get_streams(&state.client, &item, s, e).await)
+}
+
+#[tauri::command]
+async fn download_media(
+    url: String,
+    filename: String,
+    referer: Option<String>,
+    user_agent: Option<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<String, String> {
+    let base_dir = dirs::download_dir()
+        .or_else(dirs::home_dir)
+        .ok_or_else(|| "Could not find Downloads directory".to_string())?;
+    let target_dir = base_dir.join("CineNova");
+    tokio::fs::create_dir_all(&target_dir)
+        .await
+        .map_err(|e| format!("Failed creating folder: {}", e))?;
+
+    let clean_name: String = filename
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            _ => c,
+        })
+        .collect();
+    let clean_name = if clean_name.trim().is_empty() {
+        "CineNova_Video.mp4".to_string()
+    } else {
+        clean_name
+    };
+    let dest_path = target_dir.join(&clean_name);
+
+    let mut req = state.client.get(&url);
+    if let Some(r) = referer.as_deref() {
+        if !r.is_empty() {
+            req = req.header("Referer", r);
+        }
+    }
+    req = req.header(
+        "User-Agent",
+        user_agent.as_deref().filter(|s| !s.is_empty()).unwrap_or(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        ),
+    );
+
+    let mut resp = req
+        .send()
+        .await
+        .map_err(|e| format!("Download request failed: {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("Server returned status {}", resp.status()));
+    }
+
+    let mut file = tokio::fs::File::create(&dest_path)
+        .await
+        .map_err(|e| format!("Failed creating file: {}", e))?;
+
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Stream read error: {}", e))?
+    {
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| format!("File write error: {}", e))?;
+    }
+    file.flush()
+        .await
+        .map_err(|e| format!("File flush error: {}", e))?;
+
+    Ok(dest_path.to_string_lossy().to_string())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(AppState::new())
+        .invoke_handler(tauri::generate_handler![
+            get_proxy_port,
+            get_home,
+            search_media,
+            get_catalog,
+            get_detail,
+            get_streams,
+            download_media
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running CineNova desktop application");
+}

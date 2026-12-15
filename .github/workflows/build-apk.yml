@@ -7,6 +7,9 @@ on:
       - master
     tags:
       - "v*"
+    paths-ignore:
+      - "desktop/**"
+      - ".github/workflows/build-windows.yml"
   workflow_dispatch:
     inputs:
       build_type:
