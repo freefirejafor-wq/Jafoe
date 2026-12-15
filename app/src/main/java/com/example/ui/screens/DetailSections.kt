@@ -475,7 +475,14 @@ internal fun DetailResourcesSection(
             val resourceSubtitle = when {
                 isSportsLiveItem -> "Live Sports Feed"
                 isPlayingOfflineNow -> "Saved Offline"
-                !detail?.uploadedBy.isNullOrBlank() -> "Source: ${detail?.uploadedBy}"
+                !detail?.uploadedBy.isNullOrBlank() -> {
+                    val uploader = detail?.uploadedBy.orEmpty().trim()
+                    if (uploader.endsWith("etc.", ignoreCase = true)) {
+                        "Uploaded by $uploader"
+                    } else {
+                        "Uploaded by $uploader etc."
+                    }
+                }
                 else -> "HD Stream"
             }
             Text(
