@@ -28,7 +28,6 @@ const state = {
   eqHigh: null,
   compNode: null,
   limiterNode: null,
-  dolbyEnabled: true,
   chromeTimer: null,
   subtitleTrackEl: null,
   watchlist: JSON.parse(localStorage.getItem("cn_watchlist") || "[]"),
@@ -553,11 +552,7 @@ function bindPlayerEvents() {
   });
   el("fullscreenBtn").addEventListener("click", toggleFullscreen);
 
-  el("dolbyToggleBtn").addEventListener("click", () => {
-    state.dolbyEnabled = !state.dolbyEnabled;
-    el("dolbyToggleBtn").textContent = state.dolbyEnabled ? "Dolby: ON" : "Dolby: OFF";
-    applyAudioProfile();
-  });
+  el("dolbySelect").addEventListener("change", applyAudioProfile);
 
   el("qualitySelect").addEventListener("change", (e) => {
     const idx = Number(e.target.value);
@@ -773,18 +768,43 @@ function ensureAudioGraph() {
 
 function applyAudioProfile() {
   if (!state.gainNode) return;
+  const profile = el("dolbySelect")?.value || "cinema";
   const volVal = Number(el("volumeSlider")?.value || 1);
   const boost = volVal > 1 ? volVal : 1;
-  state.gainNode.gain.value = state.dolbyEnabled ? boost * 1.15 : boost;
+  state.gainNode.gain.value = profile === "standard" ? boost : boost * 1.15;
 
-  if (state.dolbyEnabled) {
-    state.eqLow.gain.value = 6.5;
-    state.eqWarm.gain.value = -0.3;
-    state.eqMid.gain.value = 3.2;
-    state.eqPresence.gain.value = 5.8;
-    state.eqHigh.gain.value = 7.0;
+  if (profile === "cinema") {
+    state.eqLow.gain.value = 6.2;
+    state.eqWarm.gain.value = 1.2;
+    state.eqMid.gain.value = 2.6;
+    state.eqPresence.gain.value = 4.8;
+    state.eqHigh.gain.value = 5.6;
+    state.compNode.ratio.value = 3.0;
+    state.compNode.threshold.value = -22;
+  } else if (profile === "atmos") {
+    state.eqLow.gain.value = 6.8;
+    state.eqWarm.gain.value = -0.5;
+    state.eqMid.gain.value = 3.0;
+    state.eqPresence.gain.value = 6.2;
+    state.eqHigh.gain.value = 7.4;
+    state.compNode.ratio.value = 3.4;
+    state.compNode.threshold.value = -24;
+  } else if (profile === "voice") {
+    state.eqLow.gain.value = -3.0;
+    state.eqWarm.gain.value = -1.5;
+    state.eqMid.gain.value = 6.8;
+    state.eqPresence.gain.value = 5.5;
+    state.eqHigh.gain.value = 2.5;
     state.compNode.ratio.value = 3.2;
-    state.compNode.threshold.value = -23;
+    state.compNode.threshold.value = -24;
+  } else if (profile === "bass") {
+    state.eqLow.gain.value = 9.5;
+    state.eqWarm.gain.value = 3.5;
+    state.eqMid.gain.value = 0.5;
+    state.eqPresence.gain.value = 2.5;
+    state.eqHigh.gain.value = 3.2;
+    state.compNode.ratio.value = 2.8;
+    state.compNode.threshold.value = -19;
   } else {
     state.eqLow.gain.value = 0;
     state.eqWarm.gain.value = 0;

@@ -213,7 +213,16 @@
             </div>
 
             <div class="controls-right">
-              <button id="dolbyToggleBtn" class="chip-btn" title="Toggle Dolby Cinema Audio">Dolby: ON</button>
+              <div class="control-menu-wrap">
+                <label class="ctrl-label">Dolby</label>
+                <select id="dolbySelect" class="ctrl-select" title="Dolby Cinema Sound Profile">
+                  <option value="standard">Standard</option>
+                  <option value="cinema" selected>Dolby Cinema</option>
+                  <option value="atmos">Dolby 3D Atmos</option>
+                  <option value="voice">Voice Clear</option>
+                  <option value="bass">Deep Bass</option>
+                </select>
+              </div>
               <div class="control-menu-wrap" id="qualityWrap">
                 <label class="ctrl-label">Quality</label>
                 <select id="qualitySelect" class="ctrl-select"></select>

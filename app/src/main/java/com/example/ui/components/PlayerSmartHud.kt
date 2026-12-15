@@ -707,61 +707,22 @@ internal fun SmartPlayerSettingsDrawer(
                         }
                         }
 
-                        // 1B. Single clean Dolby Audio toggle (no cluttered multi-button rows)
+                        // 1B. Dolby Spatial Audio Profiles (Audio Boost stays unified inside 0-200% Sound slider & swipe)
                         if (showControlsSection) {
-                            val dolbyOn = dolbyAudioProfile != DolbyAudioProfile.OFF
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (dolbyOn) Color.White.copy(alpha = 0.10f) else ObsidianCard)
-                                    .border(
-                                        width = 0.8.dp,
-                                        color = if (dolbyOn) PureWhite.copy(alpha = 0.45f) else ObsidianBorder,
-                                        shape = RoundedCornerShape(12.dp)
-                                    )
-                                    .clickable {
-                                        onSelectDolbyProfile(
-                                            if (dolbyOn) DolbyAudioProfile.OFF else DolbyAudioProfile.DOLBY_ATMOS
-                                        )
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                            SettingsSectionHeader(
+                                icon = CinedorIcons.HighQuality,
+                                title = "Dolby Audio",
+                                badge = dolbyAudioProfile.label
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                contentPadding = PaddingValues(end = 4.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = CinedorIcons.HighQuality,
-                                        contentDescription = "Dolby Audio",
-                                        tint = if (dolbyOn) CinemaGold else TextSecondary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Column {
-                                        Text(
-                                            text = "Dolby Audio",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = PureWhite
-                                        )
-                                        Text(
-                                            text = "3D Atmos • Bass • Clear Dialogue",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                            color = TextMuted
-                                        )
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (dolbyOn) PureWhite else ObsidianBorder)
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = if (dolbyOn) "ON" else "OFF",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = if (dolbyOn) OnPureWhite else TextSecondary
+                                items(DolbyAudioProfile.entries) { profile ->
+                                    SmartSettingPill(
+                                        text = profile.label,
+                                        selected = dolbyAudioProfile == profile,
+                                        onClick = { onSelectDolbyProfile(profile) }
                                     )
                                 }
                             }
