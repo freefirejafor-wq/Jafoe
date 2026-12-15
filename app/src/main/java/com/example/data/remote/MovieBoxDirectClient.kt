@@ -881,6 +881,9 @@ class MovieBoxDirectClient {
             }
         }
 
+        if (sessionBearerToken.isBlank()) {
+            runCatching { withTimeoutOrNull(2500L) { bootstrapSessionToken(lang) } }
+        }
         val queries = listOf(
             baseTitle,
             "$baseTitle Hindi",
@@ -892,11 +895,14 @@ class MovieBoxDirectClient {
             "$baseTitle Kannada",
             "$baseTitle Spanish"
         )
-        val allCandidates = withTimeoutOrNull(2500L) {
-            queries.map { q ->
-                async { runCatching { search(q, 1, lang, safeMode) }.getOrDefault(emptyList()) }
-            }.awaitAll().flatten()
-        }.orEmpty()
+        val allCandidates = queries.map { q ->
+            async {
+                withTimeoutOrNull(3600L) {
+                    runCatching { search(q, 1, lang, safeMode) }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+        }.awaitAll()
+            .flatten()
             .distinctBy { it.id }
 
         val selfFromSearch = allCandidates.firstOrNull { it.id == item.id }
