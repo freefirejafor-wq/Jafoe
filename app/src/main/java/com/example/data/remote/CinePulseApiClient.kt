@@ -1294,7 +1294,7 @@ class CinePulseApiClient(
             },
             launch {
                 directListRef.set(
-                    withTimeoutOrNull(4000L) {
+                    withTimeoutOrNull(7500L) {
                         runCatching { movieBoxDirect.search(cleanQuery, page, lang, safeMode) }
                             .getOrDefault(emptyList())
                     }.orEmpty()
@@ -1348,6 +1348,38 @@ class CinePulseApiClient(
             }
         )
 
+        val langHints = Regex("""\[([^\]]+)]""").findAll(cleanQuery)
+            .map { it.groupValues[1].trim().lowercase() }
+            .filter { it.isNotBlank() }
+            .toList()
+        val coreTokens = MovieBoxDirectClient.cleanSearchTitle(cleanQuery)
+            .lowercase()
+            .split(Regex("""[^a-z0-9\u0980-\u09FF]+"""))
+            .filter { it.length >= 2 }
+            .distinct()
+
+        fun relevanceScore(item: MediaItem, baseIdx: Int): Int {
+            if (coreTokens.isEmpty()) return 0
+            val titleLower = item.title.lowercase()
+            val cleanLower = MovieBoxDirectClient.cleanSearchTitle(item.title).lowercase()
+            var coreHits = 0
+            for (tok in coreTokens) {
+                if (cleanLower.contains(tok) || titleLower.contains(tok)) {
+                    coreHits++
+                }
+            }
+            if (coreHits == 0) return -1000
+            var score = coreHits * 100
+            if (coreHits == coreTokens.size) score += 200
+            if (coreTokens.firstOrNull()?.let { cleanLower.startsWith(it) } == true) score += 40
+            if (langHints.any { lh -> titleLower.contains(lh) || item.languageBadge.lowercase().contains(lh) }) {
+                score += 60
+            }
+            // Slight tie-breaker preserving original API ranking order
+            score -= baseIdx.coerceAtMost(30)
+            return score
+        }
+
         fun buildMerged(): List<MediaItem> {
             val directList = directListRef.get()
             val directMlbdList = directMlbdListRef.get()
@@ -1364,9 +1396,28 @@ class CinePulseApiClient(
             val workerMbItems = workerAllList.filterNot { it.source.equals("movielinkbd", ignoreCase = true) }
             val combinedMb = (directList + workerMbItems).distinctBy { it.id.ifBlank { it.title.lowercase() } }
 
-            val dualCatalog = interleaveDualSite(combinedMb, mlbdItems)
+            val rawDual = interleaveDualSite(combinedMb, mlbdItems)
+            val hasCoreMatches = coreTokens.isNotEmpty() && rawDual.any { relevanceScore(it, 0) > 0 }
+            val dualCatalog = if (coreTokens.isNotEmpty()) {
+                val filtered = if (hasCoreMatches) {
+                    rawDual.filter { relevanceScore(it, 0) > 0 }
+                } else {
+                    rawDual
+                }
+                filtered.withIndex()
+                    .sortedByDescending { (idx, item) -> relevanceScore(item, idx) }
+                    .map { it.value }
+            } else {
+                rawDual
+            }
+
             val merged = if (ytPriority) {
                 interleaveDualSite(ytMatched, dualCatalog)
+            } else if (dualCatalog.size >= 4) {
+                // Show top exact Movie/Series/Anime matches first before appending YouTube results
+                val topCatalog = dualCatalog.take(8)
+                val restCatalog = dualCatalog.drop(8)
+                topCatalog + interleaveDualSite(restCatalog, ytMatched)
             } else {
                 interleaveDualSite(dualCatalog, ytMatched)
             }
@@ -1374,7 +1425,7 @@ class CinePulseApiClient(
         }
 
         // Emit partial fast results the instant YouTube or MovieBox responds (~0.4-0.9s)
-        var lastEmittedCount = 0
+        var lastEmittedSnap: List<MediaItem> = emptyList()
         val updaterJob = launch {
             for (ignored in signal) {
                 val snap = buildMerged()
@@ -1383,8 +1434,8 @@ class CinePulseApiClient(
                 } else {
                     directListRef.get().isNotEmpty() || ytMatchedRef.get().isNotEmpty() || snap.isNotEmpty()
                 }
-                if (readyForFirstEmit && snap.size > lastEmittedCount) {
-                    lastEmittedCount = snap.size
+                if (readyForFirstEmit && snap.isNotEmpty() && snap != lastEmittedSnap) {
+                    lastEmittedSnap = snap
                     onPartialResults(snap)
                 }
             }

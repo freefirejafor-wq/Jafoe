@@ -220,32 +220,45 @@ class MovieBoxDirectClient {
     }
 
     private suspend fun bootstrapSessionToken(lang: String = "en") = withContext(Dispatchers.IO) {
-        for ((hostIdx, host) in orderedHosts()) {
-            try {
-                val req = Request.Builder()
-                    .url("$host/wefeed-h5api-bff/subject/everyone-search")
-                    .header("User-Agent", CHROME_USER_AGENT)
-                    .header("Accept", "application/json")
-                    .header("Referer", DEFAULT_REFERER)
-                    .header("X-Client-Info", """{"timezone":"Asia/Dhaka"}""")
-                    .header("X-Vip-Restrict", "0")
-                    .header("X-No-High-Risk-Restrict", "1")
-                    .header("X-Request-Lang", lang.ifBlank { "en" })
-                    .header("X-Client-Token", generateClientToken())
-                    .header("X-Forwarded-For", "103.106.238.10")
-                    .header("X-Real-IP", "103.106.238.10")
-                    .get()
-                    .build()
-                httpClient.newCall(req).execute().use { res ->
-                    captureSessionToken(res)
-                    if (sessionBearerToken.isNotBlank()) {
-                        preferredHostIndex = hostIdx
-                        return@withContext
+        val hostList = orderedHosts()
+        val won = CompletableDeferred<Boolean>()
+        supervisorScope {
+            val jobs = hostList.take(3).map { (hostIdx, host) ->
+                launch(Dispatchers.IO) {
+                    try {
+                        val req = Request.Builder()
+                            .url("$host/wefeed-h5api-bff/subject/everyone-search")
+                            .header("User-Agent", CHROME_USER_AGENT)
+                            .header("Accept", "application/json")
+                            .header("Referer", DEFAULT_REFERER)
+                            .header("Origin", "https://movie-box.co")
+                            .header("X-Client-Info", """{"timezone":"Asia/Dhaka"}""")
+                            .header("X-Vip-Restrict", "0")
+                            .header("X-No-High-Risk-Restrict", "1")
+                            .header("X-Request-Lang", lang.ifBlank { "en" })
+                            .header("X-Client-Token", generateClientToken())
+                            .header("X-Forwarded-For", "103.106.238.10")
+                            .header("X-Real-IP", "103.106.238.10")
+                            .get()
+                            .build()
+                        httpClient.newCall(req).execute().use { res ->
+                            captureSessionToken(res)
+                            if (sessionBearerToken.isNotBlank()) {
+                                preferredHostIndex = hostIdx
+                                won.complete(true)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.d(TAG, "Session bootstrap failed on $host: ${e.message}")
                     }
                 }
-            } catch (e: Exception) {
-                Log.d(TAG, "Session bootstrap failed on $host: ${e.message}")
             }
+            launch {
+                jobs.forEach { it.join() }
+                if (!won.isCompleted) won.complete(false)
+            }
+            won.await()
+            jobs.forEach { it.cancel() }
         }
     }
 
