@@ -310,7 +310,7 @@ class CinePulseApiClient(
             val youtubeDeferred = async { runCatching { youTubeFeed.fetchFeeds(forceRefresh) }.getOrNull() }
 
             // Wait for fast MovieBox Direct first, then keep cold wait ultra-snappy (background supplement merges slower sites)
-            val directFeed = withTimeoutOrNull(2200L) { directDeferred.await() }
+            val directFeed = withTimeoutOrNull(2600L) { directDeferred.await() }
             val hasFastPrimary = directFeed != null && (directFeed.sections.isNotEmpty() || directFeed.banners.isNotEmpty())
             val sharedGraceMs = if (hasFastPrimary) 450L else 3800L
             val mergeDeadlineAt = System.currentTimeMillis() + sharedGraceMs

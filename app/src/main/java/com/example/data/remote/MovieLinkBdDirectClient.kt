@@ -60,7 +60,6 @@ class MovieLinkBdDirectClient {
 
         val HOSTS = listOf(
             "https://movielinkbd.tv",
-            "https://movielinkbd.at",
             "https://wth3zq.movielinkbd.at"
         )
 

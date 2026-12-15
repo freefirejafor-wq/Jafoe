@@ -39,10 +39,10 @@ class MovieBoxDirectClient {
         private const val TAG = "MovieBoxDirect"
 
         val PRIMARY_HOSTS = listOf(
-            "https://h5-api.aoneroom.com",
-            "https://moviebox01.com",
             "https://movie-box.co",
-            "https://themoviebox.xyz"
+            "https://themoviebox.xyz",
+            "https://moviebox01.com",
+            "https://h5-api.aoneroom.com"
         )
 
         const val SPORTS_HOST = "https://h5-sport-api.aoneroom.com"
