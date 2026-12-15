@@ -4,8 +4,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
-import android.media.audiofx.Equalizer
-import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -984,65 +982,18 @@ fun CinePulseVideoPlayer(
         mutableIntStateOf(exoPlayer?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET)
     }
 
-    // Hardware Dolby Cinema EQ + Loudness Audio Boost attached to ExoPlayer's active audio session
+    // Hardware Dolby Spatial Audio (DynamicsProcessing 10-band EQ + MBC + Limiter + 3D Virtualizer + BassBoost + LoudnessEnhancer)
     DisposableEffect(exoPlayer, activeAudioSessionId, audioBoostLevel, dolbyAudioProfile) {
         if (exoPlayer == null || activeAudioSessionId == 0 || activeAudioSessionId == C.AUDIO_SESSION_ID_UNSET) {
             return@DisposableEffect onDispose { }
         }
-        val enhancer = runCatching {
-            LoudnessEnhancer(activeAudioSessionId).apply {
-                if (audioBoostLevel != AudioBoostLevel.OFF) {
-                    setTargetGain(audioBoostLevel.gainMb)
-                    enabled = true
-                } else {
-                    enabled = false
-                }
-            }
-        }.getOrNull()
-
-        val equalizer = runCatching {
-            Equalizer(0, activeAudioSessionId).apply {
-                if (dolbyAudioProfile == DolbyAudioProfile.OFF) {
-                    enabled = false
-                } else {
-                    val range = bandLevelRange
-                    val minMb = range?.getOrNull(0)?.toInt() ?: -1500
-                    val maxMb = range?.getOrNull(1)?.toInt() ?: 1500
-                    val bands = numberOfBands.toInt()
-                    for (b in 0 until bands) {
-                        val freqHz = getCenterFreq(b.toShort()) / 1000
-                        val targetMb = when (dolbyAudioProfile) {
-                            DolbyAudioProfile.DOLBY_CINEMA -> when {
-                                freqHz <= 120 -> 350
-                                freqHz <= 400 -> 100
-                                freqHz <= 1000 -> 50
-                                freqHz <= 4000 -> 260
-                                else -> 420
-                            }
-                            DolbyAudioProfile.VOICE_CLARITY -> when {
-                                freqHz <= 150 -> -200
-                                freqHz in 800..4000 -> 450
-                                freqHz > 4000 -> 160
-                                else -> 80
-                            }
-                            DolbyAudioProfile.BASS_BOOST -> when {
-                                freqHz <= 150 -> 600
-                                freqHz <= 350 -> 300
-                                freqHz > 4000 -> 150
-                                else -> 0
-                            }
-                            DolbyAudioProfile.OFF -> 0
-                        }
-                        setBandLevel(b.toShort(), targetMb.coerceIn(minMb, maxMb).toShort())
-                    }
-                    enabled = true
-                }
-            }
-        }.getOrNull()
-
+        val audioHandle = DolbyAudioEngine.attach(
+            audioSessionId = activeAudioSessionId,
+            profile = dolbyAudioProfile,
+            boostLevel = audioBoostLevel
+        )
         onDispose {
-            runCatching { enhancer?.release() }
-            runCatching { equalizer?.release() }
+            audioHandle.release()
         }
     }
 

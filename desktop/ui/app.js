@@ -22,8 +22,12 @@ const state = {
   audioCtx: null,
   gainNode: null,
   eqLow: null,
+  eqWarm: null,
   eqMid: null,
+  eqPresence: null,
   eqHigh: null,
+  compNode: null,
+  limiterNode: null,
   chromeTimer: null,
   subtitleTrackEl: null,
   watchlist: JSON.parse(localStorage.getItem("cn_watchlist") || "[]"),
@@ -694,25 +698,65 @@ function ensureAudioGraph() {
 
     const low = ctx.createBiquadFilter();
     low.type = "lowshelf";
-    low.frequency.value = 110;
+    low.frequency.value = 65;
+
+    const warm = ctx.createBiquadFilter();
+    warm.type = "peaking";
+    warm.frequency.value = 220;
+    warm.Q.value = 0.9;
 
     const mid = ctx.createBiquadFilter();
     mid.type = "peaking";
-    mid.frequency.value = 2200;
+    mid.frequency.value = 1800;
     mid.Q.value = 1.0;
+
+    const presence = ctx.createBiquadFilter();
+    presence.type = "peaking";
+    presence.frequency.value = 4800;
+    presence.Q.value = 1.1;
 
     const high = ctx.createBiquadFilter();
     high.type = "highshelf";
-    high.frequency.value = 9500;
+    high.frequency.value = 11500;
+
+    // Studio cinema dynamic compressor for crisp whispers + punchy explosions
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -20;
+    comp.knee.value = 18;
+    comp.ratio.value = 2.8;
+    comp.attack.value = 0.008;
+    comp.release.value = 0.16;
 
     const gain = ctx.createGain();
-    src.connect(low).connect(mid).connect(high).connect(gain).connect(ctx.destination);
+
+    // Soft brickwall limiter prevents speaker clipping even at +150% boost
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -1.2;
+    limiter.knee.value = 2;
+    limiter.ratio.value = 14;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.08;
+
+    src
+      .connect(low)
+      .connect(warm)
+      .connect(mid)
+      .connect(presence)
+      .connect(high)
+      .connect(comp)
+      .connect(gain)
+      .connect(limiter)
+      .connect(ctx.destination);
 
     state.audioCtx = ctx;
     state.eqLow = low;
+    state.eqWarm = warm;
     state.eqMid = mid;
+    state.eqPresence = presence;
     state.eqHigh = high;
+    state.compNode = comp;
     state.gainNode = gain;
+    state.limiterNode = limiter;
     applyAudioProfile();
   } catch (err) {
     console.warn("WebAudio EQ fallback:", err);
@@ -723,24 +767,48 @@ function applyAudioProfile() {
   if (!state.gainNode) return;
   const profile = el("dolbySelect").value;
   const boost = Number(el("boostSelect").value || 1);
-  state.gainNode.gain.value = boost;
+  state.gainNode.gain.value = profile === "standard" ? boost : boost * 1.15;
 
   if (profile === "cinema") {
-    state.eqLow.gain.value = 4.5;
-    state.eqMid.gain.value = 2.0;
-    state.eqHigh.gain.value = 3.5;
+    state.eqLow.gain.value = 6.2;
+    state.eqWarm.gain.value = 1.2;
+    state.eqMid.gain.value = 2.6;
+    state.eqPresence.gain.value = 4.8;
+    state.eqHigh.gain.value = 5.6;
+    state.compNode.ratio.value = 3.0;
+    state.compNode.threshold.value = -22;
+  } else if (profile === "atmos") {
+    state.eqLow.gain.value = 6.8;
+    state.eqWarm.gain.value = -0.5;
+    state.eqMid.gain.value = 3.0;
+    state.eqPresence.gain.value = 6.2;
+    state.eqHigh.gain.value = 7.4;
+    state.compNode.ratio.value = 3.4;
+    state.compNode.threshold.value = -24;
   } else if (profile === "voice") {
-    state.eqLow.gain.value = -2.0;
-    state.eqMid.gain.value = 6.0;
+    state.eqLow.gain.value = -3.0;
+    state.eqWarm.gain.value = -1.5;
+    state.eqMid.gain.value = 6.8;
+    state.eqPresence.gain.value = 5.5;
     state.eqHigh.gain.value = 2.5;
+    state.compNode.ratio.value = 3.2;
+    state.compNode.threshold.value = -24;
   } else if (profile === "bass") {
-    state.eqLow.gain.value = 7.5;
-    state.eqMid.gain.value = 0.0;
-    state.eqHigh.gain.value = 1.5;
+    state.eqLow.gain.value = 9.5;
+    state.eqWarm.gain.value = 3.5;
+    state.eqMid.gain.value = 0.5;
+    state.eqPresence.gain.value = 2.5;
+    state.eqHigh.gain.value = 3.2;
+    state.compNode.ratio.value = 2.8;
+    state.compNode.threshold.value = -19;
   } else {
     state.eqLow.gain.value = 0;
+    state.eqWarm.gain.value = 0;
     state.eqMid.gain.value = 0;
+    state.eqPresence.gain.value = 0;
     state.eqHigh.gain.value = 0;
+    state.compNode.ratio.value = 1.0;
+    state.compNode.threshold.value = 0;
   }
 }
 

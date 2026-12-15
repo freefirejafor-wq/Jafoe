@@ -100,14 +100,15 @@ internal enum class SmartPanelTab(val label: String, val headerTitle: String) {
 
 internal enum class AudioBoostLevel(val label: String, val gainMb: Int) {
     OFF("Off", 0),
-    MEDIUM("+50%", 600),
-    HIGH("+100%", 1150),
-    MAX("+150%", 1650)
+    MEDIUM("+50%", 700),
+    HIGH("+100%", 1350),
+    MAX("+150%", 1900)
 }
 
 internal enum class DolbyAudioProfile(val label: String) {
     OFF("Standard"),
     DOLBY_CINEMA("Dolby Cinema"),
+    DOLBY_ATMOS("Dolby 3D Atmos"),
     VOICE_CLARITY("Voice Clear"),
     BASS_BOOST("Deep Bass")
 }
