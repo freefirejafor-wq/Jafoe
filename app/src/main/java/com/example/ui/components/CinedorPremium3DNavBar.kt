@@ -54,7 +54,6 @@ import com.example.ui.theme.TextMuted
 
 enum class CinedorNavDestination(val labelRes: Int, val tag: String) {
     HOME(R.string.nav_home, "nav_home"),
-    SPORTS(R.string.nav_sports, "nav_sports"),
     EXPLORE(R.string.nav_explore, "nav_explore"),
     REELS(R.string.nav_reels, "nav_reels"),
     DOWNLOADS(R.string.nav_downloads, "nav_downloads"),
@@ -93,7 +92,7 @@ fun CinedorPremium3DNavBar(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .height(60.dp)
-                .padding(horizontal = 2.dp),
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
@@ -104,16 +103,6 @@ fun CinedorPremium3DNavBar(
                 selected = currentDestination == CinedorNavDestination.HOME,
                 badgeCount = 0,
                 onClick = { onSelectDestination(CinedorNavDestination.HOME) },
-                modifier = Modifier.weight(1f)
-            )
-
-            DockedNavItem(
-                destination = CinedorNavDestination.SPORTS,
-                selectedIcon = CinedorIcons.SportsSoccer,
-                unselectedIcon = CinedorIcons.SportsSoccer,
-                selected = currentDestination == CinedorNavDestination.SPORTS,
-                badgeCount = 0,
-                onClick = { onSelectDestination(CinedorNavDestination.SPORTS) },
                 modifier = Modifier.weight(1f)
             )
 
@@ -210,7 +199,7 @@ private fun DockedNavItem(
                 imageVector = if (selected) selectedIcon else unselectedIcon,
                 contentDescription = label,
                 tint = tintColor,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(22.dp)
             )
             if (badgeCount > 0) {
                 Box(
@@ -242,8 +231,8 @@ private fun DockedNavItem(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                fontSize = 9.5.sp,
-                letterSpacing = 0.sp
+                fontSize = 10.sp,
+                letterSpacing = 0.1.sp
             ),
             color = tintColor,
             maxLines = 1,

@@ -118,9 +118,6 @@ class CinePulseViewModel(
     private val _reelsState = MutableStateFlow(ReelsUiState())
     val reelsState: StateFlow<ReelsUiState> = _reelsState.asStateFlow()
 
-    private val _sportsState = MutableStateFlow(SportsUiState())
-    val sportsState: StateFlow<SportsUiState> = _sportsState.asStateFlow()
-
     private val _detailState = MutableStateFlow(DetailUiState())
     val detailState: StateFlow<DetailUiState> = _detailState.asStateFlow()
 
@@ -144,7 +141,6 @@ class CinePulseViewModel(
     private var exploreMetaJob: Job? = null
     private var exploreCatalogJob: Job? = null
     private var reelsJob: Job? = null
-    private var sportsJob: Job? = null
     private var remoteConfigJob: Job? = null
     private var suggestJob: Job? = null
     private var detailJob: Job? = null
@@ -165,10 +161,8 @@ class CinePulseViewModel(
                     refreshRemoteConfig(showToast = false, prefsOverride = prefs)
                     loadHome(forceRefresh = false, prefsOverride = prefs)
                     launch {
-                        // Let Home hero & first visible posters warm up before fetching Explore charts & Sports
-                        delay(600)
-                        loadSports(forceRefresh = false)
-                        delay(500)
+                        // Let Home hero & first visible posters warm up before fetching Explore charts
+                        delay(1100)
                         loadExploreMetadata(prefsOverride = prefs)
                     }
                 }
@@ -417,12 +411,6 @@ class CinePulseViewModel(
                             .getOrDefault(emptyList())
                         _homeState.update { it.copy(updates24h = updates) }
                     }
-                    val leaguesJob = launch {
-                        val leagues = runCatching { apiClient.getSportsLeagues() }.getOrDefault(emptyList())
-                        if (leagues.isNotEmpty()) {
-                            _homeState.update { it.copy(sportsLeagues = leagues) }
-                        }
-                    }
                     val feed = apiClient.getHome(prefs.source, prefs.language, prefs.safeMode, forceRefresh)
                     _homeState.update {
                         it.copy(
@@ -469,7 +457,6 @@ class CinePulseViewModel(
                         }
                     }
                     updatesJob.join()
-                    leaguesJob.join()
                     mlbdSupplementJob.join()
                 }
             } catch (e: CancellationException) {
@@ -1399,47 +1386,6 @@ class CinePulseViewModel(
                 }
                 opt.copy(headers = headers)
             }
-    }
-
-    fun selectSportsStatusFilter(status: String) {
-        _sportsState.update { it.copy(selectedStatusFilter = status) }
-    }
-
-    fun selectSportCategory(category: String) {
-        _sportsState.update { it.copy(selectedSport = category) }
-    }
-
-    fun ensureSportsLoaded() {
-        val current = _sportsState.value.matchesState
-        if (current is UiState.Loading || (current is UiState.Success && current.data.isEmpty())) {
-            loadSports(forceRefresh = false)
-        }
-    }
-
-    fun loadSports(forceRefresh: Boolean = false) {
-        sportsJob?.cancel()
-        sportsJob = viewModelScope.launch {
-            val existing = (_sportsState.value.matchesState as? UiState.Success)?.data.orEmpty()
-            val cached = if (!forceRefresh && existing.isEmpty()) {
-                runCatching { apiClient.getCachedSportsMatches() }.getOrDefault(emptyList())
-            } else {
-                existing
-            }
-            if (cached.isNotEmpty()) {
-                _sportsState.update { it.copy(matchesState = UiState.Success(cached)) }
-            } else {
-                _sportsState.update { it.copy(matchesState = UiState.Loading) }
-            }
-            val fresh = runCatching { apiClient.getSportsMatches(forceRefresh = forceRefresh) }
-                .getOrDefault(emptyList())
-            if (fresh.isNotEmpty()) {
-                _sportsState.update { it.copy(matchesState = UiState.Success(fresh)) }
-            } else if (cached.isEmpty()) {
-                _sportsState.update {
-                    it.copy(matchesState = UiState.Error("Unable to load live sports right now. Pull down or tap Retry."))
-                }
-            }
-        }
     }
 
     fun openSportsMatch(match: SportsMatch) {

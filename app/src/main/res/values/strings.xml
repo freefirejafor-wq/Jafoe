@@ -4,7 +4,6 @@
 
     <!-- Bottom Navigation -->
     <string name="nav_home">Home</string>
-    <string name="nav_sports">Sports</string>
     <string name="nav_explore">Explore</string>
     <string name="nav_reels">Shorts</string>
     <string name="nav_downloads">Vault</string>

@@ -4,7 +4,6 @@
 
     <!-- Bottom Navigation -->
     <string name="nav_home">হোম</string>
-    <string name="nav_sports">স্পোর্টস</string>
     <string name="nav_explore">এক্সপ্লোর</string>
     <string name="nav_reels">শর্টস</string>
     <string name="nav_downloads">ভল্ট</string>

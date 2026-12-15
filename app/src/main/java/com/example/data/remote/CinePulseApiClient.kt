@@ -68,9 +68,6 @@ class CinePulseApiClient(
         private const val PLACEHOLDER_KEY = "YOUR_CINEPULSE_API_KEY"
         private const val CACHE_TTL_MS = 180_000L
         private const val DISK_HOME_CACHE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
-        private const val SPORTS_API_PRIMARY_URL = "https://masfi-tanha.adriyanmimu.workers.dev/api/v1/user.json?username=JAFOR"
-        private const val SPORTS_API_ALT_URL = "https://masfi-tanha.adriyanmimu.workers.dev/api/v1/user?username=JAFOR"
-        private const val SPORTS_CHANNELS_URL = "https://masfi-tanha.adriyanmimu.workers.dev/api/v1/channels?username=JAFOR&category_id=66906"
 
         @Volatile
         var currentActiveApiKey: String = sanitizeKey(BuildConfig.CINEPULSE_API_KEY)
@@ -127,7 +124,6 @@ class CinePulseApiClient(
     private val detailCache = ConcurrentHashMap<String, TimedCacheEntry<MediaDetail>>()
     private val streamCache = ConcurrentHashMap<String, TimedCacheEntry<Pair<List<StreamOption>, List<CaptionTrack>>>>()
     private val searchCache = ConcurrentHashMap<String, TimedCacheEntry<List<MediaItem>>>()
-    private val sportsCache = AtomicReference<TimedCacheEntry<List<SportsMatch>>?>(null)
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
@@ -141,24 +137,6 @@ class CinePulseApiClient(
             chain.proceed(request)
         }
         .build()
-
-    private val externalJsonClient: OkHttpClient by lazy {
-        httpClient.newBuilder()
-            .apply { interceptors().clear() }
-            .build()
-    }
-
-    private suspend fun fetchExternalJson(url: String): String? = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
-            .header("Accept", "application/json")
-            .build()
-        externalJsonClient.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) return@use null
-            res.body?.string()?.takeIf { it.isNotBlank() }
-        }
-    }
 
     private fun <T> ConcurrentHashMap<String, TimedCacheEntry<T>>.getFresh(key: String): T? {
         val entry = this[key] ?: return null
@@ -814,182 +792,9 @@ class CinePulseApiClient(
         )
     }
 
-    private fun sportsCacheFile(): File? {
-        val dir = cacheDir ?: return null
-        return File(dir, "cinedor_sports_cache.json")
-    }
+    suspend fun getSportsMatches(): List<SportsMatch> = emptyList()
 
-    suspend fun getCachedSportsMatches(): List<SportsMatch> = withContext(Dispatchers.IO) {
-        sportsCache.get()?.takeIf { System.currentTimeMillis() < it.expiresAtMs }?.let {
-            return@withContext it.value
-        }
-        val file = sportsCacheFile() ?: return@withContext emptyList()
-        if (!file.exists()) return@withContext emptyList()
-        if (System.currentTimeMillis() - file.lastModified() > DISK_HOME_CACHE_MAX_AGE_MS) {
-            return@withContext emptyList()
-        }
-        runCatching {
-            val arr = JSONArray(file.readText())
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val streamArr = o.optJSONArray("streamOptions")
-                    val streams = buildList {
-                        if (streamArr != null) {
-                            for (j in 0 until streamArr.length()) {
-                                val sObj = streamArr.optJSONObject(j) ?: continue
-                                val headersObj = sObj.optJSONObject("headers")
-                                val headers = LinkedHashMap<String, String>()
-                                if (headersObj != null) {
-                                    val ks = headersObj.keys()
-                                    while (ks.hasNext()) {
-                                        val k = ks.next()
-                                        val v = headersObj.optString(k)
-                                        if (v.isNotBlank()) headers[k] = v
-                                    }
-                                }
-                                val url = sObj.optString("url")
-                                if (url.startsWith("http", ignoreCase = true)) {
-                                    add(
-                                        StreamOption(
-                                            id = sObj.optString("id"),
-                                            label = sObj.optString("label"),
-                                            quality = sObj.optString("quality").ifBlank { "HD" },
-                                            url = url,
-                                            format = sObj.optString("format").ifBlank { "HLS" },
-                                            headers = headers
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    add(
-                        SportsMatch(
-                            id = o.optString("id"),
-                            league = o.optString("league"),
-                            homeTeam = o.optString("homeTeam"),
-                            awayTeam = o.optString("awayTeam"),
-                            homeLogo = o.optString("homeLogo"),
-                            awayLogo = o.optString("awayLogo"),
-                            scoreText = o.optString("scoreText"),
-                            statusText = o.optString("statusText"),
-                            startTime = o.optString("startTime"),
-                            isLive = o.optBoolean("isLive", false),
-                            streamUrl = o.optString("streamUrl"),
-                            streamOptions = streams
-                        )
-                    )
-                }
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    private suspend fun saveSportsToDiskCache(matches: List<SportsMatch>) = withContext(Dispatchers.IO) {
-        val file = sportsCacheFile() ?: return@withContext
-        runCatching {
-            val arr = JSONArray()
-            matches.take(140).forEach { m ->
-                arr.put(
-                    JSONObject().apply {
-                        put("id", m.id)
-                        put("league", m.league)
-                        put("homeTeam", m.homeTeam)
-                        put("awayTeam", m.awayTeam)
-                        put("homeLogo", m.homeLogo)
-                        put("awayLogo", m.awayLogo)
-                        put("scoreText", m.scoreText)
-                        put("statusText", m.statusText)
-                        put("startTime", m.startTime)
-                        put("isLive", m.isLive)
-                        put("streamUrl", m.streamUrl)
-                        put("streamOptions", JSONArray().apply {
-                            m.streamOptions.forEach { s ->
-                                put(
-                                    JSONObject().apply {
-                                        put("id", s.id)
-                                        put("label", s.label)
-                                        put("quality", s.quality)
-                                        put("url", s.url)
-                                        put("format", s.format)
-                                        if (s.headers.isNotEmpty()) {
-                                            put("headers", JSONObject().apply {
-                                                s.headers.forEach { (k, v) -> put(k, v) }
-                                            })
-                                        }
-                                    }
-                                )
-                            }
-                        })
-                    }
-                )
-            }
-            file.writeText(arr.toString())
-        }
-    }
-
-    suspend fun getSportsMatches(forceRefresh: Boolean = false): List<SportsMatch> = supervisorScope {
-        if (!forceRefresh) {
-            sportsCache.get()?.takeIf { System.currentTimeMillis() < it.expiresAtMs }?.let {
-                return@supervisorScope it.value
-            }
-        }
-
-        val jaforEventsDef = async {
-            val primaryBody = runCatching { fetchExternalJson(SPORTS_API_PRIMARY_URL) }.getOrNull()
-            val body = primaryBody ?: runCatching { fetchExternalJson(SPORTS_API_ALT_URL) }.getOrNull()
-            if (body != null) CinePulseJsonParser.parseSportsMatches(body) else emptyList()
-        }
-        val jaforChannelsDef = async {
-            val chBody = runCatching { fetchExternalJson(SPORTS_CHANNELS_URL) }.getOrNull()
-            if (chBody != null) CinePulseJsonParser.parseSportsMatches(chBody) else emptyList()
-        }
-        val fallbackDef = async {
-            if (isApiKeyConfigured) {
-                val workerSports = runCatching {
-                    val (body, _) = getJson("/api/v1/sports/matches")
-                    CinePulseJsonParser.parseSportsMatches(body)
-                }.getOrDefault(emptyList())
-                if (workerSports.isNotEmpty()) return@async workerSports
-            }
-            runCatching { movieBoxDirect.getSportsMatches() }.getOrDefault(emptyList())
-        }
-
-        val events = withTimeoutOrNull(4500L) { jaforEventsDef.await() }.orEmpty()
-        val channels = withTimeoutOrNull(3500L) { jaforChannelsDef.await() }.orEmpty()
-        val combined = (events + channels)
-            .ifEmpty { withTimeoutOrNull(3000L) { fallbackDef.await() }.orEmpty() }
-            .distinctBy { it.id }
-            .sortedWith(
-                compareByDescending<SportsMatch> { it.isLive && (it.streamUrl.isNotBlank() || it.streamOptions.isNotEmpty()) }
-                    .thenByDescending { it.isLive }
-                    .thenByDescending { it.streamUrl.isNotBlank() || it.streamOptions.isNotEmpty() }
-            )
-
-        if (combined.isNotEmpty()) {
-            sportsCache.set(TimedCacheEntry(combined, System.currentTimeMillis() + 120_000L))
-            saveSportsToDiskCache(combined)
-        }
-        combined
-    }
-
-    suspend fun getSportsLeagues(): List<String> {
-        val matches = runCatching { getSportsMatches() }.getOrDefault(emptyList())
-        if (matches.isNotEmpty()) {
-            val preferredOrder = listOf("Live Now", "Cricket", "Football", "WWE", "Boxing", "Basketball", "Sports TV")
-            return preferredOrder.filter { tab ->
-                when (tab) {
-                    "Live Now" -> matches.any { it.isLive }
-                    else -> matches.any { it.league.contains(tab, ignoreCase = true) }
-                }
-            }
-        }
-        if (!isApiKeyConfigured) return emptyList()
-        return runCatching {
-            val (body, _) = getJson("/api/v1/sports/leagues")
-            CinePulseJsonParser.parseSportsLeagues(body)
-        }.getOrDefault(emptyList())
-    }
+    suspend fun getSportsLeagues(): List<String> = emptyList()
 
     suspend fun getReels(page: Int, safeMode: Boolean, lang: String = "en"): List<ReelItem> {
         if (isApiKeyConfigured) {
