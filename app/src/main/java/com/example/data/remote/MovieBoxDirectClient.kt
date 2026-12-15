@@ -716,14 +716,14 @@ class MovieBoxDirectClient {
         val allStreams = mutableListOf<StreamOption>()
         val allCaptions = mutableListOf<CaptionTrack>()
 
-        // Return immediately as soon as /subject/play succeeds; give /subject/download only 120ms extra
+        // Return promptly when /subject/play succeeds; allow 600ms so /subject/download 1080p/4K streams aren't missed
         val playRes = playDeferred.await()
         if (playRes != null) {
             allStreams.addAll(playRes.first)
             allCaptions.addAll(playRes.second)
         }
         val downloadRes = if (allStreams.isNotEmpty()) {
-            withTimeoutOrNull(120L) { downloadDeferred.await() }
+            withTimeoutOrNull(600L) { downloadDeferred.await() }
         } else {
             downloadDeferred.await()
         }

@@ -120,7 +120,7 @@ import kotlin.math.roundToInt
 
 private enum class MeSheetType { NONE, MY_LIST, HISTORY, REMINDERS, SETTINGS }
 
-private val QualityOptions = listOf("Auto", "1080p", "720p", "480p")
+private val QualityOptions = listOf("Auto", "4K", "1080p", "720p", "480p")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

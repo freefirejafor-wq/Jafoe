@@ -502,7 +502,8 @@ internal fun DownloadQualitySheet(
                 else -> {
                     downloadableStreams.forEach { opt ->
                         val qualityTag = when {
-                            opt.quality.contains("1080", ignoreCase = true) -> "Full HD • Sharpest"
+                            opt.quality.contains("2160", ignoreCase = true) || opt.quality.contains("4k", ignoreCase = true) -> "4K Ultra HD • Sharpest"
+                            opt.quality.contains("1080", ignoreCase = true) -> "Full HD • Sharp"
                             opt.quality.contains("720", ignoreCase = true) -> "HD • Recommended"
                             opt.quality.contains("480", ignoreCase = true) -> "Balanced • Fast"
                             opt.quality.contains("360", ignoreCase = true) -> "Data Saver"

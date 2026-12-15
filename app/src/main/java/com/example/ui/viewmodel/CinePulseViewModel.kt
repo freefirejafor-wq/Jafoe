@@ -1437,19 +1437,26 @@ class CinePulseViewModel(
 
     private fun pickPreferredStream(streams: List<StreamOption>): StreamOption? {
         if (streams.isEmpty()) return null
+        fun hasRes(opt: StreamOption, res: String): Boolean =
+            opt.quality.contains(res, ignoreCase = true) || opt.label.contains(res, ignoreCase = true)
+
         val preferred = preferences.value.preferredQuality.trim()
         if (preferred.isBlank() || preferred.equals("Auto", ignoreCase = true)) {
             // Smart Auto: prioritize instant-start 720p HD first (2-3x faster startup on mobile than 3GB 1080p MP4),
             // falling back to 1080p -> 480p -> non-4K; users can still switch to 1080p/2160p in 1 tap anytime.
-            fun hasRes(opt: StreamOption, res: String): Boolean =
-                opt.quality.contains(res, ignoreCase = true) || opt.label.contains(res, ignoreCase = true)
             return streams.firstOrNull { hasRes(it, "720") }
                 ?: streams.firstOrNull { hasRes(it, "1080") }
                 ?: streams.firstOrNull { hasRes(it, "480") }
                 ?: streams.firstOrNull { !hasRes(it, "2160") && !hasRes(it, "4k") }
                 ?: streams.first()
         }
-        val digits = preferred.filter { it.isDigit() }
+        if (preferred.equals("4K", ignoreCase = true) || preferred.contains("2160")) {
+            return streams.firstOrNull { hasRes(it, "2160") || hasRes(it, "4k") || hasRes(it, "uhd") }
+                ?: streams.firstOrNull { hasRes(it, "1080") }
+                ?: streams.firstOrNull { hasRes(it, "720") }
+                ?: streams.first()
+        }
+        val digits = preferred.filter { it.isDigit() }.takeIf { it.length >= 3 }.orEmpty()
         return streams.firstOrNull { opt ->
             opt.quality.contains(preferred, ignoreCase = true) ||
                 opt.label.contains(preferred, ignoreCase = true) ||
