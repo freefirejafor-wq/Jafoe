@@ -707,23 +707,64 @@ internal fun SmartPlayerSettingsDrawer(
                         }
                         }
 
-                        // 1B. Dolby Spatial Audio Profiles (Audio Boost stays unified inside 0-200% Sound slider & swipe)
+                        // 1B. Dolby Audio master ON/OFF switch + individual sound profiles when ON
                         if (showControlsSection) {
-                            SettingsSectionHeader(
-                                icon = CinedorIcons.HighQuality,
-                                title = "Dolby Audio",
-                                badge = dolbyAudioProfile.label
-                            )
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                contentPadding = PaddingValues(end = 4.dp)
+                            val dolbyOn = dolbyAudioProfile != DolbyAudioProfile.OFF
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                items(DolbyAudioProfile.entries) { profile ->
-                                    SmartSettingPill(
-                                        text = profile.label,
-                                        selected = dolbyAudioProfile == profile,
-                                        onClick = { onSelectDolbyProfile(profile) }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = CinedorIcons.HighQuality,
+                                        contentDescription = "Dolby Audio",
+                                        tint = if (dolbyOn) CinemaGold else TextSecondary,
+                                        modifier = Modifier.size(15.dp)
                                     )
+                                    Text(
+                                        text = "Dolby Audio",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = TextPrimary
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (dolbyOn) PureWhite else ObsidianCard)
+                                        .border(
+                                            0.8.dp,
+                                            if (dolbyOn) PureWhite else ObsidianBorder,
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable {
+                                            // Passing OFF when already OFF tells Media3VideoPlayer to restore lastActiveDolbyProfile
+                                            onSelectDolbyProfile(DolbyAudioProfile.OFF)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = if (dolbyOn) "ON" else "OFF",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = if (dolbyOn) OnPureWhite else TextSecondary
+                                    )
+                                }
+                            }
+                            if (dolbyOn) {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    contentPadding = PaddingValues(end = 4.dp)
+                                ) {
+                                    items(DolbyAudioProfile.entries.filter { it != DolbyAudioProfile.OFF }) { profile ->
+                                        SmartSettingPill(
+                                            text = profile.label,
+                                            selected = dolbyAudioProfile == profile,
+                                            onClick = { onSelectDolbyProfile(profile) }
+                                        )
+                                    }
                                 }
                             }
                         }

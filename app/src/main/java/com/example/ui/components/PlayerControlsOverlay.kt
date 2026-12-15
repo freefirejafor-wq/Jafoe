@@ -1565,8 +1565,13 @@ internal fun CinedorPlayerControlsOverlay(
             },
             dolbyAudioProfile = dolbyAudioProfile,
             onSelectDolbyProfile = { prof ->
+                val wasOff = dolbyAudioProfile == DolbyAudioProfile.OFF
                 onSelectDolbyProfile(prof)
-                statusToastText = "Dolby: ${prof.label}"
+                statusToastText = when {
+                    prof == DolbyAudioProfile.OFF && wasOff -> "Dolby Audio: ON"
+                    prof == DolbyAudioProfile.OFF -> "Dolby Audio: OFF"
+                    else -> "Dolby: ${prof.label}"
+                }
                 statusToastTick++
             },
             onDismiss = {

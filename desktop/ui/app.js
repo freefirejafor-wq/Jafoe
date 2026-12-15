@@ -28,6 +28,7 @@ const state = {
   eqHigh: null,
   compNode: null,
   limiterNode: null,
+  dolbyEnabled: true,
   chromeTimer: null,
   subtitleTrackEl: null,
   watchlist: JSON.parse(localStorage.getItem("cn_watchlist") || "[]"),
@@ -552,6 +553,12 @@ function bindPlayerEvents() {
   });
   el("fullscreenBtn").addEventListener("click", toggleFullscreen);
 
+  el("dolbyToggleBtn").addEventListener("click", () => {
+    state.dolbyEnabled = !state.dolbyEnabled;
+    el("dolbyToggleBtn").textContent = state.dolbyEnabled ? "Dolby: ON" : "Dolby: OFF";
+    el("dolbyModeWrap").classList.toggle("hidden", !state.dolbyEnabled);
+    applyAudioProfile();
+  });
   el("dolbySelect").addEventListener("change", applyAudioProfile);
 
   el("qualitySelect").addEventListener("change", (e) => {
@@ -768,7 +775,7 @@ function ensureAudioGraph() {
 
 function applyAudioProfile() {
   if (!state.gainNode) return;
-  const profile = el("dolbySelect")?.value || "cinema";
+  const profile = state.dolbyEnabled ? (el("dolbySelect")?.value || "cinema") : "standard";
   const volVal = Number(el("volumeSlider")?.value || 1);
   const boost = volVal > 1 ? volVal : 1;
   state.gainNode.gain.value = profile === "standard" ? boost : boost * 1.15;

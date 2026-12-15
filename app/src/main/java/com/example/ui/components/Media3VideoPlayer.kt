@@ -767,13 +767,33 @@ fun CinePulseVideoPlayer(
             DolbyAudioProfile.entries.firstOrNull { it.name == savedProf } ?: DolbyAudioProfile.DOLBY_CINEMA
         )
     }
+    var lastActiveDolbyProfile by remember {
+        val savedLast = playerPrefs.getString("last_active_dolby_profile", DolbyAudioProfile.DOLBY_ATMOS.name)
+        mutableStateOf(
+            DolbyAudioProfile.entries.firstOrNull { it.name == savedLast && it != DolbyAudioProfile.OFF }
+                ?: DolbyAudioProfile.DOLBY_ATMOS
+        )
+    }
     val persistAudioBoost: (AudioBoostLevel) -> Unit = { lvl ->
         audioBoostLevel = lvl
         playerPrefs.edit().putString("audio_boost_level", lvl.name).apply()
     }
     val persistDolbyProfile: (DolbyAudioProfile) -> Unit = { prof ->
-        dolbyAudioProfile = prof
-        playerPrefs.edit().putString("dolby_audio_profile", prof.name).apply()
+        val next = if (prof == DolbyAudioProfile.OFF && dolbyAudioProfile == DolbyAudioProfile.OFF) {
+            lastActiveDolbyProfile
+        } else {
+            prof
+        }
+        dolbyAudioProfile = next
+        if (next != DolbyAudioProfile.OFF) {
+            lastActiveDolbyProfile = next
+            playerPrefs.edit()
+                .putString("dolby_audio_profile", next.name)
+                .putString("last_active_dolby_profile", next.name)
+                .apply()
+        } else {
+            playerPrefs.edit().putString("dolby_audio_profile", DolbyAudioProfile.OFF.name).apply()
+        }
     }
     var isTempBoosted by remember(stream.url) { mutableStateOf(false) }
     var resizeOption by remember { mutableStateOf(VideoResizeOption.FIT) }

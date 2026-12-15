@@ -1435,33 +1435,56 @@ class CinePulseViewModel(
         }
     }
 
-    private fun pickPreferredStream(streams: List<StreamOption>): StreamOption? {
+    private fun extractAudioTokenFromStream(opt: StreamOption): String {
+        val explicit = opt.audioLanguage.trim()
+        if (explicit.isNotBlank()) return explicit
+        val match = Regex(
+            """\b(Hindi|Bengali|Bangla|English|Tamil|Telugu|Malayalam|Kannada|Korean|Japanese|Urdu)\b""",
+            RegexOption.IGNORE_CASE
+        ).find(opt.label)
+        return match?.value?.trim().orEmpty()
+    }
+
+    private fun pickPreferredStream(streams: List<StreamOption>, item: MediaItem? = null): StreamOption? {
         if (streams.isEmpty()) return null
         fun hasRes(opt: StreamOption, res: String): Boolean =
             opt.quality.contains(res, ignoreCase = true) || opt.label.contains(res, ignoreCase = true)
+
+        val savedAudio = item?.let { preferencesRepository.getResumeAudioHint(it.id, it.title)?.audioLabel }.orEmpty()
+        val preferredAudioRaw = savedAudio.ifBlank { item?.languageBadge.orEmpty() }.trim()
+        val audioToken = preferredAudioRaw.removeSuffix(" dub").removeSuffix(" Dub").trim()
+        val audioMatched = if (audioToken.isNotBlank()) {
+            streams.filter { opt ->
+                opt.audioLanguage.contains(audioToken, ignoreCase = true) ||
+                    opt.label.contains(audioToken, ignoreCase = true)
+            }
+        } else {
+            emptyList()
+        }
+        val pool = audioMatched.ifEmpty { streams }
 
         val preferred = preferences.value.preferredQuality.trim()
         if (preferred.isBlank() || preferred.equals("Auto", ignoreCase = true)) {
             // Smart Auto: prioritize instant-start 720p HD first (2-3x faster startup on mobile than 3GB 1080p MP4),
             // falling back to 1080p -> 480p -> non-4K; users can still switch to 1080p/2160p in 1 tap anytime.
-            return streams.firstOrNull { hasRes(it, "720") }
-                ?: streams.firstOrNull { hasRes(it, "1080") }
-                ?: streams.firstOrNull { hasRes(it, "480") }
-                ?: streams.firstOrNull { !hasRes(it, "2160") && !hasRes(it, "4k") }
-                ?: streams.first()
+            return pool.firstOrNull { hasRes(it, "720") }
+                ?: pool.firstOrNull { hasRes(it, "1080") }
+                ?: pool.firstOrNull { hasRes(it, "480") }
+                ?: pool.firstOrNull { !hasRes(it, "2160") && !hasRes(it, "4k") }
+                ?: pool.first()
         }
         if (preferred.equals("4K", ignoreCase = true) || preferred.contains("2160")) {
-            return streams.firstOrNull { hasRes(it, "2160") || hasRes(it, "4k") || hasRes(it, "uhd") }
-                ?: streams.firstOrNull { hasRes(it, "1080") }
-                ?: streams.firstOrNull { hasRes(it, "720") }
-                ?: streams.first()
+            return pool.firstOrNull { hasRes(it, "2160") || hasRes(it, "4k") || hasRes(it, "uhd") }
+                ?: pool.firstOrNull { hasRes(it, "1080") }
+                ?: pool.firstOrNull { hasRes(it, "720") }
+                ?: pool.first()
         }
         val digits = preferred.filter { it.isDigit() }.takeIf { it.length >= 3 }.orEmpty()
-        return streams.firstOrNull { opt ->
+        return pool.firstOrNull { opt ->
             opt.quality.contains(preferred, ignoreCase = true) ||
                 opt.label.contains(preferred, ignoreCase = true) ||
                 (digits.isNotBlank() && (opt.quality.contains(digits) || opt.label.contains(digits)))
-        } ?: streams.first()
+        } ?: pool.first()
     }
 
     fun openMediaDetail(
@@ -1471,6 +1494,39 @@ class CinePulseViewModel(
         resumeMs: Long = 0L,
         directStreamUrl: String = "",
         explicitEpisodeSelection: Boolean = false
+    ) {
+        val resumeHint = preferencesRepository.getResumeAudioHint(item.id, item.title)
+        val effectiveItem = if (resumeHint != null) {
+            val useSavedDub = resumeHint.dubSubjectId.isNotBlank() && resumeHint.dubSubjectId != item.id
+            item.copy(
+                id = if (useSavedDub) resumeHint.dubSubjectId else item.id,
+                detailPath = when {
+                    useSavedDub && resumeHint.dubDetailPath.isNotBlank() -> resumeHint.dubDetailPath
+                    item.detailPath.isNotBlank() -> item.detailPath
+                    else -> resumeHint.detailPath
+                },
+                languageBadge = resumeHint.audioLabel.ifBlank { item.languageBadge }
+            )
+        } else {
+            item
+        }
+        openHydratedMediaDetail(
+            item = effectiveItem,
+            initialSeason = initialSeason,
+            initialEpisode = initialEpisode,
+            resumeMs = resumeMs,
+            directStreamUrl = directStreamUrl,
+            explicitEpisodeSelection = explicitEpisodeSelection
+        )
+    }
+
+    private fun openHydratedMediaDetail(
+        item: MediaItem,
+        initialSeason: Int,
+        initialEpisode: Int,
+        resumeMs: Long,
+        directStreamUrl: String,
+        explicitEpisodeSelection: Boolean
     ) {
         curatedShelvesJob?.cancel()
         detailJob?.cancel()
@@ -1659,7 +1715,7 @@ class CinePulseViewModel(
                     _detailState.update {
                         it.copy(
                             streams = detail.streams,
-                            selectedStream = pickPreferredStream(detail.streams),
+                            selectedStream = pickPreferredStream(detail.streams, detail.item),
                             captions = orderedEmbedded,
                             selectedCaption = initialAutoCap,
                             isStreamLoading = false,
@@ -1709,9 +1765,27 @@ class CinePulseViewModel(
         val current = _detailState.value
         val currentItem = current.selectedItem ?: return
         if (dub.subjectId.isNotBlank() && dub.subjectId != currentItem.id) {
+            val targetPath = dub.detailPath.ifBlank { currentItem.detailPath }
+            // Remember user's chosen dub for BOTH original subject and dub subject across Continue Watching / Home
+            preferencesRepository.saveResumeAudioHint(
+                contentId = currentItem.id,
+                title = currentItem.title,
+                detailPath = targetPath,
+                audioLabel = dub.label,
+                dubSubjectId = dub.subjectId,
+                dubDetailPath = targetPath
+            )
+            preferencesRepository.saveResumeAudioHint(
+                contentId = dub.subjectId,
+                title = currentItem.title,
+                detailPath = targetPath,
+                audioLabel = dub.label,
+                dubSubjectId = dub.subjectId,
+                dubDetailPath = targetPath
+            )
             val targetItem = currentItem.copy(
                 id = dub.subjectId,
-                detailPath = dub.detailPath.ifBlank { currentItem.detailPath },
+                detailPath = targetPath,
                 languageBadge = dub.label
             )
             val resumeMs = if (lastSavedProgressMs > 0L) lastSavedProgressMs else current.resumePositionMs
@@ -1726,6 +1800,12 @@ class CinePulseViewModel(
             return
         }
         val langToken = dub.label.removeSuffix(" dub").trim()
+        preferencesRepository.saveResumeAudioHint(
+            contentId = currentItem.id,
+            title = currentItem.title,
+            detailPath = currentItem.detailPath,
+            audioLabel = dub.label
+        )
         val matchingStream = current.streams.firstOrNull { opt ->
             opt.audioLanguage.contains(langToken, ignoreCase = true) ||
                 opt.label.contains(langToken, ignoreCase = true)
@@ -1810,7 +1890,7 @@ class CinePulseViewModel(
                 _detailState.update {
                     it.copy(
                         streams = resolvedStreams,
-                        selectedStream = pickPreferredStream(resolvedStreams),
+                        selectedStream = pickPreferredStream(resolvedStreams, item),
                         failedStreamUrls = emptySet(),
                         captions = orderedCaptions,
                         selectedCaption = initialAutoCap,
@@ -1851,6 +1931,18 @@ class CinePulseViewModel(
     }
 
     fun selectStreamOption(option: StreamOption) {
+        val curItem = _detailState.value.selectedItem
+        if (curItem != null) {
+            val audioToken = extractAudioTokenFromStream(option)
+            if (audioToken.isNotBlank() || curItem.detailPath.isNotBlank()) {
+                preferencesRepository.saveResumeAudioHint(
+                    contentId = curItem.id,
+                    title = curItem.title,
+                    detailPath = curItem.detailPath,
+                    audioLabel = audioToken
+                )
+            }
+        }
         _detailState.update {
             it.copy(
                 selectedStream = option,
@@ -2336,6 +2428,17 @@ class CinePulseViewModel(
         if (durationMs <= 0L || positionMs < 3000L) return
         if (!force && lastSavedProgressMs >= 0L && kotlin.math.abs(positionMs - lastSavedProgressMs) < 8_000L) return
         lastSavedProgressMs = positionMs
+        val activeAudio = state.selectedStream?.let { extractAudioTokenFromStream(it) }
+            .orEmpty()
+            .ifBlank { item.languageBadge }
+        if (item.detailPath.isNotBlank() || activeAudio.isNotBlank()) {
+            preferencesRepository.saveResumeAudioHint(
+                contentId = item.id,
+                title = item.title,
+                detailPath = item.detailPath,
+                audioLabel = activeAudio
+            )
+        }
         viewModelScope.launch {
             libraryRepository.saveWatchProgress(
                 item = item,
