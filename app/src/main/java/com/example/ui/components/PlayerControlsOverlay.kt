@@ -246,10 +246,26 @@ internal fun CinedorPlayerControlsOverlay(
     var gestureSeekStartMs by remember { mutableLongStateOf(0L) }
     var gestureSeekTargetMs by remember { mutableLongStateOf(0L) }
 
-    // Brightness & Volume Smart State
+    // Brightness & Volume Smart State (Volume 0..100% system + 101..200% Boost)
     var brightnessLevel by remember { mutableFloatStateOf(readInitialBrightness(context, activity)) }
-    var volumeLevel by remember { mutableFloatStateOf(readNormalizedVolume(audioManager)) }
+    val initialSysVol = readNormalizedVolume(audioManager)
+    var volumeLevel by remember {
+        mutableFloatStateOf(
+            if (initialSysVol >= 0.98f) 1f + boostExtraFromLevel(audioBoostLevel) else initialSysVol
+        )
+    }
     var lastNonZeroVolume by remember { mutableFloatStateOf(if (volumeLevel > 0.02f) volumeLevel else 0.45f) }
+
+    fun applyCombinedVolume(next: Float) {
+        val clamped = next.coerceIn(0f, 2f)
+        volumeLevel = clamped
+        if (clamped > 0.02f) lastNonZeroVolume = clamped
+        applyNormalizedVolume(audioManager, clamped.coerceIn(0f, 1f))
+        val targetBoost = boostLevelFromCombinedVolume(clamped)
+        if (targetBoost != audioBoostLevel) {
+            onSelectAudioBoost(targetBoost)
+        }
+    }
     var activeHudType by remember { mutableStateOf<GestureHudType?>(null) }
     var hudHideTick by remember { mutableIntStateOf(0) }
     var isDraggingVerticalHud by remember { mutableStateOf(false) }
@@ -473,7 +489,8 @@ internal fun CinedorPlayerControlsOverlay(
                                                     activeHudType = GestureHudType.BRIGHTNESS
                                                     dragMode = ActiveDragMode.BRIGHTNESS
                                                 } else {
-                                                    baseVolume = readNormalizedVolume(audioManager)
+                                                    val curSys = readNormalizedVolume(audioManager)
+                                                    baseVolume = if (curSys >= 0.98f && volumeLevel > 1f) volumeLevel else curSys
                                                     volumeLevel = baseVolume
                                                     lastAppliedVolStep = runCatching {
                                                         audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: -1
@@ -502,17 +519,22 @@ internal fun CinedorPlayerControlsOverlay(
                                     }
                                     ActiveDragMode.VOLUME -> {
                                         change.consume()
-                                        val sensitivityPx = (containerHeightPx * 0.55f).coerceIn(110f, 340f)
-                                        val next = (baseVolume - (dy / sensitivityPx)).coerceIn(0f, 1f)
+                                        val sensitivityPx = (containerHeightPx * 0.48f).coerceIn(100f, 310f)
+                                        val next = (baseVolume - (dy / sensitivityPx) * 1.35f).coerceIn(0f, 2f)
                                         volumeLevel = next
                                         if (next > 0.02f) lastNonZeroVolume = next
+                                        val sysNorm = next.coerceIn(0f, 1f)
                                         val maxVol = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
-                                        val targetStep = (next * maxVol).roundToInt().coerceIn(0, maxVol)
+                                        val targetStep = (sysNorm * maxVol).roundToInt().coerceIn(0, maxVol)
                                         if (targetStep != lastAppliedVolStep) {
                                             lastAppliedVolStep = targetStep
                                             runCatching {
                                                 audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
                                             }
+                                        }
+                                        val targetBoost = boostLevelFromCombinedVolume(next)
+                                        if (targetBoost != audioBoostLevel) {
+                                            onSelectAudioBoost(targetBoost)
                                         }
                                         activeHudType = GestureHudType.VOLUME
                                     }
@@ -1377,9 +1399,7 @@ internal fun CinedorPlayerControlsOverlay(
             isFullscreen = isFullscreen,
             onLevelChange = { next ->
                 isDraggingVerticalHud = true
-                volumeLevel = next
-                if (next > 0.02f) lastNonZeroVolume = next
-                applyNormalizedVolume(audioManager, next)
+                applyCombinedVolume(next)
                 activeHudType = GestureHudType.VOLUME
                 interactionTick++
             },
@@ -1488,9 +1508,7 @@ internal fun CinedorPlayerControlsOverlay(
                 applyWindowBrightness(activity, next)
             },
             onVolumeChange = { next ->
-                volumeLevel = next
-                if (next > 0.02f) lastNonZeroVolume = next
-                applyNormalizedVolume(audioManager, next)
+                applyCombinedVolume(next)
             },
             onSelectSpeed = { spd ->
                 onSelectSpeed(spd)
@@ -1548,7 +1566,7 @@ internal fun CinedorPlayerControlsOverlay(
             dolbyAudioProfile = dolbyAudioProfile,
             onSelectDolbyProfile = { prof ->
                 onSelectDolbyProfile(prof)
-                statusToastText = "Audio Mode: ${prof.label}"
+                statusToastText = if (prof == DolbyAudioProfile.OFF) "Dolby Audio: OFF" else "Dolby Audio: ON"
                 statusToastTick++
             },
             onDismiss = {
@@ -1739,4 +1757,18 @@ private fun SleekVideoSeekBar(
             )
         }
     }
+}
+
+private fun boostExtraFromLevel(level: AudioBoostLevel): Float = when (level) {
+    AudioBoostLevel.OFF -> 0f
+    AudioBoostLevel.MEDIUM -> 0.34f
+    AudioBoostLevel.HIGH -> 0.67f
+    AudioBoostLevel.MAX -> 1.0f
+}
+
+private fun boostLevelFromCombinedVolume(combined: Float): AudioBoostLevel = when {
+    combined <= 1.05f -> AudioBoostLevel.OFF
+    combined <= 1.40f -> AudioBoostLevel.MEDIUM
+    combined <= 1.75f -> AudioBoostLevel.HIGH
+    else -> AudioBoostLevel.MAX
 }

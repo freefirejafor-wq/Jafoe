@@ -100,9 +100,9 @@ internal enum class SmartPanelTab(val label: String, val headerTitle: String) {
 
 internal enum class AudioBoostLevel(val label: String, val gainMb: Int) {
     OFF("Off", 0),
-    MEDIUM("+50%", 700),
-    HIGH("+100%", 1350),
-    MAX("+150%", 1900)
+    MEDIUM("+50%", 750),
+    HIGH("+100%", 1400),
+    MAX("+150%", 2050)
 }
 
 internal enum class DolbyAudioProfile(val label: String) {
@@ -147,14 +147,17 @@ internal fun VerticalEdgeMeterHud(
     onInteractionFinished: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val clamped = level.coerceIn(0f, 1f)
+    val isBrightness = type == GestureHudType.BRIGHTNESS
+    val maxLevel = if (isBrightness) 1f else 2f
+    val clamped = level.coerceIn(0f, maxLevel)
+    val barFraction = if (isBrightness) clamped else (clamped / 2f).coerceIn(0f, 1f)
     val animatedLevel by animateFloatAsState(
-        targetValue = clamped,
+        targetValue = barFraction,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "vertical_hud_level"
     )
-    val isBrightness = type == GestureHudType.BRIGHTNESS
-    val fillColor = if (isBrightness) CinemaGold else PureWhite
+    val isBoosted = !isBrightness && clamped > 1.02f
+    val fillColor = if (isBrightness || isBoosted) CinemaGold else PureWhite
     val icon = if (isBrightness) brightnessIconFor(clamped) else volumeIconFor(clamped)
     val percentText = "${(clamped * 100f).roundToInt()}%"
     val contentDesc = if (isBrightness) "Brightness $percentText" else "Sound $percentText"
@@ -184,25 +187,25 @@ internal fun VerticalEdgeMeterHud(
                 modifier = Modifier.size(if (isFullscreen) 19.dp else 17.dp)
             )
 
-            // Interactive vertical frosted capsule bar (touch & drag up/down directly)
+            // Interactive vertical frosted capsule bar (touch & drag up/down directly; volume supports 0..200%)
             Box(
                 modifier = Modifier
                     .width(if (isFullscreen) 10.dp else 8.dp)
                     .height(trackHeightDp)
-                    .pointerInput(isBrightness) {
+                    .pointerInput(isBrightness, maxLevel) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
                             val h = size.height.toFloat().coerceAtLeast(1f)
                             val minVal = if (isBrightness) 0.01f else 0f
-                            onLevelChange((1f - (down.position.y / h)).coerceIn(minVal, 1f))
+                            onLevelChange(((1f - (down.position.y / h)).coerceIn(minVal, 1f)) * maxLevel)
                             try {
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     if (change.changedToUpIgnoreConsumed() || !change.pressed) break
                                     change.consume()
-                                    onLevelChange((1f - (change.position.y / h)).coerceIn(minVal, 1f))
+                                    onLevelChange(((1f - (change.position.y / h)).coerceIn(minVal, 1f)) * maxLevel)
                                 }
                             } finally {
                                 onInteractionFinished()
@@ -222,7 +225,7 @@ internal fun VerticalEdgeMeterHud(
                     if (fillHeight > 0.5f) {
                         drawRoundRect(
                             brush = Brush.verticalGradient(
-                                colors = listOf(PureWhite, fillColor),
+                                colors = listOf(fillColor, if (isBoosted) PureWhite else fillColor),
                                 startY = size.height - fillHeight,
                                 endY = size.height
                             ),
@@ -241,7 +244,7 @@ internal fun VerticalEdgeMeterHud(
                     fontSize = if (isFullscreen) 10.5.sp else 9.5.sp,
                     fontFeatureSettings = "tnum"
                 ),
-                color = PureWhite.copy(alpha = 0.90f),
+                color = if (isBoosted) CinemaGold else PureWhite.copy(alpha = 0.90f),
                 maxLines = 1
             )
         }
@@ -682,17 +685,18 @@ internal fun SmartPlayerSettingsDrawer(
                                     )
                                 }
                                 Text(
-                                    text = "${(volumeLevel * 100f).roundToInt()}%",
+                                    text = if (volumeLevel > 1.02f) "${(volumeLevel * 100f).roundToInt()}% Boost" else "${(volumeLevel * 100f).roundToInt()}%",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = PureWhite
+                                    color = if (volumeLevel > 1.02f) CinemaGold else PureWhite
                                 )
                             }
                             Slider(
-                                value = volumeLevel.coerceIn(0f, 1f),
+                                value = volumeLevel.coerceIn(0f, 2f),
+                                valueRange = 0f..2f,
                                 onValueChange = onVolumeChange,
                                 colors = SliderDefaults.colors(
                                     thumbColor = PureWhite,
-                                    activeTrackColor = CinemaRed,
+                                    activeTrackColor = if (volumeLevel > 1.02f) CinemaGold else CinemaRed,
                                     inactiveTrackColor = Color.White.copy(alpha = 0.18f)
                                 ),
                                 modifier = Modifier
@@ -703,38 +707,61 @@ internal fun SmartPlayerSettingsDrawer(
                         }
                         }
 
-                        // 1B. Dolby Spatial Audio & Audio Boost (Hardware Equalizer + LoudnessEnhancer)
+                        // 1B. Single clean Dolby Audio toggle (no cluttered multi-button rows)
                         if (showControlsSection) {
-                            SettingsSectionHeader(
-                                icon = CinedorIcons.HighQuality,
-                                title = "Dolby Cinema Audio",
-                                badge = dolbyAudioProfile.label
-                            )
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                contentPadding = PaddingValues(end = 4.dp)
-                            ) {
-                                items(DolbyAudioProfile.entries) { profile ->
-                                    SmartSettingPill(
-                                        text = profile.label,
-                                        selected = dolbyAudioProfile == profile,
-                                        onClick = { onSelectDolbyProfile(profile) }
+                            val dolbyOn = dolbyAudioProfile != DolbyAudioProfile.OFF
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (dolbyOn) Color.White.copy(alpha = 0.10f) else ObsidianCard)
+                                    .border(
+                                        width = 0.8.dp,
+                                        color = if (dolbyOn) PureWhite.copy(alpha = 0.45f) else ObsidianBorder,
+                                        shape = RoundedCornerShape(12.dp)
                                     )
+                                    .clickable {
+                                        onSelectDolbyProfile(
+                                            if (dolbyOn) DolbyAudioProfile.OFF else DolbyAudioProfile.DOLBY_ATMOS
+                                        )
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = CinedorIcons.HighQuality,
+                                        contentDescription = "Dolby Audio",
+                                        tint = if (dolbyOn) CinemaGold else TextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Dolby Audio",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = PureWhite
+                                        )
+                                        Text(
+                                            text = "3D Atmos • Bass • Clear Dialogue",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = TextMuted
+                                        )
+                                    }
                                 }
-                            }
-
-                            SettingsSectionHeader(
-                                icon = CinedorIcons.VolumeUp,
-                                title = "Audio Boost",
-                                badge = audioBoostLevel.label
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                AudioBoostLevel.entries.forEach { level ->
-                                    SmartSettingPill(
-                                        text = level.label,
-                                        selected = audioBoostLevel == level,
-                                        onClick = { onSelectAudioBoost(level) },
-                                        modifier = Modifier.weight(1f)
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (dolbyOn) PureWhite else ObsidianBorder)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = if (dolbyOn) "ON" else "OFF",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = if (dolbyOn) OnPureWhite else TextSecondary
                                     )
                                 }
                             }

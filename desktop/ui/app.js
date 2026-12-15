@@ -28,6 +28,7 @@ const state = {
   eqHigh: null,
   compNode: null,
   limiterNode: null,
+  dolbyEnabled: true,
   chromeTimer: null,
   subtitleTrackEl: null,
   watchlist: JSON.parse(localStorage.getItem("cn_watchlist") || "[]"),
@@ -538,8 +539,12 @@ function bindPlayerEvents() {
     el("muteBtn").textContent = v.muted ? "Muted" : "Vol";
   });
   el("volumeSlider").addEventListener("input", (e) => {
-    v.volume = Number(e.target.value);
-    v.muted = v.volume === 0;
+    const val = Number(e.target.value);
+    v.volume = Math.min(1, Math.max(0, val));
+    v.muted = val === 0;
+    const lbl = el("volumeLabel");
+    if (lbl) lbl.textContent = `${Math.round(val * 100)}%`;
+    applyAudioProfile();
   });
   el("seekSlider").addEventListener("input", (e) => {
     if (isFinite(v.duration)) {
@@ -548,8 +553,11 @@ function bindPlayerEvents() {
   });
   el("fullscreenBtn").addEventListener("click", toggleFullscreen);
 
-  el("dolbySelect").addEventListener("change", applyAudioProfile);
-  el("boostSelect").addEventListener("change", applyAudioProfile);
+  el("dolbyToggleBtn").addEventListener("click", () => {
+    state.dolbyEnabled = !state.dolbyEnabled;
+    el("dolbyToggleBtn").textContent = state.dolbyEnabled ? "Dolby: ON" : "Dolby: OFF";
+    applyAudioProfile();
+  });
 
   el("qualitySelect").addEventListener("change", (e) => {
     const idx = Number(e.target.value);
@@ -765,42 +773,18 @@ function ensureAudioGraph() {
 
 function applyAudioProfile() {
   if (!state.gainNode) return;
-  const profile = el("dolbySelect").value;
-  const boost = Number(el("boostSelect").value || 1);
-  state.gainNode.gain.value = profile === "standard" ? boost : boost * 1.15;
+  const volVal = Number(el("volumeSlider")?.value || 1);
+  const boost = volVal > 1 ? volVal : 1;
+  state.gainNode.gain.value = state.dolbyEnabled ? boost * 1.15 : boost;
 
-  if (profile === "cinema") {
-    state.eqLow.gain.value = 6.2;
-    state.eqWarm.gain.value = 1.2;
-    state.eqMid.gain.value = 2.6;
-    state.eqPresence.gain.value = 4.8;
-    state.eqHigh.gain.value = 5.6;
-    state.compNode.ratio.value = 3.0;
-    state.compNode.threshold.value = -22;
-  } else if (profile === "atmos") {
-    state.eqLow.gain.value = 6.8;
-    state.eqWarm.gain.value = -0.5;
-    state.eqMid.gain.value = 3.0;
-    state.eqPresence.gain.value = 6.2;
-    state.eqHigh.gain.value = 7.4;
-    state.compNode.ratio.value = 3.4;
-    state.compNode.threshold.value = -24;
-  } else if (profile === "voice") {
-    state.eqLow.gain.value = -3.0;
-    state.eqWarm.gain.value = -1.5;
-    state.eqMid.gain.value = 6.8;
-    state.eqPresence.gain.value = 5.5;
-    state.eqHigh.gain.value = 2.5;
+  if (state.dolbyEnabled) {
+    state.eqLow.gain.value = 6.5;
+    state.eqWarm.gain.value = -0.3;
+    state.eqMid.gain.value = 3.2;
+    state.eqPresence.gain.value = 5.8;
+    state.eqHigh.gain.value = 7.0;
     state.compNode.ratio.value = 3.2;
-    state.compNode.threshold.value = -24;
-  } else if (profile === "bass") {
-    state.eqLow.gain.value = 9.5;
-    state.eqWarm.gain.value = 3.5;
-    state.eqMid.gain.value = 0.5;
-    state.eqPresence.gain.value = 2.5;
-    state.eqHigh.gain.value = 3.2;
-    state.compNode.ratio.value = 2.8;
-    state.compNode.threshold.value = -19;
+    state.compNode.threshold.value = -23;
   } else {
     state.eqLow.gain.value = 0;
     state.eqWarm.gain.value = 0;
