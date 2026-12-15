@@ -395,16 +395,23 @@ fun HomeScreen(
     }
 
     val leagueTabs = remember(successFeed?.sportsMatches, homeState.sportsLeagues) {
-        val fromMatches = successFeed?.sportsMatches.orEmpty().map { it.league.trim() }.filter { it.isNotBlank() }
-        (listOf("All") + (fromMatches + homeState.sportsLeagues).distinct()).take(16)
+        val matches = successFeed?.sportsMatches.orEmpty()
+        val categories = buildList {
+            if (matches.any { it.isLive }) add("Live Now")
+            listOf("Cricket", "Football", "WWE", "Boxing", "Basketball", "Sports TV").forEach { cat ->
+                if (matches.any { it.league.contains(cat, ignoreCase = true) }) add(cat)
+            }
+            homeState.sportsLeagues.forEach { if (it !in this) add(it) }
+        }
+        (listOf("All") + categories).distinct().take(12)
     }
 
     val filteredMatches = remember(successFeed?.sportsMatches, homeState.selectedSportsLeague) {
         val matches = successFeed?.sportsMatches.orEmpty()
-        if (homeState.selectedSportsLeague == "All") {
-            matches
-        } else {
-            matches.filter { it.league.contains(homeState.selectedSportsLeague, ignoreCase = true) }
+        when (homeState.selectedSportsLeague) {
+            "All" -> matches
+            "Live Now" -> matches.filter { it.isLive }
+            else -> matches.filter { it.league.contains(homeState.selectedSportsLeague, ignoreCase = true) }
         }
     }
 
@@ -739,6 +746,7 @@ fun HomeScreen(
                                         item(key = "live_sports_shelf") {
                                             SectionHeaderRow(
                                                 title = stringResource(R.string.live_sports),
+                                                subtitle = "Cricket, Football, WWE & Sports TV",
                                                 actionLabel = seeAllText,
                                                 onActionClick = { onSelectTab("Live Sports") }
                                             )
@@ -1079,6 +1087,15 @@ fun HomeScreen(
                                                     previewImageUrl = genrePreviews.getOrNull(10),
                                                     accentColors = listOf(ObsidianCard, ObsidianCard),
                                                     onClick = { onSelectTab("Series") }
+                                                )
+                                            }
+                                            item {
+                                                CategoryBannerChip(
+                                                    label = "Live Sports",
+                                                    previewImageUrl = successFeed?.sportsMatches?.firstOrNull()?.homeLogo
+                                                        ?.ifBlank { genrePreviews.getOrNull(10) } ?: genrePreviews.getOrNull(10),
+                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    onClick = { onSelectTab("Live Sports") }
                                                 )
                                             }
                                             item {

@@ -456,6 +456,7 @@ fun SportsMatchCard(
         shape = cardShape,
         color = ObsidianCard,
         modifier = sizeMod
+            .tvFocusableCard(cardShape)
             .clip(cardShape)
             .border(
                 width = 0.75.dp,

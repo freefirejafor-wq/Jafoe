@@ -219,6 +219,7 @@ internal fun CinedorPlayerControlsOverlay(
     onToggleSubtitleBg: (Boolean) -> Unit = {},
     backgroundAudioEnabled: Boolean = false,
     onToggleBackgroundAudio: (Boolean) -> Unit = {},
+    allowSkipIntro: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1391,7 +1392,8 @@ internal fun CinedorPlayerControlsOverlay(
         // Netflix-style One-Tap "Skip Intro (+85s)" pill: appears cleanly for 5s inside 8s..90s intro window
         var introSkipped by remember(selectedStream.url) { mutableStateOf(false) }
         var introAutoHidden by remember(selectedStream.url) { mutableStateOf(false) }
-        val inIntroWindow = !introSkipped &&
+        val inIntroWindow = allowSkipIntro &&
+            !introSkipped &&
             !isLocked &&
             !settingsDrawerOpen &&
             !isBuffering &&

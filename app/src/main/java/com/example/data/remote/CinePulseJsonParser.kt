@@ -496,6 +496,17 @@ object CinePulseJsonParser {
         return when (root) {
             is JSONArray -> parseSportsArray(root)
             is JSONObject -> {
+                val out = mutableListOf<SportsMatch>()
+                root.optJSONArray("events")?.let { out.addAll(parseJaforEventsArray(it)) }
+                root.optJSONArray("channels")?.let { chArr ->
+                    // Top-level JAFOR category list uses channels_url; category endpoint items have link/channels_data
+                    val first = chArr.optJSONObject(0)
+                    if (first != null && (first.has("link") || first.has("channels_data"))) {
+                        out.addAll(parseJaforSportsChannelsArray(chArr))
+                    }
+                }
+                if (out.isNotEmpty()) return out.distinctBy { it.id }
+
                 val arr = root.optJSONArray("matches")
                     ?: root.optJSONArray("liveList")
                     ?: root.optJSONArray("matchList")
@@ -565,6 +576,154 @@ object CinePulseJsonParser {
             lower.contains(".mp4") -> "MP4"
             else -> "LIVE"
         }
+    }
+
+    private fun extractHeadersMap(obj: JSONObject?): Map<String, String> {
+        if (obj == null) return emptyMap()
+        val headers = LinkedHashMap<String, String>()
+        val ref = obj.firstNonBlank("referer", "Referer")
+        if (ref.startsWith("http", ignoreCase = true)) headers["Referer"] = ref
+        obj.optJSONObject("headers")?.let { hObj ->
+            val ks = hObj.keys()
+            while (ks.hasNext()) {
+                val hk = ks.next()
+                val hv = hObj.optString(hk).trim()
+                if (hv.isNotBlank()) headers[hk] = hv
+            }
+        }
+        return headers
+    }
+
+    private fun parseJaforChannelsData(arr: JSONArray?, fallbackLabelPrefix: String = "Live Feed"): List<StreamOption> {
+        if (arr == null) return emptyList()
+        val streams = mutableListOf<StreamOption>()
+        val seenUrls = mutableSetOf<String>()
+        for (j in 0 until arr.length()) {
+            val chObj = arr.optJSONObject(j) ?: continue
+            val link = chObj.firstNonBlank("link", "url", "m3u8", "hls", "streamUrl", "playUrl").trim()
+            if (!link.startsWith("http://", ignoreCase = true) && !link.startsWith("https://", ignoreCase = true)) continue
+            val lower = link.lowercase()
+            if (lower.endsWith(".html") || lower.endsWith(".htm")) continue
+            if (!seenUrls.add(link)) continue
+
+            val label = chObj.firstNonBlank("title", "name", "label").ifBlank { "$fallbackLabelPrefix ${streams.size + 1}" }
+            val headers = extractHeadersMap(chObj)
+            streams.add(
+                StreamOption(
+                    id = "jafor_ch_${streams.size}",
+                    label = label,
+                    quality = "HD",
+                    url = link,
+                    format = detectSportsStreamFormat(link),
+                    headers = headers
+                )
+            )
+        }
+        return streams
+    }
+
+    private fun parseJaforEventsArray(arr: JSONArray): List<SportsMatch> {
+        val out = mutableListOf<SportsMatch>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val info = obj.optJSONObject("eventInfo")
+            val rawStatus = info?.firstNonBlank("Status", "status")
+                ?: obj.firstNonBlank("statusText", "status")
+            val channels = parseJaforChannelsData(obj.optJSONArray("channels_data"), "Live Feed")
+            if (rawStatus.equals("Finish", ignoreCase = true) && channels.isEmpty()) continue
+
+            val isLive = rawStatus.equals("Live", ignoreCase = true) ||
+                rawStatus.contains("live", ignoreCase = true) ||
+                channels.isNotEmpty()
+            val rawCat = obj.firstNonBlank("cat", "category").trim()
+            val formattedCat = rawCat.lowercase().replaceFirstChar { it.titlecase() }
+            val eventName = info?.firstNonBlank("eventName").orEmpty().ifBlank { obj.firstNonBlank("title") }
+            val league = listOf(formattedCat, eventName)
+                .filter { it.isNotBlank() }
+                .distinctBy { it.lowercase() }
+                .joinToString(" • ")
+                .ifBlank { "Live Sports" }
+
+            val title = obj.firstNonBlank("title")
+            val teamA = info?.firstNonBlank("teamA").orEmpty().ifBlank {
+                title.substringBefore(" vs ", title).trim()
+            }
+            val teamB = info?.firstNonBlank("teamB").orEmpty().ifBlank {
+                if (title.contains(" vs ", ignoreCase = true)) title.substringAfter(" vs ").trim() else eventName
+            }
+            val fallbackImg = obj.extractImageUrl("image")
+            val logoA = info?.extractImageUrl("teamAFlag").orEmpty().ifBlank { fallbackImg }
+            val logoB = info?.extractImageUrl("teamBFlag").orEmpty().ifBlank { fallbackImg }
+
+            out.add(
+                SportsMatch(
+                    id = "jafor_ev_${obj.firstNonBlank("id").ifBlank { i.toString() }}",
+                    league = league,
+                    homeTeam = teamA.ifBlank { "Live Event" },
+                    awayTeam = teamB.ifBlank { formattedCat.ifBlank { "Sports" } },
+                    homeLogo = logoA,
+                    awayLogo = logoB,
+                    scoreText = if (isLive) "LIVE" else "VS",
+                    statusText = rawStatus.ifBlank { if (isLive) "LIVE" else "Upcoming" },
+                    startTime = info?.firstNonBlank("startTime").orEmpty(),
+                    isLive = isLive,
+                    streamUrl = channels.firstOrNull()?.url.orEmpty(),
+                    streamOptions = channels
+                )
+            )
+        }
+        return out
+    }
+
+    private fun parseJaforSportsChannelsArray(arr: JSONArray): List<SportsMatch> {
+        val out = mutableListOf<SportsMatch>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val name = obj.firstNonBlank("name", "title").trim()
+            if (name.isBlank()) continue
+            val streams = buildList {
+                addAll(parseJaforChannelsData(obj.optJSONArray("channels_data"), name))
+                val direct = obj.firstNonBlank("link", "url").trim()
+                if (direct.startsWith("http", ignoreCase = true) && none { it.url == direct }) {
+                    add(
+                        StreamOption(
+                            id = "jafor_direct_${i}",
+                            label = name,
+                            quality = "HD",
+                            url = direct,
+                            format = detectSportsStreamFormat(direct),
+                            headers = extractHeadersMap(obj)
+                        )
+                    )
+                }
+            }.distinctBy { it.url }
+            if (streams.isEmpty()) continue
+
+            val group = obj.firstNonBlank("group", "category").ifBlank { "Live Sports" }
+            val cleanTitle = name.substringBefore("---").trim()
+            val hasVs = cleanTitle.contains(" vs ", ignoreCase = true)
+            val teamA = if (hasVs) cleanTitle.substringBefore(" vs ").trim() else cleanTitle
+            val teamB = if (hasVs) cleanTitle.substringAfter(" vs ").trim() else group
+            val logo = obj.extractImageUrl("logo", "image")
+
+            out.add(
+                SportsMatch(
+                    id = "jafor_tv_${obj.firstNonBlank("id").ifBlank { i.toString() }}",
+                    league = "Sports TV • $group",
+                    homeTeam = teamA,
+                    awayTeam = teamB,
+                    homeLogo = logo,
+                    awayLogo = logo,
+                    scoreText = "TV",
+                    statusText = "LIVE TV",
+                    startTime = "",
+                    isLive = true,
+                    streamUrl = streams.first().url,
+                    streamOptions = streams
+                )
+            )
+        }
+        return out
     }
 
     private fun parseSportsArray(arr: JSONArray): List<SportsMatch> {

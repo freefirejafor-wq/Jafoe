@@ -691,6 +691,7 @@ fun CinePulseVideoPlayer(
     isInPipMode: Boolean = false,
     onEnterPip: (() -> Unit)? = null,
     isMovieLinkBdSource: Boolean = false,
+    allowSkipIntro: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1718,6 +1719,7 @@ fun CinePulseVideoPlayer(
                 onToggleSubtitleBg = { subtitlePillBg = it },
                 backgroundAudioEnabled = backgroundAudioEnabled,
                 onToggleBackgroundAudio = persistBackgroundAudio,
+                allowSkipIntro = allowSkipIntro,
                 modifier = Modifier.fillMaxSize()
             )
         } else if (isYouTubeMode && !isInPipMode) {
@@ -1734,6 +1736,7 @@ fun CinePulseVideoPlayer(
                 sleepTimerMinutes = sleepTimerMinutes,
                 sleepRemainingSec = sleepRemainingSec,
                 hasNextEpisode = false,
+                allowSkipIntro = allowSkipIntro,
                 streams = streams,
                 selectedStream = stream,
                 captions = emptyList(),
@@ -1794,6 +1797,7 @@ fun CinePulseVideoPlayer(
                 onControlsVisibilityChanged = { playerControlsShown = it },
                 backgroundAudioEnabled = backgroundAudioEnabled,
                 onToggleBackgroundAudio = persistBackgroundAudio,
+                allowSkipIntro = allowSkipIntro,
                 modifier = Modifier.fillMaxSize()
             )
         } else if (isWebViewMode && playbackError == null && !isInPipMode) {

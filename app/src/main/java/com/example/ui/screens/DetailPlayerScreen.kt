@@ -282,6 +282,7 @@ fun DetailPlayerScreen(
                     initialPositionMs = state.resumePositionMs,
                     isFullscreen = isFullscreen,
                     isMovieLinkBdSource = isMovieLinkBdSource,
+                    allowSkipIntro = !state.isMovie && !isSportsLiveItem,
                     onBack = {
                         if (isFullscreen) isFullscreen = false else onBack()
                     },
