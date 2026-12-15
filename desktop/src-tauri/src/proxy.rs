@@ -175,8 +175,9 @@ async fn handle_subtitle(
     let vtt = if text.trim_start().starts_with("WEBVTT") {
         text
     } else {
+        let normalized = text.replace("\r\n", "\n");
         let ts_re = Regex::new(r"(\d{2}:\d{2}:\d{2}),(\d{3})").unwrap();
-        let converted = ts_re.replace_all(&text.replace("\r\n", "\n"), "$1.$2");
+        let converted = ts_re.replace_all(&normalized, "$1.$2");
         format!("WEBVTT\n\n{converted}")
     };
     Response::builder()

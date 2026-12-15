@@ -42,6 +42,11 @@ function showToast(msg, ms = 3200) {
   showToast._timer = setTimeout(() => t.classList.add("hidden"), ms);
 }
 
+function genresText(item) {
+  if (!item) return "";
+  return Array.isArray(item.genres) ? item.genres.filter(Boolean).join(", ") : String(item.genres || "");
+}
+
 function escapeHtml(str) {
   return String(str || "")
     .replace(/&/g, "&amp;")
@@ -147,8 +152,8 @@ function bindEvents() {
     if (!state.detailItem) return;
     const item = state.detailItem;
     const seasons = state.detailData?.seasons || [];
-    const firstSe = seasons[0]?.se || 0;
-    const firstEp = seasons[0]?.episodes?.[0]?.ep || (item.mediaType === "series" || item.mediaType === "anime" ? 1 : 0);
+    const firstSe = seasons[0]?.seasonNumber || 0;
+    const firstEp = seasons[0]?.episodes?.[0]?.episode || (item.mediaType === "TV_SERIES" || item.mediaType === "SERIES" || item.mediaType === "ANIME" ? 1 : 0);
     closeDetail();
     openPlayer(item, firstSe, firstEp);
   });
@@ -171,8 +176,8 @@ function bindEvents() {
       const savedPath = await invoke("download_media", {
         url: best.url,
         filename: safeName,
-        referer: best.referer || null,
-        userAgent: best.userAgent || null,
+        referer: best.headers?.Referer || null,
+        userAgent: best.headers?.["User-Agent"] || null,
       });
       showToast(`Saved: ${savedPath}`, 5000);
     } catch (err) {
@@ -243,7 +248,8 @@ async function loadHome(force = false) {
 }
 
 function renderHome(feed) {
-  state.heroItems = (feed.hero || []).slice(0, 6);
+  const heroPool = (feed.banners && feed.banners.length ? feed.banners : feed.trendingItems) || [];
+  state.heroItems = heroPool.slice(0, 6);
   state.heroIndex = 0;
   renderHero();
   clearInterval(state.heroTimer);
@@ -275,12 +281,12 @@ function renderHero() {
     <div class="hero-scrim"></div>
     <div class="hero-content">
       <div class="hero-badges">
-        <span class="badge badge-red">${escapeHtml(item.quality || "HD")}</span>
+        <span class="badge badge-red">${escapeHtml(item.qualityBadge || "HD")}</span>
         ${item.rating ? `<span class="badge">&#9733; ${escapeHtml(item.rating)}</span>` : ""}
         ${item.year ? `<span class="badge">${escapeHtml(item.year)}</span>` : ""}
       </div>
       <h1 class="hero-title">${escapeHtml(item.title)}</h1>
-      <p class="hero-desc">${escapeHtml(item.description || item.genres || "Watch free HD streams on CineNova Desktop.")}</p>
+      <p class="hero-desc">${escapeHtml(item.description || genresText(item) || "Watch free HD streams on CineNova Desktop.")}</p>
       <div class="hero-actions">
         <button class="btn-primary" id="heroPlayBtn">
           <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M8 5v14l11-7z"/></svg>
@@ -296,7 +302,7 @@ function renderHero() {
     </div>
   `;
 
-  el("heroPlayBtn").addEventListener("click", () => openPlayer(item, 0, item.mediaType === "series" ? 1 : 0));
+  el("heroPlayBtn").addEventListener("click", () => openPlayer(item, 0, item.mediaType === "TV_SERIES" || item.mediaType === "SERIES" ? 1 : 0));
   el("heroInfoBtn").addEventListener("click", () => openDetail(item));
   heroEl.querySelectorAll(".hero-dot").forEach((dot) => {
     dot.addEventListener("click", () => {
@@ -338,11 +344,11 @@ function createPosterCard(item, landscape = false) {
       <img class="poster-img" loading="lazy" src="${escapeHtml(item.posterUrl)}" alt="${escapeHtml(item.title)}" />
       <div class="poster-hover-overlay">
         <span class="poster-rating">${item.rating ? `&#9733; ${escapeHtml(item.rating)}` : ""}</span>
-        <span class="badge">${escapeHtml(item.quality || "HD")}</span>
+        <span class="badge">${escapeHtml(item.qualityBadge || "HD")}</span>
       </div>
     </div>
     <div class="poster-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
-    <div class="poster-sub">${escapeHtml([item.year, item.genres].filter(Boolean).join(" • ") || item.source)}</div>
+    <div class="poster-sub">${escapeHtml([item.year, genresText(item)].filter(Boolean).join(" • ") || item.source)}</div>
   `;
   card.addEventListener("click", () => {
     if (item.source === "youtube") {
@@ -448,9 +454,9 @@ async function openDetail(item) {
   el("detailModal").classList.remove("hidden");
   el("detailTitle").textContent = item.title;
   el("detailBackdropImg").src = item.backdropUrl || item.posterUrl;
-  el("detailMeta").textContent = [item.year, item.genres, item.country].filter(Boolean).join(" • ");
+  el("detailMeta").textContent = [item.year, genresText(item), item.country].filter(Boolean).join(" • ");
   el("detailDesc").textContent = item.description || "Fetching details...";
-  el("detailBadges").innerHTML = `<span class="badge badge-red">${escapeHtml(item.quality || "HD")}</span>${
+  el("detailBadges").innerHTML = `<span class="badge badge-red">${escapeHtml(item.qualityBadge || "HD")}</span>${
     item.rating ? `<span class="badge">&#9733; ${escapeHtml(item.rating)}</span>` : ""
   }<span class="badge">${escapeHtml(item.source)}</span>`;
   el("episodeSection").classList.add("hidden");
@@ -462,8 +468,8 @@ async function openDetail(item) {
     state.detailData = detail;
     if (detail.item) {
       state.detailItem = detail.item;
-      el("detailDesc").textContent = detail.item.description || item.description || "Ready to stream in HD.";
-      el("detailMeta").textContent = [detail.item.year, detail.item.genres, detail.item.country].filter(Boolean).join(" • ");
+      el("detailDesc").textContent = detail.synopsis || detail.item.description || item.description || "Ready to stream in HD.";
+      el("detailMeta").textContent = [detail.item.year, genresText(detail.item), detail.item.country].filter(Boolean).join(" • ");
     }
     if (detail.seasons && detail.seasons.length) {
       renderSeasons(detail.seasons);
@@ -491,7 +497,7 @@ function updateDetailListBtn() {
 function renderSeasons(seasons) {
   el("episodeSection").classList.remove("hidden");
   const select = el("seasonSelect");
-  select.innerHTML = seasons.map((s, idx) => `<option value="${idx}">${escapeHtml(s.name || `Season ${s.se}`)}</option>`).join("");
+  select.innerHTML = seasons.map((s, idx) => `<option value="${idx}">${escapeHtml(s.title || `Season ${s.seasonNumber}`)}</option>`).join("");
   const showEp = (idx) => {
     const s = seasons[idx];
     const grid = el("episodeGrid");
@@ -499,11 +505,11 @@ function renderSeasons(seasons) {
     (s.episodes || []).forEach((ep) => {
       const b = document.createElement("button");
       b.className = "ep-btn";
-      b.textContent = ep.title || `Ep ${ep.ep}`;
+      b.textContent = ep.title || `Ep ${ep.episode}`;
       b.addEventListener("click", () => {
         const item = state.detailItem;
         closeDetail();
-        openPlayer(item, s.se, ep.ep);
+        openPlayer(item, s.seasonNumber, ep.episode);
       });
       grid.appendChild(b);
     });
@@ -574,8 +580,8 @@ function bindPlayerEvents() {
       const saved = await invoke("download_media", {
         url: chosen.url,
         filename: safeName,
-        referer: chosen.referer || null,
-        userAgent: chosen.userAgent || null,
+        referer: chosen.headers?.Referer || null,
+        userAgent: chosen.headers?.["User-Agent"] || null,
       });
       showToast(`Saved: ${saved}`, 5000);
     } catch (err) {
@@ -746,7 +752,7 @@ async function openPlayer(item, se = 0, ep = 0) {
 
   el("playerOverlay").classList.remove("hidden");
   el("playerTitle").textContent = item.title;
-  el("playerSubTitle").textContent = ep > 0 ? `Season ${Math.max(1, se)} • Episode ${ep}` : item.genres || "HD Stream";
+  el("playerSubTitle").textContent = ep > 0 ? `Season ${Math.max(1, se)} • Episode ${ep}` : genresText(item) || "HD Stream";
   el("playerNextEpBtn").classList.toggle("hidden", ep <= 0);
   el("skipIntroBtn").classList.add("hidden");
   el("introMutePill").classList.add("hidden");
@@ -763,7 +769,8 @@ async function openPlayer(item, se = 0, ep = 0) {
     el("playerSpinner").classList.add("hidden");
     el("qualityWrap").classList.add("hidden");
     el("subtitleWrap").classList.add("hidden");
-    yt.innerHTML = `<iframe src="https://www.youtube.com/embed/${encodeURIComponent(item.id)}?autoplay=1&rel=0" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+    const vid = item.id.replace(/^yt_/, "");
+    yt.innerHTML = `<iframe src="https://www.youtube.com/embed/${encodeURIComponent(vid)}?autoplay=1&rel=0" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
     return;
   }
 
@@ -784,12 +791,12 @@ async function openPlayer(item, se = 0, ep = 0) {
     }
 
     el("qualitySelect").innerHTML = res.streams
-      .map((s, idx) => `<option value="${idx}">${escapeHtml(s.quality || `Server ${idx + 1}`)}</option>`)
+      .map((s, idx) => `<option value="${idx}">${escapeHtml(s.label || s.quality || `Server ${idx + 1}`)}</option>`)
       .join("");
 
     // Subtitles default OFF as requested
     el("subtitleSelect").innerHTML = `<option value="-1" selected>Off</option>${(res.captions || [])
-      .map((c, idx) => `<option value="${idx}">${escapeHtml(c.label || c.lang || `Sub ${idx + 1}`)}</option>`)
+      .map((c, idx) => `<option value="${idx}">${escapeHtml(c.label || c.language || `Sub ${idx + 1}`)}</option>`)
       .join("")}`;
 
     startVideoStream(res.streams[0], 0);
@@ -805,11 +812,11 @@ function startVideoStream(stream, resumeTime = 0) {
     state.hlsInstance = null;
   }
 
-  const proxiedUrl = proxyMediaUrl(stream.url, stream.referer || "", stream.userAgent || "");
+  const proxiedUrl = proxyMediaUrl(stream.url, stream.headers?.Referer || "", stream.headers?.["User-Agent"] || "");
   el("playerStatusText").textContent = `Buffering ${stream.quality || "HD"}...`;
   el("playerSpinner").classList.remove("hidden");
 
-  if (stream.isHls && window.Hls && window.Hls.isSupported()) {
+  if (stream.format === "HLS" && window.Hls && window.Hls.isSupported()) {
     const hls = new window.Hls({ maxBufferLength: 30, enableWorker: true });
     state.hlsInstance = hls;
     hls.loadSource(proxiedUrl);
@@ -838,8 +845,8 @@ function applySubtitleIndex(idx) {
 
   const track = document.createElement("track");
   track.kind = "subtitles";
-  track.label = cap.label || cap.lang;
-  track.srclang = cap.lang || "en";
+  track.label = cap.label || cap.language;
+  track.srclang = cap.language || "en";
   track.src = proxySubtitleUrl(cap.url, "");
   track.default = true;
   v.appendChild(track);

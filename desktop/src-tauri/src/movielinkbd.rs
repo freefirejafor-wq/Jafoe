@@ -302,6 +302,30 @@ pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
     }
 }
 
+fn push_stream(
+    streams: &mut Vec<StreamOption>,
+    ref_header: &str,
+    raw: &str,
+    label: &str,
+    q: &str,
+) {
+    let u = raw.trim();
+    if !u.starts_with("http") {
+        return;
+    }
+    let mut headers = HashMap::new();
+    headers.insert("Referer".to_string(), ref_header.to_string());
+    headers.insert("User-Agent".to_string(), UA.to_string());
+    streams.push(StreamOption {
+        id: format!("mlbd_{}", streams.len()),
+        label: label.to_string(),
+        quality: q.to_string(),
+        url: u.to_string(),
+        format: if u.contains(".m3u8") { "HLS" } else { "MP4" }.to_string(),
+        headers,
+    });
+}
+
 pub async fn get_streams(client: &Client, item: &MediaItem, se: i32, ep: i32) -> StreamsResult {
     let (pd2, player_base) = match fetch_pd2_payload(client, item).await {
         Some(v) => v,
@@ -310,24 +334,6 @@ pub async fn get_streams(client: &Client, item: &MediaItem, se: i32, ep: i32) ->
     let mut streams = Vec::new();
     let mut captions = Vec::new();
     let ref_header = format!("{player_base}/");
-
-    let mut add_stream = |raw: &str, label: &str, q: &str| {
-        let u = raw.trim();
-        if !u.starts_with("http") {
-            return;
-        }
-        let mut headers = HashMap::new();
-        headers.insert("Referer".to_string(), ref_header.clone());
-        headers.insert("User-Agent".to_string(), UA.to_string());
-        streams.push(StreamOption {
-            id: format!("mlbd_{}", streams.len()),
-            label: label.to_string(),
-            quality: q.to_string(),
-            url: u.to_string(),
-            format: if u.contains(".m3u8") { "HLS" } else { "MP4" }.to_string(),
-            headers,
-        });
-    };
 
     if let Some(ep_arr) = pd2.get("episodes").and_then(|x| x.as_array()) {
         let picked = ep_arr
@@ -339,10 +345,10 @@ pub async fn get_streams(client: &Client, item: &MediaItem, se: i32, ep: i32) ->
             .or_else(|| ep_arr.first());
         if let Some(ep_obj) = picked {
             if let Some(master) = ep_obj.get("master").and_then(|x| x.as_str()) {
-                add_stream(master, "Server 2 • HLS Auto", "HD");
+                push_stream(&mut streams, &ref_header, master, "Server 2 • HLS Auto", "HD");
             }
             if let Some(mp4) = ep_obj.get("mp4").and_then(|x| x.as_str()) {
-                add_stream(mp4, "Server 2 • MP4 Direct", "HD");
+                push_stream(&mut streams, &ref_header, mp4, "Server 2 • MP4 Direct", "HD");
             }
             if let Some(subs) = ep_obj.get("subs").or_else(|| ep_obj.get("subtitles")).and_then(|x| x.as_array()) {
                 for (idx, sub) in subs.iter().enumerate() {
@@ -359,10 +365,10 @@ pub async fn get_streams(client: &Client, item: &MediaItem, se: i32, ep: i32) ->
 
     if streams.is_empty() {
         if let Some(master) = pd2.get("master").and_then(|x| x.as_str()) {
-            add_stream(master, "Server 2 • HLS Auto", "HD");
+            push_stream(&mut streams, &ref_header, master, "Server 2 • HLS Auto", "HD");
         }
         if let Some(mp4) = pd2.get("mp4").and_then(|x| x.as_str()) {
-            add_stream(mp4, "Server 2 • MP4 Direct", "HD");
+            push_stream(&mut streams, &ref_header, mp4, "Server 2 • MP4 Direct", "HD");
         }
     }
 

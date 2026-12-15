@@ -303,9 +303,11 @@ pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
     let dp_arg = if dp.is_empty() { "movie" } else { dp };
     let referer = format!("https://movie-box.co/movies/{dp_arg}?id={}", item.id);
 
+    let q1 = [("detailPath", dp_arg), ("subjectId", item.id.as_str())];
+    let q2 = [("subjectId", item.id.as_str()), ("page", "1"), ("perPage", "12")];
     let (det_res, rel_res) = tokio::join!(
-        mb_get(client, "/wefeed-h5api-bff/detail", &[("detailPath", dp_arg), ("subjectId", &item.id)], &referer),
-        mb_get(client, "/wefeed-h5api-bff/subject/detail-rec", &[("subjectId", &item.id), ("page", "1"), ("perPage", "12")], "https://movie-box.co/")
+        mb_get(client, "/wefeed-h5api-bff/detail", &q1, &referer),
+        mb_get(client, "/wefeed-h5api-bff/subject/detail-rec", &q2, "https://movie-box.co/")
     );
 
     let mut out_item = item.clone();

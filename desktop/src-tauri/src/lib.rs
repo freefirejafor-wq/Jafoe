@@ -75,9 +75,13 @@ async fn get_home(
         youtube::fetch_natok_and_music(client)
     );
 
-    let mut hero = Vec::new();
-    hero.extend(mb_feed.hero);
-    hero.extend(ml_feed.hero.into_iter().take(4));
+    let mut banners = Vec::new();
+    banners.extend(mb_feed.banners);
+    banners.extend(ml_feed.banners.into_iter().take(4));
+
+    let mut trending_items = Vec::new();
+    trending_items.extend(mb_feed.trending_items);
+    trending_items.extend(ml_feed.trending_items);
 
     let mut sections: Vec<HomeSection> = Vec::new();
     let mut ml_iter = ml_feed.sections.into_iter();
@@ -91,14 +95,20 @@ async fn get_home(
     }
     if !yt_natok.is_empty() {
         sections.push(HomeSection {
+            id: "yt_natok".to_string(),
             title: "Bangla Natok & Drama".to_string(),
             items: yt_natok,
+            category_path: "natok".to_string(),
+            is_ranked: false,
         });
     }
     if !yt_music.is_empty() {
         sections.push(HomeSection {
+            id: "yt_music".to_string(),
             title: "Bangla & Hindi Songs".to_string(),
             items: yt_music,
+            category_path: "music".to_string(),
+            is_ranked: false,
         });
     }
 
@@ -109,7 +119,11 @@ async fn get_home(
         sections.push(s);
     }
 
-    Ok(HomeFeed { hero, sections })
+    Ok(HomeFeed {
+        banners,
+        trending_items,
+        sections,
+    })
 }
 
 #[tauri::command]
@@ -164,10 +178,14 @@ async fn get_detail(
     state: tauri::State<'_, AppState>,
 ) -> Result<MediaDetail, String> {
     if item.source == "youtube" {
+        let synopsis = item.description.clone();
         return Ok(MediaDetail {
             item,
+            synopsis,
             seasons: Vec::new(),
+            related: Vec::new(),
             comments: Vec::new(),
+            total_comments_count: 0,
         });
     }
     if item.source == "movielinkbd" {
