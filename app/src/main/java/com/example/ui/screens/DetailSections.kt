@@ -1100,10 +1100,10 @@ internal fun DetailBottomTabsHeader(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(verticalAlignment = Alignment.Top) {
-                    val countLabel = if (totalCommentCount >= 1000) {
-                        YouTubeFeedClient.formatCompactCount(totalCommentCount.toLong())
-                    } else {
-                        totalCommentCount.toString()
+                    val countLabel = when {
+                        totalCommentCount >= 1000 -> YouTubeFeedClient.formatCompactCount(totalCommentCount.toLong())
+                        totalCommentCount >= 100 -> "99+"
+                        else -> totalCommentCount.toString()
                     }
                     Text(
                         text = "${stringResource(R.string.detail_comments)} ($countLabel)",

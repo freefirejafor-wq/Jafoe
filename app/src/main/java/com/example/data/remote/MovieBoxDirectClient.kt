@@ -1327,33 +1327,64 @@ class MovieBoxDirectClient {
         val referer = buildDetailReferer(subjectId, detailPath)
         val collected = mutableListOf<CommentItem>()
         var total = 0
+        var hasMoreBeyondPages = false
 
-        // Try page 1 first (standard MovieBox pagination), then page 0 if empty
-        for (page in listOf("1", "0")) {
-            val res = runCatching {
+        // MovieBox /post/list/subject uses cursor pagination starting at page="0" -> pager.nextPage
+        var cursor = "0"
+        val visitedCursors = HashSet<String>()
+        for (step in 0 until 4) {
+            if (!visitedCursors.add(cursor)) break
+            val rawPair = runCatching {
                 val (body, _) = mbRequest(
                     path = "/wefeed-h5api-bff/post/list/subject",
                     queryParams = mapOf(
                         "id" to subjectId,
                         "subjectId" to subjectId,
-                        "page" to page,
+                        "page" to cursor,
                         "perPage" to "30"
                     ),
                     referer = referer
                 )
-                CinePulseJsonParser.parseCommentsWithTotal(body)
+                val rootData = runCatching { JSONObject(body).optJSONObject("data") }.getOrNull()
+                val pager = rootData?.optJSONObject("pager")
+                val hasMore = pager?.optBoolean("hasMore", false) == true
+                val nextPage = pager?.optString("nextPage", "").orEmpty().trim()
+                Triple(CinePulseJsonParser.parseCommentsWithTotal(body), hasMore, nextPage)
             }.getOrNull()
-            if (res != null) {
-                if (res.second > total) total = res.second
-                if (res.first.isNotEmpty()) {
-                    collected.addAll(res.first)
-                    break
+
+            if (rawPair == null) {
+                if (step == 0 && cursor == "0") {
+                    cursor = "1"
+                    continue
                 }
+                break
+            }
+
+            val (parsed, hasMore, nextPage) = rawPair
+            if (parsed.second > total) total = parsed.second
+            if (parsed.first.isNotEmpty()) {
+                collected.addAll(parsed.first)
+            } else if (step == 0 && cursor == "0") {
+                cursor = "1"
+                continue
+            }
+
+            if (hasMore && nextPage.isNotBlank() && nextPage != "0") {
+                hasMoreBeyondPages = true
+                cursor = nextPage
+            } else {
+                hasMoreBeyondPages = false
+                break
             }
         }
 
         val deduped = collected.distinctBy { "${it.author.lowercase()}|${it.text.take(64).lowercase()}" }
-        return deduped to maxOf(total, deduped.size)
+        val finalTotal = maxOf(
+            total,
+            deduped.size,
+            if (hasMoreBeyondPages && deduped.size >= 60) 100 else 0
+        )
+        return deduped to finalTotal
     }
 
     suspend fun ping(): ApiStatusInfo {

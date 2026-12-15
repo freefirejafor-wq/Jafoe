@@ -2324,7 +2324,7 @@ class CinePulseApiClient(
             }
         }
 
-        val directRes = withTimeoutOrNull(3500L) { directDeferred.await() } ?: (emptyList<CommentItem>() to 0)
+        val directRes = withTimeoutOrNull(4500L) { directDeferred.await() } ?: (emptyList<CommentItem>() to 0)
         val workerRes = withTimeoutOrNull(2500L) { workerDeferred.await() } ?: (emptyList<CommentItem>() to 0)
         val merged = (directRes.first + workerRes.first)
             .distinctBy { "${it.author.lowercase()}|${it.text.take(64).lowercase()}" }
