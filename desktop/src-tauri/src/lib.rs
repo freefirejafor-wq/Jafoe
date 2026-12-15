@@ -169,6 +169,23 @@ async fn get_catalog(
     let p = page.unwrap_or(1).max(1);
     let g = genre.unwrap_or_default();
     let y = year.unwrap_or_default();
+    if category.eq_ignore_ascii_case("anime") && g.is_empty() {
+        let (mb, ml) = tokio::join!(
+            moviebox::filter_catalog(&state.client, &category, &g, &y, p),
+            movielinkbd::fetch_anime_catalog(&state.client, p)
+        );
+        let mut merged = Vec::new();
+        let max_len = mb.len().max(ml.len());
+        for i in 0..max_len {
+            if let Some(a) = ml.get(i) {
+                merged.push(a.clone());
+            }
+            if let Some(b) = mb.get(i) {
+                merged.push(b.clone());
+            }
+        }
+        return Ok(merged);
+    }
     Ok(moviebox::filter_catalog(&state.client, &category, &g, &y, p).await)
 }
 

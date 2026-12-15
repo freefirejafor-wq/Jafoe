@@ -1105,18 +1105,31 @@ class CinePulseApiClient(
         val preferDirectMovieBox = catLower in setOf("anime", "kdrama", "k-drama", "drama", "dramas") ||
             genreLower in setOf("anime", "bollywood", "bengali", "bangla", "hindi", "fantasy")
         if (source == ContentSource.MOVIEBOX || preferDirectMovieBox) {
+            val shouldInterleaveMlbdAnime = (catLower == "anime" || genreLower == "anime") && source != ContentSource.MOVIEBOX
+            val shouldInterleaveMlbdBangla = genreLower in setOf("bengali", "bangla") && source != ContentSource.MOVIEBOX
+            val mlbdExtraDef = when {
+                shouldInterleaveMlbdAnime -> async {
+                    withTimeoutOrNull(4200L) {
+                        runCatching { movieLinkBdDirect.filter("anime", "", year, page, safeMode) }.getOrDefault(emptyList())
+                    }.orEmpty()
+                }
+                shouldInterleaveMlbdBangla -> async {
+                    withTimeoutOrNull(4200L) {
+                        runCatching { movieLinkBdDirect.filter("bangla", "", year, page, safeMode) }.getOrDefault(emptyList())
+                    }.orEmpty()
+                }
+                else -> null
+            }
             val directMb = runCatching {
                 movieBoxDirect.filter(category, genre, year, page, lang, safeMode)
             }.getOrDefault(emptyList())
-            if (directMb.isNotEmpty() || source == ContentSource.MOVIEBOX) {
-                // For Bengali/Bollywood, optionally interleave verified MovieLinkBD items without stale Worker mix-ups
-                if (genreLower in setOf("bengali", "bangla") && source != ContentSource.MOVIEBOX) {
-                    val mlbdBangla = withTimeoutOrNull(4000L) {
-                        runCatching { movieLinkBdDirect.filter("bangla", "", year, page, safeMode) }.getOrDefault(emptyList())
-                    }.orEmpty()
-                    return@supervisorScope interleaveDualSite(directMb, mlbdBangla)
+            val extraMlbd = mlbdExtraDef?.await().orEmpty()
+            if (directMb.isNotEmpty() || extraMlbd.isNotEmpty() || source == ContentSource.MOVIEBOX) {
+                return@supervisorScope if (extraMlbd.isNotEmpty()) {
+                    interleaveDualSite(directMb, extraMlbd)
+                } else {
+                    directMb
                 }
-                return@supervisorScope directMb
             }
         }
         fun buildFilterParams(srcValue: String) = buildMap {
@@ -1292,7 +1305,7 @@ class CinePulseApiClient(
         val slowJobs = listOf(
             launch {
                 directMlbdListRef.set(
-                    withTimeoutOrNull(2600L) {
+                    withTimeoutOrNull(4500L) {
                         runCatching { movieLinkBdDirect.search(cleanQuery, page, safeMode) }
                             .onFailure { err -> Log.w(TAG, "Direct MovieLinkBD search failed: ${err.message}") }
                             .getOrDefault(emptyList())

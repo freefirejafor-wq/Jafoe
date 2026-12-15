@@ -1167,7 +1167,8 @@ object CinePulseJsonParser {
             ?: data.optJSONArray("episodesBySeason")
 
         if (seasonsArr != null) {
-            val seenSeasonNums = HashSet<Int>()
+            val mergedSeasons = linkedMapOf<Int, MutableList<EpisodeInfo>>()
+            val seasonTitles = linkedMapOf<Int, String>()
             for (i in 0 until seasonsArr.length()) {
                 val sObj = seasonsArr.optJSONObject(i) ?: continue
                 val rawSe = sObj.optInt("se", sObj.optInt("season", sObj.optInt("seasonNumber", i + 1)))
@@ -1183,7 +1184,7 @@ object CinePulseJsonParser {
 
                 // Upstream returns a single placeholder season with se=0 & maxEp=0 & no episodes for movies; skip it so movies stay movies.
                 if (rawSe == 0 && maxEp <= 0 && allEpStr.isBlank() && (epArr == null || epArr.length() == 0)) continue
-                val seNum = rawSe.coerceAtLeast(1)
+                val seNum = if (rawSe == 0 && seasonsArr.length() > 1) 0 else rawSe.coerceAtLeast(1)
                 val episodes = mutableListOf<EpisodeInfo>()
 
                 if (epArr != null && epArr.length() > 0) {
@@ -1240,20 +1241,30 @@ object CinePulseJsonParser {
                     episodes.add(EpisodeInfo(seNum, 1, "Episode 1"))
                 }
 
-                if (episodes.isNotEmpty() && seenSeasonNums.add(seNum)) {
-                    val padded = seNum.toString().padStart(2, '0')
+                if (episodes.isNotEmpty()) {
+                    val bucket = mergedSeasons.getOrPut(seNum) { mutableListOf() }
+                    bucket.addAll(episodes)
                     val rawTitle = sObj.firstNonBlank("title", "name")
-                    val formattedTitle = rawTitle.ifBlank { "Season $padded" }
+                    if (rawTitle.isNotBlank() && !seasonTitles.containsKey(seNum)) {
+                        seasonTitles[seNum] = rawTitle
+                    }
+                }
+            }
+            mergedSeasons.entries
+                .sortedBy { if (it.key == 0) Int.MAX_VALUE else it.key }
+                .forEach { (seNum, eps) ->
+                    val sortedUnique = eps.sortedBy { it.episode }.distinctBy { it.episode }
+                    val padded = seNum.toString().padStart(2, '0')
+                    val formattedTitle = seasonTitles[seNum]?.ifBlank { null }
+                        ?: if (seNum == 0) "Specials / OVA" else "Season $padded"
                     seasons.add(
                         SeasonInfo(
                             seasonNumber = seNum,
                             title = formattedTitle,
-                            episodes = episodes
+                            episodes = sortedUnique
                         )
                     )
                 }
-            }
-            seasons.sortBy { it.seasonNumber }
         }
 
         // Support seasons / episodesBySeason returned as a JSONObject map (e.g. {"1": [...], "Season 2": [...]})

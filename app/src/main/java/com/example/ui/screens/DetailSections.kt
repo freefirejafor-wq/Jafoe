@@ -44,7 +44,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -869,8 +872,26 @@ internal fun DetailResourcesSection(
             }
 
             AnimatedVisibility(visible = allEpisodesExpanded) {
-                val hasRichMetadata = remember(currentSeason.episodes) {
-                    currentSeason.episodes.any {
+                val allEps = currentSeason.episodes
+                val chunkSize = 50
+                val needsRanges = allEps.size > 60
+                val initialRangeIdx = remember(currentSeason.seasonNumber, state.selectedEpisode, allEps.size) {
+                    if (!needsRanges) 0
+                    else {
+                        val pos = allEps.indexOfFirst { it.episode == state.selectedEpisode }.coerceAtLeast(0)
+                        pos / chunkSize
+                    }
+                }
+                var selectedRangeIdx by remember(currentSeason.seasonNumber, allEps.size) {
+                    mutableIntStateOf(initialRangeIdx)
+                }
+                val rangeChunks = remember(allEps) {
+                    if (needsRanges) allEps.chunked(chunkSize) else listOf(allEps)
+                }
+                val safeRangeIdx = selectedRangeIdx.coerceIn(0, (rangeChunks.size - 1).coerceAtLeast(0))
+                val visibleEps = rangeChunks.getOrNull(safeRangeIdx).orEmpty()
+                val hasRichMetadata = remember(visibleEps) {
+                    visibleEps.any {
                         it.title.isNotBlank() || it.thumbnailUrl.isNotBlank() || it.durationText.isNotBlank()
                     }
                 }
@@ -885,12 +906,39 @@ internal fun DetailResourcesSection(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "${formatSeasonTitle(currentSeason)} • ${currentSeason.episodes.size} Episodes",
+                        text = "${formatSeasonTitle(currentSeason)} • ${allEps.size} Episodes",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = TextSecondary
                     )
+                    if (needsRanges) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(rangeChunks.size) { rIdx ->
+                                val chunk = rangeChunks[rIdx]
+                                val firstNo = chunk.firstOrNull()?.episode ?: (rIdx * chunkSize + 1)
+                                val lastNo = chunk.lastOrNull()?.episode ?: ((rIdx + 1) * chunkSize)
+                                val activeRange = rIdx == safeRangeIdx
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (activeRange) PureWhite else ObsidianCard,
+                                    onClick = { selectedRangeIdx = rIdx },
+                                    modifier = Modifier.border(
+                                        0.7.dp,
+                                        if (activeRange) PureWhite else GlassSoftRim,
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                ) {
+                                    Text(
+                                        text = "$firstNo–$lastNo",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (activeRange) OnPureWhite else TextPrimary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (hasRichMetadata) {
-                        currentSeason.episodes.forEach { ep ->
+                        visibleEps.forEach { ep ->
                             val selected = state.selectedSeason == ep.season && state.selectedEpisode == ep.episode
                             Row(
                                 modifier = Modifier
@@ -953,7 +1001,7 @@ internal fun DetailResourcesSection(
                             }
                         }
                     } else {
-                        currentSeason.episodes.chunked(6).forEach { rowEps ->
+                        visibleEps.chunked(6).forEach { rowEps ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)

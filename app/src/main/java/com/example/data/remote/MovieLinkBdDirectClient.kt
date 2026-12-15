@@ -529,7 +529,7 @@ class MovieLinkBdDirectClient {
                 val slug = genre.lowercase().trim().replace(" ", "-")
                 "/genre/$slug"
             }
-            category.equals("anime", ignoreCase = true) -> "/category/anime"
+            category.equals("anime", ignoreCase = true) -> "/anime"
             category.equals("drama", ignoreCase = true) || category.equals("dramas", ignoreCase = true) -> "/category/k-drama"
             category.equals("series", ignoreCase = true) || category.equals("tv", ignoreCase = true) -> "/category/series"
             category.equals("bangla", ignoreCase = true) -> "/category/bangla"
@@ -552,11 +552,30 @@ class MovieLinkBdDirectClient {
             return rawPath
         }
         val cleanId = item.id.trim().trimStart('/')
-        if (cleanId.startsWith("series/") || cleanId.startsWith("movie/")) {
+        if (cleanId.startsWith("series/") || cleanId.startsWith("movie/") || cleanId.startsWith("anime/")) {
             return "/$cleanId"
         }
-        val prefix = if (item.mediaType == MediaCategoryType.MOVIE) "/movie/" else "/series/"
+        val prefix = when (item.mediaType) {
+            MediaCategoryType.MOVIE -> "/movie/"
+            MediaCategoryType.ANIME -> "/anime/"
+            else -> "/series/"
+        }
         return "$prefix$cleanId"
+    }
+
+    private suspend fun fetchHtmlWithPrefixFallback(detailPath: String): Pair<String, String> {
+        return try {
+            fetchHtml(detailPath)
+        } catch (firstErr: Exception) {
+            val slug = detailPath.trim().substringAfterLast('/')
+            val fallbacks = listOf("/anime/$slug", "/series/$slug", "/movie/$slug")
+                .filterNot { it.equals(detailPath, ignoreCase = true) }
+            for (alt in fallbacks) {
+                val res = runCatching { fetchHtml(alt) }.getOrNull()
+                if (res != null) return res
+            }
+            throw firstErr
+        }
     }
 
     private fun parseSubtitles(arr: JSONArray?, baseHost: String): List<CaptionTrack> {
@@ -693,17 +712,7 @@ class MovieLinkBdDirectClient {
 
     suspend fun getDetails(item: MediaItem, safeMode: Boolean = true): MediaDetail = withContext(Dispatchers.Default) {
         val detailPath = resolveDetailPath(item)
-        val (detailHtml, baseHost) = try {
-            fetchHtml(detailPath)
-        } catch (firstErr: Exception) {
-            // If bare ID guessed /movie/ vs /series/ wrongly, flip prefix once
-            val altPath = when {
-                detailPath.startsWith("/movie/") -> detailPath.replaceFirst("/movie/", "/series/")
-                detailPath.startsWith("/series/") -> detailPath.replaceFirst("/series/", "/movie/")
-                else -> throw firstErr
-            }
-            fetchHtml(altPath)
-        }
+        val (detailHtml, baseHost) = fetchHtmlWithPrefixFallback(detailPath)
 
         val payload = runCatching { fetchAndCachePlayerPayload(detailPath, detailHtml, baseHost) }.getOrNull()
 
@@ -728,18 +737,21 @@ class MovieLinkBdDirectClient {
         val year = item.year.ifBlank { YEAR_REGEX.find(resolvedTitle)?.groupValues?.getOrNull(1).orEmpty() }
         val langBadge = item.languageBadge.ifBlank { payload?.languages.orEmpty() }
 
-        val seasons = if (payload != null && payload.episodes.isNotEmpty()) {
-            payload.episodes
-                .groupBy { it.season }
+        val realEpisodes = payload?.episodes
+            ?.filterNot { it.season <= 0 && it.number <= 0 }
+            .orEmpty()
+        val seasons = if (realEpisodes.isNotEmpty()) {
+            realEpisodes
+                .groupBy { it.season.coerceAtLeast(1) }
                 .toSortedMap()
                 .map { (seasonNum, eps) ->
-                    val sortedEps = eps.sortedBy { it.number }
+                    val sortedEps = eps.sortedBy { it.number }.distinctBy { it.number }
                     SeasonInfo(
                         seasonNumber = seasonNum,
                         title = "Season ${seasonNum.toString().padStart(2, '0')}",
                         episodes = sortedEps.map { ep ->
                             EpisodeInfo(
-                                season = ep.season,
+                                season = seasonNum,
                                 episode = ep.number,
                                 title = ep.label
                             )
@@ -815,16 +827,7 @@ class MovieLinkBdDirectClient {
             ?.takeIf { System.currentTimeMillis() < it.expiresAtMs }
             ?.value
             ?: run {
-                val (detailHtml, baseHost) = try {
-                    fetchHtml(detailPath)
-                } catch (firstErr: Exception) {
-                    val altPath = when {
-                        detailPath.startsWith("/movie/") -> detailPath.replaceFirst("/movie/", "/series/")
-                        detailPath.startsWith("/series/") -> detailPath.replaceFirst("/series/", "/movie/")
-                        else -> throw firstErr
-                    }
-                    fetchHtml(altPath)
-                }
+                val (detailHtml, baseHost) = fetchHtmlWithPrefixFallback(detailPath)
                 fetchAndCachePlayerPayload(detailPath, detailHtml, baseHost)
             }
             ?: return@withContext emptyList<StreamOption>() to emptyList()

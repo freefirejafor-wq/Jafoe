@@ -327,22 +327,51 @@ pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
             }
         }
         if let Some(s_arr) = val.pointer("/data/resource/seasons").and_then(|x| x.as_array()) {
+            let mut merged: std::collections::BTreeMap<i32, Vec<EpisodeInfo>> = std::collections::BTreeMap::new();
             for s_obj in s_arr {
-                let s_num = s_obj.get("se").and_then(|x| x.as_i64()).unwrap_or(1) as i32;
-                let max_ep = s_obj.get("maxEp").and_then(|x| x.as_i64()).unwrap_or(1) as i32;
-                let mut eps = Vec::new();
-                for e in 1..=max_ep.clamp(1, 200) {
-                    eps.push(EpisodeInfo {
-                        season: s_num,
-                        episode: e,
-                        title: format!("Episode {e}"),
+                let raw_se = s_obj.get("se").and_then(|x| x.as_i64()).unwrap_or(1) as i32;
+                let max_ep = s_obj.get("maxEp").and_then(|x| x.as_i64()).unwrap_or(0) as i32;
+                let all_ep = s_obj.get("allEp").and_then(|x| x.as_str()).unwrap_or("").trim();
+                if raw_se == 0 && max_ep <= 0 && all_ep.is_empty() {
+                    continue;
+                }
+                let s_num = if raw_se == 0 && s_arr.len() > 1 { 0 } else { raw_se.max(1) };
+                let entry = merged.entry(s_num).or_default();
+                if !all_ep.is_empty() {
+                    for tok in all_ep.split(|c| c == ',' || c == ';' || c == ' ') {
+                        let t = tok.trim();
+                        if let Some((a, b)) = t.split_once('-') {
+                            if let (Ok(st), Ok(en)) = (a.trim().parse::<i32>(), b.trim().parse::<i32>()) {
+                                for e in st..=en.min(st + 1500) {
+                                    if e > 0 {
+                                        entry.push(EpisodeInfo { season: s_num, episode: e, title: format!("Episode {e}") });
+                                    }
+                                }
+                            }
+                        } else if let Ok(e) = t.parse::<i32>() {
+                            if e > 0 {
+                                entry.push(EpisodeInfo { season: s_num, episode: e, title: format!("Episode {e}") });
+                            }
+                        }
+                    }
+                } else if max_ep > 0 {
+                    for e in 1..=max_ep.clamp(1, 1500) {
+                        entry.push(EpisodeInfo { season: s_num, episode: e, title: format!("Episode {e}") });
+                    }
+                }
+            }
+            let mut ordered: Vec<(i32, Vec<EpisodeInfo>)> = merged.into_iter().collect();
+            ordered.sort_by_key(|(sn, _)| if *sn == 0 { i32::MAX } else { *sn });
+            for (s_num, mut eps) in ordered {
+                eps.sort_by_key(|e| e.episode);
+                eps.dedup_by_key(|e| e.episode);
+                if !eps.is_empty() {
+                    seasons.push(SeasonInfo {
+                        season_number: s_num,
+                        title: if s_num == 0 { "Specials / OVA".to_string() } else { format!("Season {s_num:02}") },
+                        episodes: eps,
                     });
                 }
-                seasons.push(SeasonInfo {
-                    season_number: s_num,
-                    title: format!("Season {s_num}"),
-                    episodes: eps,
-                });
             }
         }
     }

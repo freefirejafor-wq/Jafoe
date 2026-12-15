@@ -244,14 +244,45 @@ fn extract_balanced_json(html: &str, marker: &str) -> Option<String> {
     None
 }
 
+pub async fn fetch_anime_catalog(client: &Client, page: i32) -> Vec<MediaItem> {
+    let path = if page > 1 {
+        format!("/anime?page={page}")
+    } else {
+        "/anime".to_string()
+    };
+    match fetch_html(client, &path, None).await {
+        Ok((html, base)) => parse_cards(&html, &base, 40),
+        Err(_) => Vec::new(),
+    }
+}
+
 async fn fetch_pd2_payload(client: &Client, item: &MediaItem) -> Option<(Value, String)> {
     let path = if item.detail_path.is_empty() {
-        let prefix = if item.media_type == "MOVIE" { "/movie/" } else { "/series/" };
+        let prefix = match item.media_type.as_str() {
+            "MOVIE" => "/movie/",
+            "ANIME" => "/anime/",
+            _ => "/series/",
+        };
         format!("{prefix}{}", item.id)
     } else {
         item.detail_path.clone()
     };
-    let (detail_html, base) = fetch_html(client, &path, None).await.ok()?;
+    let (detail_html, base) = match fetch_html(client, &path, None).await {
+        Ok(res) => res,
+        Err(_) => {
+            let slug = path.rsplit('/').next().unwrap_or(&item.id);
+            let mut found = None;
+            for alt in [format!("/anime/{slug}"), format!("/series/{slug}"), format!("/movie/{slug}")] {
+                if alt != path {
+                    if let Ok(res) = fetch_html(client, &alt, None).await {
+                        found = Some(res);
+                        break;
+                    }
+                }
+            }
+            found?
+        }
+    };
     let iframe_re = Regex::new(r#"(?i)<iframe[^>]*\bsrc=["']([^"']+)["']"#).unwrap();
     let iframe_raw = iframe_re.captures(&detail_html)?.get(1)?.as_str();
     let iframe_url = if iframe_raw.starts_with("http") {
@@ -272,8 +303,13 @@ pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
     if let Some((pd2, _)) = fetch_pd2_payload(client, item).await {
         if let Some(ep_arr) = pd2.get("episodes").and_then(|x| x.as_array()) {
             for (idx, ep) in ep_arr.iter().enumerate() {
-                let se = ep.get("season").and_then(|x| x.as_i64()).unwrap_or(1).max(1) as i32;
-                let num = ep.get("number").and_then(|x| x.as_i64()).unwrap_or((idx + 1) as i64).max(1) as i32;
+                let raw_se = ep.get("season").and_then(|x| x.as_i64()).unwrap_or(1) as i32;
+                let raw_num = ep.get("number").and_then(|x| x.as_i64()).unwrap_or((idx + 1) as i64) as i32;
+                if raw_se <= 0 && raw_num <= 0 {
+                    continue;
+                }
+                let se = raw_se.max(1);
+                let num = raw_num.max(1);
                 let lbl = ep.get("label").and_then(|x| x.as_str()).unwrap_or("").to_string();
                 seasons_map.entry(se).or_default().push(EpisodeInfo {
                     season: se,
@@ -285,10 +321,14 @@ pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
     }
     let seasons = seasons_map
         .into_iter()
-        .map(|(sn, eps)| SeasonInfo {
-            season_number: sn,
-            title: format!("Season {sn}"),
-            episodes: eps,
+        .map(|(sn, mut eps)| {
+            eps.sort_by_key(|e| e.episode);
+            eps.dedup_by_key(|e| e.episode);
+            SeasonInfo {
+                season_number: sn,
+                title: format!("Season {sn:02}"),
+                episodes: eps,
+            }
         })
         .collect();
 
