@@ -1734,7 +1734,14 @@ class CinePulseApiClient(
                 workerDetail.seasons.isEmpty()
             ) {
                 val probed = runCatching {
-                    movieBoxDirect.probePlaySeasons(item.id, workerDetail.item.detailPath.ifBlank { item.detailPath }, lang)
+                    movieBoxDirect.probePlaySeasons(
+                        subjectId = item.id,
+                        detailPath = workerDetail.item.detailPath.ifBlank { item.detailPath },
+                        lang = lang,
+                        titleHint = item.title,
+                        maxSeHint = item.maxSeasonHint,
+                        maxEpHint = item.maxEpisodeHint
+                    )
                 }.getOrDefault(emptyList())
                 if (probed.isNotEmpty()) {
                     workerDetail.copy(seasons = probed, seasonCount = probed.size)

@@ -1692,7 +1692,17 @@ class CinePulseViewModel(
                 val firstSeasonNum = detail.seasons.firstOrNull()?.seasonNumber ?: 1
                 val firstEpNum = detail.seasons.firstOrNull()?.episodes?.firstOrNull()?.episode ?: 1
                 val effectiveSeason = if (resolvedIsMovie) 0 else if (detail.seasons.any { it.seasonNumber == startSeason }) startSeason else firstSeasonNum
-                val effectiveEpisode = if (resolvedIsMovie) 0 else if (useExplicit || startEpisode > 1) startEpisode else firstEpNum
+                val rawEffectiveEp = if (resolvedIsMovie) 0 else if (useExplicit || startEpisode > 1) startEpisode else firstEpNum
+                val targetSeasonObj = detail.seasons.firstOrNull { it.seasonNumber == effectiveSeason }
+                val effectiveEpisode = if (resolvedIsMovie) 0 else if (
+                    targetSeasonObj != null &&
+                    targetSeasonObj.episodes.isNotEmpty() &&
+                    targetSeasonObj.episodes.none { it.episode == rawEffectiveEp }
+                ) {
+                    targetSeasonObj.episodes.first().episode
+                } else {
+                    rawEffectiveEp
+                }
 
                 _detailState.update {
                     it.copy(

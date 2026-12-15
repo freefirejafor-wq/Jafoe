@@ -217,6 +217,11 @@ object CinePulseJsonParser {
         }
 
         val rankVal = obj.optInt("rank", obj.optInt("ranking", -1)).takeIf { it > 0 }
+        val updateObj = obj.optJSONObject("updateInfo")
+        val maxSeasonHint = updateObj?.optInt("maxSe", 0)?.coerceAtLeast(0)
+            ?: obj.optInt("maxSe", 0).coerceAtLeast(0)
+        val maxEpisodeHint = updateObj?.optInt("maxEp", 0)?.coerceAtLeast(0)
+            ?: obj.optInt("maxEp", 0).coerceAtLeast(0)
 
         return MediaItem(
             id = id,
@@ -236,7 +241,9 @@ object CinePulseJsonParser {
             viewCountText = viewCountText,
             rank = rankVal,
             detailPath = detailPath,
-            description = description
+            description = description,
+            maxSeasonHint = maxSeasonHint,
+            maxEpisodeHint = maxEpisodeHint
         )
     }
 

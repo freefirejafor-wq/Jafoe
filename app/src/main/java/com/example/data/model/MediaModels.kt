@@ -88,7 +88,9 @@ data class MediaItem(
     val viewCountText: String = "",
     val rank: Int? = null,
     val detailPath: String = "",
-    val description: String = ""
+    val description: String = "",
+    val maxSeasonHint: Int = 0,
+    val maxEpisodeHint: Int = 0
 )
 
 data class HomeSection(

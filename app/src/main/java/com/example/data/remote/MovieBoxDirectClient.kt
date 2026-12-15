@@ -760,14 +760,88 @@ class MovieBoxDirectClient {
         }.getOrDefault(false)
     }
 
+    private fun parseSeasonRangeHint(title: String): IntRange? {
+        val rangeMatch = Regex("""(?i)\b(?:season|s)\s*(\d{1,2})\s*[-–to]+\s*(?:season|s)?\s*(\d{1,2})\b""").find(title)
+        if (rangeMatch != null) {
+            val start = rangeMatch.groupValues[1].toIntOrNull() ?: return null
+            val end = rangeMatch.groupValues[2].toIntOrNull() ?: return null
+            if (start in 1..40 && end in start..40) return start..end
+        }
+        val singleMatch = Regex("""(?i)\b(?:season|s)\s*(\d{1,2})\b""").find(title)
+        val sNum = singleMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+        if (sNum != null && sNum in 2..40) return sNum..sNum
+        return null
+    }
+
+    private suspend fun expandRangeFromHit(
+        subjectId: String,
+        cleanPath: String,
+        se: Int,
+        firstHit: Int,
+        lastHit: Int,
+        lang: String,
+        hostIdx: Int
+    ): IntRange = coroutineScope {
+        var loBound = (firstHit - 60).coerceAtLeast(1)
+        var minEp = firstHit
+        while (loBound >= 1) {
+            var lo = loBound
+            var hi = minEp - 1
+            var foundLower = minEp
+            while (lo <= hi) {
+                val mid = (lo + hi) / 2
+                if (probeEpisodeExists(subjectId, cleanPath, se, mid, lang, hostIdx)) {
+                    foundLower = mid
+                    hi = mid - 1
+                } else {
+                    lo = mid + 1
+                }
+            }
+            minEp = foundLower
+            if (minEp == loBound && loBound > 1 && probeEpisodeExists(subjectId, cleanPath, se, loBound - 1, lang, hostIdx)) {
+                loBound = (loBound - 60).coerceAtLeast(1)
+            } else {
+                break
+            }
+        }
+
+        var hiBound = (lastHit + 65).coerceAtMost(1500)
+        var maxEp = lastHit
+        while (hiBound <= 1500) {
+            var lo = maxEp + 1
+            var hi = hiBound
+            var foundHigher = maxEp
+            while (lo <= hi) {
+                val mid = (lo + hi) / 2
+                if (probeEpisodeExists(subjectId, cleanPath, se, mid, lang, hostIdx)) {
+                    foundHigher = mid
+                    lo = mid + 1
+                } else {
+                    hi = mid - 1
+                }
+            }
+            maxEp = foundHigher
+            if (maxEp == hiBound && hiBound < 1500 && probeEpisodeExists(subjectId, cleanPath, se, hiBound + 1, lang, hostIdx)) {
+                hiBound = (hiBound + 65).coerceAtMost(1500)
+            } else {
+                break
+            }
+        }
+        minEp..maxEp
+    }
+
     /**
      * Reconstructs Season/Episode lists via `/wefeed-h5api-bff/subject/play` when MovieBox's
      * `/detail` endpoint returns HTTP 404 ("high risk" / "subject not found") even though streams are live.
+     * Handles BOTH standard per-season numbering (ep 1..N) AND cumulative/offset seasons (e.g. S10-S16 Ep 197..360).
      */
     suspend fun probePlaySeasons(
         subjectId: String,
         detailPath: String,
-        lang: String = "en"
+        lang: String = "en",
+        titleHint: String = "",
+        maxSeHint: Int = 0,
+        maxEpHint: Int = 0
     ): List<SeasonInfo> = coroutineScope {
         if (subjectId.isBlank()) return@coroutineScope emptyList()
         val cleanPath = detailPath.trim().trimStart('/').ifBlank { "movie" }
@@ -779,27 +853,39 @@ class MovieBoxDirectClient {
         }
         val hostIdx = preferredHostIndex.coerceIn(0, PRIMARY_HOSTS.lastIndex)
 
-        val initialSeasons = (1..5).map { se ->
+        val rangeHint = parseSeasonRangeHint(titleHint)
+        val expectedStartSe = rangeHint?.first ?: 1
+        val expectedEndSe = maxOf(rangeHint?.last ?: 0, maxSeHint).coerceAtMost(35)
+
+        val ep1Candidates = buildList {
+            if (expectedStartSe > 1 && expectedEndSe >= expectedStartSe) {
+                addAll(expectedStartSe..expectedEndSe)
+            } else {
+                addAll(1..5)
+            }
+        }
+        val ep1Hits = ep1Candidates.map { se ->
             async { se to probeEpisodeExists(subjectId, cleanPath, se, 1, lang, hostIdx) }
         }.awaitAll().filter { it.second }.map { it.first }.toMutableList()
 
-        if (initialSeasons.contains(5)) {
+        if (expectedStartSe == 1 && ep1Hits.contains(5)) {
             val moreSeasons = (6..15).map { se ->
                 async { se to probeEpisodeExists(subjectId, cleanPath, se, 1, lang, hostIdx) }
             }.awaitAll().filter { it.second }.map { it.first }
-            initialSeasons.addAll(moreSeasons)
+            ep1Hits.addAll(moreSeasons)
         }
-        if (initialSeasons.contains(15)) {
+        if (expectedStartSe == 1 && ep1Hits.contains(15)) {
             val extraSeasons = (16..25).map { se ->
                 async { se to probeEpisodeExists(subjectId, cleanPath, se, 1, lang, hostIdx) }
             }.awaitAll().filter { it.second }.map { it.first }
-            initialSeasons.addAll(extraSeasons)
+            ep1Hits.addAll(extraSeasons)
         }
-        val activeSeasons = initialSeasons.distinct().sorted()
-        if (activeSeasons.isEmpty()) return@coroutineScope emptyList()
+        val activeEp1Seasons = ep1Hits.distinct().sorted()
 
         val anchors = listOf(12, 24, 50, 100, 220, 400, 700, 1000, 1200, 1500)
-        val seasons = activeSeasons.map { se ->
+        val resultMap = java.util.TreeMap<Int, SeasonInfo>()
+
+        val ep1SeasonInfos = activeEp1Seasons.map { se ->
             async {
                 val anchorHits = anchors.map { ep ->
                     async { ep to probeEpisodeExists(subjectId, cleanPath, se, ep, lang, hostIdx) }
@@ -849,8 +935,74 @@ class MovieBoxDirectClient {
                     }
                 )
             }
-        }.awaitAll().sortedBy { it.seasonNumber }
+        }.awaitAll()
+        ep1SeasonInfos.forEach { resultMap[it.seasonNumber] = it }
 
+        // Stage 2: Cumulative / offset-numbered seasons (e.g. S10-S16 Ep 197..360, or Tamil S21 Ep 892..943)
+        val missingSeasons = if (expectedEndSe >= expectedStartSe) {
+            (expectedStartSe..expectedEndSe).filter { it !in resultMap.keys }
+        } else {
+            emptyList()
+        }
+        if (missingSeasons.isNotEmpty() && (maxEpHint > 0 || rangeHint != null)) {
+            val totalSe = expectedEndSe.coerceAtLeast(1)
+            val totalEp = maxOf(maxEpHint, totalSe * 24, 360)
+            val initialProbes = missingSeasons.map { se ->
+                async {
+                    val est = (((se - 0.5) * totalEp) / totalSe).toInt().coerceAtLeast(1)
+                    val pts = buildList {
+                        for (d in listOf(-28, -12, 0, 12, 28)) {
+                            add((est + d).coerceAtLeast(1))
+                        }
+                        if (se == totalSe && maxEpHint > 0) add(maxEpHint)
+                    }.distinct()
+                    val hits = pts.map { ep ->
+                        async { ep to probeEpisodeExists(subjectId, cleanPath, se, ep, lang, hostIdx) }
+                    }.awaitAll().filter { it.second }.map { it.first }
+                    se to hits
+                }
+            }.awaitAll().toMap()
+
+            val expanded = missingSeasons.reversed().map { se ->
+                se to initialProbes[se].orEmpty()
+            }
+            val foundRanges = mutableMapOf<Int, IntRange>()
+            // Expand all initial hits in parallel first
+            val parallelRanges = expanded.filter { it.second.isNotEmpty() }.map { (se, hits) ->
+                async {
+                    se to expandRangeFromHit(subjectId, cleanPath, se, hits.min(), hits.max(), lang, hostIdx)
+                }
+            }.awaitAll().toMap()
+            foundRanges.putAll(parallelRanges)
+
+            // Neighbor fallback for any missed boundary season (e.g. S10 right below S11)
+            for (se in missingSeasons.reversed()) {
+                if (se in foundRanges) continue
+                val nextMin = foundRanges[se + 1]?.first ?: resultMap[se + 1]?.episodes?.firstOrNull()?.episode
+                if (nextMin != null && nextMin > 1) {
+                    val backPts = listOf(nextMin - 1, nextMin - 2, nextMin - 4, nextMin - 8, nextMin - 16)
+                        .filter { it >= 1 }
+                    val backHits = backPts.map { ep ->
+                        async { ep to probeEpisodeExists(subjectId, cleanPath, se, ep, lang, hostIdx) }
+                    }.awaitAll().filter { it.second }.map { it.first }
+                    if (backHits.isNotEmpty()) {
+                        foundRanges[se] = expandRangeFromHit(subjectId, cleanPath, se, backHits.min(), backHits.max(), lang, hostIdx)
+                    }
+                }
+            }
+
+            foundRanges.forEach { (se, epRange) ->
+                resultMap[se] = SeasonInfo(
+                    seasonNumber = se,
+                    title = "Season ${se.toString().padStart(2, '0')}",
+                    episodes = epRange.map { ep ->
+                        EpisodeInfo(season = se, episode = ep, title = "Episode $ep")
+                    }
+                )
+            }
+        }
+
+        val seasons = resultMap.values.sortedBy { it.seasonNumber }
         if (seasons.isNotEmpty()) {
             probedSeasonsCache[cacheKey] = seasons
         }
@@ -996,7 +1148,16 @@ class MovieBoxDirectClient {
             item.mediaType != MediaCategoryType.MOVIE &&
             baseDetail.seasons.isEmpty()
         ) {
-            val probed = runCatching { probePlaySeasons(item.id, cleanPath, lang) }.getOrDefault(emptyList())
+            val probed = runCatching {
+                probePlaySeasons(
+                    subjectId = item.id,
+                    detailPath = cleanPath,
+                    lang = lang,
+                    titleHint = item.title,
+                    maxSeHint = item.maxSeasonHint,
+                    maxEpHint = item.maxEpisodeHint
+                )
+            }.getOrDefault(emptyList())
             if (probed.isNotEmpty()) {
                 baseDetail.copy(seasons = probed, seasonCount = probed.size)
             } else {
