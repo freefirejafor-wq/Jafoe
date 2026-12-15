@@ -1667,14 +1667,31 @@ class CinePulseApiClient(
 
         val workerDetail = detailDeferred.await()
         if (workerDetail != null) {
-            val decoratedStreams = if (workerDetail.streams.isNotEmpty() && isMovieBoxSource) {
-                MovieBoxDirectClient.attachPlaybackHeaders(workerDetail.streams, workerDetail.item.id, workerDetail.item.detailPath)
+            val baseWorkerDetail = if (
+                !isMovieLinkBdSource &&
+                hasNumericId &&
+                item.mediaType != MediaCategoryType.MOVIE &&
+                workerDetail.seasons.isEmpty()
+            ) {
+                val probed = runCatching {
+                    movieBoxDirect.probePlaySeasons(item.id, workerDetail.item.detailPath.ifBlank { item.detailPath }, lang)
+                }.getOrDefault(emptyList())
+                if (probed.isNotEmpty()) {
+                    workerDetail.copy(seasons = probed, seasonCount = probed.size)
+                } else {
+                    workerDetail
+                }
             } else {
-                workerDetail.streams
+                workerDetail
+            }
+            val decoratedStreams = if (baseWorkerDetail.streams.isNotEmpty() && isMovieBoxSource) {
+                MovieBoxDirectClient.attachPlaybackHeaders(baseWorkerDetail.streams, baseWorkerDetail.item.id, baseWorkerDetail.item.detailPath)
+            } else {
+                baseWorkerDetail.streams
             }
             val (commentsList, commentsTotal) = commentsDeferred.await()
 
-            val full = workerDetail.copy(
+            val full = baseWorkerDetail.copy(
                 streams = decoratedStreams,
                 related = relatedDeferred.await(),
                 comments = commentsList,

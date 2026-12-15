@@ -5,6 +5,7 @@ use crate::models::{
 use reqwest::Client;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const HOSTS: &[&str] = &[
@@ -12,7 +13,14 @@ const HOSTS: &[&str] = &[
     "https://movie-box.co",
     "https://moviebox01.com",
     "https://h5-api.aoneroom.com",
+    "https://moviebox.ph",
 ];
+
+static PROBED_SEASONS_CACHE: OnceLock<Mutex<HashMap<String, Vec<SeasonInfo>>>> = OnceLock::new();
+
+fn season_cache() -> &'static Mutex<HashMap<String, Vec<SeasonInfo>>> {
+    PROBED_SEASONS_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 const UA: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -165,43 +173,94 @@ async fn mb_get(client: &Client, path: &str, query: &[(&str, &str)], referer: &s
             .header("X-Forwarded-For", "103.106.238.10")
             .header("X-Real-IP", "103.106.238.10");
         if let Ok(resp) = req.send().await {
-            if resp.status().is_success() {
+            let status = resp.status();
+            if status.is_success() {
                 if let Ok(val) = resp.json::<Value>().await {
                     if val.get("data").is_some() {
                         return Ok(val);
                     }
                 }
             } else {
-                last_err = format!("{host} HTTP {}", resp.status());
+                last_err = format!("{host} HTTP {status}");
+                if status.as_u16() == 404 {
+                    break;
+                }
             }
         }
     }
     Err(last_err)
 }
 
+async fn fetch_bearer_token(client: &Client, host: &str) -> String {
+    let tok = client_token();
+    let Ok(resp) = client
+        .get(format!("{host}/wefeed-h5api-bff/subject/everyone-search"))
+        .timeout(std::time::Duration::from_secs(4))
+        .header("User-Agent", UA)
+        .header("Accept", "application/json")
+        .header("Referer", "https://movie-box.co/")
+        .header("X-Client-Info", r#"{"timezone":"Asia/Dhaka"}"#)
+        .header("X-Vip-Restrict", "0")
+        .header("X-No-High-Risk-Restrict", "1")
+        .header("X-Client-Token", &tok)
+        .header("X-Forwarded-For", "103.106.238.10")
+        .send()
+        .await
+    else {
+        return String::new();
+    };
+    if let Some(xu) = resp.headers().get("x-user").and_then(|v| v.to_str().ok()) {
+        if let Ok(v) = serde_json::from_str::<Value>(xu) {
+            if let Some(t) = v.get("token").and_then(|x| x.as_str()) {
+                if !t.is_empty() {
+                    return t.to_string();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
 async fn mb_post(client: &Client, path: &str, body: Value) -> Result<Value, String> {
     let tok = client_token();
     for host in HOSTS {
-        let res = client
-            .post(format!("{host}{path}"))
-            .timeout(std::time::Duration::from_secs(4))
-            .json(&body)
-            .header("User-Agent", UA)
-            .header("Accept", "application/json")
-            .header("Referer", "https://movie-box.co/")
-            .header("Origin", "https://movie-box.co")
-            .header("X-Client-Info", r#"{"timezone":"Asia/Dhaka"}"#)
-            .header("X-Client-Token", &tok)
-            .header("X-Forwarded-For", "103.106.238.10")
-            .send()
-            .await;
-        if let Ok(resp) = res {
-            if resp.status().is_success() {
-                if let Ok(val) = resp.json::<Value>().await {
-                    if val.get("data").is_some() {
-                        return Ok(val);
-                    }
+        for use_bearer in [false, true] {
+            let mut builder = client
+                .post(format!("{host}{path}"))
+                .timeout(std::time::Duration::from_secs(4))
+                .json(&body)
+                .header("User-Agent", UA)
+                .header("Accept", "application/json")
+                .header("Referer", "https://movie-box.co/")
+                .header("Origin", "https://movie-box.co")
+                .header("X-Client-Info", r#"{"timezone":"Asia/Dhaka"}"#)
+                .header("X-Vip-Restrict", "0")
+                .header("X-No-High-Risk-Restrict", "1")
+                .header("X-Forwarded-For", "103.106.238.10");
+            if use_bearer {
+                let bearer = fetch_bearer_token(client, host).await;
+                if bearer.is_empty() {
+                    break;
                 }
+                builder = builder.header("Authorization", format!("Bearer {bearer}"));
+            } else {
+                builder = builder.header("X-Client-Token", &tok);
+            }
+            if let Ok(resp) = builder.send().await {
+                let status = resp.status();
+                if status.is_success() {
+                    if let Ok(val) = resp.json::<Value>().await {
+                        if val.get("data").is_some() {
+                            return Ok(val);
+                        }
+                    }
+                    break;
+                }
+                if !(status.as_u16() == 400 || status.as_u16() == 401) {
+                    break;
+                }
+            } else {
+                break;
             }
         }
     }
@@ -376,6 +435,10 @@ pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
         }
     }
 
+    if seasons.is_empty() && !out_item.media_type.eq_ignore_ascii_case("MOVIE") && !out_item.id.is_empty() {
+        seasons = probe_play_seasons(client, &out_item.id, dp_arg).await;
+    }
+
     let related = rel_res
         .ok()
         .and_then(|v| v.pointer("/data/items").and_then(|x| x.as_array()).cloned())
@@ -390,6 +453,126 @@ pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
         comments: Vec::new(),
         total_comments_count: 0,
     }
+}
+
+async fn probe_episode_exists(client: &Client, subject_id: &str, dp: &str, se: i32, ep: i32) -> bool {
+    let referer = format!("https://movie-box.co/movies/{dp}?id={subject_id}");
+    let se_str = se.to_string();
+    let ep_str = ep.to_string();
+    let qp = [
+        ("subjectId", subject_id),
+        ("se", se_str.as_str()),
+        ("ep", ep_str.as_str()),
+        ("detailPath", dp),
+        ("streamSignType", "1"),
+    ];
+    let url = format!("{}/wefeed-h5api-bff/subject/play", HOSTS[0]);
+    let Ok(res) = client
+        .get(&url)
+        .query(&qp)
+        .header("User-Agent", UA)
+        .header("Accept", "application/json")
+        .header("Referer", &referer)
+        .header("Origin", "https://movie-box.co")
+        .header("X-Client-Info", r#"{"timezone":"Asia/Dhaka"}"#)
+        .header("X-Vip-Restrict", "0")
+        .header("X-No-High-Risk-Restrict", "1")
+        .header("X-Request-Lang", "en")
+        .header("X-Client-Token", client_token())
+        .header("X-Forwarded-For", "103.106.238.10")
+        .header("X-Real-IP", "103.106.238.10")
+        .send()
+        .await
+    else {
+        return false;
+    };
+    let Ok(v) = res.json::<Value>().await else {
+        return false;
+    };
+    let has_res = v.pointer("/data/hasResource").and_then(|x| x.as_bool()).unwrap_or(false);
+    let streams_len = v.pointer("/data/streams").and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
+    has_res || streams_len > 0
+}
+
+async fn probe_play_seasons(client: &Client, subject_id: &str, dp: &str) -> Vec<SeasonInfo> {
+    let key = format!("{subject_id}|{dp}");
+    if let Ok(guard) = season_cache().lock() {
+        if let Some(cached) = guard.get(&key) {
+            return cached.clone();
+        }
+    }
+
+    let s_futs: Vec<_> = (1..=5).map(|se| probe_episode_exists(client, subject_id, dp, se, 1)).collect();
+    let s_hits = futures_util::future::join_all(s_futs).await;
+    let mut active: Vec<i32> = (1..=5).zip(s_hits).filter(|&(_, ok)| ok).map(|(se, _)| se).collect();
+    if active.contains(&5) {
+        let more_futs: Vec<_> = (6..=15).map(|se| probe_episode_exists(client, subject_id, dp, se, 1)).collect();
+        let more_hits = futures_util::future::join_all(more_futs).await;
+        for (se, ok) in (6..=15).zip(more_hits) {
+            if ok {
+                active.push(se);
+            }
+        }
+    }
+    if active.is_empty() {
+        return Vec::new();
+    }
+
+    let anchors = [12, 24, 50, 100, 220, 400, 700, 1000, 1200, 1500];
+    let mut out = Vec::new();
+    let season_futs: Vec<_> = active.into_iter().map(|se| async move {
+        let a_futs: Vec<_> = anchors.iter().map(|&ep| probe_episode_exists(client, subject_id, dp, se, ep)).collect();
+        let a_hits = futures_util::future::join_all(a_futs).await;
+        let mut lo = 1;
+        let mut hi = 1500;
+        for (&ep, ok) in anchors.iter().zip(a_hits) {
+            if ok {
+                lo = ep;
+            } else {
+                hi = ep - 1;
+                break;
+            }
+        }
+        while lo < hi {
+            let span = hi - lo;
+            if span <= 4 {
+                let p_futs: Vec<_> = ((lo + 1)..=hi).map(|ep| probe_episode_exists(client, subject_id, dp, se, ep)).collect();
+                let p_hits = futures_util::future::join_all(p_futs).await;
+                for (ep, ok) in ((lo + 1)..=hi).zip(p_hits) {
+                    if ok {
+                        lo = ep;
+                    }
+                }
+                break;
+            } else {
+                let mut mids = vec![lo + span / 4, lo + (span * 2) / 4, lo + (span * 3) / 4];
+                mids.dedup();
+                let m_futs: Vec<_> = mids.iter().map(|&ep| probe_episode_exists(client, subject_id, dp, se, ep)).collect();
+                let m_hits = futures_util::future::join_all(m_futs).await;
+                for (ep, ok) in mids.into_iter().zip(m_hits) {
+                    if ok {
+                        lo = ep;
+                    } else {
+                        hi = ep - 1;
+                        break;
+                    }
+                }
+            }
+        }
+        SeasonInfo {
+            season_number: se,
+            title: format!("Season {se:02}"),
+            episodes: (1..=lo).map(|ep| EpisodeInfo { season: se, episode: ep, title: format!("Episode {ep}") }).collect(),
+        }
+    }).collect();
+    out.extend(futures_util::future::join_all(season_futs).await);
+    out.sort_by_key(|s| s.season_number);
+    if !out.is_empty() {
+        if let Ok(mut guard) = season_cache().lock() {
+            guard.insert(key, out.clone());
+        }
+    }
+    out
 }
 
 pub async fn get_streams(client: &Client, item: &MediaItem, se: i32, ep: i32) -> StreamsResult {

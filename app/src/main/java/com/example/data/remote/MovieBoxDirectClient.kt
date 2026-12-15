@@ -4,16 +4,21 @@ import android.util.Log
 import com.example.data.model.ApiStatusInfo
 import com.example.data.model.CaptionTrack
 import com.example.data.model.CommentItem
+import com.example.data.model.EpisodeInfo
 import com.example.data.model.FilterOptions
 import com.example.data.model.HomeFeed
+import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaDetail
 import com.example.data.model.MediaItem
 import com.example.data.model.ReelItem
+import com.example.data.model.SeasonInfo
 import com.example.data.model.SportsMatch
 import com.example.data.model.StreamOption
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
@@ -30,6 +35,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.InetAddress
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -45,7 +51,8 @@ class MovieBoxDirectClient {
             "https://themoviebox.xyz",
             "https://movie-box.co",
             "https://moviebox01.com",
-            "https://h5-api.aoneroom.com"
+            "https://h5-api.aoneroom.com",
+            "https://moviebox.ph"
         )
 
         const val SPORTS_HOST = "https://h5-sport-api.aoneroom.com"
@@ -175,6 +182,8 @@ class MovieBoxDirectClient {
     @Volatile
     private var sessionBearerToken: String = ""
 
+    private val probedSeasonsCache = ConcurrentHashMap<String, List<SeasonInfo>>()
+
     fun rotatePreferredHost() {
         preferredHostIndex = (preferredHostIndex + 1) % PRIMARY_HOSTS.size
     }
@@ -278,6 +287,7 @@ class MovieBoxDirectClient {
         }
         var lastError: Exception? = null
         var retriedTokenRefresh = false
+        @Volatile var terminalNotFound = false
 
         fun buildReq(host: String): Request {
             val urlBuilder = (host + path).toHttpUrl().newBuilder()
@@ -344,6 +354,9 @@ class MovieBoxDirectClient {
                                 sessionBearerToken = ""
                                 shouldRetryWithFreshToken = true
                             } else {
+                                if (res.code == 404 && body.contains("TARGET_NOT_FOUND", ignoreCase = true)) {
+                                    terminalNotFound = true
+                                }
                                 lastError = IOException("Host $host returned HTTP ${res.code}")
                             }
                             return@use
@@ -398,9 +411,12 @@ class MovieBoxDirectClient {
                 firstWin
             }
             if (racedWinner != null) return@withContext racedWinner
-            for ((hostIdx, host) in hosts.drop(2)) {
-                val res = tryHost(hostIdx, host)
-                if (res != null) return@withContext res
+            if (!terminalNotFound) {
+                for ((hostIdx, host) in hosts.drop(2)) {
+                    val res = tryHost(hostIdx, host)
+                    if (res != null) return@withContext res
+                    if (terminalNotFound) break
+                }
             }
         } else {
             for ((hostIdx, host) in hosts) {
@@ -673,6 +689,144 @@ class MovieBoxDirectClient {
         return CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox")
     }
 
+    private suspend fun probeEpisodeExists(
+        subjectId: String,
+        cleanPath: String,
+        se: Int,
+        ep: Int,
+        lang: String,
+        hostIndex: Int
+    ): Boolean = withContext(Dispatchers.IO) {
+        val host = PRIMARY_HOSTS.getOrElse(hostIndex) { PRIMARY_HOSTS[0] }
+        val referer = buildDetailReferer(subjectId, cleanPath)
+        val url = (host + "/wefeed-h5api-bff/subject/play").toHttpUrl().newBuilder()
+            .addQueryParameter("subjectId", subjectId)
+            .addQueryParameter("se", se.toString())
+            .addQueryParameter("ep", ep.toString())
+            .addQueryParameter("detailPath", cleanPath)
+            .addQueryParameter("streamSignType", "1")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", CHROME_USER_AGENT)
+            .header("Accept", "application/json")
+            .header("Referer", referer)
+            .header("Origin", "https://movie-box.co")
+            .header("X-Client-Info", """{"timezone":"Asia/Dhaka"}""")
+            .header("X-Vip-Restrict", "0")
+            .header("X-No-High-Risk-Restrict", "1")
+            .header("X-Request-Lang", lang.ifBlank { "en" })
+            .apply {
+                val bearer = sessionBearerToken
+                if (bearer.isNotBlank()) header("Authorization", "Bearer $bearer")
+                else header("X-Client-Token", generateClientToken())
+            }
+            .header("X-Forwarded-For", "103.106.238.10")
+            .header("X-Real-IP", "103.106.238.10")
+            .get()
+            .build()
+        runCatching {
+            httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use false
+                val body = res.body?.string().orEmpty()
+                val data = JSONObject(body).optJSONObject("data") ?: return@use false
+                data.optBoolean("hasResource", false) ||
+                    (data.optJSONArray("streams")?.length() ?: 0) > 0
+            }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Reconstructs Season/Episode lists via `/wefeed-h5api-bff/subject/play` when MovieBox's
+     * `/detail` endpoint returns HTTP 404 ("high risk" / "subject not found") even though streams are live.
+     */
+    suspend fun probePlaySeasons(
+        subjectId: String,
+        detailPath: String,
+        lang: String = "en"
+    ): List<SeasonInfo> = coroutineScope {
+        if (subjectId.isBlank()) return@coroutineScope emptyList()
+        val cleanPath = detailPath.trim().trimStart('/').ifBlank { "movie" }
+        val cacheKey = "$subjectId|$cleanPath"
+        probedSeasonsCache[cacheKey]?.let { return@coroutineScope it }
+
+        if (sessionBearerToken.isBlank()) {
+            bootstrapSessionToken(lang)
+        }
+        val hostIdx = preferredHostIndex.coerceIn(0, PRIMARY_HOSTS.lastIndex)
+
+        val initialSeasons = (1..5).map { se ->
+            async { se to probeEpisodeExists(subjectId, cleanPath, se, 1, lang, hostIdx) }
+        }.awaitAll().filter { it.second }.map { it.first }.toMutableList()
+
+        if (initialSeasons.contains(5)) {
+            val moreSeasons = (6..15).map { se ->
+                async { se to probeEpisodeExists(subjectId, cleanPath, se, 1, lang, hostIdx) }
+            }.awaitAll().filter { it.second }.map { it.first }
+            initialSeasons.addAll(moreSeasons)
+        }
+        val activeSeasons = initialSeasons.distinct().sorted()
+        if (activeSeasons.isEmpty()) return@coroutineScope emptyList()
+
+        val anchors = listOf(12, 24, 50, 100, 220, 400, 700, 1000, 1200, 1500)
+        val seasons = activeSeasons.map { se ->
+            async {
+                val anchorHits = anchors.map { ep ->
+                    async { ep to probeEpisodeExists(subjectId, cleanPath, se, ep, lang, hostIdx) }
+                }.awaitAll()
+                var lo = 1
+                var hi = 1500
+                for ((ep, ok) in anchorHits) {
+                    if (ok) lo = ep else {
+                        hi = ep - 1
+                        break
+                    }
+                }
+                while (lo < hi) {
+                    val span = hi - lo
+                    if (span <= 4) {
+                        val probes = ((lo + 1)..hi).map { ep ->
+                            async { ep to probeEpisodeExists(subjectId, cleanPath, se, ep, lang, hostIdx) }
+                        }.awaitAll()
+                        lo = probes.filter { it.second }.maxOfOrNull { it.first } ?: lo
+                        break
+                    } else {
+                        val mids = listOf(
+                            lo + span / 4,
+                            lo + (span * 2) / 4,
+                            lo + (span * 3) / 4
+                        ).distinct().filter { it in (lo + 1)..hi }
+                        val res = mids.map { ep ->
+                            async { ep to probeEpisodeExists(subjectId, cleanPath, se, ep, lang, hostIdx) }
+                        }.awaitAll()
+                        var nextLo = lo
+                        var nextHi = hi
+                        for ((ep, ok) in res) {
+                            if (ok) nextLo = ep else {
+                                nextHi = ep - 1
+                                break
+                            }
+                        }
+                        lo = nextLo
+                        hi = nextHi
+                    }
+                }
+                SeasonInfo(
+                    seasonNumber = se,
+                    title = "Season ${se.toString().padStart(2, '0')}",
+                    episodes = (1..lo).map { ep ->
+                        EpisodeInfo(season = se, episode = ep, title = "Episode $ep")
+                    }
+                )
+            }
+        }.awaitAll().sortedBy { it.seasonNumber }
+
+        if (seasons.isNotEmpty()) {
+            probedSeasonsCache[cacheKey] = seasons
+        }
+        seasons
+    }
+
     suspend fun getDetails(item: MediaItem, lang: String = "en", safeMode: Boolean = true): MediaDetail = supervisorScope {
         val cleanPath = item.detailPath.trim().trimStart('/').ifBlank { "movie" }
         val detailDeferred = async {
@@ -698,12 +852,27 @@ class MovieBoxDirectClient {
             else emptyList<CommentItem>() to 0
         }
 
-        val detail = detailDeferred.await() ?: MediaDetail(item = item)
+        val parsedDetail = detailDeferred.await()
+        val baseDetail = parsedDetail ?: MediaDetail(item = item, synopsis = item.description)
+        val finalDetail = if (
+            item.id.isNotBlank() &&
+            item.mediaType != MediaCategoryType.MOVIE &&
+            baseDetail.seasons.isEmpty()
+        ) {
+            val probed = runCatching { probePlaySeasons(item.id, cleanPath, lang) }.getOrDefault(emptyList())
+            if (probed.isNotEmpty()) {
+                baseDetail.copy(seasons = probed, seasonCount = probed.size)
+            } else {
+                baseDetail
+            }
+        } else {
+            baseDetail
+        }
         val (commentsList, commentsTotal) = commentsDeferred.await()
-        detail.copy(
-            related = relatedDeferred.await(),
+        finalDetail.copy(
+            related = if (finalDetail.related.isNotEmpty()) finalDetail.related else relatedDeferred.await(),
             comments = commentsList,
-            totalCommentsCount = maxOf(detail.totalCommentsCount, commentsTotal, commentsList.size)
+            totalCommentsCount = maxOf(finalDetail.totalCommentsCount, commentsTotal, commentsList.size)
         )
     }
 
