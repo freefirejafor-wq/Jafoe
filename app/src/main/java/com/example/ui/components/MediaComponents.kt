@@ -233,13 +233,14 @@ fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     rankNumber: Int? = null,
-    cardWidth: Dp? = 122.dp,
+    cardWidth: Dp? = 104.dp,
     showNewBadge: Boolean = false,
     highlightRating: Boolean = false
 ) {
-    val posterShape = RoundedCornerShape(8.dp)
+    val showFooterCaption = cardWidth == null
+    val posterShape = RoundedCornerShape(6.dp)
     val badgeText = remember(item.languageBadge, item.qualityBadge) {
-        formatShortPosterBadge(item.languageBadge.ifBlank { item.qualityBadge })
+        if (showFooterCaption) formatShortPosterBadge(item.languageBadge.ifBlank { item.qualityBadge }) else ""
     }
     val sizeMod = if (cardWidth != null) modifier.width(cardWidth) else modifier
 
@@ -256,7 +257,7 @@ fun PosterCard(
                 .aspectRatio(0.67f)
                 .clip(posterShape)
                 .background(ObsidianCard)
-                .border(0.6.dp, Color.White.copy(alpha = 0.11f), posterShape)
+                .border(0.45.dp, Color.White.copy(alpha = 0.09f), posterShape)
         ) {
             CinedorPosterImage(
                 primaryUrl = item.posterUrl,
@@ -393,37 +394,39 @@ fun PosterCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(7.dp))
+        if (showFooterCaption) {
+            Spacer(modifier = Modifier.height(6.dp))
 
-        Text(
-            text = item.title,
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                lineHeight = 16.5.sp
-            ),
-            color = TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        val meta = remember(item.rating, item.year, item.viewCountText, item.mediaType) {
-            buildList {
-                if (item.rating.isNotBlank()) add("★ ${item.rating}")
-                if (item.viewCountText.isNotBlank()) add(item.viewCountText)
-                if (item.year.isNotBlank()) add(item.year)
-                if (isEmpty()) add(item.mediaType.label)
-            }.joinToString(" • ")
-        }
-        if (meta.isNotBlank()) {
-            Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = meta,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                color = TextSecondary,
+                text = item.title,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp
+                ),
+                color = TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+
+            val meta = remember(item.rating, item.year, item.viewCountText, item.mediaType) {
+                buildList {
+                    if (item.rating.isNotBlank()) add("★ ${item.rating}")
+                    if (item.viewCountText.isNotBlank()) add(item.viewCountText)
+                    if (item.year.isNotBlank()) add(item.year)
+                    if (isEmpty()) add(item.mediaType.label)
+                }.joinToString(" • ")
+            }
+            if (meta.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

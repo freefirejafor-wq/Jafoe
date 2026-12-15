@@ -717,7 +717,7 @@ fun HomeScreen(
                                                 Spacer(modifier = Modifier.height(12.dp))
                                                 LazyRow(
                                                     contentPadding = PaddingValues(horizontal = 16.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
                                                     itemsIndexed(
                                                         pinnedShelf,
@@ -768,7 +768,7 @@ fun HomeScreen(
                                             Spacer(modifier = Modifier.height(12.dp))
                                             LazyRow(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 itemsIndexed(
                                                     newReleases2026,
@@ -812,7 +812,7 @@ fun HomeScreen(
                                             } else {
                                                 LazyRow(
                                                     contentPadding = PaddingValues(horizontal = 16.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
                                                     itemsIndexed(
                                                         trendingMovies,
@@ -847,7 +847,7 @@ fun HomeScreen(
                                             Spacer(modifier = Modifier.height(12.dp))
                                             LazyRow(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 itemsIndexed(
                                                     recommendedForYou,
@@ -878,7 +878,7 @@ fun HomeScreen(
                                             Spacer(modifier = Modifier.height(12.dp))
                                             LazyRow(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 itemsIndexed(
                                                     topRatedMasterpieces,
@@ -922,7 +922,7 @@ fun HomeScreen(
                                             } else {
                                                 LazyRow(
                                                     contentPadding = PaddingValues(horizontal = 16.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
                                                     itemsIndexed(
                                                         trendingSeries,
@@ -965,7 +965,7 @@ fun HomeScreen(
                                             Spacer(modifier = Modifier.height(12.dp))
                                             LazyRow(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 itemsIndexed(
                                                     animeShowcaseItems,
@@ -1133,7 +1133,7 @@ fun HomeScreen(
                                             Spacer(modifier = Modifier.height(12.dp))
                                             LazyRow(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 itemsIndexed(
                                                     section.items.take(18),
@@ -1160,7 +1160,7 @@ fun HomeScreen(
                                             Spacer(modifier = Modifier.height(12.dp))
                                             LazyRow(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 items(feed.upcomingItems.take(12), key = { "up_${it.id}" }) { item ->
                                                     val docId = sanitizeLocalDocId(item.id, item.title)

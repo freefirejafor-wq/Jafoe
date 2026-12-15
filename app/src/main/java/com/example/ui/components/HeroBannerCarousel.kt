@@ -119,7 +119,7 @@ fun HeroBannerCarousel(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(486.dp)
+            .height(396.dp)
     ) {
         HorizontalPager(
             state = pagerState,
@@ -242,30 +242,16 @@ fun HeroBannerCarousel(
                         text = item.title,
                         style = MaterialTheme.typography.headlineMedium.copy(
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 29.sp,
-                            lineHeight = 34.sp,
-                            letterSpacing = (-0.6).sp
+                            fontSize = 24.sp,
+                            lineHeight = 28.sp,
+                            letterSpacing = (-0.5).sp
                         ),
                         color = PureWhite,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    if (item.description.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = item.description,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 12.5.sp,
-                                lineHeight = 18.sp
-                            ),
-                            color = TextSecondary.copy(alpha = 0.92f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     // Flagship Action Row: Crisp Pure White Primary CTA + Translucent Glass Secondary CTA
                     Row(
@@ -274,12 +260,12 @@ fun HeroBannerCarousel(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = PureWhite,
                             modifier = Modifier
                                 .weight(1.25f)
-                                .height(46.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable { onPlayClick(item) }
                                 .testTag("hero_play_button")
                         ) {
@@ -307,7 +293,7 @@ fun HeroBannerCarousel(
                         }
 
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = Color.White.copy(alpha = 0.13f),
                             border = BorderStroke(
                                 0.75.dp,
@@ -315,8 +301,8 @@ fun HeroBannerCarousel(
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable { onToggleWatchlist(item) }
                                 .testTag("hero_watchlist_button")
                         ) {
