@@ -241,9 +241,9 @@ jobs:
             fi
           fi
 
-          # Sync latest version in public config.json so the download webpage always displays the newest release
+          # Sync latest version in public config.json and download webpage (index.html)
           python3 - << 'PY'
-          import base64, json, os, urllib.request
+          import base64, json, os, urllib.error, urllib.request
           token = os.environ["GH_TOKEN"]
           repo = os.environ["RELEASE_REPO"]
           ver_code = int(os.environ.get("APP_VERSION_CODE", "1"))
@@ -254,6 +254,8 @@ jobs:
               "User-Agent": "CineNova-CI",
               "Content-Type": "application/json",
           }
+
+          # 1. Sync config.json
           url = f"https://api.github.com/repos/{repo}/contents/config.json"
           try:
               req = urllib.request.Request(url, headers=headers)
@@ -274,4 +276,45 @@ jobs:
                   print(f"Synced config.json to v{ver_name} (HTTP {r.status})")
           except Exception as exc:
               print(f"Non-fatal config.json sync warning: {exc}")
+
+          # 2. Sync docs/download-page.html -> index.html (Mobile + Android TV + Windows download cards)
+          page_path = "docs/download-page.html"
+          if os.path.isfile(page_path):
+              index_url = f"https://api.github.com/repos/{repo}/contents/index.html"
+              try:
+                  with open(page_path, "rb") as fh:
+                      local_html = fh.read()
+                  existing_sha = None
+                  remote_html = None
+                  try:
+                      req = urllib.request.Request(index_url, headers=headers)
+                      with urllib.request.urlopen(req, timeout=15) as r:
+                          meta = json.loads(r.read().decode("utf-8"))
+                          existing_sha = meta.get("sha")
+                          if meta.get("content"):
+                              remote_html = base64.b64decode(meta["content"])
+                  except urllib.error.HTTPError as he:
+                      if he.code != 404:
+                          raise
+
+                  if remote_html == local_html:
+                      print("index.html is already up to date on GitHub Pages.")
+                  else:
+                      body = {
+                          "message": f"Update download page with separate Mobile, Android TV & Windows builds (v{ver_name})",
+                          "content": base64.b64encode(local_html).decode("ascii"),
+                          "branch": "main",
+                      }
+                      if existing_sha:
+                          body["sha"] = existing_sha
+                      put_req = urllib.request.Request(
+                          index_url,
+                          data=json.dumps(body).encode("utf-8"),
+                          headers=headers,
+                          method="PUT",
+                      )
+                      with urllib.request.urlopen(put_req, timeout=15) as r:
+                          print(f"Synced index.html to GitHub Pages (HTTP {r.status})")
+              except Exception as exc:
+                  print(f"Non-fatal index.html sync warning: {exc}")
           PY
