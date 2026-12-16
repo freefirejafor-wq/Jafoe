@@ -418,6 +418,7 @@ fun DetailPlayerScreen(
                         isInWatchlist = isInWatchlist,
                         isSportsLiveItem = isSportsLiveItem,
                         isYouTubeItem = isYouTubeItem,
+                        isTvDevice = isTvDevice,
                         isPlayingOfflineNow = isPlayingOfflineNow,
                         currentDownloadRecord = currentDownloadRecord,
                         captions = state.captions,

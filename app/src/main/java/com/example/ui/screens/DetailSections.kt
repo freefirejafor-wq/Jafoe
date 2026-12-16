@@ -111,6 +111,7 @@ internal fun DetailHeaderMetaSection(
     isInWatchlist: Boolean,
     isSportsLiveItem: Boolean,
     isYouTubeItem: Boolean = false,
+    isTvDevice: Boolean = false,
     isPlayingOfflineNow: Boolean,
     currentDownloadRecord: DownloadedMediaItem?,
     captions: List<CaptionTrack>,
@@ -351,14 +352,16 @@ internal fun DetailHeaderMetaSection(
                     testTag = "detail_watchlist_button",
                     modifier = Modifier.weight(1f)
                 )
-                DetailQuickAction(
-                    icon = CinedorIcons.Fullscreen,
-                    label = "Full",
-                    active = false,
-                    onClick = onToggleFullscreen,
-                    testTag = "detail_fullscreen_action",
-                    modifier = Modifier.weight(1f)
-                )
+                if (isTvDevice) {
+                    DetailQuickAction(
+                        icon = CinedorIcons.Fullscreen,
+                        label = "Full",
+                        active = false,
+                        onClick = onToggleFullscreen,
+                        testTag = "detail_fullscreen_action",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 if (!isSportsLiveItem && !isYouTubeItem) {
                     val dlLabel = when {
                         isDownloadDone -> "Vault"

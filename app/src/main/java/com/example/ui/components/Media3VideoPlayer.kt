@@ -712,6 +712,7 @@ fun CinePulseVideoPlayer(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
     val latestOnStreamExhausted by rememberUpdatedState(onStreamExhausted)
     val latestOnRefreshStream by rememberUpdatedState(onRefreshStream)
     val latestOnProgressUpdate by rememberUpdatedState(onProgressUpdate)
@@ -903,7 +904,14 @@ fun CinePulseVideoPlayer(
 
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
-            val fastLoadControl = if (!isProgressiveRemote) {
+            val fastLoadControl = if (isTvDevice) {
+                // Larger steady cushion on Android TV boxes/Wi-Fi to prevent mid-stream stutter
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(20_000, 50_000, 900, 2_500)
+                    .setBackBuffer(15_000, true)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build()
+            } else if (!isProgressiveRemote) {
                 // Fast-start HLS/DASH buffer thresholds (~450ms initial playback, ~1.2s rebuffer cushion)
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(12_000, 40_000, 450, 1_200)
@@ -956,11 +964,11 @@ fun CinePulseVideoPlayer(
         }
     }
 
-    // Zero-frame startup watchdog: if a CDN POP stalls at 00:00 for >6.5s, immediately jump to next mirror/transport
+    // Zero-frame startup watchdog: if a CDN POP stalls at 00:00 for >3.6s, immediately jump to next mirror/transport
     LaunchedEffect(exoPlayer, profileIndex, retryNonce, isBuffering, playbackError) {
         if (exoPlayer == null || !isBuffering || playbackError != null) return@LaunchedEffect
         if (currentPositionMs > 500L || profileIndex >= profiles.lastIndex) return@LaunchedEffect
-        delay(6_500L)
+        delay(3_600L)
         if (exoPlayer.currentPosition <= 500L && exoPlayer.playbackState == Player.STATE_BUFFERING && playbackError == null) {
             Log.w(PLAYER_TAG, "Startup stall watchdog triggered on ${activeProfile.name}; switching transport (${profileIndex + 1}/${profiles.size})")
             profileIndex += 1
@@ -1484,14 +1492,28 @@ fun CinePulseVideoPlayer(
                 onPlaying = {
                     isPlaying = true
                     isBuffering = false
+                    isEnded = false
                     playbackError = null
+                    PipPlaybackBridge.onPlaybackStateChanged?.invoke(true)
+                },
+                onPaused = {
+                    isPlaying = false
+                    isBuffering = false
+                    PipPlaybackBridge.onPlaybackStateChanged?.invoke(false)
+                },
+                onEnded = {
+                    isPlaying = false
+                    isBuffering = false
+                    isEnded = true
+                    PipPlaybackBridge.onPlaybackStateChanged?.invoke(false)
                 },
                 onBuffering = { buffering ->
                     isBuffering = buffering
                 },
-                onProgress = { posMs, durMs ->
+                onProgress = { posMs, durMs, bufMs ->
                     currentPositionMs = posMs
                     if (durMs > 0L) durationMs = durMs
+                    if (bufMs > 0L) bufferedPositionMs = bufMs
                     if (posMs > 0L) preservedPositionMs = posMs
                     if (durMs > 0L && posMs > 0L) latestOnProgressUpdate(posMs, durMs, false)
                 },
@@ -1810,7 +1832,8 @@ fun CinePulseVideoPlayer(
                 allowSkipIntro = allowSkipIntro,
                 modifier = Modifier.fillMaxSize()
             )
-        } else if (isYouTubeMode && !isInPipMode) {
+        } else if ((isYouTubeMode || (isWebViewMode && playbackError == null)) && !isInPipMode) {
+            // Unified modern Apple TV+/Netflix controller for BOTH YouTube & Chromium WebView fallback
             CinedorPlayerControlsOverlay(
                 title = title,
                 isPlaying = isPlaying,
@@ -1823,142 +1846,110 @@ fun CinePulseVideoPlayer(
                 resizeOption = resizeOption,
                 sleepTimerMinutes = sleepTimerMinutes,
                 sleepRemainingSec = sleepRemainingSec,
-                hasNextEpisode = false,
+                hasNextEpisode = if (isWebViewMode) hasNextEpisode else false,
                 allowSkipIntro = allowSkipIntro,
                 streams = streams,
                 selectedStream = stream,
-                captions = emptyList(),
-                selectedCaption = null,
+                captions = if (isWebViewMode) captions else emptyList(),
+                selectedCaption = if (isWebViewMode) effectiveCaption else null,
                 onBack = onBack,
                 onTogglePlayPause = {
-                    ytWebViewRef?.evaluateJavascript("if(window.ytTogglePlay){window.ytTogglePlay();}", null)
+                    if (isYouTubeMode) {
+                        ytWebViewRef?.evaluateJavascript("if(window.ytTogglePlay){window.ytTogglePlay();}", null)
+                    } else {
+                        webViewRef?.evaluateJavascript("if(window.cwTogglePlay){window.cwTogglePlay();}", null)
+                    }
                     isPlaying = !isPlaying
                 },
                 onSeekTo = { targetMs ->
                     val clamped = if (durationMs > 0L) targetMs.coerceIn(0L, durationMs) else targetMs.coerceAtLeast(0L)
                     currentPositionMs = clamped
                     val sec = clamped / 1000.0
-                    ytWebViewRef?.evaluateJavascript("if(window.ytSeekTo){window.ytSeekTo($sec);}", null)
+                    if (isYouTubeMode) {
+                        ytWebViewRef?.evaluateJavascript("if(window.ytSeekTo){window.ytSeekTo($sec);}", null)
+                    } else {
+                        webViewRef?.evaluateJavascript("if(window.cwSeekTo){window.cwSeekTo($sec);}", null)
+                    }
                 },
                 onSeekBy = { deltaMs ->
                     val raw = (currentPositionMs + deltaMs).coerceAtLeast(0L)
                     val clamped = if (durationMs > 0L) raw.coerceAtMost(durationMs) else raw
                     currentPositionMs = clamped
                     val sec = clamped / 1000.0
-                    ytWebViewRef?.evaluateJavascript("if(window.ytSeekTo){window.ytSeekTo($sec);}", null)
+                    if (isYouTubeMode) {
+                        ytWebViewRef?.evaluateJavascript("if(window.ytSeekTo){window.ytSeekTo($sec);}", null)
+                    } else {
+                        webViewRef?.evaluateJavascript("if(window.cwSeekTo){window.cwSeekTo($sec);}", null)
+                    }
                 },
                 onSelectSpeed = { newSpeed ->
                     playbackSpeed = newSpeed
                     if (!isTempBoosted) {
-                        ytWebViewRef?.evaluateJavascript("if(window.ytSetRate){window.ytSetRate($newSpeed);}", null)
+                        if (isYouTubeMode) {
+                            ytWebViewRef?.evaluateJavascript("if(window.ytSetRate){window.ytSetRate($newSpeed);}", null)
+                        } else {
+                            webViewRef?.evaluateJavascript("if(window.cwSetRate){window.cwSetRate($newSpeed);}", null)
+                        }
                     }
                 },
                 onTempSpeedBoost = { active ->
                     isTempBoosted = active
                     val targetSpeed = if (active) 2.0f else playbackSpeed
-                    ytWebViewRef?.evaluateJavascript("if(window.ytSetRate){window.ytSetRate($targetSpeed);}", null)
+                    if (isYouTubeMode) {
+                        ytWebViewRef?.evaluateJavascript("if(window.ytSetRate){window.ytSetRate($targetSpeed);}", null)
+                    } else {
+                        webViewRef?.evaluateJavascript("if(window.cwSetRate){window.cwSetRate($targetSpeed);}", null)
+                    }
                 },
                 onSelectResize = { mode ->
                     resizeOption = mode
-                    val scale = when (mode) {
-                        VideoResizeOption.FIT -> 1.0f
-                        VideoResizeOption.ZOOM -> 1.24f
-                        VideoResizeOption.FILL -> 1.34f
+                    if (isYouTubeMode) {
+                        val scale = when (mode) {
+                            VideoResizeOption.FIT -> 1.0f
+                            VideoResizeOption.ZOOM -> 1.24f
+                            VideoResizeOption.FILL -> 1.34f
+                        }
+                        ytWebViewRef?.evaluateJavascript("if(window.ytSetScale){window.ytSetScale($scale);}", null)
+                    } else {
+                        val fitMode = when (mode) {
+                            VideoResizeOption.FIT -> "contain"
+                            VideoResizeOption.FILL -> "fill"
+                            VideoResizeOption.ZOOM -> "cover"
+                        }
+                        webViewRef?.evaluateJavascript("if(window.cwSetFit){window.cwSetFit('$fitMode');}", null)
                     }
-                    ytWebViewRef?.evaluateJavascript("if(window.ytSetScale){window.ytSetScale($scale);}", null)
                 },
                 onSelectSleepTimer = { mins ->
                     sleepTimerMinutes = mins
                     sleepRemainingSec = mins * 60
                 },
-                onNextEpisode = {},
+                onNextEpisode = if (isWebViewMode) onNextEpisode else ({}),
                 onToggleFullscreen = onToggleFullscreen,
                 onSelectStream = onSelectStream,
-                onSelectCaption = {},
-                onOpenAddSubtitle = {},
-                onTranslateCaptionToBangla = {},
-                isTranslatingBangla = false,
-                streamDialogueTranslateEnabled = false,
-                onToggleStreamDialogueTranslate = {},
-                onTranslateMovieToBangla = {},
+                onSelectCaption = { track ->
+                    if (isWebViewMode) {
+                        captionBypassed = false
+                        onSelectCaption(track)
+                    }
+                },
+                onOpenAddSubtitle = onOpenAddSubtitle,
+                onTranslateCaptionToBangla = onTranslateCaptionToBangla,
+                isTranslatingBangla = isTranslatingBangla,
+                streamDialogueTranslateEnabled = streamDialogueTranslateEnabled,
+                onToggleStreamDialogueTranslate = onToggleStreamDialogueTranslate,
+                onTranslateMovieToBangla = onTranslateMovieToBangla,
+                subtitleScale = activeSubtitleScale,
+                subtitleColorKey = subtitleColorKey,
+                subtitlePillBg = subtitlePillBg,
+                onSelectSubtitleScale = { activeSubtitleScale = it },
+                onSelectSubtitleColor = { subtitleColorKey = it },
+                onToggleSubtitleBg = { subtitlePillBg = it },
                 onEnterPip = onEnterPip,
                 onControlsVisibilityChanged = { playerControlsShown = it },
                 backgroundAudioEnabled = backgroundAudioEnabled,
                 onToggleBackgroundAudio = persistBackgroundAudio,
                 modifier = Modifier.fillMaxSize()
             )
-        } else if (isWebViewMode && playbackError == null && !isInPipMode) {
-            // Minimal unobtrusive back + speed + fullscreen bar when Chromium HTML5 fallback is active
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .tvFocusHighlight(CircleShape)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = if (isFullscreen) "Exit fullscreen" else "Back",
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = Color.Black.copy(alpha = 0.55f),
-                    onClick = {
-                        val nextIdx = (speeds.indexOf(playbackSpeed) + 1) % speeds.size
-                        playbackSpeed = speeds[nextIdx]
-                        webViewRef?.evaluateJavascript(
-                            "var v=document.getElementById('v');if(v){v.playbackRate=$playbackSpeed;}",
-                            null
-                        )
-                    }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = CinedorIcons.Speed,
-                            contentDescription = "Playback speed",
-                            tint = TextPrimary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "${playbackSpeed}x",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextPrimary
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onToggleFullscreen,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .tvFocusHighlight(CircleShape)
-                ) {
-                    Icon(
-                        imageVector = if (isFullscreen) CinedorIcons.FullscreenExit else CinedorIcons.Fullscreen,
-                        contentDescription = if (isFullscreen) "Exit fullscreen" else "Enter fullscreen",
-                        tint = TextPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
         } else if (playbackError != null) {
             // Ensure user can always exit cleanly when an error overlay is shown
             IconButton(
@@ -2098,14 +2089,18 @@ private fun ChromiumFallbackVideoView(
     playbackSpeed: Float,
     onWebViewReady: (WebView?) -> Unit,
     onPlaying: () -> Unit,
+    onPaused: () -> Unit,
+    onEnded: () -> Unit,
     onBuffering: (Boolean) -> Unit,
-    onProgress: (Long, Long) -> Unit,
+    onProgress: (Long, Long, Long) -> Unit,
     onError: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val latestOnPlaying by rememberUpdatedState(onPlaying)
+    val latestOnPaused by rememberUpdatedState(onPaused)
+    val latestOnEnded by rememberUpdatedState(onEnded)
     val latestOnBuffering by rememberUpdatedState(onBuffering)
     val latestOnProgress by rememberUpdatedState(onProgress)
     val latestOnError by rememberUpdatedState(onError)
@@ -2128,11 +2123,11 @@ private fun ChromiumFallbackVideoView(
           <meta name="referrer" content="unsafe-url"/>
           <style>
             html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;display:flex;align-items:center;justify-content:center;}
-            video{width:100%;height:100%;object-fit:contain;background:#000;}
+            video{width:100%;height:100%;object-fit:contain;background:#000;pointer-events:none;}
           </style>
         </head>
         <body>
-          <video id="v" controls autoplay playsinline preload="auto" controlsList="nodownload" referrerpolicy="unsafe-url"></video>
+          <video id="v" autoplay playsinline preload="auto" referrerpolicy="unsafe-url"></video>
           <script>
             (function(){
               var v = document.getElementById('v');
@@ -2140,6 +2135,10 @@ private fun ChromiumFallbackVideoView(
               var lastSent = 0;
               v.src = $quotedUrl;
               v.playbackRate = $playbackSpeed;
+              window.cwTogglePlay = function(){ if(v.paused){ v.play().catch(function(){}); } else { v.pause(); } };
+              window.cwSeekTo = function(s){ try { v.currentTime = Math.max(0, s); } catch(e){} };
+              window.cwSetRate = function(r){ try { v.playbackRate = r; } catch(e){} };
+              window.cwSetFit = function(mode){ try { v.style.objectFit = mode || 'contain'; } catch(e){} };
               v.addEventListener('loadedmetadata', function(){
                 if ($startSeconds > 1 && v.duration > $startSeconds) {
                   try { v.currentTime = $startSeconds; } catch(e){}
@@ -2150,6 +2149,12 @@ private fun ChromiumFallbackVideoView(
                 started = true;
                 if (window.CinedorBridge) CinedorBridge.onPlaying();
               });
+              v.addEventListener('pause', function(){
+                if (!v.ended && window.CinedorBridge) CinedorBridge.onPaused();
+              });
+              v.addEventListener('ended', function(){
+                if (window.CinedorBridge) CinedorBridge.onEnded();
+              });
               v.addEventListener('canplay', function(){
                 if (window.CinedorBridge) CinedorBridge.onBuffering(false);
               });
@@ -2158,9 +2163,15 @@ private fun ChromiumFallbackVideoView(
               });
               v.addEventListener('timeupdate', function(){
                 var now = Date.now();
-                if (now - lastSent > 8000 && v.duration > 0) {
+                if (now - lastSent > 450 && v.duration > 0) {
                   lastSent = now;
-                  if (window.CinedorBridge) CinedorBridge.onProgress(Math.floor(v.currentTime*1000), Math.floor(v.duration*1000));
+                  var bufMs = 0;
+                  try {
+                    if (v.buffered && v.buffered.length > 0) {
+                      bufMs = Math.floor(v.buffered.end(v.buffered.length - 1) * 1000);
+                    }
+                  } catch(e){}
+                  if (window.CinedorBridge) CinedorBridge.onProgress(Math.floor(v.currentTime*1000), Math.floor(v.duration*1000), bufMs);
                 }
               });
               v.addEventListener('error', function(){
@@ -2228,13 +2239,23 @@ private fun ChromiumFallbackVideoView(
                         }
 
                         @JavascriptInterface
+                        fun onPaused() {
+                            mainHandler.post { latestOnPaused() }
+                        }
+
+                        @JavascriptInterface
+                        fun onEnded() {
+                            mainHandler.post { latestOnEnded() }
+                        }
+
+                        @JavascriptInterface
                         fun onBuffering(buffering: Boolean) {
                             mainHandler.post { latestOnBuffering(buffering) }
                         }
 
                         @JavascriptInterface
-                        fun onProgress(posMs: Long, durMs: Long) {
-                            mainHandler.post { latestOnProgress(posMs, durMs) }
+                        fun onProgress(posMs: Long, durMs: Long, bufMs: Long) {
+                            mainHandler.post { latestOnProgress(posMs, durMs, bufMs) }
                         }
 
                         @JavascriptInterface
