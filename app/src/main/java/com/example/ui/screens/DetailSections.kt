@@ -82,6 +82,7 @@ import com.example.data.remote.BanglaSubtitleEngine
 import com.example.data.remote.YouTubeFeedClient
 import com.example.data.remote.CinePulseJsonParser
 import com.example.ui.components.CinedorPosterImage
+import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
@@ -116,6 +117,7 @@ internal fun DetailHeaderMetaSection(
     selectedCaption: CaptionTrack?,
     isTranslatingBangla: Boolean = false,
     onToggleWatchlist: () -> Unit,
+    onToggleFullscreen: () -> Unit = {},
     onShare: () -> Unit,
     onDownloadClick: () -> Unit,
     onViewDownloads: () -> Unit,
@@ -347,6 +349,14 @@ internal fun DetailHeaderMetaSection(
                         onToggleWatchlist()
                     },
                     testTag = "detail_watchlist_button",
+                    modifier = Modifier.weight(1f)
+                )
+                DetailQuickAction(
+                    icon = CinedorIcons.Fullscreen,
+                    label = "Full",
+                    active = false,
+                    onClick = onToggleFullscreen,
+                    testTag = "detail_fullscreen_action",
                     modifier = Modifier.weight(1f)
                 )
                 if (!isSportsLiveItem && !isYouTubeItem) {
@@ -1280,6 +1290,7 @@ private fun DetailQuickAction(
         verticalArrangement = Arrangement.Center,
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
+            .tvFocusHighlight(RoundedCornerShape(10.dp))
             .then(
                 if (active) {
                     Modifier.background(PureWhite.copy(alpha = 0.12f))

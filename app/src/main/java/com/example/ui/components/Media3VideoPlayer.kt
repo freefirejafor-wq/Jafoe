@@ -1897,6 +1897,7 @@ fun CinePulseVideoPlayer(
                     .size(44.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.45f))
+                    .tvFocusHighlight(CircleShape)
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
@@ -1948,6 +1949,7 @@ fun CinePulseVideoPlayer(
                         .size(36.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.55f))
+                        .tvFocusHighlight(CircleShape)
                 ) {
                     Icon(
                         imageVector = if (isFullscreen) CinedorIcons.FullscreenExit else CinedorIcons.Fullscreen,

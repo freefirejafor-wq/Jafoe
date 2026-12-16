@@ -77,6 +77,7 @@ import com.example.ui.components.AddSubtitleDialog
 import com.example.ui.components.ApiErrorOrKeyCard
 import com.example.ui.components.CinePulseVideoPlayer
 import com.example.ui.components.CinedorPosterImage
+import com.example.ui.components.isAndroidTvDevice
 import com.example.ui.components.PosterCard
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.OnPureWhite
@@ -127,7 +128,8 @@ fun DetailPlayerScreen(
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val appName = stringResource(R.string.app_name)
-    var isFullscreen by rememberSaveable { mutableStateOf(false) }
+    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
+    var isFullscreen by rememberSaveable { mutableStateOf(isTvDevice) }
     var infoExpanded by remember { mutableStateOf(false) }
     var subtitlesExpanded by remember { mutableStateOf(false) }
     var allEpisodesExpanded by remember { mutableStateOf(false) }
@@ -223,7 +225,7 @@ fun DetailPlayerScreen(
                     .background(Color.Black)
                 isLandscapeInline -> Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 220.dp)
+                    .heightIn(max = if (isTvDevice) 280.dp else 220.dp)
                     .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
                     .background(Color.Black)
                 else -> Modifier
@@ -422,6 +424,7 @@ fun DetailPlayerScreen(
                         selectedCaption = state.selectedCaption,
                         isTranslatingBangla = state.isTranslatingBangla,
                         onToggleWatchlist = { onToggleWatchlist(displayItem) },
+                        onToggleFullscreen = { isFullscreen = !isFullscreen },
                         onShare = {
                             runCatching {
                                 val shareText = if (isYouTubeItem) {
@@ -478,7 +481,10 @@ fun DetailPlayerScreen(
                         onOpenSeasonSheet = { seasonSheetVisible = true },
                         onToggleAllEpisodes = { allEpisodesExpanded = !allEpisodesExpanded },
                         onToggleSubtitlesPanel = { subtitlesExpanded = !subtitlesExpanded },
-                        onSelectEpisode = onSelectEpisode,
+                        onSelectEpisode = { se, ep ->
+                            onSelectEpisode(se, ep)
+                            if (isTvDevice) isFullscreen = true
+                        },
                         onSelectStream = onSelectStream,
                         onSelectCaption = onSelectCaption,
                         onTranslateCaptionToBangla = onTranslateCaptionToBangla,

@@ -4,9 +4,11 @@ import android.app.Activity
 import android.app.UiModeManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.provider.Settings
+import android.view.KeyEvent as AndroidKeyEvent
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -56,14 +58,17 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -307,6 +312,10 @@ internal fun CinedorPlayerControlsOverlay(
     val latestOnSeekBy by rememberUpdatedState(onSeekBy)
     val latestOnTogglePlayPause by rememberUpdatedState(onTogglePlayPause)
     val latestOnTempSpeedBoost by rememberUpdatedState(onTempSpeedBoost)
+    val latestOnToggleFullscreen by rememberUpdatedState(onToggleFullscreen)
+    val latestOnSelectResize by rememberUpdatedState(onSelectResize)
+    val latestResizeOption by rememberUpdatedState(resizeOption)
+    val latestIsFullscreen by rememberUpdatedState(isFullscreen)
 
     // Restore original system brightness control when leaving player
     DisposableEffect(activity) {
@@ -369,10 +378,7 @@ internal fun CinedorPlayerControlsOverlay(
     }
     val safeDuration = durationMs.coerceAtLeast(0L)
     val playerFocusRequester = remember { FocusRequester() }
-    val isTvDevice = remember(context) {
-        (context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)?.currentModeType ==
-            Configuration.UI_MODE_TYPE_TELEVISION
-    }
+    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
     LaunchedEffect(isTvDevice) {
         if (isTvDevice) {
             runCatching { playerFocusRequester.requestFocus() }
@@ -394,8 +400,63 @@ internal fun CinedorPlayerControlsOverlay(
                     interactionTick++
                     return true
                 }
-                when (keyEvent.key) {
-                    Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause, Key.Spacebar -> {
+                val nativeCode = keyEvent.nativeKeyEvent.keyCode
+                when {
+                    nativeCode == AndroidKeyEvent.KEYCODE_INFO ||
+                        nativeCode == AndroidKeyEvent.KEYCODE_PROG_RED ||
+                        nativeCode == AndroidKeyEvent.KEYCODE_F -> {
+                        if (!latestIsLocked) {
+                            statusToastText = if (latestIsFullscreen) "Exit Fullscreen" else "Fullscreen"
+                            statusToastTick++
+                            interactionTick++
+                            latestOnToggleFullscreen()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    nativeCode == AndroidKeyEvent.KEYCODE_TV_ZOOM_MODE ||
+                        keyEvent.key == Key.ZoomIn -> {
+                        if (!latestIsLocked) {
+                            val nextIdx = (latestResizeOption.ordinal + 1) % VideoResizeOption.entries.size
+                            val nextMode = VideoResizeOption.entries[nextIdx]
+                            statusToastText = "Display: ${nextMode.label}"
+                            statusToastTick++
+                            interactionTick++
+                            latestOnSelectResize(nextMode)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    nativeCode == AndroidKeyEvent.KEYCODE_MENU -> {
+                        if (!latestIsLocked) {
+                            openPlayerPanel(SmartPanelTab.ALL)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    nativeCode == AndroidKeyEvent.KEYCODE_CAPTIONS -> {
+                        if (!latestIsLocked) {
+                            openPlayerPanel(SmartPanelTab.SUBTITLES)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    nativeCode == AndroidKeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> {
+                        if (!latestIsLocked) {
+                            openPlayerPanel(SmartPanelTab.ALL)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    keyEvent.key == Key.MediaPlayPause ||
+                        keyEvent.key == Key.MediaPlay ||
+                        keyEvent.key == Key.MediaPause ||
+                        keyEvent.key == Key.Spacebar -> {
                         if (!latestIsLocked && !latestSettingsOpen) {
                             latestOnTogglePlayPause()
                             controlsVisible = true
@@ -405,9 +466,13 @@ internal fun CinedorPlayerControlsOverlay(
                             false
                         }
                     }
-                    Key.MediaFastForward -> seekWithToast(10_000L, "+10s")
-                    Key.MediaRewind -> seekWithToast(-10_000L, "-10s")
-                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.DirectionUp, Key.DirectionDown -> {
+                    keyEvent.key == Key.MediaFastForward -> seekWithToast(10_000L, "+10s")
+                    keyEvent.key == Key.MediaRewind -> seekWithToast(-10_000L, "-10s")
+                    keyEvent.key == Key.DirectionCenter ||
+                        keyEvent.key == Key.Enter ||
+                        keyEvent.key == Key.NumPadEnter ||
+                        keyEvent.key == Key.DirectionUp ||
+                        keyEvent.key == Key.DirectionDown -> {
                         if (!effectiveControlsVisible && !latestSettingsOpen) {
                             controlsVisible = true
                             interactionTick++
@@ -416,9 +481,9 @@ internal fun CinedorPlayerControlsOverlay(
                             false
                         }
                     }
-                    Key.DirectionLeft ->
+                    keyEvent.key == Key.DirectionLeft ->
                         if (!effectiveControlsVisible && !latestSettingsOpen) seekWithToast(-10_000L, "-10s") else false
-                    Key.DirectionRight ->
+                    keyEvent.key == Key.DirectionRight ->
                         if (!effectiveControlsVisible && !latestSettingsOpen) seekWithToast(10_000L, "+10s") else false
                     else -> false
                 }
@@ -792,6 +857,7 @@ internal fun CinedorPlayerControlsOverlay(
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.34f))
                             .border(0.6.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .tvFocusHighlight(CircleShape)
                             .testTag("detail_back_button")
                     ) {
                         Icon(
@@ -982,6 +1048,7 @@ internal fun CinedorPlayerControlsOverlay(
                                 .size(sideBtnSize)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.28f))
+                                .tvFocusHighlight(CircleShape)
                                 .testTag("player_rewind_10")
                         ) {
                             Icon(
@@ -1015,6 +1082,7 @@ internal fun CinedorPlayerControlsOverlay(
                                     ),
                                     shape = CircleShape
                                 )
+                                .tvFocusHighlight(CircleShape)
                                 .clickable {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     interactionTick++
@@ -1041,6 +1109,7 @@ internal fun CinedorPlayerControlsOverlay(
                                 .size(sideBtnSize)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.28f))
+                                .tvFocusHighlight(CircleShape)
                                 .testTag("player_forward_10")
                         ) {
                             Icon(
@@ -1225,6 +1294,7 @@ internal fun CinedorPlayerControlsOverlay(
                                         .clip(CircleShape)
                                         .background(Color.Black.copy(alpha = 0.42f))
                                         .border(0.65.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                        .tvFocusHighlight(CircleShape)
                                         .testTag("player_fullscreen_button")
                                 ) {
                                     Icon(
@@ -1321,6 +1391,7 @@ internal fun CinedorPlayerControlsOverlay(
                                     },
                                     modifier = Modifier
                                         .size(32.dp)
+                                        .tvFocusHighlight(CircleShape)
                                         .testTag("player_fullscreen_button")
                                 ) {
                                     Icon(
@@ -1625,6 +1696,7 @@ private fun GlassTopPillButton(
                 color = if (active) PureWhite else Color.White.copy(alpha = 0.14f),
                 shape = CircleShape
             )
+            .tvFocusHighlight(CircleShape)
             .testTag(testTag)
     ) {
         Row(
@@ -1776,4 +1848,29 @@ private fun boostLevelFromCombinedVolume(combined: Float): AudioBoostLevel = whe
     combined <= 1.40f -> AudioBoostLevel.MEDIUM
     combined <= 1.75f -> AudioBoostLevel.HIGH
     else -> AudioBoostLevel.MAX
+}
+
+internal fun Context.isAndroidTvDevice(): Boolean {
+    val uiModeMgr = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+    if (uiModeMgr?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) return true
+    val pm = packageManager
+    if (pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) return true
+    if (!pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) return true
+    return false
+}
+
+internal fun Modifier.tvFocusHighlight(
+    shape: Shape = RoundedCornerShape(10.dp),
+    focusBorderColor: Color = PureWhite
+): Modifier = composed {
+    var isFocused by remember { mutableStateOf(false) }
+    this
+        .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
+        .then(
+            if (isFocused) {
+                Modifier.border(2.dp, focusBorderColor, shape)
+            } else {
+                Modifier
+            }
+        )
 }
