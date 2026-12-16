@@ -1472,7 +1472,7 @@ internal fun CinedorPlayerControlsOverlay(
                                     }
                                 }
 
-                                if (currentPositionMs >= 15_000L) {
+                                if (isTvDevice && currentPositionMs >= 15_000L) {
                                     GlassTopPillButton(
                                         icon = Icons.Rounded.Refresh,
                                         label = "Start Over",
@@ -1487,105 +1487,126 @@ internal fun CinedorPlayerControlsOverlay(
                                     )
                                 }
 
-                                // Zoom Out (-) • Aspect/Zoom Mode • Zoom In (+) Capsule
-                                Row(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.44f))
-                                        .border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                                        .padding(horizontal = 3.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = Color.White.copy(alpha = 0.10f),
-                                        onClick = {
-                                            interactionTick++
-                                            val nextMode = resizeOption.stepZoom(zoomIn = false)
-                                            statusToastText = "Zoom: ${nextMode.label}"
-                                            statusToastTick++
-                                            onSelectResize(nextMode)
-                                        },
+                                if (isTvDevice) {
+                                    // Android TV: Zoom Out (-) • Aspect/Zoom Mode • Zoom In (+) Capsule
+                                    Row(
                                         modifier = Modifier
-                                            .size(28.dp)
-                                            .tvFocusHighlight(CircleShape, CinemaRed)
-                                            .testTag("player_zoom_out_button")
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.44f))
+                                            .border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                            .padding(horizontal = 3.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = "−",
-                                                style = MaterialTheme.typography.titleSmall.copy(
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontSize = 15.sp
-                                                ),
-                                                color = PureWhite
-                                            )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.White.copy(alpha = 0.10f),
+                                            onClick = {
+                                                interactionTick++
+                                                val nextMode = resizeOption.stepZoom(zoomIn = false)
+                                                statusToastText = "Zoom: ${nextMode.label}"
+                                                statusToastTick++
+                                                onSelectResize(nextMode)
+                                            },
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .tvFocusHighlight(CircleShape, CinemaRed)
+                                                .testTag("player_zoom_out_button")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "−",
+                                                    style = MaterialTheme.typography.titleSmall.copy(
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        fontSize = 15.sp
+                                                    ),
+                                                    color = PureWhite
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (resizeOption != VideoResizeOption.FIT) CinemaRed.copy(alpha = 0.88f) else Color.Transparent,
+                                            onClick = {
+                                                interactionTick++
+                                                val nextIdx = (resizeOption.ordinal + 1) % VideoResizeOption.entries.size
+                                                val nextMode = VideoResizeOption.entries[nextIdx]
+                                                statusToastText = "Display: ${nextMode.label}"
+                                                statusToastTick++
+                                                onSelectResize(nextMode)
+                                            },
+                                            modifier = Modifier
+                                                .tvFocusHighlight(CircleShape, PureWhite)
+                                                .testTag("player_resize_button")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = CinedorIcons.AspectRatio,
+                                                    contentDescription = "Cycle display zoom mode",
+                                                    tint = PureWhite,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = resizeOption.label,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 11.sp
+                                                    ),
+                                                    color = PureWhite,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.White.copy(alpha = 0.10f),
+                                            onClick = {
+                                                interactionTick++
+                                                val nextMode = resizeOption.stepZoom(zoomIn = true)
+                                                statusToastText = "Zoom: ${nextMode.label}"
+                                                statusToastTick++
+                                                onSelectResize(nextMode)
+                                            },
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .tvFocusHighlight(CircleShape, CinemaRed)
+                                                .testTag("player_zoom_in_button")
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "+",
+                                                    style = MaterialTheme.typography.titleSmall.copy(
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        fontSize = 15.sp
+                                                    ),
+                                                    color = PureWhite
+                                                )
+                                            }
                                         }
                                     }
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = if (resizeOption != VideoResizeOption.FIT) CinemaRed.copy(alpha = 0.88f) else Color.Transparent,
+                                } else {
+                                    // Mobile: original clean Fit / Fill / Stretch pill
+                                    val mobileResizeModes = remember {
+                                        listOf(VideoResizeOption.FIT, VideoResizeOption.ZOOM, VideoResizeOption.FILL)
+                                    }
+                                    GlassTopPillButton(
+                                        icon = CinedorIcons.AspectRatio,
+                                        label = resizeOption.label,
+                                        active = resizeOption != VideoResizeOption.FIT,
                                         onClick = {
                                             interactionTick++
-                                            val nextIdx = (resizeOption.ordinal + 1) % VideoResizeOption.entries.size
-                                            val nextMode = VideoResizeOption.entries[nextIdx]
+                                            val curIdx = mobileResizeModes.indexOf(resizeOption).takeIf { it >= 0 } ?: 0
+                                            val nextMode = mobileResizeModes[(curIdx + 1) % mobileResizeModes.size]
                                             statusToastText = "Display: ${nextMode.label}"
                                             statusToastTick++
                                             onSelectResize(nextMode)
                                         },
-                                        modifier = Modifier
-                                            .tvFocusHighlight(CircleShape, PureWhite)
-                                            .testTag("player_resize_button")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = CinedorIcons.AspectRatio,
-                                                contentDescription = "Cycle display zoom mode",
-                                                tint = PureWhite,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = resizeOption.label,
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 11.sp
-                                                ),
-                                                color = PureWhite,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = Color.White.copy(alpha = 0.10f),
-                                        onClick = {
-                                            interactionTick++
-                                            val nextMode = resizeOption.stepZoom(zoomIn = true)
-                                            statusToastText = "Zoom: ${nextMode.label}"
-                                            statusToastTick++
-                                            onSelectResize(nextMode)
-                                        },
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .tvFocusHighlight(CircleShape, CinemaRed)
-                                            .testTag("player_zoom_in_button")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = "+",
-                                                style = MaterialTheme.typography.titleSmall.copy(
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontSize = 15.sp
-                                                ),
-                                                color = PureWhite
-                                            )
-                                        }
-                                    }
+                                        testTag = "player_resize_button"
+                                    )
                                 }
 
                                 IconButton(
@@ -1672,8 +1693,14 @@ internal fun CinedorPlayerControlsOverlay(
                                 IconButton(
                                     onClick = {
                                         interactionTick++
-                                        val nextIdx = (resizeOption.ordinal + 1) % VideoResizeOption.entries.size
-                                        val nextMode = VideoResizeOption.entries[nextIdx]
+                                        val nextMode = if (isTvDevice) {
+                                            val nextIdx = (resizeOption.ordinal + 1) % VideoResizeOption.entries.size
+                                            VideoResizeOption.entries[nextIdx]
+                                        } else {
+                                            val mobileModes = listOf(VideoResizeOption.FIT, VideoResizeOption.ZOOM, VideoResizeOption.FILL)
+                                            val curIdx = mobileModes.indexOf(resizeOption).takeIf { it >= 0 } ?: 0
+                                            mobileModes[(curIdx + 1) % mobileModes.size]
+                                        }
                                         statusToastText = "Display: ${nextMode.label}"
                                         statusToastTick++
                                         onSelectResize(nextMode)
@@ -1869,9 +1896,10 @@ internal fun CinedorPlayerControlsOverlay(
             }
         }
 
-        // Resumed-from-Previous Quick Banner (lets TV/Mobile users immediately Start Over from 00:00)
+        // Resumed-from-Previous Quick Banner (Android TV only — lets TV remote users immediately Start Over)
         var resumeBannerDismissed by remember(selectedStream.url, initialResumeMs) { mutableStateOf(false) }
-        val showResumeBanner = initialResumeMs >= 15_000L &&
+        val showResumeBanner = isTvDevice &&
+            initialResumeMs >= 15_000L &&
             !resumeBannerDismissed &&
             !isLocked &&
             !settingsDrawerOpen
@@ -2340,6 +2368,10 @@ private fun boostLevelFromCombinedVolume(combined: Float): AudioBoostLevel = whe
 }
 
 internal fun Context.isAndroidTvDevice(): Boolean {
+    when (com.example.BuildConfig.APP_PLATFORM) {
+        "TV" -> return true
+        "MOBILE" -> return false
+    }
     val uiModeMgr = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
     if (uiModeMgr?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) return true
     val pm = packageManager

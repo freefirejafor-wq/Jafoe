@@ -170,6 +170,9 @@ fun HomeScreen(
         reminders.map { it.contentId }.toSet() + reminders.map { it.id }.toSet()
     }
 
+    val context = LocalContext.current
+    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
+
     val listState = rememberLazyListState()
     val categoryBarFocusRequester = remember { FocusRequester() }
     val firstContentFocusRequester = remember { FocusRequester() }
@@ -187,48 +190,63 @@ fun HomeScreen(
         }
     }
 
-    // Curated New Releases 2026 (strictly newest year first: 2026 -> 2025, HD before CAM)
-    val newReleases2026 = remember(heroPool, homeState.curatedShelves, homeState.updates24h) {
+    // Curated New Releases 2026 (TV strictly prioritizes 2026 newest first; Mobile keeps original order)
+    val newReleases2026 = remember(heroPool, homeState.curatedShelves, homeState.updates24h, isTvDevice) {
         val shelf2026 = homeState.curatedShelves.firstOrNull { it.id == "curated_new_2026" }?.items.orEmpty()
-        val feedFresh = heroPool.filter { it.releaseYearRank() >= 2025 }
-        val fresh24hIds = homeState.updates24h.map { it.id }.toSet()
-        (homeState.updates24h + shelf2026 + feedFresh)
-            .distinctBy { it.title.lowercase().trim() }
-            .sortedWith(
-                compareByDescending<MediaItem> { it.releaseYearRank() }
-                    .thenByDescending { !it.title.contains("[CAM]", ignoreCase = true) }
-                    .thenByDescending { it.id in fresh24hIds }
-            )
-            .take(15)
+        if (isTvDevice) {
+            val feedFresh = heroPool.filter { it.releaseYearRank() >= 2025 }
+            val fresh24hIds = homeState.updates24h.map { it.id }.toSet()
+            (homeState.updates24h + shelf2026 + feedFresh)
+                .distinctBy { it.title.lowercase().trim() }
+                .sortedWith(
+                    compareByDescending<MediaItem> { it.releaseYearRank() }
+                        .thenByDescending { !it.title.contains("[CAM]", ignoreCase = true) }
+                        .thenByDescending { it.id in fresh24hIds }
+                )
+                .take(15)
+        } else {
+            val feedFresh = heroPool.filter { it.year == "2026" || it.year == "2025" }
+            val combined = (shelf2026 + homeState.updates24h + feedFresh)
+                .distinctBy { it.title.lowercase().trim() }
+            val (hdFirst, camLast) = combined.partition { !it.title.contains("[CAM]", ignoreCase = true) }
+            (hdFirst + camLast).take(15)
+        }
     }
 
-    // Hero Carousel: admin pinned first, then strictly latest 2026 HD releases before older years
-    val heroBanners = remember(successFeed?.banners, remoteConfig?.pinnedHeroItems, newReleases2026, homeState.updates24h) {
+    // Hero Carousel: TV leads strictly with latest 2026 HD releases; Mobile preserves original banner feed
+    val heroBanners = remember(successFeed?.banners, remoteConfig?.pinnedHeroItems, newReleases2026, homeState.updates24h, isTvDevice) {
         val pinned = remoteConfig?.pinnedHeroItems.orEmpty()
-        val pinnedKeys = pinned.map { it.title.lowercase().trim() }.toSet()
-        val baseCandidates = (successFeed?.banners.orEmpty() + homeState.updates24h + newReleases2026)
-            .filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
-            .filterNot { it.title.lowercase().trim() in pinnedKeys }
-            .distinctBy { it.title.lowercase().trim() }
-            .sortedWith(
-                compareByDescending<MediaItem> { it.releaseYearRank() }
-                    .thenByDescending { !it.title.contains("[CAM]", ignoreCase = true) }
-                    .thenByDescending { it.backdropUrl.isNotBlank() }
-            )
-        (pinned + baseCandidates).distinctBy { it.title.lowercase().trim() }.take(10)
+        if (isTvDevice) {
+            val pinnedKeys = pinned.map { it.title.lowercase().trim() }.toSet()
+            val baseCandidates = (successFeed?.banners.orEmpty() + homeState.updates24h + newReleases2026)
+                .filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
+                .filterNot { it.title.lowercase().trim() in pinnedKeys }
+                .distinctBy { it.title.lowercase().trim() }
+                .sortedWith(
+                    compareByDescending<MediaItem> { it.releaseYearRank() }
+                        .thenByDescending { !it.title.contains("[CAM]", ignoreCase = true) }
+                        .thenByDescending { it.backdropUrl.isNotBlank() }
+                )
+            (pinned + baseCandidates).distinctBy { it.title.lowercase().trim() }.take(10)
+        } else {
+            val base = successFeed?.banners.orEmpty()
+            (pinned + base).distinctBy { it.title.lowercase().trim() }.take(10)
+        }
     }
-    val effectiveSectionOrder = remember(remoteConfig?.homeLayoutOrder, remoteConfig?.hiddenHomeSections) {
+    val effectiveSectionOrder = remember(remoteConfig?.homeLayoutOrder, remoteConfig?.hiddenHomeSections, isTvDevice) {
         val configured = remoteConfig?.homeLayoutOrder.orEmpty()
         val hidden = remoteConfig?.hiddenHomeSections.orEmpty()
-        (listOf("featured", "new2026") + configured + RemoteAppConfig.DEFAULT_HOME_LAYOUT_ORDER)
+        val baseOrder = if (isTvDevice) {
+            listOf("featured", "new2026") + configured + RemoteAppConfig.DEFAULT_HOME_LAYOUT_ORDER
+        } else {
+            configured + RemoteAppConfig.DEFAULT_HOME_LAYOUT_ORDER
+        }
+        baseOrder
             .distinct()
             .filterNot { it in hidden || it == "sports" }
     }
     val isFullHomeWithHero = homeState.selectedTab == "All" &&
         (homeState.feedState is UiState.Loading || heroBanners.isNotEmpty())
-
-    val context = LocalContext.current
-    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
     LaunchedEffect(successFeed, heroBanners, isTvDevice) {
         if (isTvDevice) return@LaunchedEffect
         val feed = successFeed ?: return@LaunchedEffect
@@ -447,13 +465,17 @@ fun HomeScreen(
         }
     }
 
-    val sortedFilteredTabItems = remember(homeState.filteredItems) {
-        homeState.filteredItems.sortedByDescending { it.releaseYearRank() }
+    val sortedFilteredTabItems = remember(homeState.filteredItems, isTvDevice) {
+        if (isTvDevice) {
+            homeState.filteredItems.sortedByDescending { it.releaseYearRank() }
+        } else {
+            homeState.filteredItems
+        }
     }
     val isAtTopOfList by remember {
         derivedStateOf { listState.firstVisibleItemIndex == 0 }
     }
-    val canJumpDownToContent = successFeed != null && isAtTopOfList && when (homeState.selectedTab) {
+    val canJumpDownToContent = isTvDevice && successFeed != null && isAtTopOfList && when (homeState.selectedTab) {
         "Live Sports" -> leagueTabs.size > 1 || filteredMatches.isNotEmpty()
         "Upcoming" -> successFeed.upcomingItems.isNotEmpty()
         "Movies", "Series", "Anime", "Dramas", "Natok", "Music" ->
@@ -775,8 +797,8 @@ fun HomeScreen(
                                         watchlistIds = watchlistIds,
                                         onPlayClick = onOpenMedia,
                                         onToggleWatchlist = onToggleWatchlist,
-                                        playButtonFocusRequester = firstContentFocusRequester,
-                                        upFocusRequester = categoryBarFocusRequester
+                                        playButtonFocusRequester = if (isTvDevice) firstContentFocusRequester else null,
+                                        upFocusRequester = if (isTvDevice) categoryBarFocusRequester else null
                                     )
                                     Spacer(modifier = Modifier.height(18.dp))
                                 }
@@ -796,8 +818,8 @@ fun HomeScreen(
                                 }
                             }
 
-                            // Continue Watching Shelf (1-click resume from previous timestamp on TV & Mobile)
-                            if (history.isNotEmpty()) {
+                            // Continue Watching Shelf (Android TV Home only)
+                            if (isTvDevice && history.isNotEmpty()) {
                                 item(key = "home_continue_watching_shelf") {
                                     SectionHeaderRow(
                                         title = "Continue Watching",
@@ -822,8 +844,8 @@ fun HomeScreen(
                                 }
                             }
 
-                            // My Watchlist Shelf (instant access to saved titles on TV & Mobile)
-                            if (watchlist.isNotEmpty()) {
+                            // My Watchlist Shelf (Android TV Home only)
+                            if (isTvDevice && watchlist.isNotEmpty()) {
                                 item(key = "home_watchlist_shelf") {
                                     SectionHeaderRow(
                                         title = "My Watchlist",

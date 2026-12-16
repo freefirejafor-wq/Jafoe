@@ -18,6 +18,9 @@ android {
     targetSdk = 36
     versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
     versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0"
+    val appPlatform = System.getenv("APP_PLATFORM")?.trim()?.uppercase()
+      ?.takeIf { it in setOf("MOBILE", "TV", "AUTO") } ?: "AUTO"
+    buildConfigField("String", "APP_PLATFORM", "\"$appPlatform\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -660,27 +660,35 @@ internal fun SmartPlayerSettingsDrawer(
                                         color = TextPrimary
                                     )
                                 }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    SmartSettingPill(
-                                        text = "−",
-                                        selected = false,
-                                        onClick = { onBrightnessChange((brightnessLevel - 0.10f).coerceIn(0.15f, 1f)) }
-                                    )
+                                if (isTvDevice) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        SmartSettingPill(
+                                            text = "−",
+                                            selected = false,
+                                            onClick = { onBrightnessChange((brightnessLevel - 0.10f).coerceIn(0.15f, 1f)) }
+                                        )
+                                        Text(
+                                            text = "${(brightnessLevel * 100f).roundToInt()}%",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = CinemaGold
+                                        )
+                                        SmartSettingPill(
+                                            text = "+",
+                                            selected = false,
+                                            onClick = { onBrightnessChange((brightnessLevel + 0.10f).coerceIn(0.15f, 1f)) }
+                                        )
+                                    }
+                                } else {
                                     Text(
                                         text = "${(brightnessLevel * 100f).roundToInt()}%",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontFeatureSettings = "tnum"
-                                        ),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                         color = CinemaGold
-                                    )
-                                    SmartSettingPill(
-                                        text = "+",
-                                        selected = false,
-                                        onClick = { onBrightnessChange((brightnessLevel + 0.10f).coerceIn(0.15f, 1f)) }
                                     )
                                 }
                             }
@@ -695,7 +703,7 @@ internal fun SmartPlayerSettingsDrawer(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(40.dp)
+                                    .height(44.dp)
                                     .testTag("player_brightness_slider")
                             )
 
@@ -720,27 +728,35 @@ internal fun SmartPlayerSettingsDrawer(
                                         color = TextPrimary
                                     )
                                 }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    SmartSettingPill(
-                                        text = "−",
-                                        selected = false,
-                                        onClick = { onVolumeChange((volumeLevel - 0.10f).coerceIn(0f, 2f)) }
-                                    )
+                                if (isTvDevice) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        SmartSettingPill(
+                                            text = "−",
+                                            selected = false,
+                                            onClick = { onVolumeChange((volumeLevel - 0.10f).coerceIn(0f, 2f)) }
+                                        )
+                                        Text(
+                                            text = "${(volumeLevel * 100f).roundToInt()}%",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = if (volumeLevel > 1.02f) CinemaGold else PureWhite
+                                        )
+                                        SmartSettingPill(
+                                            text = "+",
+                                            selected = false,
+                                            onClick = { onVolumeChange((volumeLevel + 0.10f).coerceIn(0f, 2f)) }
+                                        )
+                                    }
+                                } else {
                                     Text(
-                                        text = if (volumeLevel > 1.02f) "${(volumeLevel * 100f).roundToInt()}%" else "${(volumeLevel * 100f).roundToInt()}%",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontFeatureSettings = "tnum"
-                                        ),
+                                        text = if (volumeLevel > 1.02f) "${(volumeLevel * 100f).roundToInt()}% Boost" else "${(volumeLevel * 100f).roundToInt()}%",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                         color = if (volumeLevel > 1.02f) CinemaGold else PureWhite
-                                    )
-                                    SmartSettingPill(
-                                        text = "+",
-                                        selected = false,
-                                        onClick = { onVolumeChange((volumeLevel + 0.10f).coerceIn(0f, 2f)) }
                                     )
                                 }
                             }
@@ -755,7 +771,7 @@ internal fun SmartPlayerSettingsDrawer(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(40.dp)
+                                    .height(44.dp)
                                     .testTag("player_volume_slider")
                             )
                         }
@@ -1037,23 +1053,39 @@ internal fun SmartPlayerSettingsDrawer(
                         }
                         }
 
-                        // 5. Display Zoom & Aspect Ratio (Zoom Out 85% -> Fit -> Fill -> Zoom 115%/130%/150% -> Stretch)
+                        // 5. Display Zoom & Aspect Ratio (TV: full Zoom Out/In ladder; Mobile: clean Fit / Fill / Stretch)
                         if (showSpeedSection) {
                         SettingsSectionHeader(
                             icon = CinedorIcons.AspectRatio,
-                            title = "Screen Zoom & Fit",
+                            title = if (isTvDevice) "Screen Zoom & Fit" else "Screen Fit",
                             badge = resizeOption.label
                         )
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            contentPadding = PaddingValues(end = 4.dp)
-                        ) {
-                            items(VideoResizeOption.entries) { mode ->
-                                SmartSettingPill(
-                                    text = mode.label,
-                                    selected = resizeOption == mode,
-                                    onClick = { onSelectResize(mode) }
-                                )
+                        if (isTvDevice) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                contentPadding = PaddingValues(end = 4.dp)
+                            ) {
+                                items(VideoResizeOption.entries) { mode ->
+                                    SmartSettingPill(
+                                        text = mode.label,
+                                        selected = resizeOption == mode,
+                                        onClick = { onSelectResize(mode) }
+                                    )
+                                }
+                            }
+                        } else {
+                            val mobileModes = remember {
+                                listOf(VideoResizeOption.FIT, VideoResizeOption.ZOOM, VideoResizeOption.FILL)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                mobileModes.forEach { mode ->
+                                    SmartSettingPill(
+                                        text = mode.label,
+                                        selected = resizeOption == mode,
+                                        onClick = { onSelectResize(mode) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
 

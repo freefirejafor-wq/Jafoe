@@ -203,18 +203,41 @@ class RemoteConfigRepository {
                 val body = obj.optString("body").trim()
                 val assets = obj.optJSONArray("assets")
 
+                val isTvBuild = BuildConfig.APP_PLATFORM.equals("TV", ignoreCase = true)
                 var apkUrl = ""
+                var fallbackApkUrl = ""
                 if (assets != null) {
                     for (i in 0 until assets.length()) {
                         val asset = assets.optJSONObject(i) ?: continue
                         val name = asset.optString("name").trim()
                         val dl = sanitizeHttpsUrl(asset.optString("browser_download_url"))
-                        if (dl.isNotBlank() && name.endsWith(".apk", ignoreCase = true)) {
-                            apkUrl = dl
-                            if (name.contains("CineNova", ignoreCase = true)) break
+                        if (dl.isBlank() || !name.endsWith(".apk", ignoreCase = true)) continue
+                        val isTvAsset = name.contains("-TV", ignoreCase = true) || name.contains("_tv", ignoreCase = true)
+                        val isMobileAsset = name.contains("-Mobile", ignoreCase = true) || name.contains("_mobile", ignoreCase = true)
+                        if (isTvBuild) {
+                            if (isTvAsset) {
+                                apkUrl = dl
+                                break
+                            }
+                            if (fallbackApkUrl.isBlank() && name.contains("CineNova", ignoreCase = true)) {
+                                fallbackApkUrl = dl
+                            }
+                        } else {
+                            if (isTvAsset) continue
+                            if (isMobileAsset) {
+                                apkUrl = dl
+                                break
+                            }
+                            if (apkUrl.isBlank() && name.contains("CineNova", ignoreCase = true)) {
+                                apkUrl = dl
+                            }
+                            if (fallbackApkUrl.isBlank()) {
+                                fallbackApkUrl = dl
+                            }
                         }
                     }
                 }
+                if (apkUrl.isBlank()) apkUrl = fallbackApkUrl
                 if (apkUrl.isBlank()) return@use null
 
                 val explicitCode = Regex("""versionCode\s*=\s*(\d+)""", RegexOption.IGNORE_CASE)
@@ -266,7 +289,12 @@ class RemoteConfigRepository {
                     .find(tag)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { it + 10 }
                     ?: return@use null
                 val versionName = tag.removePrefix("v").removePrefix("V").ifBlank { derivedCode.toString() }
-                val directApkUrl = "https://github.com/adriyanmimu-tech/CineNova-Releases/releases/download/$tag/CineNova-release.apk"
+                val apkFileName = if (BuildConfig.APP_PLATFORM.equals("TV", ignoreCase = true)) {
+                    "CineNova-TV-release.apk"
+                } else {
+                    "CineNova-release.apk"
+                }
+                val directApkUrl = "https://github.com/adriyanmimu-tech/CineNova-Releases/releases/download/$tag/$apkFileName"
                 GitHubReleaseUpdate(
                     versionCode = derivedCode,
                     versionName = versionName,

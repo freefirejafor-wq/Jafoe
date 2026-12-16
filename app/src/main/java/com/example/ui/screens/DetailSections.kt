@@ -255,7 +255,7 @@ internal fun DetailHeaderMetaSection(
         @Suppress("UNUSED_VARIABLE")
         val unusedInfoState = infoExpanded to onOpenStaff
 
-        if (resumePositionMs >= 10_000L && !isSportsLiveItem) {
+        if (isTvDevice && resumePositionMs >= 10_000L && !isSportsLiveItem) {
             Spacer(modifier = Modifier.height(14.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),

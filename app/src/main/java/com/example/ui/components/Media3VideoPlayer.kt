@@ -1609,20 +1609,20 @@ fun CinePulseVideoPlayer(
                     .clipToBounds(),
                 contentAlignment = Alignment.Center
             ) {
-                // On Android TV fullscreen (SurfaceView), resize actual view bounds so 4K hardware zoom works!
-                // On Mobile / inline (TextureView), apply GPU graphicsLayer scale cleanly inside bounds.
-                val videoZoomModifier = if (isTvDevice && isFullscreen) {
-                    Modifier.requiredSize(
+                // On Android TV fullscreen (SurfaceView), resize actual view bounds so 4K hardware zoom works.
+                // On Mobile, keep the PlayerView strictly fillMaxSize() (no TV zoom transform).
+                val videoZoomModifier = when {
+                    isTvDevice && isFullscreen -> Modifier.requiredSize(
                         width = maxWidth * zoomScale,
                         height = maxHeight * zoomScale
                     )
-                } else {
-                    Modifier
+                    isTvDevice -> Modifier
                         .fillMaxSize()
                         .graphicsLayer(
                             scaleX = zoomScale,
                             scaleY = zoomScale
                         )
+                    else -> Modifier.fillMaxSize()
                 }
                 AndroidView(
                     factory = { ctx ->

@@ -1,4 +1,4 @@
-name: Build CineDrop Release APK
+name: Build CineNova Mobile & TV APKs
 
 on:
   push:
@@ -12,6 +12,15 @@ on:
       - ".github/workflows/build-windows.yml"
   workflow_dispatch:
     inputs:
+      target_platform:
+        description: "Which Android APK to build (all = Mobile + TV separately; mobile = Phone only; tv = Android TV only)"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - mobile
+          - tv
       build_type:
         description: "APK build variant (release = R8-minified small APK; debug = unminified)"
         required: true
@@ -21,7 +30,7 @@ on:
           - release
           - debug
       publish_release:
-        description: "Also publish CineDrop-release.apk to GitHub Releases (for in-app auto-updates)"
+        description: "Also publish APKs to GitHub Releases (for in-app auto-updates)"
         required: false
         default: false
         type: boolean
@@ -36,7 +45,7 @@ concurrency:
 
 jobs:
   build-apk:
-    name: Build Android APK
+    name: Build Mobile & TV APKs
     runs-on: ubuntu-latest
 
     steps:
@@ -85,7 +94,6 @@ jobs:
             echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/my-upload-key.jks" >> "$GITHUB_ENV"
             echo "Using production release keystore from GitHub Secrets."
           else
-            # Reuse deterministic project keystore with alias 'upload' so release APKs are installable & updateable
             rm -f "$GITHUB_WORKSPACE/my-upload-key.jks"
             keytool -importkeystore \
               -srckeystore debug.keystore -srcstorepass android -srcalias androiddebugkey -srckeypass android \
@@ -122,41 +130,67 @@ jobs:
           echo "APP_VERSION_NAME=$VER_NAME" >> "$GITHUB_ENV"
           echo "Auto-versioned build: versionName=$VER_NAME (versionCode=$VER_CODE)"
 
-      - name: Build Release APK (R8 Minified & Shrunk)
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_type == 'release' }}
+      - name: Build Mobile Release APK (Phone & Tablet)
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') && (github.event_name != 'workflow_dispatch' || inputs.target_platform == 'all' || inputs.target_platform == 'mobile') }}
         env:
+          APP_PLATFORM: MOBILE
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || env.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || env.KEY_PASSWORD }}
         run: |
           gradle :app:assembleRelease --no-daemon --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk CineDrop-release.apk
+          cp app/build/outputs/apk/release/app-release.apk CineNova-Mobile-release.apk
           cp app/build/outputs/apk/release/app-release.apk CineNova-release.apk
-          ls -lh CineNova-release.apk
+          cp app/build/outputs/apk/release/app-release.apk CineDrop-release.apk
+          ls -lh CineNova-Mobile-release.apk
 
-      - name: Build Debug APK
+      - name: Build Android TV Release APK (Dedicated TV Edition)
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') && (github.event_name != 'workflow_dispatch' || inputs.target_platform == 'all' || inputs.target_platform == 'tv') }}
+        env:
+          APP_PLATFORM: TV
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || env.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || env.KEY_PASSWORD }}
+        run: |
+          gradle :app:assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk CineNova-TV-release.apk
+          ls -lh CineNova-TV-release.apk
+
+      - name: Build Debug APKs
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_type == 'debug' }}
         run: |
-          gradle :app:assembleDebug --no-daemon --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk CineDrop-debug.apk
-          ls -lh CineDrop-debug.apk
+          if [ "${{ inputs.target_platform }}" = "all" ] || [ "${{ inputs.target_platform }}" = "mobile" ]; then
+            APP_PLATFORM=MOBILE gradle :app:assembleDebug --no-daemon --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk CineNova-Mobile-debug.apk
+          fi
+          if [ "${{ inputs.target_platform }}" = "all" ] || [ "${{ inputs.target_platform }}" = "tv" ]; then
+            APP_PLATFORM=TV gradle :app:assembleDebug --no-daemon --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk CineNova-TV-debug.apk
+          fi
 
-      - name: Upload Release APK
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_type == 'release' }}
+      - name: Upload Mobile Release APK
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') && (github.event_name != 'workflow_dispatch' || inputs.target_platform == 'all' || inputs.target_platform == 'mobile') }}
         uses: actions/upload-artifact@v4
         with:
-          name: CineDrop-release-apk
-          path: CineDrop-release.apk
+          name: CineNova-Mobile-release-apk
+          path: CineNova-Mobile-release.apk
           retention-days: 30
 
-      - name: Upload Debug APK
+      - name: Upload Android TV Release APK
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') && (github.event_name != 'workflow_dispatch' || inputs.target_platform == 'all' || inputs.target_platform == 'tv') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: CineNova-TV-release-apk
+          path: CineNova-TV-release.apk
+          retention-days: 30
+
+      - name: Upload Debug APKs
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_type == 'debug' }}
         uses: actions/upload-artifact@v4
         with:
-          name: CineDrop-debug-apk
-          path: CineDrop-debug.apk
+          name: CineNova-debug-apks
+          path: CineNova-*-debug.apk
           retention-days: 30
 
-      - name: Publish Release APK to Public Releases Repo
+      - name: Publish Mobile & TV APKs to Public Releases Repo
         if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)) && (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') }}
         env:
           GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || github.token }}
@@ -168,14 +202,20 @@ jobs:
             RELEASE_TAG="v${APP_VERSION_NAME:-1.0}"
           fi
           CLEAN_VER="${APP_VERSION_NAME:-1.0}"
-          NOTES=$(printf "CineNova v%s — Performance, playback, and stability improvements.\n\nInstall directly inside CineNova to update without losing watchlist, watch history, or downloads." "$CLEAN_VER")
-          echo "Publishing CineNova-release.apk to $RELEASE_REPO Release $RELEASE_TAG (versionCode=${APP_VERSION_CODE})"
+          NOTES=$(printf "CineNova v%s — Separate Mobile & Android TV APKs.\n\n• Phone & Tablet: CineNova-Mobile-release.apk\n• Android TV / Box: CineNova-TV-release.apk\n\nInstall directly inside CineNova to update without losing watchlist, watch history, or downloads." "$CLEAN_VER")
+
+          UPLOAD_FILES=()
+          [ -f "CineNova-Mobile-release.apk" ] && UPLOAD_FILES+=("CineNova-Mobile-release.apk")
+          [ -f "CineNova-release.apk" ] && UPLOAD_FILES+=("CineNova-release.apk")
+          [ -f "CineNova-TV-release.apk" ] && UPLOAD_FILES+=("CineNova-TV-release.apk")
+
+          echo "Publishing ${UPLOAD_FILES[*]} to $RELEASE_REPO Release $RELEASE_TAG (versionCode=${APP_VERSION_CODE})"
           if gh release view "$RELEASE_TAG" -R "$RELEASE_REPO" > /dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" CineNova-release.apk -R "$RELEASE_REPO" --clobber
+            gh release upload "$RELEASE_TAG" "${UPLOAD_FILES[@]}" -R "$RELEASE_REPO" --clobber
             gh release edit "$RELEASE_TAG" -R "$RELEASE_REPO" --title "CineNova $RELEASE_TAG" --notes "$NOTES" --latest
           else
             PREV_TAG=$(gh release view -R "$RELEASE_REPO" --json tagName -q .tagName 2>/dev/null || true)
-            gh release create "$RELEASE_TAG" CineNova-release.apk \
+            gh release create "$RELEASE_TAG" "${UPLOAD_FILES[@]}" \
               -R "$RELEASE_REPO" \
               --target main \
               --title "CineNova $RELEASE_TAG" \
@@ -184,6 +224,19 @@ jobs:
             if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$RELEASE_TAG" ]; then
               if gh release download "$PREV_TAG" -R "$RELEASE_REPO" -p "CineNova-Windows-Setup.msi" -O CineNova-Windows-Setup.msi 2>/dev/null; then
                 gh release upload "$RELEASE_TAG" CineNova-Windows-Setup.msi -R "$RELEASE_REPO" --clobber || true
+              fi
+              if [ ! -f "CineNova-Mobile-release.apk" ]; then
+                if gh release download "$PREV_TAG" -R "$RELEASE_REPO" -p "CineNova-Mobile-release.apk" -O CineNova-Mobile-release.apk 2>/dev/null; then
+                  gh release upload "$RELEASE_TAG" CineNova-Mobile-release.apk -R "$RELEASE_REPO" --clobber || true
+                fi
+                if gh release download "$PREV_TAG" -R "$RELEASE_REPO" -p "CineNova-release.apk" -O CineNova-release.apk 2>/dev/null; then
+                  gh release upload "$RELEASE_TAG" CineNova-release.apk -R "$RELEASE_REPO" --clobber || true
+                fi
+              fi
+              if [ ! -f "CineNova-TV-release.apk" ]; then
+                if gh release download "$PREV_TAG" -R "$RELEASE_REPO" -p "CineNova-TV-release.apk" -O CineNova-TV-release.apk 2>/dev/null; then
+                  gh release upload "$RELEASE_TAG" CineNova-TV-release.apk -R "$RELEASE_REPO" --clobber || true
+                fi
               fi
             fi
           fi
