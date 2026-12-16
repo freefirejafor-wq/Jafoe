@@ -270,11 +270,26 @@ internal fun GestureSeekPreviewHud(
 ) {
     val safeDuration = durationMs.coerceAtLeast(1L)
     val fraction = (targetPositionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
-    val deltaSec = (deltaMs / 1000L).toInt()
+    val totalDeltaSec = (deltaMs / 1000L).toInt()
+    val absSec = abs(totalDeltaSec)
+    val sign = when {
+        totalDeltaSec > 0 -> "+"
+        totalDeltaSec < 0 -> "-"
+        else -> ""
+    }
     val deltaText = when {
-        deltaSec > 0 -> "+${deltaSec}s"
-        deltaSec < 0 -> "${deltaSec}s"
-        else -> "0s"
+        absSec == 0 -> "0s"
+        absSec < 60 -> "${sign}${absSec}s"
+        absSec < 3600 -> {
+            val m = absSec / 60
+            val s = absSec % 60
+            if (s == 0) "${sign}${m}m" else "${sign}${m}m ${s}s"
+        }
+        else -> {
+            val h = absSec / 3600
+            val m = (absSec % 3600) / 60
+            if (m == 0) "${sign}${h}h" else "${sign}${h}h ${m}m"
+        }
     }
 
     AnimatedVisibility(

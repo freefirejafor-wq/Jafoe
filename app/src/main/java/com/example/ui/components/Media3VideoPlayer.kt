@@ -1857,15 +1857,19 @@ fun CinePulseVideoPlayer(
                     }
                 },
                 onSeekTo = { targetMs ->
-                    val clamped = if (durationMs > 0L) targetMs.coerceIn(0L, durationMs) else targetMs.coerceAtLeast(0L)
+                    val liveDur = exoPlayer.duration.takeIf { it > 0L } ?: durationMs
+                    val clamped = if (liveDur > 0L) targetMs.coerceIn(0L, liveDur) else targetMs.coerceAtLeast(0L)
                     exoPlayer.seekTo(clamped)
                     currentPositionMs = clamped
+                    preservedPositionMs = clamped
                 },
                 onSeekBy = { deltaMs ->
+                    val liveDur = exoPlayer.duration.takeIf { it > 0L } ?: durationMs
                     val target = (exoPlayer.currentPosition + deltaMs).coerceAtLeast(0L)
-                    val clamped = if (durationMs > 0L) target.coerceAtMost(durationMs) else target
+                    val clamped = if (liveDur > 0L) target.coerceAtMost(liveDur) else target
                     exoPlayer.seekTo(clamped)
                     currentPositionMs = clamped
+                    preservedPositionMs = clamped
                 },
                 onSelectSpeed = { newSpeed ->
                     playbackSpeed = newSpeed
@@ -1949,6 +1953,7 @@ fun CinePulseVideoPlayer(
                 onSeekTo = { targetMs ->
                     val clamped = if (durationMs > 0L) targetMs.coerceIn(0L, durationMs) else targetMs.coerceAtLeast(0L)
                     currentPositionMs = clamped
+                    preservedPositionMs = clamped
                     val sec = clamped / 1000.0
                     if (isYouTubeMode) {
                         ytWebViewRef?.evaluateJavascript("if(window.ytSeekTo){window.ytSeekTo($sec);}", null)
@@ -1960,6 +1965,7 @@ fun CinePulseVideoPlayer(
                     val raw = (currentPositionMs + deltaMs).coerceAtLeast(0L)
                     val clamped = if (durationMs > 0L) raw.coerceAtMost(durationMs) else raw
                     currentPositionMs = clamped
+                    preservedPositionMs = clamped
                     val sec = clamped / 1000.0
                     if (isYouTubeMode) {
                         ytWebViewRef?.evaluateJavascript("if(window.ytSeekTo){window.ytSeekTo($sec);}", null)

@@ -267,6 +267,16 @@ internal fun CinedorPlayerControlsOverlay(
     var gestureSeekStartMs by remember { mutableLongStateOf(0L) }
     var gestureSeekTargetMs by remember { mutableLongStateOf(0L) }
 
+    // Android TV / Remote Accelerated Scrubbing state (smoothly seeks 10m / 20m / 1h+ without seek-storming ExoPlayer)
+    var tvScrubActive by remember { mutableStateOf(false) }
+    var tvScrubStartMs by remember { mutableLongStateOf(0L) }
+    var tvScrubTargetMs by remember { mutableLongStateOf(0L) }
+    var tvScrubDirection by remember { mutableIntStateOf(0) }
+    var tvScrubStreak by remember { mutableIntStateOf(0) }
+    var tvScrubLastEventMs by remember { mutableLongStateOf(0L) }
+    var tvScrubCommitTick by remember { mutableIntStateOf(0) }
+    var tvScrubKeyHeld by remember { mutableStateOf(false) }
+
     // Brightness & Volume Smart State (Volume 0..100% system + 101..200% Boost)
     // On Android TV/HDMI boxes, start at 100% full brightness so software dimmer only dims when user lowers it.
     var brightnessLevel by remember(isTvDevice) {
@@ -362,28 +372,30 @@ internal fun CinedorPlayerControlsOverlay(
         }
     }
 
-    // Auto-hide controls cleanly after 3.5s while playing
+    // Auto-hide controls cleanly after 3.6s while playing (never hide while scrubbing on touch or TV)
     LaunchedEffect(
         controlsVisible,
         isPlaying,
         isScrubbing,
+        tvScrubActive,
         gestureSeekActive,
         settingsDrawerOpen,
         interactionTick,
         isLocked
     ) {
-        if (controlsVisible && isPlaying && !isScrubbing && !gestureSeekActive && !settingsDrawerOpen && !isDraggingVerticalHud) {
+        if (controlsVisible && isPlaying && !isScrubbing && !tvScrubActive && !gestureSeekActive && !settingsDrawerOpen && !isDraggingVerticalHud) {
             delay(if (isLocked) 2200L else 3600L)
             controlsVisible = false
             pinnedBrightnessSlider = false
         }
     }
 
-    // Auto-hide Brightness / Volume HUD smoothly after drag ends
-    LaunchedEffect(hudHideTick, isDraggingVerticalHud) {
-        if (!isDraggingVerticalHud && activeHudType != null) {
-            delay(900L)
+    // Auto-hide Brightness / Volume HUD smoothly after drag or tap finishes
+    LaunchedEffect(hudHideTick, isDraggingVerticalHud, pinnedBrightnessSlider) {
+        if (!isDraggingVerticalHud && (activeHudType != null || pinnedBrightnessSlider)) {
+            delay(if (pinnedBrightnessSlider) 2400L else 900L)
             activeHudType = null
+            pinnedBrightnessSlider = false
         }
     }
 
@@ -404,7 +416,89 @@ internal fun CinedorPlayerControlsOverlay(
         }
     }
 
+    fun computeTvScrubStepMs(streak: Int, totalDurationMs: Long): Long {
+        return when {
+            totalDurationMs in 1L..(5 * 60_000L) -> when {
+                streak <= 3 -> 5_000L
+                streak <= 8 -> 10_000L
+                else -> 15_000L
+            }
+            totalDurationMs in (5 * 60_000L + 1L)..(35 * 60_000L) -> when {
+                streak <= 3 -> 10_000L
+                streak <= 8 -> 20_000L
+                streak <= 15 -> 30_000L
+                else -> 60_000L
+            }
+            else -> when {
+                streak <= 3 -> 10_000L
+                streak <= 8 -> 30_000L
+                streak <= 15 -> 60_000L
+                streak <= 24 -> 120_000L
+                else -> 300_000L
+            }
+        }
+    }
+
+    fun stepTvScrub(forward: Boolean, isRepeat: Boolean, keyHeld: Boolean = true) {
+        if (latestIsLocked || latestSettingsOpen) return
+        val now = System.currentTimeMillis()
+        val dir = if (forward) 1 else -1
+        val dur = latestDurationMs
+        if (!tvScrubActive) {
+            tvScrubActive = true
+            tvScrubStartMs = latestPositionMs
+            tvScrubTargetMs = latestPositionMs
+            tvScrubDirection = dir
+            tvScrubStreak = 1
+        } else {
+            if (dir == tvScrubDirection && (isRepeat || now - tvScrubLastEventMs <= 900L)) {
+                tvScrubStreak += 1
+            } else {
+                tvScrubDirection = dir
+                tvScrubStreak = 1
+            }
+        }
+        tvScrubLastEventMs = now
+        tvScrubKeyHeld = keyHeld
+        val stepMs = computeTvScrubStepMs(tvScrubStreak, dur)
+        val rawNext = tvScrubTargetMs + (dir * stepMs)
+        tvScrubTargetMs = if (dur > 0L) rawNext.coerceIn(0L, dur) else rawNext.coerceAtLeast(0L)
+        if (!controlsVisible) {
+            controlsVisible = true
+        }
+        tvScrubCommitTick++
+        interactionTick++
+    }
+
+    fun commitTvScrubNow() {
+        if (!tvScrubActive) return
+        val target = tvScrubTargetMs
+        tvScrubActive = false
+        tvScrubKeyHeld = false
+        tvScrubStreak = 0
+        tvScrubDirection = 0
+        latestOnSeekTo(target)
+        interactionTick++
+    }
+
+    fun cancelTvScrub() {
+        if (!tvScrubActive) return
+        tvScrubActive = false
+        tvScrubKeyHeld = false
+        tvScrubStreak = 0
+        tvScrubDirection = 0
+        interactionTick++
+    }
+
+    // Commit TV accelerated scrub cleanly once user stops pressing/holding Left/Right
+    LaunchedEffect(tvScrubActive, tvScrubCommitTick, tvScrubKeyHeld) {
+        if (!tvScrubActive) return@LaunchedEffect
+        delay(if (tvScrubKeyHeld) 750L else 420L)
+        commitTvScrubNow()
+    }
+
     val effectivePos = when {
+        tvScrubActive -> tvScrubTargetMs
         gestureSeekActive -> gestureSeekTargetMs
         isScrubbing -> scrubPositionMs
         else -> currentPositionMs
@@ -412,15 +506,22 @@ internal fun CinedorPlayerControlsOverlay(
     val safeDuration = durationMs.coerceAtLeast(0L)
     val playerFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
+    val seekBarFocusRequester = remember { FocusRequester() }
     val unlockFocusRequester = remember { FocusRequester() }
     var rootDirectlyFocused by remember { mutableStateOf(false) }
+    var requestSeekBarFocusOnOpen by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = tvScrubActive) {
+        cancelTvScrub()
+    }
 
     BackHandler(enabled = settingsDrawerOpen) {
         settingsDrawerOpen = false
         interactionTick++
     }
 
-    LaunchedEffect(isTvDevice, effectiveControlsVisible, settingsDrawerOpen, isLocked, isBuffering, isPlaying) {
+    // Only transition initial TV focus when overlay visibility / lock / drawer state changes — NEVER steal focus on buffering/seek!
+    LaunchedEffect(isTvDevice, effectiveControlsVisible, settingsDrawerOpen, isLocked) {
         if (!isTvDevice || settingsDrawerOpen) return@LaunchedEffect
         when {
             isLocked && controlsVisible -> {
@@ -430,14 +531,19 @@ internal fun CinedorPlayerControlsOverlay(
             }
             effectiveControlsVisible -> {
                 delay(60L)
-                val moved = if (!isBuffering || !isPlaying) {
-                    runCatching { playPauseFocusRequester.requestFocus(); true }.getOrDefault(false)
+                val moved = if (requestSeekBarFocusOnOpen || tvScrubActive) {
+                    requestSeekBarFocusOnOpen = false
+                    runCatching { seekBarFocusRequester.requestFocus(); true }.getOrDefault(false)
                 } else {
-                    false
+                    runCatching { playPauseFocusRequester.requestFocus(); true }.getOrDefault(false)
                 }
-                if (!moved) runCatching { playerFocusRequester.requestFocus() }
+                if (!moved) {
+                    val seekFocused = runCatching { seekBarFocusRequester.requestFocus(); true }.getOrDefault(false)
+                    if (!seekFocused) runCatching { playerFocusRequester.requestFocus() }
+                }
             }
             else -> {
+                requestSeekBarFocusOnOpen = false
                 runCatching { playerFocusRequester.requestFocus() }
             }
         }
@@ -448,18 +554,25 @@ internal fun CinedorPlayerControlsOverlay(
             .fillMaxSize()
             .focusRequester(playerFocusRequester)
             .onFocusChanged { rootDirectlyFocused = it.isFocused }
-            .focusable()
             .onPreviewKeyEvent { keyEvent ->
-                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                fun seekWithToast(deltaMs: Long, label: String): Boolean {
-                    if (latestIsLocked) return false
-                    latestOnSeekBy(deltaMs)
-                    statusToastText = label
-                    statusToastTick++
-                    interactionTick++
-                    return true
-                }
                 val nativeCode = keyEvent.nativeKeyEvent.keyCode
+                val isScrubKey = keyEvent.key == Key.DirectionLeft ||
+                    keyEvent.key == Key.DirectionRight ||
+                    keyEvent.key == Key.MediaFastForward ||
+                    keyEvent.key == Key.MediaRewind ||
+                    nativeCode == AndroidKeyEvent.KEYCODE_MEDIA_SKIP_FORWARD ||
+                    nativeCode == AndroidKeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD ||
+                    nativeCode == AndroidKeyEvent.KEYCODE_MEDIA_STEP_FORWARD ||
+                    nativeCode == AndroidKeyEvent.KEYCODE_MEDIA_STEP_BACKWARD
+                if (keyEvent.type == KeyEventType.KeyUp) {
+                    if (tvScrubActive && isScrubKey) {
+                        tvScrubKeyHeld = false
+                        return@onPreviewKeyEvent true
+                    }
+                    return@onPreviewKeyEvent false
+                }
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val isRepeat = keyEvent.nativeKeyEvent.repeatCount > 0
                 when {
                     nativeCode == AndroidKeyEvent.KEYCODE_INFO ||
                         nativeCode == AndroidKeyEvent.KEYCODE_PROG_RED ||
@@ -560,16 +673,40 @@ internal fun CinedorPlayerControlsOverlay(
                         keyEvent.key == Key.MediaPause ||
                         keyEvent.key == Key.Spacebar -> {
                         if (!latestIsLocked && !latestSettingsOpen) {
-                            latestOnTogglePlayPause()
-                            controlsVisible = true
-                            interactionTick++
+                            if (tvScrubActive) {
+                                commitTvScrubNow()
+                            } else {
+                                latestOnTogglePlayPause()
+                                controlsVisible = true
+                                interactionTick++
+                            }
                             true
                         } else {
                             false
                         }
                     }
-                    keyEvent.key == Key.MediaFastForward -> seekWithToast(10_000L, "+10s")
-                    keyEvent.key == Key.MediaRewind -> seekWithToast(-10_000L, "-10s")
+                    keyEvent.key == Key.MediaFastForward ||
+                        nativeCode == AndroidKeyEvent.KEYCODE_MEDIA_SKIP_FORWARD ||
+                        nativeCode == AndroidKeyEvent.KEYCODE_MEDIA_STEP_FORWARD -> {
+                        if (!latestIsLocked && !latestSettingsOpen) {
+                            requestSeekBarFocusOnOpen = true
+                            stepTvScrub(forward = true, isRepeat = isRepeat)
+                            true
+                        } else false
+                    }
+                    keyEvent.key == Key.MediaRewind ||
+                        nativeCode == AndroidKeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD ||
+                        nativeCode == AndroidKeyEvent.KEYCODE_MEDIA_STEP_BACKWARD -> {
+                        if (!latestIsLocked && !latestSettingsOpen) {
+                            requestSeekBarFocusOnOpen = true
+                            stepTvScrub(forward = false, isRepeat = isRepeat)
+                            true
+                        } else false
+                    }
+                    (keyEvent.key == Key.Back || keyEvent.key == Key.Escape) && tvScrubActive -> {
+                        cancelTvScrub()
+                        true
+                    }
                     (keyEvent.key == Key.Back || keyEvent.key == Key.Escape) && latestSettingsOpen -> {
                         settingsDrawerOpen = false
                         interactionTick++
@@ -579,6 +716,10 @@ internal fun CinedorPlayerControlsOverlay(
                         keyEvent.key == Key.Enter ||
                         keyEvent.key == Key.NumPadEnter -> {
                         when {
+                            tvScrubActive -> {
+                                commitTvScrubNow()
+                                true
+                            }
                             !effectiveControlsVisible && !latestSettingsOpen -> {
                                 controlsVisible = true
                                 interactionTick++
@@ -595,8 +736,24 @@ internal fun CinedorPlayerControlsOverlay(
                             }
                         }
                     }
-                    keyEvent.key == Key.DirectionUp ||
-                        keyEvent.key == Key.DirectionDown -> {
+                    keyEvent.key == Key.DirectionDown -> {
+                        if (tvScrubActive) {
+                            commitTvScrubNow()
+                        }
+                        if (!effectiveControlsVisible && !latestSettingsOpen) {
+                            requestSeekBarFocusOnOpen = true
+                            controlsVisible = true
+                            interactionTick++
+                            true
+                        } else {
+                            interactionTick++
+                            false
+                        }
+                    }
+                    keyEvent.key == Key.DirectionUp -> {
+                        if (tvScrubActive) {
+                            commitTvScrubNow()
+                        }
                         if (!effectiveControlsVisible && !latestSettingsOpen) {
                             controlsVisible = true
                             interactionTick++
@@ -607,16 +764,20 @@ internal fun CinedorPlayerControlsOverlay(
                         }
                     }
                     keyEvent.key == Key.DirectionLeft -> {
-                        if (!effectiveControlsVisible && !latestSettingsOpen) {
-                            seekWithToast(-10_000L, "-10s")
+                        if (!latestIsLocked && !latestSettingsOpen && (tvScrubActive || !effectiveControlsVisible)) {
+                            requestSeekBarFocusOnOpen = true
+                            stepTvScrub(forward = false, isRepeat = isRepeat)
+                            true
                         } else {
                             interactionTick++
                             false
                         }
                     }
                     keyEvent.key == Key.DirectionRight -> {
-                        if (!effectiveControlsVisible && !latestSettingsOpen) {
-                            seekWithToast(10_000L, "+10s")
+                        if (!latestIsLocked && !latestSettingsOpen && (tvScrubActive || !effectiveControlsVisible)) {
+                            requestSeekBarFocusOnOpen = true
+                            stepTvScrub(forward = true, isRepeat = isRepeat)
+                            true
                         } else {
                             interactionTick++
                             false
@@ -625,6 +786,7 @@ internal fun CinedorPlayerControlsOverlay(
                     else -> false
                 }
             }
+            .focusable()
             .onSizeChanged {
                 containerWidthPx = it.width.coerceAtLeast(1)
                 containerHeightPx = it.height.coerceAtLeast(1)
@@ -843,12 +1005,20 @@ internal fun CinedorPlayerControlsOverlay(
                 }
             }
     ) {
-        // Center Horizontal Gesture Seek / Scrubbing Preview Card
+        // Center Horizontal Gesture Seek / Scrubbing / TV Fast-Forward Preview Card
         GestureSeekPreviewHud(
-            visible = gestureSeekActive || isScrubbing,
-            targetPositionMs = if (gestureSeekActive) gestureSeekTargetMs else scrubPositionMs,
+            visible = tvScrubActive || gestureSeekActive || isScrubbing,
+            targetPositionMs = when {
+                tvScrubActive -> tvScrubTargetMs
+                gestureSeekActive -> gestureSeekTargetMs
+                else -> scrubPositionMs
+            },
             durationMs = safeDuration,
-            deltaMs = if (gestureSeekActive) gestureSeekTargetMs - gestureSeekStartMs else 0L,
+            deltaMs = when {
+                tvScrubActive -> tvScrubTargetMs - tvScrubStartMs
+                gestureSeekActive -> gestureSeekTargetMs - gestureSeekStartMs
+                else -> 0L
+            },
             modifier = Modifier
                 .align(Alignment.Center)
                 .padding(bottom = if (isFullscreen) 48.dp else 20.dp)
@@ -880,7 +1050,7 @@ internal fun CinedorPlayerControlsOverlay(
 
         // Status Toast Pill (Display Mode / Sleep Timer / Lock Feedback)
         AnimatedVisibility(
-            visible = statusToastText != null && !gestureSeekActive && !isScrubbing && !isSpeedBoostHolding,
+            visible = statusToastText != null && !tvScrubActive && !gestureSeekActive && !isScrubbing && !isSpeedBoostHolding,
             enter = fadeIn(tween(110)),
             exit = fadeOut(tween(200)),
             modifier = Modifier
@@ -1157,6 +1327,7 @@ internal fun CinedorPlayerControlsOverlay(
                                         pinnedBrightnessSlider = !pinnedBrightnessSlider
                                         if (pinnedBrightnessSlider) {
                                             activeHudType = GestureHudType.BRIGHTNESS
+                                            hudHideTick++
                                         } else if (activeHudType == GestureHudType.BRIGHTNESS) {
                                             activeHudType = null
                                         }
@@ -1236,8 +1407,12 @@ internal fun CinedorPlayerControlsOverlay(
                         IconButton(
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                interactionTick++
-                                onSeekBy(-10_000L)
+                                if (isTvDevice) {
+                                    stepTvScrub(forward = false, isRepeat = false, keyHeld = false)
+                                } else {
+                                    interactionTick++
+                                    onSeekBy(-10_000L)
+                                }
                             },
                             modifier = Modifier
                                 .size(sideBtnSize)
@@ -1281,8 +1456,12 @@ internal fun CinedorPlayerControlsOverlay(
                                 .tvFocusHighlight(CircleShape)
                                 .clickable {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    interactionTick++
-                                    onTogglePlayPause()
+                                    if (tvScrubActive) {
+                                        commitTvScrubNow()
+                                    } else {
+                                        interactionTick++
+                                        onTogglePlayPause()
+                                    }
                                 }
                                 .testTag("player_center_play_pause"),
                             contentAlignment = Alignment.Center
@@ -1298,8 +1477,12 @@ internal fun CinedorPlayerControlsOverlay(
                         IconButton(
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                interactionTick++
-                                onSeekBy(10_000L)
+                                if (isTvDevice) {
+                                    stepTvScrub(forward = true, isRepeat = false, keyHeld = false)
+                                } else {
+                                    interactionTick++
+                                    onSeekBy(10_000L)
+                                }
                             },
                             modifier = Modifier
                                 .size(sideBtnSize)
@@ -1360,7 +1543,7 @@ internal fun CinedorPlayerControlsOverlay(
                                 positionMs = effectivePos,
                                 bufferedMs = bufferedPositionMs,
                                 durationMs = safeDuration,
-                                isScrubbing = isScrubbing,
+                                isScrubbing = isScrubbing || tvScrubActive,
                                 onScrubStart = { targetMs ->
                                     isScrubbing = true
                                     scrubPositionMs = targetMs
@@ -1372,15 +1555,24 @@ internal fun CinedorPlayerControlsOverlay(
                                     onSeekTo(targetMs)
                                     interactionTick++
                                 },
-                                onStepSeek = { deltaMs ->
-                                    onSeekBy(deltaMs)
-                                    statusToastText = if (deltaMs >= 0L) "+10s" else "-10s"
-                                    statusToastTick++
-                                    interactionTick++
+                                onTvScrubStep = { forward, isRepeat ->
+                                    stepTvScrub(forward = forward, isRepeat = isRepeat)
                                 },
+                                onTvScrubRelease = {
+                                    tvScrubKeyHeld = false
+                                },
+                                onTvScrubConfirm = {
+                                    if (tvScrubActive) {
+                                        commitTvScrubNow()
+                                    } else {
+                                        interactionTick++
+                                        onTogglePlayPause()
+                                    }
+                                },
+                                focusRequester = seekBarFocusRequester,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(26.dp)
+                                    .height(28.dp)
                             )
                             Text(
                                 text = formatPlayerTime(safeDuration),
@@ -1744,7 +1936,7 @@ internal fun CinedorPlayerControlsOverlay(
                             positionMs = effectivePos,
                             bufferedMs = bufferedPositionMs,
                             durationMs = safeDuration,
-                            isScrubbing = isScrubbing,
+                            isScrubbing = isScrubbing || tvScrubActive,
                             onScrubStart = { targetMs ->
                                 isScrubbing = true
                                 scrubPositionMs = targetMs
@@ -1756,26 +1948,34 @@ internal fun CinedorPlayerControlsOverlay(
                                 onSeekTo(targetMs)
                                 interactionTick++
                             },
-                            onStepSeek = { deltaMs ->
-                                onSeekBy(deltaMs)
-                                statusToastText = if (deltaMs >= 0L) "+10s" else "-10s"
-                                statusToastTick++
-                                interactionTick++
+                            onTvScrubStep = { forward, isRepeat ->
+                                stepTvScrub(forward = forward, isRepeat = isRepeat)
                             },
+                            onTvScrubRelease = {
+                                tvScrubKeyHeld = false
+                            },
+                            onTvScrubConfirm = {
+                                if (tvScrubActive) {
+                                    commitTvScrubNow()
+                                } else {
+                                    interactionTick++
+                                    onTogglePlayPause()
+                                }
+                            },
+                            focusRequester = seekBarFocusRequester,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(22.dp)
+                                .height(24.dp)
                         )
                     }
                 }
             }
         }
 
-        // Modern Vertical Edge Brightness Slider (Left Edge — visible on swipe, tap Sun icon, or touch fullscreen)
+        // Modern Vertical Edge Brightness Slider (Left Edge — shown ONLY while swiping brightness or tapping Sun icon)
         val showBrightnessVerticalHud = !settingsDrawerOpen && !isLocked && (
             activeHudType == GestureHudType.BRIGHTNESS ||
-                pinnedBrightnessSlider ||
-                (!isTvDevice && isFullscreen && effectiveControlsVisible)
+                pinnedBrightnessSlider
             )
         VerticalEdgeMeterHud(
             visible = showBrightnessVerticalHud,
@@ -1790,18 +1990,21 @@ internal fun CinedorPlayerControlsOverlay(
             },
             onInteractionFinished = {
                 isDraggingVerticalHud = false
+                pinnedBrightnessSlider = false
                 hudHideTick++
             },
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
-                .padding(start = if (isFullscreen) 18.dp else 10.dp)
+                .padding(
+                    start = if (isFullscreen) 18.dp else 10.dp,
+                    bottom = if (isFullscreen) 44.dp else 0.dp
+                )
         )
 
-        // Modern Vertical Edge Volume Slider (Right Edge — visible on swipe, mute toggle, or touch fullscreen)
+        // Modern Vertical Edge Volume Slider (Right Edge — shown ONLY while swiping sound or tapping Mute/Volume)
         val showVolumeVerticalHud = !settingsDrawerOpen && !isLocked && (
-            activeHudType == GestureHudType.VOLUME ||
-                (!isTvDevice && isFullscreen && effectiveControlsVisible)
+            activeHudType == GestureHudType.VOLUME
             )
         VerticalEdgeMeterHud(
             visible = showVolumeVerticalHud,
@@ -1821,7 +2024,10 @@ internal fun CinedorPlayerControlsOverlay(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
-                .padding(end = if (isFullscreen) 18.dp else 10.dp)
+                .padding(
+                    end = if (isFullscreen) 18.dp else 10.dp,
+                    bottom = if (isFullscreen) 44.dp else 0.dp
+                )
         )
 
         // Netflix-style One-Tap "Skip Intro (+85s)" pill: appears cleanly for 5s inside 8s..90s intro window
@@ -2227,7 +2433,10 @@ private fun SleekVideoSeekBar(
     onScrubStart: (Long) -> Unit,
     onScrubMove: (Long) -> Unit,
     onScrubEnd: (Long) -> Unit,
-    onStepSeek: ((Long) -> Unit)? = null,
+    onTvScrubStep: ((forward: Boolean, isRepeat: Boolean) -> Unit)? = null,
+    onTvScrubRelease: (() -> Unit)? = null,
+    onTvScrubConfirm: (() -> Unit)? = null,
+    focusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     var widthPx by remember { mutableFloatStateOf(1f) }
@@ -2237,7 +2446,9 @@ private fun SleekVideoSeekBar(
     val latestOnScrubStart by rememberUpdatedState(onScrubStart)
     val latestOnScrubMove by rememberUpdatedState(onScrubMove)
     val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
-    val latestOnStepSeek by rememberUpdatedState(onStepSeek)
+    val latestOnTvScrubStep by rememberUpdatedState(onTvScrubStep)
+    val latestOnTvScrubRelease by rememberUpdatedState(onTvScrubRelease)
+    val latestOnTvScrubConfirm by rememberUpdatedState(onTvScrubConfirm)
 
     val progressFraction = if (durationMs > 0L) {
         (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -2248,24 +2459,39 @@ private fun SleekVideoSeekBar(
 
     Box(
         modifier = modifier
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { isFocused = it.isFocused }
-            .tvFocusHighlight(RoundedCornerShape(8.dp))
-            .focusable()
+            .tvFocusHighlight(RoundedCornerShape(8.dp), CinemaRed)
             .onPreviewKeyEvent { keyEvent ->
-                if (!isFocused || keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                val step = latestOnStepSeek ?: return@onPreviewKeyEvent false
+                if (!isFocused) return@onPreviewKeyEvent false
+                if (keyEvent.type == KeyEventType.KeyUp) {
+                    return@onPreviewKeyEvent when (keyEvent.key) {
+                        Key.DirectionLeft, Key.DirectionRight -> {
+                            latestOnTvScrubRelease?.invoke()
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val isRepeat = keyEvent.nativeKeyEvent.repeatCount > 0
                 when (keyEvent.key) {
                     Key.DirectionLeft -> {
-                        step(-10_000L)
+                        latestOnTvScrubStep?.invoke(false, isRepeat)
                         true
                     }
                     Key.DirectionRight -> {
-                        step(10_000L)
+                        latestOnTvScrubStep?.invoke(true, isRepeat)
+                        true
+                    }
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                        latestOnTvScrubConfirm?.invoke()
                         true
                     }
                     else -> false
                 }
             }
+            .focusable()
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -2290,7 +2516,8 @@ private fun SleekVideoSeekBar(
                         latestOnScrubEnd((dragFraction * latestDurationMs.coerceAtLeast(0L)).toLong())
                     }
                 }
-            },
+            }
+            .testTag("player_video_seekbar"),
         contentAlignment = Alignment.Center
     ) {
         val activeHighlight = isScrubbing || isFocused
@@ -2298,10 +2525,11 @@ private fun SleekVideoSeekBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
+                .padding(horizontal = if (isFocused) 6.dp else 0.dp)
         ) {
             val centerY = size.height / 2f
-            val trackHeight = if (activeHighlight) 5.dp.toPx() else 2.8.dp.toPx()
-            val thumbRadius = if (activeHighlight) 7.5.dp.toPx() else 4.6.dp.toPx()
+            val trackHeight = if (activeHighlight) 5.5.dp.toPx() else 2.8.dp.toPx()
+            val thumbRadius = if (activeHighlight) 8.dp.toPx() else 4.6.dp.toPx()
             val trackTop = centerY - trackHeight / 2f
             val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
 
