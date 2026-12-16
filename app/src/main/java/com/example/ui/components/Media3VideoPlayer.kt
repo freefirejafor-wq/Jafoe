@@ -110,6 +110,7 @@ import com.example.data.model.StreamOption
 import com.example.data.remote.BanglaSubtitleEngine
 import com.example.data.remote.CinePulseApiClient
 import com.example.data.remote.MovieBoxDirectClient
+import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassPillSurface
@@ -742,8 +743,14 @@ fun CinePulseVideoPlayer(
     val playerPrefs = remember(context) {
         context.applicationContext.getSharedPreferences("cinepulse_player_prefs", Context.MODE_PRIVATE)
     }
-    var backgroundAudioEnabled by remember {
-        mutableStateOf(playerPrefs.getBoolean("background_audio_enabled", true))
+    var backgroundAudioEnabled by remember(isTvDevice) {
+        val defaultBg = !isTvDevice
+        val saved = if (playerPrefs.contains("background_audio_enabled")) {
+            playerPrefs.getBoolean("background_audio_enabled", defaultBg)
+        } else {
+            defaultBg
+        }
+        mutableStateOf(saved)
     }
     val latestBackgroundAudio by rememberUpdatedState(backgroundAudioEnabled)
     val latestTitle by rememberUpdatedState(title)
@@ -762,10 +769,11 @@ fun CinePulseVideoPlayer(
             AudioBoostLevel.entries.firstOrNull { it.name == savedName } ?: AudioBoostLevel.OFF
         )
     }
-    var dolbyAudioProfile by remember {
-        val savedProf = playerPrefs.getString("dolby_audio_profile", DolbyAudioProfile.DOLBY_CINEMA.name)
+    var dolbyAudioProfile by remember(isTvDevice) {
+        val defaultProfile = if (isTvDevice) DolbyAudioProfile.OFF else DolbyAudioProfile.DOLBY_CINEMA
+        val savedProf = playerPrefs.getString("dolby_audio_profile", defaultProfile.name)
         mutableStateOf(
-            DolbyAudioProfile.entries.firstOrNull { it.name == savedProf } ?: DolbyAudioProfile.DOLBY_CINEMA
+            DolbyAudioProfile.entries.firstOrNull { it.name == savedProf } ?: defaultProfile
         )
     }
     var lastActiveDolbyProfile by remember {
@@ -1239,6 +1247,11 @@ fun CinePulseVideoPlayer(
         }
     }
 
+    var playerControlsShown by remember { mutableStateOf(true) }
+    val latestPlayerControlsShown by rememberUpdatedState(playerControlsShown)
+    val latestHasExternalSubs by rememberUpdatedState(externalSubCues.isNotEmpty())
+    val latestLiveCueActive by rememberUpdatedState(liveCueOverlayActive)
+
     LaunchedEffect(exoPlayer, stream.url, isMovieLinkBdSource, initialPositionMs) {
         if (exoPlayer == null) return@LaunchedEffect
         var lastSavedAtMs = System.currentTimeMillis()
@@ -1277,12 +1290,16 @@ fun CinePulseVideoPlayer(
                 lastSavedAtMs = now
                 latestOnProgressUpdate(pos, dur, false)
             }
-            delay(250)
+            val pollDelayMs = if (latestPlayerControlsShown || latestHasExternalSubs || latestLiveCueActive) {
+                250L
+            } else {
+                600L
+            }
+            delay(pollDelayMs)
         }
     }
 
     // Independent Sleep Timer (survives caption/quality switches)
-    var playerControlsShown by remember { mutableStateOf(true) }
     val latestExoPlayer by rememberUpdatedState(exoPlayer)
     val latestWebView by rememberUpdatedState(webViewRef)
     val latestYtWebView by rememberUpdatedState(ytWebViewRef)
@@ -1563,26 +1580,36 @@ fun CinePulseVideoPlayer(
                     Typeface.DEFAULT_BOLD
                 )
             }
+            val subBottomPad = if (playerControlsShown && !isInPipMode) {
+                if (isFullscreen) 0.24f else 0.30f
+            } else {
+                0.08f
+            }
+            val subConfigKey = remember(banglaCaptionStyle, subBottomPad, activeSubtitleScale, liveCueOverlayActive) {
+                listOf(banglaCaptionStyle, subBottomPad, activeSubtitleScale, liveCueOverlayActive)
+            }
             AndroidView(
                 factory = { ctx ->
-                    (LayoutInflater.from(ctx).inflate(R.layout.cinedor_player_view, null, false) as PlayerView).apply {
+                    val layoutRes = if (isTvDevice) R.layout.cinedor_player_view_tv else R.layout.cinedor_player_view
+                    (LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView).apply {
                         player = exoPlayer
                         keepScreenOn = true
                         useController = false
                         isClickable = false
                         isFocusable = false
+                        isFocusableInTouchMode = false
+                        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                         resizeMode = targetResizeMode
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                         subtitleView?.apply {
                             setApplyEmbeddedStyles(false)
                             setApplyEmbeddedFontSizes(false)
                             setStyle(banglaCaptionStyle)
-                            setBottomPaddingFraction(
-                                if (playerControlsShown && !isInPipMode) (if (isFullscreen) 0.24f else 0.30f) else 0.08f
-                            )
+                            setBottomPaddingFraction(subBottomPad)
                             setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * activeSubtitleScale)
                             visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
                         }
+                        tag = subConfigKey
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
@@ -1593,20 +1620,23 @@ fun CinePulseVideoPlayer(
                     if (view.player != exoPlayer) {
                         view.player = exoPlayer
                     }
-                    view.keepScreenOn = isPlaying && playbackError == null
-                    view.useController = false
+                    val wantScreenOn = isPlaying && playbackError == null
+                    if (view.keepScreenOn != wantScreenOn) {
+                        view.keepScreenOn = wantScreenOn
+                    }
                     if (view.resizeMode != targetResizeMode) {
                         view.resizeMode = targetResizeMode
                     }
-                    view.subtitleView?.apply {
-                        setApplyEmbeddedStyles(false)
-                        setApplyEmbeddedFontSizes(false)
-                        setStyle(banglaCaptionStyle)
-                        setBottomPaddingFraction(
-                            if (playerControlsShown && !isInPipMode) (if (isFullscreen) 0.24f else 0.30f) else 0.08f
-                        )
-                        setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * activeSubtitleScale)
-                        visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
+                    if (view.tag != subConfigKey) {
+                        view.tag = subConfigKey
+                        view.subtitleView?.apply {
+                            setApplyEmbeddedStyles(false)
+                            setApplyEmbeddedFontSizes(false)
+                            setStyle(banglaCaptionStyle)
+                            setBottomPaddingFraction(subBottomPad)
+                            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * activeSubtitleScale)
+                            visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
+                        }
                     }
                 },
                 onRelease = { view ->
@@ -1656,6 +1686,7 @@ fun CinePulseVideoPlayer(
                         color = Color(0xD909090B),
                         modifier = Modifier
                             .border(0.75.dp, GlassHairline, CircleShape)
+                            .tvFocusHighlight(CircleShape)
                             .clickable {
                                 exoPlayer?.let { p ->
                                     if (p.currentPosition > 0L) preservedPositionMs = p.currentPosition
@@ -1717,7 +1748,8 @@ fun CinePulseVideoPlayer(
                                     captionBypassed = false
                                     retryNonce += 1
                                 }
-                            }
+                            },
+                            modifier = Modifier.tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
@@ -1958,6 +1990,7 @@ fun CinePulseVideoPlayer(
                     .align(Alignment.TopStart)
                     .padding(6.dp)
                     .size(44.dp)
+                    .tvFocusHighlight(CircleShape)
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
@@ -1989,6 +2022,7 @@ fun CinePulseVideoPlayer(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(PureWhite)
+                        .tvFocusHighlight(CircleShape, CinemaRed)
                         .clickable {
                             isEnded = false
                             nextEpisodeCountdownSec = 0
@@ -2008,6 +2042,7 @@ fun CinePulseVideoPlayer(
                     color = TextSecondary,
                     modifier = Modifier
                         .clip(CircleShape)
+                        .tvFocusHighlight(CircleShape)
                         .clickable {
                             isEnded = false
                             nextEpisodeCountdownSec = 0
@@ -2211,80 +2246,95 @@ private fun ChromiumFallbackVideoView(
 
     AndroidView(
         factory = { ctx ->
-            WebView(ctx).apply {
-                setBackgroundColor(android.graphics.Color.BLACK)
-                keepScreenOn = true
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = false
-                    mediaPlaybackRequiresUserGesture = false
-                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    userAgentString = MovieBoxDirectClient.CHROME_USER_AGENT
+            runCatching {
+                WebView(ctx).apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    keepScreenOn = true
+                    isClickable = false
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = false
+                        mediaPlaybackRequiresUserGesture = false
+                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        userAgentString = MovieBoxDirectClient.CHROME_USER_AGENT
+                    }
+                    webChromeClient = WebChromeClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+                    }
+                    addJavascriptInterface(
+                        object {
+                            @JavascriptInterface
+                            fun onPlaying() {
+                                mainHandler.post { latestOnPlaying() }
+                            }
+
+                            @JavascriptInterface
+                            fun onPaused() {
+                                mainHandler.post { latestOnPaused() }
+                            }
+
+                            @JavascriptInterface
+                            fun onEnded() {
+                                mainHandler.post { latestOnEnded() }
+                            }
+
+                            @JavascriptInterface
+                            fun onBuffering(buffering: Boolean) {
+                                mainHandler.post { latestOnBuffering(buffering) }
+                            }
+
+                            @JavascriptInterface
+                            fun onProgress(posMs: Long, durMs: Long, bufMs: Long) {
+                                mainHandler.post { latestOnProgress(posMs, durMs, bufMs) }
+                            }
+
+                            @JavascriptInterface
+                            fun onError(detail: String) {
+                                mainHandler.post { latestOnError(detail) }
+                            }
+                        },
+                        "CinedorBridge"
+                    )
+                    tag = streamUrl
+                    loadDataWithBaseURL(safeBaseUrl, htmlContent, "text/html", "utf-8", null)
+                    holderRef[0] = this
+                    onWebViewReady(this)
                 }
-                webChromeClient = WebChromeClient()
-                webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+            }.getOrElse { err ->
+                mainHandler.post { latestOnError("WebView unavailable: ${err.message ?: "missing system WebView"}") }
+                View(ctx).apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
                 }
-                addJavascriptInterface(
-                    object {
-                        @JavascriptInterface
-                        fun onPlaying() {
-                            mainHandler.post { latestOnPlaying() }
-                        }
-
-                        @JavascriptInterface
-                        fun onPaused() {
-                            mainHandler.post { latestOnPaused() }
-                        }
-
-                        @JavascriptInterface
-                        fun onEnded() {
-                            mainHandler.post { latestOnEnded() }
-                        }
-
-                        @JavascriptInterface
-                        fun onBuffering(buffering: Boolean) {
-                            mainHandler.post { latestOnBuffering(buffering) }
-                        }
-
-                        @JavascriptInterface
-                        fun onProgress(posMs: Long, durMs: Long, bufMs: Long) {
-                            mainHandler.post { latestOnProgress(posMs, durMs, bufMs) }
-                        }
-
-                        @JavascriptInterface
-                        fun onError(detail: String) {
-                            mainHandler.post { latestOnError(detail) }
-                        }
-                    },
-                    "CinedorBridge"
-                )
-                tag = streamUrl
-                loadDataWithBaseURL(safeBaseUrl, htmlContent, "text/html", "utf-8", null)
-                holderRef[0] = this
-                onWebViewReady(this)
             }
         },
-        update = { wv ->
+        update = { view ->
+            val wv = view as? WebView ?: return@AndroidView
             holderRef[0] = wv
             if (wv.tag != streamUrl) {
                 wv.tag = streamUrl
                 wv.loadDataWithBaseURL(safeBaseUrl, htmlContent, "text/html", "utf-8", null)
             }
         },
-        onRelease = { wv ->
+        onRelease = { view ->
+            val wv = view as? WebView ?: return@AndroidView
             onWebViewReady(null)
             holderRef[0] = null
-            wv.stopLoading()
-            wv.removeJavascriptInterface("CinedorBridge")
-            wv.loadUrl("about:blank")
-            wv.destroy()
+            runCatching {
+                wv.stopLoading()
+                wv.removeJavascriptInterface("CinedorBridge")
+                wv.loadUrl("about:blank")
+                wv.destroy()
+            }
         },
         modifier = modifier
     )
@@ -2591,58 +2641,67 @@ private fun YouTubeEmbedPlayerView(
 
     AndroidView(
         factory = { ctx ->
-            object : WebView(ctx) {
-                override fun onWindowVisibilityChanged(visibility: Int) {
-                    val effective = if (latestBackgroundAudio && isAttachedToWindow) View.VISIBLE else visibility
-                    super.onWindowVisibilityChanged(effective)
-                }
-
-                override fun dispatchWindowVisibilityChanged(visibility: Int) {
-                    val effective = if (latestBackgroundAudio && isAttachedToWindow) View.VISIBLE else visibility
-                    super.dispatchWindowVisibilityChanged(effective)
-                }
-            }.apply {
-                setBackgroundColor(android.graphics.Color.BLACK)
-                keepScreenOn = true
-                isClickable = false
-                isFocusable = false
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    mediaPlaybackRequiresUserGesture = false
-                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    // Match native Android Chromium engine cleanly (avoids Desktop UA vs Sec-CH-UA mismatch)
-                    userAgentString = WebSettings.getDefaultUserAgent(ctx)
-                        .replace("; wv)", ")")
-                        .replace("Version/4.0 ", "")
-                }
-                runCatching {
-                    CookieManager.getInstance().setAcceptCookie(true)
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                }
-                addJavascriptInterface(jsBridge, "YtAndroid")
-                webChromeClient = WebChromeClient()
-                webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                        val target = request?.url ?: return false
-                        val urlStr = target.toString()
-                        if (urlStr.contains("youtube.com/embed/") || urlStr.contains("youtube-nocookie.com/embed/")) {
-                            return false
-                        }
-                        return true
+            runCatching {
+                object : WebView(ctx) {
+                    override fun onWindowVisibilityChanged(visibility: Int) {
+                        val effective = if (latestBackgroundAudio && isAttachedToWindow) View.VISIBLE else visibility
+                        super.onWindowVisibilityChanged(effective)
                     }
+
+                    override fun dispatchWindowVisibilityChanged(visibility: Int) {
+                        val effective = if (latestBackgroundAudio && isAttachedToWindow) View.VISIBLE else visibility
+                        super.dispatchWindowVisibilityChanged(effective)
+                    }
+                }.apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    keepScreenOn = true
+                    isClickable = false
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        mediaPlaybackRequiresUserGesture = false
+                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        // Match native Android Chromium engine cleanly (avoids Desktop UA vs Sec-CH-UA mismatch)
+                        userAgentString = WebSettings.getDefaultUserAgent(ctx)
+                            .replace("; wv)", ")")
+                            .replace("Version/4.0 ", "")
+                    }
+                    runCatching {
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    }
+                    addJavascriptInterface(jsBridge, "YtAndroid")
+                    webChromeClient = WebChromeClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                            val target = request?.url ?: return false
+                            val urlStr = target.toString()
+                            if (urlStr.contains("youtube.com/embed/") || urlStr.contains("youtube-nocookie.com/embed/")) {
+                                return false
+                            }
+                            return true
+                        }
+                    }
+                    tag = videoId.ifBlank { fallbackIframeUrl }
+                    loadDataWithBaseURL("$appOrigin/", htmlPage, "text/html", "utf-8", null)
+                    holderRef[0] = this
+                    latestOnWebViewReady(this)
                 }
-                tag = videoId.ifBlank { fallbackIframeUrl }
-                loadDataWithBaseURL("$appOrigin/", htmlPage, "text/html", "utf-8", null)
-                holderRef[0] = this
-                latestOnWebViewReady(this)
+            }.getOrElse {
+                View(ctx).apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                }
             }
         },
-        update = { wv ->
+        update = { view ->
+            val wv = view as? WebView ?: return@AndroidView
             holderRef[0] = wv
             wv.keepScreenOn = keepScreenAwake
             val key = videoId.ifBlank { fallbackIframeUrl }
@@ -2651,13 +2710,16 @@ private fun YouTubeEmbedPlayerView(
                 wv.loadDataWithBaseURL("$appOrigin/", htmlPage, "text/html", "utf-8", null)
             }
         },
-        onRelease = { wv ->
+        onRelease = { view ->
+            val wv = view as? WebView ?: return@AndroidView
             holderRef[0] = null
             latestOnWebViewReady(null)
-            wv.removeJavascriptInterface("YtAndroid")
-            wv.stopLoading()
-            wv.loadUrl("about:blank")
-            wv.destroy()
+            runCatching {
+                wv.removeJavascriptInterface("YtAndroid")
+                wv.stopLoading()
+                wv.loadUrl("about:blank")
+                wv.destroy()
+            }
         },
         modifier = modifier
     )

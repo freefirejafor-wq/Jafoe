@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,6 +57,7 @@ import com.example.data.model.SeasonInfo
 import com.example.data.model.StaffDetail
 import com.example.data.model.StreamOption
 import com.example.ui.components.PosterCard
+import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassSoftRim
 import com.example.ui.theme.ObsidianBackground
@@ -91,7 +92,10 @@ internal fun ResourceInfoDialog(onDismiss: () -> Unit) {
             )
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.tvFocusHighlight(RoundedCornerShape(8.dp))
+            ) {
                 Text("Got it", color = PureWhite, fontWeight = FontWeight.Bold)
             }
         }
@@ -150,6 +154,7 @@ internal fun StreamQualitySheet(
                                 color = if (isSelected) PureWhite.copy(alpha = 0.55f) else GlassSoftRim,
                                 shape = RoundedCornerShape(12.dp)
                             )
+                            .tvFocusHighlight(RoundedCornerShape(12.dp))
                             .clickable {
                                 onSelectStream(opt)
                                 onDismiss()
@@ -264,6 +269,7 @@ internal fun LanguageDubSheet(
                                 color = if (isSelected) PureWhite.copy(alpha = 0.55f) else GlassSoftRim,
                                 shape = RoundedCornerShape(12.dp)
                             )
+                            .tvFocusHighlight(RoundedCornerShape(12.dp))
                             .clickable {
                                 onDismiss()
                                 if (!isSelected) onSelectDub(dub)
@@ -350,6 +356,7 @@ internal fun SeasonPickerSheet(
                                 color = if (isSelected) PureWhite.copy(alpha = 0.55f) else GlassSoftRim,
                                 shape = RoundedCornerShape(12.dp)
                             )
+                            .tvFocusHighlight(RoundedCornerShape(12.dp))
                             .clickable {
                                 onDismiss()
                                 if (!isSelected) onSelectSeason(se)
@@ -516,6 +523,7 @@ internal fun DownloadQualitySheet(
                                 .fillMaxWidth()
                                 .padding(vertical = 5.dp)
                                 .border(0.9.dp, GlassSoftRim, RoundedCornerShape(14.dp))
+                                .tvFocusHighlight(RoundedCornerShape(14.dp))
                                 .clickable {
                                     onDismiss()
                                     onDownloadStream(opt)
@@ -696,7 +704,10 @@ internal fun StaffProfileSheet(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             contentPadding = PaddingValues(bottom = 16.dp)
                         ) {
-                            items(staff.works.take(12), key = { "${it.source}:${it.id}:${it.title}" }) { work ->
+                            itemsIndexed(
+                                staff.works.take(12),
+                                key = { idx, work -> "work_${work.source}_${work.id}_$idx" }
+                            ) { _, work ->
                                 PosterCard(
                                     item = work,
                                     cardWidth = 114.dp,

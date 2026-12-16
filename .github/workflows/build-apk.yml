@@ -174,15 +174,17 @@ jobs:
             gh release upload "$RELEASE_TAG" CineNova-release.apk -R "$RELEASE_REPO" --clobber
             gh release edit "$RELEASE_TAG" -R "$RELEASE_REPO" --title "CineNova $RELEASE_TAG" --notes "$NOTES" --latest
           else
-            PREV_MSI_URL=$(gh release view -R "$RELEASE_REPO" --json assets -q '.assets[] | select(.name=="CineNova-Windows-Setup.msi") | .url' 2>/dev/null || true)
+            PREV_TAG=$(gh release view -R "$RELEASE_REPO" --json tagName -q .tagName 2>/dev/null || true)
             gh release create "$RELEASE_TAG" CineNova-release.apk \
               -R "$RELEASE_REPO" \
               --target main \
               --title "CineNova $RELEASE_TAG" \
               --notes "$NOTES" \
               --latest
-            if [ -n "$PREV_MSI_URL" ]; then
-              curl -fsSL "$PREV_MSI_URL" -o CineNova-Windows-Setup.msi && gh release upload "$RELEASE_TAG" CineNova-Windows-Setup.msi -R "$RELEASE_REPO" --clobber || true
+            if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$RELEASE_TAG" ]; then
+              if gh release download "$PREV_TAG" -R "$RELEASE_REPO" -p "CineNova-Windows-Setup.msi" -O CineNova-Windows-Setup.msi 2>/dev/null; then
+                gh release upload "$RELEASE_TAG" CineNova-Windows-Setup.msi -R "$RELEASE_REPO" --clobber || true
+              fi
             fi
           fi
 

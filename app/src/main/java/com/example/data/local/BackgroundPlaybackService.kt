@@ -51,6 +51,7 @@ class BackgroundPlaybackService : Service() {
     private var currentArtworkUrl: String = ""
     private var currentArtworkBitmap: Bitmap? = null
     private var loadingArtworkUrl: String = ""
+    private var isForegroundActive: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -58,8 +59,32 @@ class BackgroundPlaybackService : Service() {
         initMediaSession()
     }
 
+    private fun promoteToForegroundIfNeeded(): Boolean {
+        if (isForegroundActive) return true
+        val notification = buildMediaNotification()
+        val ok = runCatching {
+            val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+        }.onFailure { err ->
+            Log.w(TAG, "Foreground media start failed: ${err.message}")
+        }.isSuccess
+        if (ok) {
+            isForegroundActive = true
+            isServiceRunning = true
+        }
+        return ok
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        if (intent == null) {
+            stopSelfSafely()
+            return START_NOT_STICKY
+        }
+        when (intent.action) {
             ACTION_STOP -> {
                 PipPlaybackBridge.onStopBackgroundPlayback?.invoke()
                 stopSelfSafely()
@@ -69,15 +94,15 @@ class BackgroundPlaybackService : Service() {
                 PipPlaybackBridge.onTogglePlayPause?.invoke()
                 currentIsPlaying = !currentIsPlaying
                 updateSessionAndNotification()
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_REWIND -> {
                 PipPlaybackBridge.onSeekBy?.invoke(-10_000L)
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_FORWARD -> {
                 PipPlaybackBridge.onSeekBy?.invoke(10_000L)
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_UPDATE_STATE -> {
                 val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
@@ -104,40 +129,36 @@ class BackgroundPlaybackService : Service() {
 
                 updateWakeLock(currentIsPlaying)
                 updateMediaSessionState()
-                if (metaChanged) {
+                if (!isForegroundActive) {
+                    if (!promoteToForegroundIfNeeded()) {
+                        stopSelfSafely()
+                        return START_NOT_STICKY
+                    }
+                } else if (metaChanged) {
                     val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                     runCatching { mgr?.notify(NOTIFICATION_ID, buildMediaNotification()) }
                 }
-                return START_STICKY
+                return START_NOT_STICKY
             }
             else -> {
-                val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
-                val subtitle = intent?.getStringExtra(EXTRA_SUBTITLE)?.takeIf { it.isNotBlank() }
-                val artUrl = intent?.getStringExtra(EXTRA_ARTWORK_URL)?.trim().orEmpty()
+                val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
+                val subtitle = intent.getStringExtra(EXTRA_SUBTITLE)?.takeIf { it.isNotBlank() }
+                val artUrl = intent.getStringExtra(EXTRA_ARTWORK_URL)?.trim().orEmpty()
                 if (title != null) currentTitle = title
                 if (subtitle != null) currentSubtitle = subtitle
-                currentPositionMs = intent?.getLongExtra(EXTRA_POSITION_MS, 0L)?.coerceAtLeast(0L) ?: 0L
-                currentDurationMs = intent?.getLongExtra(EXTRA_DURATION_MS, 0L)?.coerceAtLeast(0L) ?: 0L
-                currentIsPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, true) ?: true
+                currentPositionMs = intent.getLongExtra(EXTRA_POSITION_MS, 0L).coerceAtLeast(0L)
+                currentDurationMs = intent.getLongExtra(EXTRA_DURATION_MS, 0L).coerceAtLeast(0L)
+                currentIsPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, true)
                 if (artUrl.isNotBlank() && artUrl != currentArtworkUrl) {
                     loadArtworkAsync(artUrl)
                 }
-                isServiceRunning = true
                 updateWakeLock(currentIsPlaying)
-                val notification = buildMediaNotification()
-                runCatching {
-                    val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                    } else {
-                        0
-                    }
-                    ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
-                }.onFailure { err ->
-                    Log.w(TAG, "Foreground media start failed: ${err.message}")
+                if (!promoteToForegroundIfNeeded()) {
                     stopSelfSafely()
+                    return START_NOT_STICKY
                 }
                 updateMediaSessionState()
-                return START_STICKY
+                return START_NOT_STICKY
             }
         }
     }
@@ -414,6 +435,7 @@ class BackgroundPlaybackService : Service() {
     }
 
     private fun stopSelfSafely() {
+        isForegroundActive = false
         isServiceRunning = false
         updateWakeLock(false)
         runCatching {

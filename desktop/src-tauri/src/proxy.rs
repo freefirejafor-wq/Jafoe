@@ -154,7 +154,15 @@ async fn handle_proxy(
         builder = builder.header("Content-Length", cl);
     }
 
-    builder.body(Body::from_stream(resp.bytes_stream())).unwrap()
+    builder
+        .body(Body::from_stream(resp.bytes_stream()))
+        .unwrap_or_else(|_| {
+            Response::builder()
+                .status(StatusCode::BAD_GATEWAY)
+                .header("Access-Control-Allow-Origin", "*")
+                .body(Body::from("Stream proxy error"))
+                .unwrap()
+        })
 }
 
 async fn handle_subtitle(
@@ -162,6 +170,13 @@ async fn handle_subtitle(
     Query(q): Query<ProxyQuery>,
 ) -> Response {
     let target = q.url.trim();
+    if !target.starts_with("http://") && !target.starts_with("https://") {
+        return Response::builder()
+            .status(StatusCode::BAD_REQUEST)
+            .header("Access-Control-Allow-Origin", "*")
+            .body(Body::from("WEBVTT\n\n"))
+            .unwrap();
+    }
     let mut req = state.client.get(target).header("User-Agent", DEFAULT_UA);
     if let Some(ref r) = q.referer {
         if !r.is_empty() {

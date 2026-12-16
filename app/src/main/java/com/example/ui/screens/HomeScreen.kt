@@ -92,6 +92,9 @@ import com.example.ui.components.SectionHeaderRow
 import com.example.ui.components.ShimmerPosterRow
 import com.example.ui.components.SportsMatchCard
 import com.example.ui.components.UpcomingReleaseCard
+import com.example.ui.components.isAndroidTvDevice
+import com.example.ui.components.tvFocusHighlight
+import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassPillSurface
@@ -178,7 +181,9 @@ fun HomeScreen(
         (homeState.feedState is UiState.Loading || heroBanners.isNotEmpty())
 
     val context = LocalContext.current
-    LaunchedEffect(successFeed, heroBanners) {
+    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
+    LaunchedEffect(successFeed, heroBanners, isTvDevice) {
+        if (isTvDevice) return@LaunchedEffect
         val feed = successFeed ?: return@LaunchedEffect
         val loader = Coil.imageLoader(context)
         heroBanners.take(2).forEach { banner ->
@@ -643,7 +648,8 @@ fun HomeScreen(
                                                 border = BorderStroke(0.9.dp, GlassHairline),
                                                 onClick = {
                                                     if (!homeState.isLoadingMoreHomeTab) onLoadMoreHomeTab()
-                                                }
+                                                },
+                                                modifier = Modifier.tvFocusHighlight(CircleShape)
                                             ) {
                                                 Row(
                                                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
@@ -1113,7 +1119,10 @@ fun HomeScreen(
                                             .distinctBy { it.title.lowercase().trim() }
                                             .distinctBy { it.id }
 
-                                        items(combinedHomeSections, key = { it.id }) { section ->
+                                        itemsIndexed(
+                                            combinedHomeSections,
+                                            key = { idx, section -> "sec_${section.id}_$idx" }
+                                        ) { _, section ->
                                             val sectionSubtitle = when (section.id) {
                                                 "curated_kdrama" -> "Acclaimed Korean & Asian series"
                                                 "curated_bengali" -> "Bangla & Kolkata cinema hits"
@@ -1169,7 +1178,10 @@ fun HomeScreen(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                items(feed.upcomingItems.take(12), key = { "up_${it.id}" }) { item ->
+                                                itemsIndexed(
+                                                    feed.upcomingItems.take(12),
+                                                    key = { idx, item -> "up_${item.id}_$idx" }
+                                                ) { _, item ->
                                                     val docId = sanitizeLocalDocId(item.id, item.title)
                                                     UpcomingReleaseCard(
                                                         item = item,
@@ -1235,7 +1247,8 @@ fun HomeScreen(
                                             border = BorderStroke(0.9.dp, GlassHairline),
                                             onClick = {
                                                 if (!homeState.isLoadingDiscoverMore) onLoadMoreHomeDiscover()
-                                            }
+                                            },
+                                            modifier = Modifier.tvFocusHighlight(CircleShape)
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
@@ -1278,6 +1291,7 @@ fun HomeScreen(
             successFeed = successFeed,
             selectedTab = homeState.selectedTab,
             source = preferences.source,
+            isTvDevice = isTvDevice,
             onCycleSource = onCycleSource,
             onOpenSearch = onOpenSearch,
             onSelectTab = onSelectTab,
@@ -1293,6 +1307,7 @@ private fun FloatingHomeTopBar(
     successFeed: HomeFeed?,
     selectedTab: String,
     source: ContentSource,
+    isTvDevice: Boolean,
     onCycleSource: (ContentSource) -> Unit,
     onOpenSearch: () -> Unit,
     onSelectTab: (String) -> Unit,
@@ -1310,7 +1325,8 @@ private fun FloatingHomeTopBar(
         titles.ifEmpty { listOf("Solo Leveling", "Squid Game", "Demon Slayer", "Avengers: Infinity War") }
     }
     var tickerIndex by remember { mutableIntStateOf(0) }
-    LaunchedEffect(tickerTitles) {
+    LaunchedEffect(tickerTitles, isTvDevice) {
+        if (isTvDevice) return@LaunchedEffect
         while (true) {
             delay(3400)
             tickerIndex = (tickerIndex + 1) % tickerTitles.size
@@ -1369,6 +1385,7 @@ private fun FloatingHomeTopBar(
                 modifier = Modifier
                     .weight(1f)
                     .height(40.dp)
+                    .tvFocusHighlight(RoundedCornerShape(10.dp))
                     .clickable(onClick = onOpenSearch)
                     .testTag("home_search_button")
             ) {
@@ -1386,21 +1403,31 @@ private fun FloatingHomeTopBar(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Box(modifier = Modifier.weight(1f)) {
-                        AnimatedContent(
-                            targetState = tickerTitles[tickerIndex % tickerTitles.size],
-                            transitionSpec = {
-                                (slideInVertically { it } + fadeIn()) togetherWith
-                                    (slideOutVertically { -it } + fadeOut())
-                            },
-                            label = "search_ticker"
-                        ) { currentTitle ->
+                        if (isTvDevice) {
                             Text(
-                                text = currentTitle,
+                                text = "Search movies, series, anime…",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
                                 color = TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        } else {
+                            AnimatedContent(
+                                targetState = tickerTitles[tickerIndex % tickerTitles.size],
+                                transitionSpec = {
+                                    (slideInVertically { it } + fadeIn()) togetherWith
+                                        (slideOutVertically { -it } + fadeOut())
+                                },
+                                label = "search_ticker"
+                            ) { currentTitle ->
+                                Text(
+                                    text = currentTitle,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -1433,6 +1460,10 @@ private fun FloatingHomeTopBar(
                             width = 0.6.dp,
                             color = if (selected) PureWhite else GlassSoftRim,
                             shape = CircleShape
+                        )
+                        .tvFocusHighlight(
+                            shape = CircleShape,
+                            focusBorderColor = if (selected) CinemaRed else PureWhite
                         )
                         .clickable { onSelectTab(tabKey) }
                         .padding(horizontal = 14.dp, vertical = 7.dp)
@@ -1544,6 +1575,7 @@ private fun ModernSubFilterRow(
                         color = if (isSelected) PureWhite.copy(alpha = 0.45f) else GlassSoftRim,
                         shape = RoundedCornerShape(8.dp)
                     )
+                    .tvFocusHighlight(RoundedCornerShape(8.dp))
                     .clickable { onSelect(tab) }
                     .padding(horizontal = 13.dp, vertical = 6.5.dp)
             ) {

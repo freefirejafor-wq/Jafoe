@@ -83,6 +83,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.ui.components.tvFocusHighlight
 import com.example.R
 import com.example.data.local.ContentAlertScheduler
 import com.example.data.local.DownloadStatus
@@ -233,18 +234,24 @@ fun LibraryProfileScreen(
                         IconButton(
                             onClick = { activeSheet = MeSheetType.SETTINGS },
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(ObsidianSurfaceVariant)
-                                .border(0.6.dp, GlassSoftRim, CircleShape)
+                                .tvFocusHighlight(CircleShape)
                                 .testTag("me_top_settings_icon")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = stringResource(R.string.me_settings),
-                                tint = PureWhite,
-                                modifier = Modifier.size(19.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(ObsidianSurfaceVariant)
+                                    .border(0.6.dp, GlassSoftRim, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = stringResource(R.string.me_settings),
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
 

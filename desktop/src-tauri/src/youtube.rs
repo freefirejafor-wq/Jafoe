@@ -67,13 +67,19 @@ async fn fetch_channel_rss(client: &Client, channel_id: &str, is_music: bool) ->
 }
 
 pub async fn fetch_natok_and_music(client: &Client) -> (Vec<MediaItem>, Vec<MediaItem>) {
-    let mut natoks = Vec::new();
-    for ch in NATOK_CHANNELS {
-        natoks.extend(fetch_channel_rss(client, ch, false).await);
-    }
-    let mut songs = Vec::new();
-    for ch in MUSIC_CHANNELS {
-        songs.extend(fetch_channel_rss(client, ch, true).await);
-    }
+    let natok_futs: Vec<_> = NATOK_CHANNELS
+        .iter()
+        .map(|ch| fetch_channel_rss(client, ch, false))
+        .collect();
+    let music_futs: Vec<_> = MUSIC_CHANNELS
+        .iter()
+        .map(|ch| fetch_channel_rss(client, ch, true))
+        .collect();
+    let (natok_lists, music_lists) = tokio::join!(
+        futures_util::future::join_all(natok_futs),
+        futures_util::future::join_all(music_futs)
+    );
+    let natoks = natok_lists.into_iter().flatten().collect();
+    let songs = music_lists.into_iter().flatten().collect();
     (natoks, songs)
 }

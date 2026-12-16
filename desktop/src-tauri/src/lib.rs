@@ -14,6 +14,7 @@ use tokio::sync::Mutex;
 
 pub struct AppState {
     pub client: Client,
+    pub stream_client: Client,
     pub proxy_port: OnceLock<u16>,
     pub proxy_init: Mutex<()>,
 }
@@ -27,8 +28,16 @@ impl AppState {
             .build()
             .unwrap_or_else(|_| Client::new());
 
+        // Dedicated streaming/download client with NO total request timeout so long movies & downloads never cut off at 25s
+        let stream_client = Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::limited(8))
+            .build()
+            .unwrap_or_else(|_| Client::new());
+
         Self {
             client,
+            stream_client,
             proxy_port: OnceLock::new(),
             proxy_init: Mutex::new(()),
         }
@@ -42,7 +51,7 @@ impl AppState {
         if let Some(&p) = self.proxy_port.get() {
             return p;
         }
-        let port = proxy::start_proxy_server(self.client.clone()).await;
+        let port = proxy::start_proxy_server(self.stream_client.clone()).await;
         let _ = self.proxy_port.set(port);
         port
     }
@@ -243,21 +252,28 @@ async fn download_media(
         .await
         .map_err(|e| format!("Failed creating folder: {}", e))?;
 
-    let clean_name: String = filename
+    let base_leaf = std::path::Path::new(&filename)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("CineNova_Video.mp4");
+    let clean_name: String = base_leaf
         .chars()
+        .filter(|c| !c.is_control())
         .map(|c| match c {
             '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
             _ => c,
         })
-        .collect();
-    let clean_name = if clean_name.trim().is_empty() {
+        .collect::<String>()
+        .trim_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_string();
+    let clean_name = if clean_name.is_empty() {
         "CineNova_Video.mp4".to_string()
     } else {
         clean_name
     };
     let dest_path = target_dir.join(&clean_name);
 
-    let mut req = state.client.get(&url);
+    let mut req = state.stream_client.get(&url);
     if let Some(r) = referer.as_deref() {
         if !r.is_empty() {
             req = req.header("Referer", r);

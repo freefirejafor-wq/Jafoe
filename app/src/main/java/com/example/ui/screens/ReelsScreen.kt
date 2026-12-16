@@ -103,6 +103,7 @@ import com.example.ui.components.ReelsHubSkeleton
 import com.example.ui.components.SectionHeaderRow
 import com.example.ui.components.edgePopMediaOkHttpClient
 import com.example.ui.components.findHttpStatusCode
+import com.example.ui.components.isAndroidTvDevice
 import com.example.ui.components.sharedMediaOkHttpClient
 import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
@@ -615,7 +616,7 @@ private fun FullScreenShortsPlayer(
             .fillMaxSize()
             .background(Color.Black)
     ) { page ->
-        val reel = reels[page]
+        val reel = reels.getOrNull(page) ?: return@VerticalPager
         val isActive = pagerState.currentPage == page
         val mediaId = reel.subjectId.ifBlank { reel.id }
         val isSaved = watchlistIds.contains(mediaId) || watchlistIds.contains(reel.id)
@@ -752,7 +753,11 @@ private fun ReelVideoPage(
                 }
 
                 LaunchedEffect(isPausedByUser, player) {
-                    if (isPausedByUser) player.pause() else player.play()
+                    if (isPausedByUser) {
+                        player.pause()
+                    } else if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                        player.play()
+                    }
                 }
 
                 DisposableEffect(player) {
@@ -796,7 +801,12 @@ private fun ReelVideoPage(
 
                 AndroidView(
                     factory = { ctx ->
-                        (LayoutInflater.from(ctx).inflate(R.layout.cinedor_player_view, null, false) as PlayerView).apply {
+                        val layoutRes = if (ctx.isAndroidTvDevice()) {
+                            R.layout.cinedor_player_view_tv
+                        } else {
+                            R.layout.cinedor_player_view
+                        }
+                        (LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView).apply {
                             this.player = player
                             keepScreenOn = true
                             useController = false

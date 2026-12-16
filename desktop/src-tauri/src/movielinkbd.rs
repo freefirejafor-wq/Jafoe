@@ -83,7 +83,10 @@ fn parse_cards(html: &str, base_host: &str, max_items: usize) -> Vec<MediaItem> 
         }
         let start = m.start();
         let next_start = matches.get(i + 1).map(|n| n.start()).unwrap_or(html.len());
-        let end = next_start.min(start + 2400);
+        let mut end = next_start.min(start + 2400).min(html.len());
+        while end < html.len() && !html.is_char_boundary(end) {
+            end += 1;
+        }
         let chunk = &html[start..end];
         if m.as_str().contains(r#"data-18="1""#) {
             continue;

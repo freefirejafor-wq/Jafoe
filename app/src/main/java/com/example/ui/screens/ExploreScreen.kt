@@ -83,6 +83,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import com.example.ui.components.tvFocusHighlight
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -274,7 +275,7 @@ fun ExploreScreen(
                     }
                 },
                 modifier = Modifier
-                    .size(40.dp)
+                    .tvFocusHighlight(CircleShape)
                     .testTag("search_back_button")
             ) {
                 Icon(
@@ -716,7 +717,10 @@ fun ExploreScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(instantRecommendations, key = { "hrec_${it.source}_${it.id}" }) { movie ->
+                            itemsIndexed(
+                                instantRecommendations,
+                                key = { idx, movie -> "hrec_${movie.source}_${movie.id}_$idx" }
+                            ) { _, movie ->
                                 PosterCard(
                                     item = movie,
                                     onClick = {
@@ -976,7 +980,10 @@ fun ExploreScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(visibleChips, key = { it.id }) { chip ->
+                            itemsIndexed(
+                                visibleChips,
+                                key = { idx, chip -> "chip_${chip.id}_$idx" }
+                            ) { _, chip ->
                                 val selected = state.selectedCategoryChip?.id == chip.id
                                 Box(
                                     modifier = Modifier
@@ -1286,10 +1293,10 @@ fun ExploreScreen(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(11.dp)
                                 ) {
-                                    items(
+                                    itemsIndexed(
                                         recommendedFallback,
-                                        key = { "srec_${it.source}_${it.id}" }
-                                    ) { recItem ->
+                                        key = { idx, recItem -> "srec_${recItem.source}_${recItem.id}_$idx" }
+                                    ) { _, recItem ->
                                         PosterCard(
                                             item = recItem,
                                             onClick = { onOpenMedia(recItem) }

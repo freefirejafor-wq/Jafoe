@@ -1,8 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -124,6 +122,15 @@ fun CinedorPosterImage(
     showTitleOnError: Boolean = true
 ) {
     val context = LocalContext.current
+    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
+    val effWidthPx = remember(targetWidthPx, isTvDevice) {
+        if (!isTvDevice) targetWidthPx
+        else if (targetWidthPx <= 600) minOf(targetWidthPx, 260) else minOf(targetWidthPx, 960)
+    }
+    val effHeightPx = remember(targetHeightPx, isTvDevice) {
+        if (!isTvDevice) targetHeightPx
+        else if (targetHeightPx <= 800) minOf(targetHeightPx, 390) else minOf(targetHeightPx, 540)
+    }
     val candidates = remember(primaryUrl, fallbackUrl) {
         listOf(primaryUrl.trim(), fallbackUrl.trim()).filter { it.isNotBlank() }.distinct()
     }
@@ -136,14 +143,14 @@ fun CinedorPosterImage(
         contentAlignment = Alignment.Center
     ) {
         if (activeUrl != null) {
-            val request = remember(activeUrl, targetWidthPx, targetHeightPx) {
+            val request = remember(activeUrl, effWidthPx, effHeightPx, isTvDevice) {
                 ImageRequest.Builder(context)
                     .data(activeUrl)
                     .memoryCacheKey(activeUrl)
                     .diskCacheKey(activeUrl)
-                    .size(targetWidthPx, targetHeightPx)
+                    .size(effWidthPx, effHeightPx)
                     .precision(Precision.AUTOMATIC)
-                    .allowRgb565(false)
+                    .allowRgb565(isTvDevice)
                     .allowHardware(true)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
@@ -213,18 +220,20 @@ fun CinedorPosterImage(
 @Composable
 internal fun Modifier.tvFocusableCard(shape: Shape): Modifier {
     var isFocused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.045f else 1f,
-        animationSpec = tween(durationMillis = 140),
-        label = "tvCardFocusScale"
-    )
     return this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
         .onFocusChanged { isFocused = it.isFocused }
-        .then(if (isFocused) Modifier.border(2.dp, PureWhite, shape) else Modifier)
+        .then(
+            if (isFocused) {
+                Modifier
+                    .graphicsLayer {
+                        scaleX = 1.04f
+                        scaleY = 1.04f
+                    }
+                    .border(2.5.dp, PureWhite, shape)
+            } else {
+                Modifier
+            }
+        )
 }
 
 @Composable
@@ -756,6 +765,10 @@ fun UpcomingReleaseCard(
                     color = if (isReminded) PureWhite else GlassSoftRim,
                     shape = RoundedCornerShape(8.dp)
                 )
+                .tvFocusHighlight(
+                    shape = RoundedCornerShape(8.dp),
+                    focusBorderColor = if (isReminded) CinemaRed else PureWhite
+                )
                 .clickable(onClick = onToggleReminder)
                 .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.Center,
@@ -824,6 +837,7 @@ fun SectionHeaderRow(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
+                    .tvFocusHighlight(RoundedCornerShape(8.dp))
                     .clickable(onClick = onActionClick)
                     .padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
             ) {
@@ -871,24 +885,27 @@ fun EditorialSpotlightCard(
         }.joinToString(" • ")
     }
 
+    val context = LocalContext.current
+    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .aspectRatio(1.55f)
-            .tvFocusableCard(cardShape)
+            .then(if (!isTvDevice) Modifier.tvFocusableCard(cardShape) else Modifier)
             .clip(cardShape)
             .background(ObsidianCard)
             .border(0.75.dp, GlassHairline, cardShape)
-            .clickable(onClick = onPlayClick)
+            .then(if (!isTvDevice) Modifier.clickable(onClick = onPlayClick) else Modifier)
             .testTag("editorial_spotlight_card")
     ) {
         CinedorPosterImage(
             primaryUrl = item.backdropUrl.ifBlank { item.posterUrl },
             fallbackUrl = item.posterUrl,
             title = item.title,
-            targetWidthPx = 1280,
-            targetHeightPx = 820,
+            targetWidthPx = if (isTvDevice) 960 else 1280,
+            targetHeightPx = if (isTvDevice) 540 else 820,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -1009,7 +1026,8 @@ fun EditorialSpotlightCard(
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = PureWhite,
-                    onClick = onPlayClick
+                    onClick = onPlayClick,
+                    modifier = Modifier.tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
@@ -1038,6 +1056,7 @@ fun EditorialSpotlightCard(
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color.White.copy(alpha = 0.14f))
                         .border(0.7.dp, GlassHairline, RoundedCornerShape(10.dp))
+                        .tvFocusHighlight(RoundedCornerShape(10.dp))
                         .clickable(onClick = onToggleWatchlist),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1110,6 +1129,7 @@ fun ApiErrorOrKeyCard(
                 modifier = Modifier
                     .height(44.dp)
                     .clip(RoundedCornerShape(10.dp))
+                    .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
                     .clickable(onClick = onRetry)
                     .testTag("retry_api_button")
             ) {

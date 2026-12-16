@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -155,6 +155,7 @@ internal fun DetailHeaderMetaSection(
                     .clip(CircleShape)
                     .background(ObsidianCard)
                     .border(0.75.dp, GlassSoftRim, CircleShape)
+                    .tvFocusHighlight(CircleShape)
                     .clickable(onClick = onToggleInfo)
                     .padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
             ) {
@@ -269,6 +270,16 @@ internal fun DetailHeaderMetaSection(
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
+                } else if (displayItem.genres.isEmpty() && (detail == null || detail.cast.isEmpty())) {
+                    Text(
+                        text = listOfNotNull(
+                            displayItem.title.takeIf { it.isNotBlank() },
+                            displayItem.year.takeIf { it.isNotBlank() },
+                            displayItem.country.takeIf { it.isNotBlank() }
+                        ).joinToString(" • ").ifBlank { "No additional info available yet." },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
                 }
                 if (detail != null && detail.cast.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(12.dp))
@@ -278,12 +289,18 @@ internal fun DetailHeaderMetaSection(
                         color = TextPrimary
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(detail.cast, key = { it.id }) { member ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        detail.cast.forEach { member ->
                             Column(
                                 modifier = Modifier
                                     .width(68.dp)
                                     .clip(RoundedCornerShape(10.dp))
+                                    .tvFocusHighlight(RoundedCornerShape(10.dp))
                                     .clickable { onOpenStaff(member) }
                                     .padding(vertical = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
@@ -509,9 +526,10 @@ internal fun DetailResourcesSection(
             if (!isSportsLiveItem) {
                 Box(
                     modifier = Modifier
-                        .size(20.dp)
+                        .size(26.dp)
                         .clip(CircleShape)
                         .border(1.dp, TextSecondary.copy(alpha = 0.7f), CircleShape)
+                        .tvFocusHighlight(CircleShape)
                         .clickable(onClick = onOpenResourceInfo)
                         .testTag("detail_resources_info_button"),
                     contentAlignment = Alignment.Center
@@ -841,6 +859,7 @@ internal fun DetailResourcesSection(
                                 if (allEpisodesExpanded) PureWhite else GlassSoftRim,
                                 RoundedCornerShape(10.dp)
                             )
+                            .tvFocusHighlight(RoundedCornerShape(10.dp))
                             .clickable(onClick = onToggleAllEpisodes)
                             .testTag("episodes_all_toggle"),
                         contentAlignment = Alignment.Center
@@ -852,7 +871,10 @@ internal fun DetailResourcesSection(
                         )
                     }
                 }
-                items(currentSeason.episodes, key = { "${it.season}_${it.episode}" }) { ep ->
+                itemsIndexed(
+                    currentSeason.episodes,
+                    key = { idx, ep -> "ep_${ep.season}_${ep.episode}_$idx" }
+                ) { _, ep ->
                     val selected = state.selectedSeason == ep.season && state.selectedEpisode == ep.episode
                     val epDownloadId = buildDownloadId(item.id, item.title, false, ep.season, ep.episode)
                     val epDownloaded = downloads.any { it.id == epDownloadId && it.status == DownloadStatus.COMPLETED }
@@ -866,6 +888,7 @@ internal fun DetailResourcesSection(
                                 if (selected) PureWhite else GlassSoftRim,
                                 RoundedCornerShape(10.dp)
                             )
+                            .tvFocusHighlight(RoundedCornerShape(10.dp))
                             .clickable { onSelectEpisode(ep.season, ep.episode) }
                             .testTag("episode_chip_${ep.season}_${ep.episode}"),
                         contentAlignment = Alignment.Center
@@ -931,9 +954,13 @@ internal fun DetailResourcesSection(
                         color = TextSecondary
                     )
                     if (needsRanges) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(rangeChunks.size) { rIdx ->
-                                val chunk = rangeChunks[rIdx]
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rangeChunks.forEachIndexed { rIdx, chunk ->
                                 val firstNo = chunk.firstOrNull()?.episode ?: (rIdx * chunkSize + 1)
                                 val lastNo = chunk.lastOrNull()?.episode ?: ((rIdx + 1) * chunkSize)
                                 val activeRange = rIdx == safeRangeIdx
@@ -941,11 +968,13 @@ internal fun DetailResourcesSection(
                                     shape = RoundedCornerShape(8.dp),
                                     color = if (activeRange) PureWhite else ObsidianCard,
                                     onClick = { selectedRangeIdx = rIdx },
-                                    modifier = Modifier.border(
-                                        0.7.dp,
-                                        if (activeRange) PureWhite else GlassSoftRim,
-                                        RoundedCornerShape(8.dp)
-                                    )
+                                    modifier = Modifier
+                                        .tvFocusHighlight(RoundedCornerShape(8.dp))
+                                        .border(
+                                            0.7.dp,
+                                            if (activeRange) PureWhite else GlassSoftRim,
+                                            RoundedCornerShape(8.dp)
+                                        )
                                 ) {
                                     Text(
                                         text = "$firstNo–$lastNo",
@@ -970,6 +999,7 @@ internal fun DetailResourcesSection(
                                         if (selected) PureWhite.copy(alpha = 0.55f) else GlassSoftRim,
                                         RoundedCornerShape(10.dp)
                                     )
+                                    .tvFocusHighlight(RoundedCornerShape(10.dp))
                                     .clickable {
                                         onSelectEpisode(ep.season, ep.episode)
                                         onToggleAllEpisodes()
@@ -1039,6 +1069,7 @@ internal fun DetailResourcesSection(
                                                 if (selected) PureWhite else GlassSoftRim,
                                                 RoundedCornerShape(8.dp)
                                             )
+                                            .tvFocusHighlight(RoundedCornerShape(8.dp))
                                             .clickable {
                                                 onSelectEpisode(ep.season, ep.episode)
                                                 onToggleAllEpisodes()
@@ -1084,8 +1115,10 @@ internal fun DetailBottomTabsHeader(
         ) {
             Column(
                 modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .tvFocusHighlight(RoundedCornerShape(8.dp))
                     .clickable { onSelectTab(0) }
-                    .padding(bottom = 2.dp),
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
@@ -1108,8 +1141,10 @@ internal fun DetailBottomTabsHeader(
 
             Column(
                 modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .tvFocusHighlight(RoundedCornerShape(8.dp))
                     .clickable { onSelectTab(1) }
-                    .padding(bottom = 2.dp),
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(verticalAlignment = Alignment.Top) {
@@ -1169,6 +1204,7 @@ internal fun FloatingDownloadCta(
         modifier = modifier
             .padding(bottom = 16.dp)
             .clip(RoundedCornerShape(12.dp))
+            .tvFocusHighlight(RoundedCornerShape(12.dp), CinemaRed)
             .clickable(onClick = onClick)
             .testTag("detail_floating_download_button")
     ) {
@@ -1250,6 +1286,7 @@ private fun ResourceSelectorChip(
                 if (highlighted) PureWhite.copy(alpha = 0.50f) else GlassSoftRim,
                 RoundedCornerShape(10.dp)
             )
+            .tvFocusHighlight(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
     ) {

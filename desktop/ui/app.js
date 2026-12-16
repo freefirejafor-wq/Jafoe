@@ -1,5 +1,37 @@
 const invoke = (cmd, args = {}) => window.__TAURI__.core.invoke(cmd, args);
 
+function safeLoadStorage(key) {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function safeSaveStorage(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (e) {
+    console.warn("Storage write failed:", e);
+  }
+}
+
+function safeDownloadFilename(title, quality) {
+  const cleaned = String(title || "")
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+  const base = cleaned || "CineNova_Video";
+  return `${base}_${quality || "HD"}.mp4`;
+}
+
+function isEpisodicItem(item) {
+  const t = String(item?.mediaType || "").toUpperCase();
+  return t === "TV_SERIES" || t === "SERIES" || t === "ANIME" || t === "DRAMA";
+}
+
 const state = {
   proxyPort: 0,
   source: "all",
@@ -14,9 +46,12 @@ const state = {
   catalogItems: [],
   detailItem: null,
   detailData: null,
+  detailReqId: 0,
   playerItem: null,
   playerSeason: 0,
   playerEpisode: 0,
+  playerReqId: 0,
+  currentStreamIdx: 0,
   streamsResult: null,
   hlsInstance: null,
   audioCtx: null,
@@ -31,8 +66,8 @@ const state = {
   dolbyEnabled: true,
   chromeTimer: null,
   subtitleTrackEl: null,
-  watchlist: JSON.parse(localStorage.getItem("cn_watchlist") || "[]"),
-  history: JSON.parse(localStorage.getItem("cn_history") || "[]"),
+  watchlist: safeLoadStorage("cn_watchlist"),
+  history: safeLoadStorage("cn_history"),
 };
 
 const GENRES = ["All", "Action", "Comedy", "Drama", "Horror", "Thriller", "Romance", "Sci-Fi", "Animation"];
@@ -157,8 +192,9 @@ function bindEvents() {
     if (!state.detailItem) return;
     const item = state.detailItem;
     const seasons = state.detailData?.seasons || [];
-    const firstSe = seasons[0]?.seasonNumber || 0;
-    const firstEp = seasons[0]?.episodes?.[0]?.episode || (item.mediaType === "TV_SERIES" || item.mediaType === "SERIES" || item.mediaType === "ANIME" ? 1 : 0);
+    const episodic = seasons.length > 0 || isEpisodicItem(item);
+    const firstSe = seasons[0]?.seasonNumber || (episodic ? 1 : 0);
+    const firstEp = seasons[0]?.episodes?.[0]?.episode || (episodic ? 1 : 0);
     closeDetail();
     openPlayer(item, firstSe, firstEp);
   });
@@ -171,12 +207,26 @@ function bindEvents() {
 
   el("detailDownloadBtn").addEventListener("click", async () => {
     if (!state.detailItem) return;
+    const item = state.detailItem;
+    if (item.source === "youtube") {
+      return showToast("YouTube streams cannot be downloaded directly.");
+    }
+    const seasons = state.detailData?.seasons || [];
+    const episodic = seasons.length > 0 || isEpisodicItem(item);
+    const dlSe = seasons[0]?.seasonNumber || (episodic ? 1 : 0);
+    const dlEp = seasons[0]?.episodes?.[0]?.episode || (episodic ? 1 : 0);
     showToast("Preparing download stream...");
     try {
-      const res = await invoke("get_streams", { item: state.detailItem, se: 0, ep: 0 });
-      const best = res.streams?.[0];
+      const res = await invoke("get_streams", { item, se: dlSe, ep: dlEp });
+      const streams = res.streams || [];
+      const best =
+        streams.find((s) => String(s.format || "").toUpperCase() !== "HLS" && !String(s.url || "").includes(".m3u8")) ||
+        streams[0];
       if (!best) return showToast("No downloadable stream found.");
-      const safeName = `${state.detailItem.title.replace(/[^\w\s-]/g, "")}_${best.quality || "HD"}.mp4`;
+      if (String(best.format || "").toUpperCase() === "HLS" || String(best.url || "").includes(".m3u8")) {
+        return showToast("This server only offers live HLS playlists; try MovieBox server for MP4 download.");
+      }
+      const safeName = safeDownloadFilename(item.title, best.quality);
       showToast(`Downloading to Downloads/CineNova/${safeName}...`, 4000);
       const savedPath = await invoke("download_media", {
         url: best.url,
@@ -307,7 +357,10 @@ function renderHero() {
     </div>
   `;
 
-  el("heroPlayBtn").addEventListener("click", () => openPlayer(item, 0, item.mediaType === "TV_SERIES" || item.mediaType === "SERIES" ? 1 : 0));
+  el("heroPlayBtn").addEventListener("click", () => {
+    const episodic = isEpisodicItem(item);
+    openPlayer(item, episodic ? 1 : 0, episodic ? 1 : 0);
+  });
   el("heroInfoBtn").addEventListener("click", () => openDetail(item));
   heroEl.querySelectorAll(".hero-dot").forEach((dot) => {
     dot.addEventListener("click", () => {
@@ -400,12 +453,19 @@ async function loadCatalog(append = false) {
 async function loadNatokMusic() {
   const container = el("natokShelves");
   container.innerHTML = `<p style="padding:12px 0;color:#A1A1AA;">Loading Bangla Natok &amp; Songs...</p>`;
-  const feed = state.homeCache["all"] || (await invoke("get_home", { source: "all" }));
-  state.homeCache["all"] = feed;
-  container.innerHTML = "";
-  (feed.sections || [])
-    .filter((s) => /natok|song|drama|music/i.test(s.title))
-    .forEach((s) => container.appendChild(createShelfNode(s.title, s.items)));
+  try {
+    const feed = state.homeCache["all"] || (await invoke("get_home", { source: "all" }));
+    state.homeCache["all"] = feed;
+    container.innerHTML = "";
+    const matched = (feed.sections || []).filter((s) => /natok|song|drama|music/i.test(s.title) && s.items?.length);
+    if (!matched.length) {
+      container.innerHTML = `<p style="padding:12px 0;color:#A1A1AA;">No Natok or Music items available right now. Try refreshing.</p>`;
+      return;
+    }
+    matched.forEach((s) => container.appendChild(createShelfNode(s.title, s.items)));
+  } catch (err) {
+    container.innerHTML = `<p style="padding:12px 0;color:#EF4444;">Failed loading Natok &amp; Music: ${escapeHtml(err)}</p>`;
+  }
 }
 
 async function performSearch(query) {
@@ -435,13 +495,13 @@ function toggleWatchlist(item) {
     state.watchlist.unshift(item);
     showToast("Added to My List");
   }
-  localStorage.setItem("cn_watchlist", JSON.stringify(state.watchlist.slice(0, 60)));
+  safeSaveStorage("cn_watchlist", state.watchlist.slice(0, 60));
 }
 
 function addToHistory(item) {
   state.history = state.history.filter((h) => !(h.id === item.id && h.source === item.source));
   state.history.unshift(item);
-  localStorage.setItem("cn_history", JSON.stringify(state.history.slice(0, 40)));
+  safeSaveStorage("cn_history", state.history.slice(0, 40));
 }
 
 function renderMyList() {
@@ -454,6 +514,7 @@ function renderMyList() {
 }
 
 async function openDetail(item) {
+  const reqId = ++state.detailReqId;
   state.detailItem = item;
   state.detailData = null;
   el("detailModal").classList.remove("hidden");
@@ -470,11 +531,14 @@ async function openDetail(item) {
 
   try {
     const detail = await invoke("get_detail", { item });
+    if (reqId !== state.detailReqId || el("detailModal").classList.contains("hidden")) return;
     state.detailData = detail;
     if (detail.item) {
       state.detailItem = detail.item;
       el("detailDesc").textContent = detail.synopsis || detail.item.description || item.description || "Ready to stream in HD.";
       el("detailMeta").textContent = [detail.item.year, genresText(detail.item), detail.item.country].filter(Boolean).join(" • ");
+    } else {
+      el("detailDesc").textContent = detail.synopsis || item.description || "Ready to stream in HD.";
     }
     if (detail.seasons && detail.seasons.length) {
       renderSeasons(detail.seasons);
@@ -490,6 +554,9 @@ async function openDetail(item) {
     }
   } catch (err) {
     console.warn("Detail fetch failed:", err);
+    if (reqId === state.detailReqId) {
+      el("detailDesc").textContent = item.description || "Ready to stream in HD.";
+    }
   }
 }
 
@@ -566,7 +633,7 @@ function bindPlayerEvents() {
     const chosen = state.streamsResult?.streams?.[idx];
     if (chosen) {
       const t = v.currentTime || 0;
-      startVideoStream(chosen, t);
+      startVideoStream(chosen, t, idx);
     }
   });
 
@@ -586,9 +653,30 @@ function bindPlayerEvents() {
 
   el("playerDownloadBtn").addEventListener("click", async () => {
     const idx = Number(el("qualitySelect").value || 0);
-    const chosen = state.streamsResult?.streams?.[idx];
+    const streams = state.streamsResult?.streams || [];
+    const chosen =
+      streams[idx] ||
+      streams.find((s) => String(s.format || "").toUpperCase() !== "HLS" && !String(s.url || "").includes(".m3u8"));
     if (!chosen || !state.playerItem) return showToast("Stream not ready yet.");
-    const safeName = `${state.playerItem.title.replace(/[^\w\s-]/g, "")}_${chosen.quality || "HD"}.mp4`;
+    if (String(chosen.format || "").toUpperCase() === "HLS" || String(chosen.url || "").includes(".m3u8")) {
+      const mp4Alt = streams.find((s) => String(s.format || "").toUpperCase() !== "HLS" && !String(s.url || "").includes(".m3u8"));
+      if (!mp4Alt) return showToast("Current server only provides HLS playlist; direct MP4 download unavailable.");
+      const safeName = safeDownloadFilename(state.playerItem.title, mp4Alt.quality);
+      showToast(`Downloading ${safeName} to Downloads/CineNova...`);
+      try {
+        const saved = await invoke("download_media", {
+          url: mp4Alt.url,
+          filename: safeName,
+          referer: mp4Alt.headers?.Referer || null,
+          userAgent: mp4Alt.headers?.["User-Agent"] || null,
+        });
+        showToast(`Saved: ${saved}`, 5000);
+      } catch (err) {
+        showToast(`Download error: ${err}`);
+      }
+      return;
+    }
+    const safeName = safeDownloadFilename(state.playerItem.title, chosen.quality);
     showToast(`Downloading ${safeName} to Downloads/CineNova...`);
     try {
       const saved = await invoke("download_media", {
@@ -660,7 +748,9 @@ function bindPlayerEvents() {
 }
 
 function handlePlayerKey(e) {
+  const tag = (document.activeElement?.tagName || "").toUpperCase();
   if (e.key === "Escape") return closePlayer();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   if (e.key === " ") {
     e.preventDefault();
     return togglePlayPause();
@@ -671,6 +761,7 @@ function handlePlayerKey(e) {
   if (e.key.toLowerCase() === "m") {
     const v = el("videoEl");
     v.muted = !v.muted;
+    el("muteBtn").textContent = v.muted ? "Muted" : "Vol";
   }
 }
 
@@ -824,10 +915,12 @@ function applyAudioProfile() {
 }
 
 async function openPlayer(item, se = 0, ep = 0) {
+  const reqId = ++state.playerReqId;
   addToHistory(item);
   state.playerItem = item;
   state.playerSeason = se;
   state.playerEpisode = ep;
+  state.currentStreamIdx = 0;
 
   el("playerOverlay").classList.remove("hidden");
   el("playerTitle").textContent = item.title;
@@ -841,13 +934,17 @@ async function openPlayer(item, se = 0, ep = 0) {
   const yt = el("ytContainer");
   delete v.dataset.introMuted;
   v.muted = false;
+  el("muteBtn").textContent = "Vol";
 
   if (item.source === "youtube") {
+    v.pause();
+    v.removeAttribute("src");
     v.classList.add("hidden");
     yt.classList.remove("hidden");
     el("playerSpinner").classList.add("hidden");
     el("qualityWrap").classList.add("hidden");
     el("subtitleWrap").classList.add("hidden");
+    el("playerDownloadBtn").classList.add("hidden");
     const vid = item.id.replace(/^yt_/, "");
     yt.innerHTML = `<iframe src="https://www.youtube.com/embed/${encodeURIComponent(vid)}?autoplay=1&rel=0" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
     return;
@@ -858,11 +955,13 @@ async function openPlayer(item, se = 0, ep = 0) {
   v.classList.remove("hidden");
   el("qualityWrap").classList.remove("hidden");
   el("subtitleWrap").classList.remove("hidden");
+  el("playerDownloadBtn").classList.remove("hidden");
   el("playerStatusText").textContent = "Resolving fastest stream...";
   el("playerSpinner").classList.remove("hidden");
 
   try {
     const res = await invoke("get_streams", { item, se, ep });
+    if (reqId !== state.playerReqId || el("playerOverlay").classList.contains("hidden")) return;
     state.streamsResult = res;
     if (!res.streams || !res.streams.length) {
       el("playerStatusText").textContent = res.errorMessage || "No playable streams found.";
@@ -878,14 +977,33 @@ async function openPlayer(item, se = 0, ep = 0) {
       .map((c, idx) => `<option value="${idx}">${escapeHtml(c.label || c.language || `Sub ${idx + 1}`)}</option>`)
       .join("")}`;
 
-    startVideoStream(res.streams[0], 0);
+    startVideoStream(res.streams[0], 0, 0);
   } catch (err) {
-    el("playerStatusText").textContent = `Error: ${err}`;
+    if (reqId === state.playerReqId) {
+      el("playerStatusText").textContent = `Error: ${err}`;
+    }
   }
 }
 
-function startVideoStream(stream, resumeTime = 0) {
+function tryNextFallbackStream(failedIdx, resumeTime = 0) {
+  const streams = state.streamsResult?.streams || [];
+  const nextIdx = failedIdx + 1;
+  if (nextIdx < streams.length && !el("playerOverlay").classList.contains("hidden")) {
+    el("qualitySelect").value = String(nextIdx);
+    showToast(`Switching to ${streams[nextIdx].label || streams[nextIdx].quality || "backup stream"}...`, 2200);
+    startVideoStream(streams[nextIdx], resumeTime, nextIdx);
+  } else {
+    el("playerStatusText").textContent = "Stream unavailable. Try another quality or server.";
+    el("playerSpinner").classList.remove("hidden");
+  }
+}
+
+function startVideoStream(stream, resumeTime = 0, streamIdx = 0) {
   const v = el("videoEl");
+  const reqId = state.playerReqId;
+  state.currentStreamIdx = streamIdx;
+  v.onloadedmetadata = null;
+  v.onerror = null;
   if (state.hlsInstance) {
     state.hlsInstance.destroy();
     state.hlsInstance = null;
@@ -895,20 +1013,40 @@ function startVideoStream(stream, resumeTime = 0) {
   el("playerStatusText").textContent = `Buffering ${stream.quality || "HD"}...`;
   el("playerSpinner").classList.remove("hidden");
 
-  if (stream.format === "HLS" && window.Hls && window.Hls.isSupported()) {
+  const isHls =
+    String(stream.format || "").toUpperCase() === "HLS" ||
+    String(stream.url || "").toLowerCase().includes(".m3u8");
+
+  if (isHls && window.Hls && window.Hls.isSupported()) {
     const hls = new window.Hls({ maxBufferLength: 30, enableWorker: true });
     state.hlsInstance = hls;
     hls.loadSource(proxiedUrl);
     hls.attachMedia(v);
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+      if (reqId !== state.playerReqId) return;
       if (resumeTime > 0) v.currentTime = resumeTime;
       v.play().catch(() => {});
+    });
+    hls.on(window.Hls.Events.ERROR, (_, data) => {
+      if (reqId !== state.playerReqId || !data?.fatal) return;
+      if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
+        hls.recoverMediaError();
+      } else {
+        hls.destroy();
+        state.hlsInstance = null;
+        tryNextFallbackStream(streamIdx, resumeTime);
+      }
     });
   } else {
     v.src = proxiedUrl;
     v.onloadedmetadata = () => {
+      if (reqId !== state.playerReqId) return;
       if (resumeTime > 0) v.currentTime = resumeTime;
       v.play().catch(() => {});
+    };
+    v.onerror = () => {
+      if (reqId !== state.playerReqId) return;
+      tryNextFallbackStream(streamIdx, resumeTime);
     };
   }
 }
@@ -922,11 +1060,13 @@ function applySubtitleIndex(idx) {
   const cap = state.streamsResult?.captions?.[idx];
   if (!cap) return;
 
+  const activeStream = state.streamsResult?.streams?.[state.currentStreamIdx];
+  const ref = activeStream?.headers?.Referer || "";
   const track = document.createElement("track");
   track.kind = "subtitles";
   track.label = cap.label || cap.language;
   track.srclang = cap.language || "en";
-  track.src = proxySubtitleUrl(cap.url, "");
+  track.src = proxySubtitleUrl(cap.url, ref);
   track.default = true;
   v.appendChild(track);
   track.track.mode = "hidden";
@@ -937,7 +1077,10 @@ function applySubtitleIndex(idx) {
 }
 
 function closePlayer() {
+  state.playerReqId += 1;
   const v = el("videoEl");
+  v.onloadedmetadata = null;
+  v.onerror = null;
   v.pause();
   v.removeAttribute("src");
   v.load();

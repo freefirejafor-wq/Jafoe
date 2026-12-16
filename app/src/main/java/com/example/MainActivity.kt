@@ -72,6 +72,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -109,6 +111,8 @@ import com.example.ui.components.MaintenanceOverlayScreen
 import com.example.ui.components.PipPlaybackBridge
 import com.example.ui.components.RemoteUpdateDialog
 import com.example.ui.components.SecretControlBottomSheet
+import com.example.ui.components.isAndroidTvDevice
+import com.example.ui.components.tvFocusHighlight
 import com.example.ui.screens.DetailPlayerScreen
 import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.ExploreScreen
@@ -128,6 +132,7 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.viewmodel.CinePulseViewModel
 import com.example.ui.viewmodel.UiState
+import kotlinx.coroutines.delay
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -181,14 +186,15 @@ class MainActivity : ComponentActivity() {
             return synchronized(this) {
                 sharedImageLoader?.let { return@synchronized it }
                 val appCtx = context.applicationContext
+                val isTv = appCtx.isAndroidTvDevice()
                 val imageOkHttp = OkHttpClient.Builder()
                     .dispatcher(
                         Dispatcher().apply {
-                            maxRequests = 24
-                            maxRequestsPerHost = 10
+                            maxRequests = if (isTv) 12 else 24
+                            maxRequestsPerHost = if (isTv) 6 else 10
                         }
                     )
-                    .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+                    .connectionPool(ConnectionPool(if (isTv) 8 else 16, 5, TimeUnit.MINUTES))
                     .dns(MovieBoxDirectClient.TENGINE_CDN_DNS)
                     .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
                     .connectTimeout(4, TimeUnit.SECONDS)
@@ -223,17 +229,17 @@ class MainActivity : ComponentActivity() {
 
                 ImageLoader.Builder(appCtx)
                     .okHttpClient(imageOkHttp)
-                    .allowRgb565(false)
+                    .allowRgb565(isTv)
                     .allowHardware(true)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            .maxSizePercent(0.35)
+                            .maxSizePercent(if (isTv) 0.18 else 0.35)
                             .build()
                     }
                     .diskCache {
                         DiskCache.Builder()
                             .directory(appCtx.cacheDir.resolve("cinedor_image_cache"))
-                            .maxSizeBytes(260L * 1024L * 1024L)
+                            .maxSizeBytes(if (isTv) 120L * 1024L * 1024L else 260L * 1024L * 1024L)
                             .build()
                     }
                     .respectCacheHeaders(false)
@@ -286,8 +292,16 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun supportsPip(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return runCatching {
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) &&
+                !applicationContext.isAndroidTvDevice()
+        }.getOrDefault(false)
+    }
+
     private fun buildPipParams(autoEnter: Boolean = canAutoEnterPip): PictureInPictureParams? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        if (!supportsPip()) return null
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
             .setActions(buildPipActions())
@@ -299,7 +313,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshPipParams() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (!supportsPip()) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || isInPipModeState) {
             runCatching {
                 buildPipParams(autoEnter = canAutoEnterPip)?.let { setPictureInPictureParams(it) }
@@ -308,12 +322,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun updateAutoPipConfig(enabled: Boolean) {
-        canAutoEnterPip = enabled
+        canAutoEnterPip = enabled && supportsPip()
         refreshPipParams()
     }
 
     fun tryEnterPipMode(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        if (!supportsPip()) return false
         val params = buildPipParams(autoEnter = canAutoEnterPip) ?: return false
         // Mark PiP active BEFORE enterPictureInPictureMode so ON_PAUSE never pauses playback
         isInPipModeState = true
@@ -339,7 +353,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (canAutoEnterPip && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPipModeState) {
+        if (canAutoEnterPip && supportsPip() && !isInPipModeState) {
             tryEnterPipMode()
         }
     }
@@ -488,13 +502,18 @@ fun CinedorMainShell(
     LaunchedEffect(currentTab) {
         CineNovaAnalytics.logTabView(currentTab.name)
     }
-    var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
+    val shellContext = LocalContext.current
+    val isTvDevice = remember(shellContext) { shellContext.isAndroidTvDevice() }
+    var showLaunchSplash by rememberSaveable { mutableStateOf(!isTvDevice) }
+    LaunchedEffect(isTvDevice) {
+        if (isTvDevice) onSplashFinished()
+    }
     var isShortsFullScreen by remember { mutableStateOf(false) }
     var showSecretControl by remember { mutableStateOf(false) }
     var bypassMaintenanceForOffline by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
-    val shellContext = LocalContext.current
     val shellHaptics = LocalHapticFeedback.current
+    val initialTvNavFocusRequester = remember { FocusRequester() }
 
     // Live Network Connectivity Observer (shows Offline Vault banner & auto-reloads when online returns)
     var isOnline by remember { mutableStateOf(true) }
@@ -651,7 +670,14 @@ fun CinedorMainShell(
             .fillMaxSize()
             .background(ObsidianBackground)
     ) {
-        val useNavRail = maxWidth >= 600.dp
+        val useNavRail = maxWidth >= 600.dp || isTvDevice
+
+        LaunchedEffect(isTvDevice, useNavRail, showLaunchSplash) {
+            if (isTvDevice && useNavRail && !showLaunchSplash) {
+                delay(120L)
+                runCatching { initialTvNavFocusRequester.requestFocus() }
+            }
+        }
 
         Scaffold(
             containerColor = ObsidianBackground,
@@ -694,7 +720,16 @@ fun CinedorMainShell(
                                         unselectedIconColor = TextMuted,
                                         unselectedTextColor = TextMuted
                                     ),
-                                    modifier = Modifier.testTag(tab.tag)
+                                    modifier = Modifier
+                                        .then(
+                                            if (tab == CinedorTab.HOME) {
+                                                Modifier.focusRequester(initialTvNavFocusRequester)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .tvFocusHighlight(RoundedCornerShape(12.dp))
+                                        .testTag(tab.tag)
                                 )
                             }
                         }
@@ -894,6 +929,7 @@ fun CinedorMainShell(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(PureWhite)
+                                    .tvFocusHighlight(CircleShape, CinemaRed)
                                     .clickable {
                                         shellHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         currentTab = CinedorTab.DOWNLOADS

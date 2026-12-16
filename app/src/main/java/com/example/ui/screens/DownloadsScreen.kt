@@ -69,6 +69,7 @@ import com.example.data.model.MediaItem
 import com.example.ui.components.CinedorPosterImage
 import com.example.ui.components.PosterCard
 import com.example.ui.components.SectionHeaderRow
+import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
@@ -742,7 +743,7 @@ private fun DownloadItemCard(
                     isDownloading -> {
                         IconButton(
                             onClick = onPause,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.tvFocusHighlight(CircleShape)
                         ) {
                             Icon(
                                 imageVector = CinedorIcons.Pause,
@@ -755,7 +756,7 @@ private fun DownloadItemCard(
                     !isReady -> {
                         IconButton(
                             onClick = onRetry,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.tvFocusHighlight(CircleShape)
                         ) {
                             Icon(
                                 imageVector = if (isFailed) Icons.Rounded.Refresh else Icons.Rounded.PlayArrow,
@@ -768,7 +769,7 @@ private fun DownloadItemCard(
                 }
                 IconButton(
                     onClick = onDelete,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.tvFocusHighlight(CircleShape)
                 ) {
                     Icon(
                         imageVector = CinedorIcons.DeleteOutline,

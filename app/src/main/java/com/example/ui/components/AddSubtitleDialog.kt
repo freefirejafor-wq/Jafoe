@@ -330,9 +330,9 @@ fun AddSubtitleDialog(
                             )
                         }
 
-                        if (inputError != null) {
+                        inputError?.let { errText ->
                             Text(
-                                text = inputError!!,
+                                text = errText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ErrorRed
                             )
@@ -430,9 +430,9 @@ fun AddSubtitleDialog(
                             )
                         }
 
-                        if (inputError != null) {
+                        inputError?.let { errText ->
                             Text(
-                                text = inputError!!,
+                                text = errText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ErrorRed
                             )

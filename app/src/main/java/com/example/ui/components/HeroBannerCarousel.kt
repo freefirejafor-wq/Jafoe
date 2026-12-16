@@ -80,8 +80,11 @@ fun HeroBannerCarousel(
     if (banners.isEmpty()) return
     val pagerState = rememberPagerState(pageCount = { banners.size })
 
-    LaunchedEffect(banners.size, pagerState.isScrollInProgress) {
-        if (banners.size > 1 && !pagerState.isScrollInProgress) {
+    val context = LocalContext.current
+    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
+
+    LaunchedEffect(banners.size, pagerState.isScrollInProgress, isTvDevice) {
+        if (!isTvDevice && banners.size > 1 && !pagerState.isScrollInProgress) {
             while (true) {
                 delay(6200)
                 if (!pagerState.isScrollInProgress) {
@@ -92,9 +95,8 @@ fun HeroBannerCarousel(
         }
     }
 
-    val context = LocalContext.current
-    LaunchedEffect(pagerState.currentPage, banners) {
-        if (banners.size > 1) {
+    LaunchedEffect(pagerState.currentPage, banners, isTvDevice) {
+        if (!isTvDevice && banners.size > 1) {
             val loader = Coil.imageLoader(context)
             val nextBanner = banners[(pagerState.currentPage + 1) % banners.size]
             val nextUrl = nextBanner.backdropUrl.ifBlank { nextBanner.posterUrl }.trim()
@@ -125,21 +127,21 @@ fun HeroBannerCarousel(
             state = pagerState,
             modifier = Modifier.fillMaxSize()
         ) { page ->
-            val item = banners[page]
+            val item = banners.getOrNull(page) ?: return@HorizontalPager
             val docId = remember(item.id, item.title) { sanitizeLocalDocId(item.id, item.title) }
             val inWatchlist = watchlistIds.contains(item.id) || watchlistIds.contains(docId)
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clickable { onPlayClick(item) }
+                    .then(if (!isTvDevice) Modifier.clickable { onPlayClick(item) } else Modifier)
             ) {
                 CinedorPosterImage(
                     primaryUrl = item.backdropUrl.ifBlank { item.posterUrl },
                     fallbackUrl = item.posterUrl,
                     title = item.title,
-                    targetWidthPx = 1280,
-                    targetHeightPx = 960,
+                    targetWidthPx = if (isTvDevice) 960 else 1280,
+                    targetHeightPx = if (isTvDevice) 540 else 960,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -266,6 +268,7 @@ fun HeroBannerCarousel(
                                 .weight(1.25f)
                                 .height(42.dp)
                                 .clip(RoundedCornerShape(8.dp))
+                                .tvFocusHighlight(RoundedCornerShape(8.dp), CinemaRed)
                                 .clickable { onPlayClick(item) }
                                 .testTag("hero_play_button")
                         ) {
@@ -303,6 +306,7 @@ fun HeroBannerCarousel(
                                 .weight(1f)
                                 .height(42.dp)
                                 .clip(RoundedCornerShape(8.dp))
+                                .tvFocusHighlight(RoundedCornerShape(8.dp))
                                 .clickable { onToggleWatchlist(item) }
                                 .testTag("hero_watchlist_button")
                         ) {

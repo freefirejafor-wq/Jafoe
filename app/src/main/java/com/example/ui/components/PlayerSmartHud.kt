@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,11 +53,16 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -511,6 +517,16 @@ internal fun SmartPlayerSettingsDrawer(
 ) {
     val speedOptions = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f) }
     val sleepOptions = remember { listOf(0, 15, 30, 45, 60) }
+    val context = LocalContext.current
+    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
+    val drawerCloseFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(visible, isTvDevice) {
+        if (visible && isTvDevice) {
+            delay(80L)
+            runCatching { drawerCloseFocusRequester.requestFocus() }
+        }
+    }
 
     AnimatedVisibility(
         visible = visible,
@@ -578,6 +594,8 @@ internal fun SmartPlayerSettingsDrawer(
                             onClick = onDismiss,
                             modifier = Modifier
                                 .size(36.dp)
+                                .focusRequester(drawerCloseFocusRequester)
+                                .tvFocusHighlight(CircleShape)
                                 .testTag("player_settings_close")
                         ) {
                             Icon(
@@ -902,7 +920,10 @@ internal fun SmartPlayerSettingsDrawer(
                                     onClick = { onSelectCaption(null) }
                                 )
                             }
-                            items(captions, key = { it.url }) { track ->
+                            itemsIndexed(
+                                captions,
+                                key = { idx, track -> "hud_cap_${track.id}_${track.url}_$idx" }
+                            ) { _, track ->
                                 SmartSettingPill(
                                     text = track.label,
                                     selected = selectedCaption?.url == track.url,
@@ -1098,6 +1119,10 @@ private fun SmartSettingPill(
                 width = 0.8.dp,
                 color = if (selected) PureWhite else ObsidianBorder,
                 shape = RoundedCornerShape(9.dp)
+            )
+            .tvFocusHighlight(
+                shape = RoundedCornerShape(9.dp),
+                focusBorderColor = if (selected) CinemaRed else PureWhite
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 7.dp),

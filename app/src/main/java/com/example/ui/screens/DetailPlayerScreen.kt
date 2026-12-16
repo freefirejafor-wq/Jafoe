@@ -78,6 +78,7 @@ import com.example.ui.components.ApiErrorOrKeyCard
 import com.example.ui.components.CinePulseVideoPlayer
 import com.example.ui.components.CinedorPosterImage
 import com.example.ui.components.isAndroidTvDevice
+import com.example.ui.components.tvFocusHighlight
 import com.example.ui.components.PosterCard
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.OnPureWhite
@@ -130,38 +131,45 @@ fun DetailPlayerScreen(
     val appName = stringResource(R.string.app_name)
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
     var isFullscreen by rememberSaveable { mutableStateOf(isTvDevice) }
-    var infoExpanded by remember { mutableStateOf(false) }
-    var subtitlesExpanded by remember { mutableStateOf(false) }
-    var allEpisodesExpanded by remember { mutableStateOf(false) }
-    var qualitySheetVisible by remember { mutableStateOf(false) }
-    var languageSheetVisible by remember { mutableStateOf(false) }
-    var resourceInfoDialogVisible by remember { mutableStateOf(false) }
-    var sportsChannelDropdownExpanded by remember { mutableStateOf(false) }
-    var seasonSheetVisible by remember { mutableStateOf(false) }
-    var downloadSheetVisible by remember { mutableStateOf(false) }
-    var addSubtitleDialogVisible by remember { mutableStateOf(false) }
-    var selectedBottomTab by remember { mutableIntStateOf(0) }
+    val activeItemKey = state.selectedItem?.id
+    var infoExpanded by remember(activeItemKey) { mutableStateOf(false) }
+    var subtitlesExpanded by remember(activeItemKey) { mutableStateOf(false) }
+    var allEpisodesExpanded by remember(activeItemKey) { mutableStateOf(false) }
+    var qualitySheetVisible by remember(activeItemKey) { mutableStateOf(false) }
+    var languageSheetVisible by remember(activeItemKey) { mutableStateOf(false) }
+    var resourceInfoDialogVisible by remember(activeItemKey) { mutableStateOf(false) }
+    var sportsChannelDropdownExpanded by remember(activeItemKey) { mutableStateOf(false) }
+    var seasonSheetVisible by remember(activeItemKey) { mutableStateOf(false) }
+    var downloadSheetVisible by remember(activeItemKey) { mutableStateOf(false) }
+    var addSubtitleDialogVisible by remember(activeItemKey) { mutableStateOf(false) }
+    var selectedBottomTab by remember(activeItemKey) { mutableIntStateOf(0) }
     var streamDialogueTranslateEnabled by rememberSaveable { mutableStateOf(false) }
 
     val toggleStreamDialogueTranslate: () -> Unit = {
         streamDialogueTranslateEnabled = !streamDialogueTranslateEnabled
     }
 
-    // Smooth orientation & immersive bar control without flicker on toggle
-    LaunchedEffect(isFullscreen) {
+    // Smooth orientation & immersive bar control without flicker on toggle (skip orientation lock on TV)
+    LaunchedEffect(isFullscreen, isTvDevice) {
         val activity = context.findActivity() ?: return@LaunchedEffect
-        activity.requestedOrientation = if (isFullscreen) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (!isTvDevice) {
+            runCatching {
+                activity.requestedOrientation = if (isFullscreen) {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+            }
         }
         val window = activity.window ?: return@LaunchedEffect
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (isFullscreen) {
-            controller.hide(WindowInsetsCompat.Type.systemBars())
-        } else {
-            controller.show(WindowInsetsCompat.Type.systemBars())
+        runCatching {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (isFullscreen) {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 
@@ -177,12 +185,18 @@ fun DetailPlayerScreen(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(isTvDevice) {
         onDispose {
             val activity = context.findActivity()
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            if (!isTvDevice) {
+                runCatching {
+                    activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+            }
             activity?.window?.let { w ->
-                WindowCompat.getInsetsController(w, w.decorView).show(WindowInsetsCompat.Type.systemBars())
+                runCatching {
+                    WindowCompat.getInsetsController(w, w.decorView).show(WindowInsetsCompat.Type.systemBars())
+                }
             }
         }
     }
@@ -353,6 +367,7 @@ fun DetailPlayerScreen(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(PureWhite)
+                                    .tvFocusHighlight(CircleShape)
                                     .clickable(onClick = onRetryStream)
                                     .padding(horizontal = 20.dp, vertical = 10.dp)
                             ) {
@@ -374,6 +389,7 @@ fun DetailPlayerScreen(
                         .align(Alignment.TopStart)
                         .padding(if (isFullscreen) 14.dp else 4.dp)
                         .size(48.dp)
+                        .tvFocusHighlight(CircleShape)
                         .testTag("detail_back_button")
                 ) {
                     Icon(
@@ -579,7 +595,10 @@ fun DetailPlayerScreen(
                                     )
                                 }
                             } else {
-                                items(loadedDetail.comments, key = { it.id }) { comment ->
+                                itemsIndexed(
+                                    loadedDetail.comments,
+                                    key = { idx, comment -> "cmt_${comment.id}_$idx" }
+                                ) { _, comment ->
                                     CommentCard(comment = comment)
                                 }
                             }

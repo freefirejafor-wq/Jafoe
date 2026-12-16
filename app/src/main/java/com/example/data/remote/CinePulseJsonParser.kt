@@ -1344,8 +1344,9 @@ object CinePulseJsonParser {
             }
         }
 
-        // Parse cast/stars
+        // Parse cast/stars (deduplicated so duplicate staffId entries never crash LazyRow when opening Info)
         val cast = mutableListOf<CastMember>()
+        val seenCastKeys = HashSet<String>()
         val castArr = data.optJSONArray("stars")
             ?: data.optJSONArray("cast")
             ?: subject.optJSONArray("stars")
@@ -1355,9 +1356,18 @@ object CinePulseJsonParser {
                 val cObj = castArr.optJSONObject(i) ?: continue
                 val name = cObj.firstNonBlank("name", "title")
                 if (name.isNotBlank()) {
+                    val rawId = cObj.firstNonBlank("staffId", "id")
+                        .takeIf { it.isNotBlank() && it != "0" && !it.equals("null", ignoreCase = true) }
+                        ?: "cast_$i"
+                    val dedupeKey = if (rawId.startsWith("cast_")) {
+                        "name:${name.lowercase().trim()}"
+                    } else {
+                        "id:$rawId"
+                    }
+                    if (!seenCastKeys.add(dedupeKey)) continue
                     cast.add(
                         CastMember(
-                            id = cObj.firstNonBlank("staffId", "id").ifBlank { "cast_$i" },
+                            id = rawId,
                             name = name,
                             role = cObj.firstNonBlank("character", "role", "job"),
                             avatarUrl = cObj.extractImageUrl("avatarUrl", "avatar", "photo", "image")

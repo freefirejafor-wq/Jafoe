@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.provider.Settings
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -378,10 +379,36 @@ internal fun CinedorPlayerControlsOverlay(
     }
     val safeDuration = durationMs.coerceAtLeast(0L)
     val playerFocusRequester = remember { FocusRequester() }
+    val playPauseFocusRequester = remember { FocusRequester() }
+    val unlockFocusRequester = remember { FocusRequester() }
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
-    LaunchedEffect(isTvDevice) {
-        if (isTvDevice) {
-            runCatching { playerFocusRequester.requestFocus() }
+    var rootDirectlyFocused by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = settingsDrawerOpen) {
+        settingsDrawerOpen = false
+        interactionTick++
+    }
+
+    LaunchedEffect(isTvDevice, effectiveControlsVisible, settingsDrawerOpen, isLocked, isBuffering, isPlaying) {
+        if (!isTvDevice || settingsDrawerOpen) return@LaunchedEffect
+        when {
+            isLocked && controlsVisible -> {
+                delay(60L)
+                val moved = runCatching { unlockFocusRequester.requestFocus(); true }.getOrDefault(false)
+                if (!moved) runCatching { playerFocusRequester.requestFocus() }
+            }
+            effectiveControlsVisible -> {
+                delay(60L)
+                val moved = if (!isBuffering || !isPlaying) {
+                    runCatching { playPauseFocusRequester.requestFocus(); true }.getOrDefault(false)
+                } else {
+                    false
+                }
+                if (!moved) runCatching { playerFocusRequester.requestFocus() }
+            }
+            else -> {
+                runCatching { playerFocusRequester.requestFocus() }
+            }
         }
     }
 
@@ -389,6 +416,7 @@ internal fun CinedorPlayerControlsOverlay(
         modifier = modifier
             .fillMaxSize()
             .focusRequester(playerFocusRequester)
+            .onFocusChanged { rootDirectlyFocused = it.isFocused }
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -468,23 +496,58 @@ internal fun CinedorPlayerControlsOverlay(
                     }
                     keyEvent.key == Key.MediaFastForward -> seekWithToast(10_000L, "+10s")
                     keyEvent.key == Key.MediaRewind -> seekWithToast(-10_000L, "-10s")
+                    (keyEvent.key == Key.Back || keyEvent.key == Key.Escape) && latestSettingsOpen -> {
+                        settingsDrawerOpen = false
+                        interactionTick++
+                        true
+                    }
                     keyEvent.key == Key.DirectionCenter ||
                         keyEvent.key == Key.Enter ||
-                        keyEvent.key == Key.NumPadEnter ||
-                        keyEvent.key == Key.DirectionUp ||
+                        keyEvent.key == Key.NumPadEnter -> {
+                        when {
+                            !effectiveControlsVisible && !latestSettingsOpen -> {
+                                controlsVisible = true
+                                interactionTick++
+                                true
+                            }
+                            effectiveControlsVisible && !latestSettingsOpen && rootDirectlyFocused -> {
+                                latestOnTogglePlayPause()
+                                interactionTick++
+                                true
+                            }
+                            else -> {
+                                interactionTick++
+                                false
+                            }
+                        }
+                    }
+                    keyEvent.key == Key.DirectionUp ||
                         keyEvent.key == Key.DirectionDown -> {
                         if (!effectiveControlsVisible && !latestSettingsOpen) {
                             controlsVisible = true
                             interactionTick++
                             true
                         } else {
+                            interactionTick++
                             false
                         }
                     }
-                    keyEvent.key == Key.DirectionLeft ->
-                        if (!effectiveControlsVisible && !latestSettingsOpen) seekWithToast(-10_000L, "-10s") else false
-                    keyEvent.key == Key.DirectionRight ->
-                        if (!effectiveControlsVisible && !latestSettingsOpen) seekWithToast(10_000L, "+10s") else false
+                    keyEvent.key == Key.DirectionLeft -> {
+                        if (!effectiveControlsVisible && !latestSettingsOpen) {
+                            seekWithToast(-10_000L, "-10s")
+                        } else {
+                            interactionTick++
+                            false
+                        }
+                    }
+                    keyEvent.key == Key.DirectionRight -> {
+                        if (!effectiveControlsVisible && !latestSettingsOpen) {
+                            seekWithToast(10_000L, "+10s")
+                        } else {
+                            interactionTick++
+                            false
+                        }
+                    }
                     else -> false
                 }
             }
@@ -788,7 +851,9 @@ internal fun CinedorPlayerControlsOverlay(
                     interactionTick++
                 },
                 modifier = Modifier
+                    .focusRequester(unlockFocusRequester)
                     .border(0.85.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                    .tvFocusHighlight(CircleShape)
                     .testTag("player_unlock_button")
             ) {
                 Row(
@@ -895,7 +960,8 @@ internal fun CinedorPlayerControlsOverlay(
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = Color.White.copy(alpha = 0.14f),
-                                onClick = { openPlayerPanel(SmartPanelTab.QUALITY) }
+                                onClick = { openPlayerPanel(SmartPanelTab.QUALITY) },
+                                modifier = Modifier.tvFocusHighlight(RoundedCornerShape(6.dp))
                             ) {
                                 Text(
                                     text = qualBadge,
@@ -914,7 +980,9 @@ internal fun CinedorPlayerControlsOverlay(
                                 shape = RoundedCornerShape(6.dp),
                                 color = CinemaGold.copy(alpha = 0.18f),
                                 onClick = { openPlayerPanel(SmartPanelTab.SPEED) },
-                                modifier = Modifier.border(0.65.dp, CinemaGold.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                                modifier = Modifier
+                                    .border(0.65.dp, CinemaGold.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                                    .tvFocusHighlight(RoundedCornerShape(6.dp))
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp),
@@ -1063,6 +1131,7 @@ internal fun CinedorPlayerControlsOverlay(
                         Box(
                             modifier = Modifier
                                 .size(centerBtnSize)
+                                .focusRequester(playPauseFocusRequester)
                                 .clip(CircleShape)
                                 .background(
                                     Brush.verticalGradient(
@@ -1176,6 +1245,12 @@ internal fun CinedorPlayerControlsOverlay(
                                     onSeekTo(targetMs)
                                     interactionTick++
                                 },
+                                onStepSeek = { deltaMs ->
+                                    onSeekBy(deltaMs)
+                                    statusToastText = if (deltaMs >= 0L) "+10s" else "-10s"
+                                    statusToastTick++
+                                    interactionTick++
+                                },
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(26.dp)
@@ -1246,7 +1321,9 @@ internal fun CinedorPlayerControlsOverlay(
                                             interactionTick++
                                             onNextEpisode()
                                         },
-                                        modifier = Modifier.testTag("player_next_episode_button")
+                                        modifier = Modifier
+                                            .tvFocusHighlight(CircleShape, CinemaRed)
+                                            .testTag("player_next_episode_button")
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
@@ -1348,7 +1425,9 @@ internal fun CinedorPlayerControlsOverlay(
                                         shape = RoundedCornerShape(6.dp),
                                         color = if (selectedCaption != null) PureWhite else Color.White.copy(alpha = 0.14f),
                                         onClick = { openPlayerPanel(SmartPanelTab.SUBTITLES) },
-                                        modifier = Modifier.testTag("player_caption_button")
+                                        modifier = Modifier
+                                            .tvFocusHighlight(RoundedCornerShape(6.dp))
+                                            .testTag("player_caption_button")
                                     ) {
                                         Text(
                                             text = if (isTranslatingBangla) "বাংলা…" else "CC",
@@ -1373,6 +1452,7 @@ internal fun CinedorPlayerControlsOverlay(
                                     },
                                     modifier = Modifier
                                         .size(32.dp)
+                                        .tvFocusHighlight(CircleShape)
                                         .testTag("player_resize_button")
                                 ) {
                                     Icon(
@@ -1421,6 +1501,12 @@ internal fun CinedorPlayerControlsOverlay(
                                 onSeekTo(targetMs)
                                 interactionTick++
                             },
+                            onStepSeek = { deltaMs ->
+                                onSeekBy(deltaMs)
+                                statusToastText = if (deltaMs >= 0L) "+10s" else "-10s"
+                                statusToastTick++
+                                interactionTick++
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(22.dp)
@@ -1430,11 +1516,11 @@ internal fun CinedorPlayerControlsOverlay(
             }
         }
 
-        // Modern Vertical Edge Brightness Slider (Left Edge — visible on swipe, tap Sun icon, or fullscreen controls)
+        // Modern Vertical Edge Brightness Slider (Left Edge — visible on swipe, tap Sun icon, or touch fullscreen)
         val showBrightnessVerticalHud = !settingsDrawerOpen && !isLocked && (
             activeHudType == GestureHudType.BRIGHTNESS ||
                 pinnedBrightnessSlider ||
-                (isFullscreen && effectiveControlsVisible)
+                (!isTvDevice && isFullscreen && effectiveControlsVisible)
             )
         VerticalEdgeMeterHud(
             visible = showBrightnessVerticalHud,
@@ -1458,10 +1544,10 @@ internal fun CinedorPlayerControlsOverlay(
                 .padding(start = if (isFullscreen) 18.dp else 10.dp)
         )
 
-        // Modern Vertical Edge Volume Slider (Right Edge — visible on swipe, mute toggle, or fullscreen controls)
+        // Modern Vertical Edge Volume Slider (Right Edge — visible on swipe, mute toggle, or touch fullscreen)
         val showVolumeVerticalHud = !settingsDrawerOpen && !isLocked && (
             activeHudType == GestureHudType.VOLUME ||
-                (isFullscreen && effectiveControlsVisible)
+                (!isTvDevice && isFullscreen && effectiveControlsVisible)
             )
         VerticalEdgeMeterHud(
             visible = showVolumeVerticalHud,
@@ -1530,6 +1616,7 @@ internal fun CinedorPlayerControlsOverlay(
                 },
                 modifier = Modifier
                     .border(0.75.dp, Color.Black.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                    .tvFocusHighlight(RoundedCornerShape(8.dp), CinemaRed)
                     .testTag("player_skip_intro_button")
             ) {
                 Row(
@@ -1667,6 +1754,7 @@ private fun GlassTopIconButton(
             .size(36.dp)
             .clip(CircleShape)
             .background(if (active) PureWhite else Color.Transparent)
+            .tvFocusHighlight(CircleShape)
             .testTag(testTag)
     ) {
         Icon(
@@ -1732,14 +1820,17 @@ private fun SleekVideoSeekBar(
     onScrubStart: (Long) -> Unit,
     onScrubMove: (Long) -> Unit,
     onScrubEnd: (Long) -> Unit,
+    onStepSeek: ((Long) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var widthPx by remember { mutableFloatStateOf(1f) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
+    var isFocused by remember { mutableStateOf(false) }
     val latestDurationMs by rememberUpdatedState(durationMs)
     val latestOnScrubStart by rememberUpdatedState(onScrubStart)
     val latestOnScrubMove by rememberUpdatedState(onScrubMove)
     val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
+    val latestOnStepSeek by rememberUpdatedState(onStepSeek)
 
     val progressFraction = if (durationMs > 0L) {
         (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -1750,6 +1841,24 @@ private fun SleekVideoSeekBar(
 
     Box(
         modifier = modifier
+            .onFocusChanged { isFocused = it.isFocused }
+            .tvFocusHighlight(RoundedCornerShape(8.dp))
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                if (!isFocused || keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val step = latestOnStepSeek ?: return@onPreviewKeyEvent false
+                when (keyEvent.key) {
+                    Key.DirectionLeft -> {
+                        step(-10_000L)
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        step(10_000L)
+                        true
+                    }
+                    else -> false
+                }
+            }
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -1777,14 +1886,15 @@ private fun SleekVideoSeekBar(
             },
         contentAlignment = Alignment.Center
     ) {
+        val activeHighlight = isScrubbing || isFocused
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
         ) {
             val centerY = size.height / 2f
-            val trackHeight = if (isScrubbing) 5.dp.toPx() else 2.8.dp.toPx()
-            val thumbRadius = if (isScrubbing) 7.5.dp.toPx() else 4.6.dp.toPx()
+            val trackHeight = if (activeHighlight) 5.dp.toPx() else 2.8.dp.toPx()
+            val thumbRadius = if (activeHighlight) 7.5.dp.toPx() else 4.6.dp.toPx()
             val trackTop = centerY - trackHeight / 2f
             val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
 
@@ -1820,9 +1930,9 @@ private fun SleekVideoSeekBar(
 
             // Minimal refined scrubber dot (Apple TV+ / Netflix style)
             val thumbX = playedWidth.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius))
-            if (isScrubbing) {
+            if (activeHighlight) {
                 drawCircle(
-                    color = CinemaRed.copy(alpha = 0.28f),
+                    color = CinemaRed.copy(alpha = 0.32f),
                     radius = thumbRadius * 1.65f,
                     center = Offset(thumbX, centerY)
                 )
