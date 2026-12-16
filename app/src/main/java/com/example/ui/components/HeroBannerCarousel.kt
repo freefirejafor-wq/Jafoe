@@ -54,8 +54,12 @@ import com.example.data.local.sanitizeLocalDocId
 import com.example.data.model.MediaItem
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaRed
+import com.example.ui.theme.CinemaTintedSurface
+import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.ObsidianBackground
+import com.example.ui.theme.ObsidianBorder
+import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.OnPureWhite
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextPrimary
@@ -255,20 +259,20 @@ fun HeroBannerCarousel(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Flagship Action Row: Crisp Pure White Primary CTA + Translucent Glass Secondary CTA
+                    // Flagship Action Row: CinemaRed Primary Play CTA + Obsidian Glass Wishlist Pill
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = PureWhite,
+                            shape = RoundedCornerShape(14.dp),
+                            color = CinemaRed,
                             modifier = Modifier
                                 .weight(1.25f)
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .tvFocusHighlight(RoundedCornerShape(8.dp), CinemaRed)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .tvFocusHighlight(RoundedCornerShape(14.dp), PureWhite)
                                 .clickable { onPlayClick(item) }
                                 .testTag("hero_play_button")
                         ) {
@@ -280,7 +284,7 @@ fun HeroBannerCarousel(
                                 Icon(
                                     imageVector = Icons.Rounded.PlayArrow,
                                     contentDescription = null,
-                                    tint = OnPureWhite,
+                                    tint = PureWhite,
                                     modifier = Modifier.size(22.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -290,23 +294,23 @@ fun HeroBannerCarousel(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.5.sp
                                     ),
-                                    color = OnPureWhite
+                                    color = PureWhite
                                 )
                             }
                         }
 
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color.White.copy(alpha = 0.13f),
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (inWatchlist) CinemaTintedSurface else ObsidianCard.copy(alpha = 0.86f),
                             border = BorderStroke(
-                                0.75.dp,
-                                if (inWatchlist) PureWhite.copy(alpha = 0.50f) else GlassHairline
+                                width = if (inWatchlist) 1.2.dp else 1.dp,
+                                color = if (inWatchlist) CinemaRed else ObsidianBorder
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .tvFocusHighlight(RoundedCornerShape(8.dp))
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .tvFocusHighlight(RoundedCornerShape(14.dp), CinemaRed)
                                 .clickable { onToggleWatchlist(item) }
                                 .testTag("hero_watchlist_button")
                         ) {
@@ -316,14 +320,14 @@ fun HeroBannerCarousel(
                                 horizontalArrangement = Arrangement.Center
                             ) {
                                 Icon(
-                                    imageVector = if (inWatchlist) Icons.Rounded.Check else Icons.Rounded.Add,
+                                    imageVector = if (inWatchlist) CinedorIcons.Bookmark else CinedorIcons.BookmarkBorder,
                                     contentDescription = null,
-                                    tint = PureWhite,
-                                    modifier = Modifier.size(19.dp)
+                                    tint = if (inWatchlist) CinemaRed else PureWhite,
+                                    modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = stringResource(if (inWatchlist) R.string.in_my_list else R.string.my_list),
+                                    text = if (inWatchlist) "Saved" else "Wishlist",
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 14.sp
@@ -339,7 +343,7 @@ fun HeroBannerCarousel(
             }
         }
 
-        // Minimal crisp pagination bars
+        // Minimal crisp crimson pagination bars
         if (banners.size > 1) {
             Row(
                 modifier = Modifier
@@ -351,7 +355,7 @@ fun HeroBannerCarousel(
                 repeat(banners.size) { index ->
                     val active = pagerState.currentPage == index
                     val dotWidth by animateDpAsState(
-                        targetValue = if (active) 20.dp else 5.dp,
+                        targetValue = if (active) 22.dp else 5.dp,
                         label = "hero_dot_width_$index"
                     )
                     Box(
@@ -360,7 +364,7 @@ fun HeroBannerCarousel(
                             .width(dotWidth)
                             .clip(CircleShape)
                             .background(
-                                if (active) PureWhite else Color.White.copy(alpha = 0.28f)
+                                if (active) CinemaRed else Color.White.copy(alpha = 0.28f)
                             )
                     )
                 }

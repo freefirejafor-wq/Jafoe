@@ -95,11 +95,13 @@ import com.example.ui.components.UpcomingReleaseCard
 import com.example.ui.components.isAndroidTvDevice
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.CinemaRed
+import com.example.ui.theme.CinemaTintedSurface
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassPillSurface
 import com.example.ui.theme.GlassSoftRim
 import com.example.ui.theme.ObsidianBackground
+import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurfaceVariant
 import com.example.ui.theme.OnPureWhite
@@ -1446,27 +1448,27 @@ private fun FloatingHomeTopBar(
                 val label = stringResource(labelRes)
                 Box(
                     modifier = Modifier
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(
                             if (selected) {
-                                PureWhite
+                                CinemaTintedSurface
                             } else if (isScrolled) {
-                                ObsidianCard.copy(alpha = 0.92f)
+                                ObsidianCard.copy(alpha = 0.94f)
                             } else {
-                                Color.White.copy(alpha = 0.10f)
+                                ObsidianCard.copy(alpha = 0.72f)
                             }
                         )
                         .border(
-                            width = 0.6.dp,
-                            color = if (selected) PureWhite else GlassSoftRim,
-                            shape = CircleShape
+                            width = if (selected) 1.3.dp else 1.dp,
+                            color = if (selected) CinemaRed else ObsidianBorder,
+                            shape = RoundedCornerShape(14.dp)
                         )
                         .tvFocusHighlight(
-                            shape = CircleShape,
-                            focusBorderColor = if (selected) CinemaRed else PureWhite
+                            shape = RoundedCornerShape(14.dp),
+                            focusBorderColor = if (selected) PureWhite else CinemaRed
                         )
                         .clickable { onSelectTab(tabKey) }
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                        .padding(horizontal = 15.dp, vertical = 8.dp)
                         .testTag("home_tab_${tabKey.lowercase().replace(" ", "_")}"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1476,7 +1478,7 @@ private fun FloatingHomeTopBar(
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             fontSize = 13.sp
                         ),
-                        color = if (selected) OnPureWhite else PureWhite.copy(alpha = 0.88f)
+                        color = if (selected) PureWhite else TextSecondary
                     )
                 }
             }
@@ -1568,22 +1570,22 @@ private fun ModernSubFilterRow(
             val isSelected = selected == tab
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (isSelected) ObsidianSurfaceVariant else ObsidianCard)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (isSelected) CinemaTintedSurface else ObsidianCard)
                     .border(
-                        width = 0.7.dp,
-                        color = if (isSelected) PureWhite.copy(alpha = 0.45f) else GlassSoftRim,
-                        shape = RoundedCornerShape(8.dp)
+                        width = if (isSelected) 1.2.dp else 1.dp,
+                        color = if (isSelected) CinemaRed else ObsidianBorder,
+                        shape = RoundedCornerShape(12.dp)
                     )
-                    .tvFocusHighlight(RoundedCornerShape(8.dp))
+                    .tvFocusHighlight(RoundedCornerShape(12.dp), CinemaRed)
                     .clickable { onSelect(tab) }
-                    .padding(horizontal = 13.dp, vertical = 6.5.dp)
+                    .padding(horizontal = 14.dp, vertical = 7.5.dp)
             ) {
                 Text(
                     text = tab,
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 12.sp
+                        fontSize = 12.5.sp
                     ),
                     color = if (isSelected) PureWhite else TextSecondary
                 )

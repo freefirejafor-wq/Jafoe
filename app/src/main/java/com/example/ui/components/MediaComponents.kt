@@ -62,12 +62,16 @@ import com.example.R
 import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaItem
 import com.example.data.model.SportsMatch
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaRed
+import com.example.ui.theme.CinemaTintedSurface
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassSoftRim
 import com.example.ui.theme.ObsidianBackground
+import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceVariant
@@ -806,53 +810,67 @@ fun SectionHeaderRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    letterSpacing = (-0.3).sp
-                ),
-                color = PureWhite,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.5.dp)
+                    .height(20.dp)
+                    .clip(CircleShape)
+                    .background(CinemaRed)
             )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.5.sp,
+                        letterSpacing = (-0.3).sp
                     ),
-                    color = TextSecondary,
+                    color = PureWhite,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
         if (actionLabel != null && onActionClick != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .tvFocusHighlight(RoundedCornerShape(8.dp))
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
                     .clickable(onClick = onActionClick)
-                    .padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+                    .padding(start = 8.dp, end = 2.dp)
             ) {
                 Text(
                     text = actionLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
                     ),
-                    color = TextSecondary
+                    color = CinemaRed
                 )
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = TextSecondary,
+                    tint = CinemaRed,
                     modifier = Modifier.size(17.dp)
                 )
             }
@@ -1024,46 +1042,53 @@ fun EditorialSpotlightCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = PureWhite,
+                    shape = RoundedCornerShape(12.dp),
+                    color = CinemaRed,
                     onClick = onPlayClick,
-                    modifier = Modifier.tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .tvFocusHighlight(RoundedCornerShape(12.dp), PureWhite)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = null,
-                            tint = OnPureWhite,
-                            modifier = Modifier.size(18.dp)
+                            tint = PureWhite,
+                            modifier = Modifier.size(19.dp)
                         )
                         Text(
                             text = "Watch Now",
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
+                                fontSize = 13.5.sp
                             ),
-                            color = OnPureWhite
+                            color = PureWhite
                         )
                     }
                 }
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .border(0.7.dp, GlassHairline, RoundedCornerShape(10.dp))
-                        .tvFocusHighlight(RoundedCornerShape(10.dp))
+                        .minimumInteractiveComponentSize()
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (inWatchlist) CinemaTintedSurface else ObsidianCard.copy(alpha = 0.85f))
+                        .border(
+                            width = if (inWatchlist) 1.2.dp else 1.dp,
+                            color = if (inWatchlist) CinemaRed else ObsidianBorder,
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        .tvFocusHighlight(RoundedCornerShape(12.dp), CinemaRed)
                         .clickable(onClick = onToggleWatchlist),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (inWatchlist) Icons.Rounded.Check else Icons.Rounded.Add,
-                        contentDescription = if (inWatchlist) "Saved" else "Add to My List",
-                        tint = PureWhite,
+                        imageVector = if (inWatchlist) CinedorIcons.Bookmark else CinedorIcons.BookmarkBorder,
+                        contentDescription = if (inWatchlist) "Saved" else "Add to Wishlist",
+                        tint = if (inWatchlist) CinemaRed else PureWhite,
                         modifier = Modifier.size(19.dp)
                     )
                 }

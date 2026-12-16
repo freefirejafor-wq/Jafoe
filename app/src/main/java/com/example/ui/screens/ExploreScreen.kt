@@ -289,13 +289,13 @@ fun ExploreScreen(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(ObsidianCard)
                     .border(
-                        width = 0.75.dp,
-                        color = if (state.query.isNotEmpty()) PureWhite.copy(alpha = 0.42f) else GlassSoftRim,
-                        shape = RoundedCornerShape(12.dp)
+                        width = if (state.query.isNotEmpty()) 1.2.dp else 1.dp,
+                        color = if (state.query.isNotEmpty()) CinemaRed.copy(alpha = 0.75f) else ObsidianBorder,
+                        shape = RoundedCornerShape(14.dp)
                     )
                     .padding(start = 13.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically

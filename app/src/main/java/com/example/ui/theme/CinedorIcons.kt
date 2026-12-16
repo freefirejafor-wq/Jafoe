@@ -43,6 +43,20 @@ object CinedorIcons {
         )
     }
 
+    val BookmarkBorder: ImageVector by lazy {
+        icon(
+            "BookmarkBorder",
+            "M17 3H7c-1.1 0-2 .9-2 2v16l7-3 7 3V5c0-1.1-.9-2-2-2zm0 15l-5-2.18L7 18V5h10v13z"
+        )
+    }
+
+    val GraphicEq: ImageVector by lazy {
+        icon(
+            "GraphicEq",
+            "M7 18h2V6H7v12zm4 4h2V2h-2v20zm-8-8h2v-4H3v4zm12 4h2V6h-2v12zm4-8v4h2v-4h-2z"
+        )
+    }
+
     val BookmarkAdd: ImageVector by lazy {
         icon(
             "BookmarkAdd",

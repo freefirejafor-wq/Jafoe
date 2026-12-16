@@ -72,6 +72,7 @@ import com.example.ui.components.SectionHeaderRow
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaRed
+import com.example.ui.theme.CinemaTintedSurface
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.GlassSoftRim
@@ -145,21 +146,31 @@ fun DownloadsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
-                    Text(
-                        text = stringResource(R.string.vault_title),
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 26.sp,
-                            letterSpacing = (-0.4).sp
-                        ),
-                        color = TextPrimary
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.5.dp)
+                            .height(32.dp)
+                            .clip(CircleShape)
+                            .background(CinemaRed)
                     )
-                    Text(
-                        text = stringResource(R.string.vault_free_storage, formatBytesDisplay(availableStorageBytes)),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextSecondary
-                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = stringResource(R.string.vault_title),
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 24.sp,
+                                letterSpacing = (-0.4).sp
+                            ),
+                            color = PureWhite
+                        )
+                        Text(
+                            text = stringResource(R.string.vault_free_storage, formatBytesDisplay(availableStorageBytes)),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary
+                        )
+                    }
                 }
 
                 if (downloads.isNotEmpty()) {
@@ -280,15 +291,16 @@ fun DownloadsScreen(
                     val selected = selectedFilter == idx
                     Box(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (selected) PureWhite else ObsidianCard)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) CinemaTintedSurface else ObsidianCard)
                             .border(
-                                0.6.dp,
-                                if (selected) PureWhite else GlassSoftRim,
-                                CircleShape
+                                width = if (selected) 1.3.dp else 1.dp,
+                                color = if (selected) CinemaRed else ObsidianBorder,
+                                shape = RoundedCornerShape(14.dp)
                             )
+                            .tvFocusHighlight(RoundedCornerShape(14.dp), CinemaRed)
                             .clickable { selectedFilter = idx }
-                            .padding(horizontal = 15.dp, vertical = 7.5.dp)
+                            .padding(horizontal = 15.dp, vertical = 8.dp)
                             .testTag("downloads_filter_$idx"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -298,7 +310,7 @@ fun DownloadsScreen(
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 fontSize = 13.sp
                             ),
-                            color = if (selected) OnPureWhite else TextSecondary
+                            color = if (selected) PureWhite else TextSecondary
                         )
                     }
                 }
