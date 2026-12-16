@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -102,6 +103,7 @@ import com.example.ui.theme.OnPureWhite
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
+import com.example.ui.components.formatPlayerTime
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.DetailUiState
 
@@ -120,6 +122,9 @@ internal fun DetailHeaderMetaSection(
     captions: List<CaptionTrack>,
     selectedCaption: CaptionTrack?,
     isTranslatingBangla: Boolean = false,
+    resumePositionMs: Long = 0L,
+    onResumeFromPrevious: () -> Unit = {},
+    onStartOver: () -> Unit = {},
     onToggleWatchlist: () -> Unit,
     onToggleFullscreen: () -> Unit = {},
     onShare: () -> Unit,
@@ -173,7 +178,7 @@ internal fun DetailHeaderMetaSection(
                     .padding(start = 8.dp, end = 2.dp)
             ) {
                 Text(
-                    text = if (infoExpanded) "Hide" else "Info",
+                    text = "Info",
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp
@@ -247,104 +252,88 @@ internal fun DetailHeaderMetaSection(
             }
         }
 
-        AnimatedVisibility(visible = infoExpanded) {
-            val synopsis = detail?.synopsis?.ifBlank { displayItem.description }.orEmpty()
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(ObsidianCard)
-                    .border(0.8.dp, GlassSoftRim, RoundedCornerShape(14.dp))
-                    .padding(14.dp)
+        @Suppress("UNUSED_VARIABLE")
+        val unusedInfoState = infoExpanded to onOpenStaff
+
+        if (resumePositionMs >= 10_000L && !isSportsLiveItem) {
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (displayItem.genres.isNotEmpty()) {
-                    Text(
-                        text = displayItem.genres.joinToString(" • "),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = PureWhite
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                }
-                if (synopsis.isNotBlank()) {
-                    Text(
-                        text = synopsis,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                } else if (displayItem.genres.isEmpty() && (detail == null || detail.cast.isEmpty())) {
-                    Text(
-                        text = listOfNotNull(
-                            displayItem.title.takeIf { it.isNotBlank() },
-                            displayItem.year.takeIf { it.isNotBlank() },
-                            displayItem.country.takeIf { it.isNotBlank() }
-                        ).joinToString(" • ").ifBlank { "No additional info available yet." },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                }
-                if (detail != null && detail.cast.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "Cast & Crew",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CinemaRed,
+                    onClick = onResumeFromPrevious,
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .height(48.dp)
+                        .tvFocusHighlight(RoundedCornerShape(14.dp), PureWhite)
+                        .testTag("detail_resume_previous_button")
+                ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
-                        detail.cast.forEach { member ->
-                            Column(
-                                modifier = Modifier
-                                    .width(68.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .tvFocusHighlight(RoundedCornerShape(10.dp))
-                                    .clickable { onOpenStaff(member) }
-                                    .padding(vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .background(ObsidianSurfaceVariant),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (member.avatarUrl.isNotBlank()) {
-                                        AsyncImage(
-                                            model = member.avatarUrl,
-                                            contentDescription = member.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Text(
-                                            text = member.name.take(2).uppercase(),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = member.name,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    color = TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Resume playback",
+                            tint = PureWhite,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Resume ${formatPlayerTime(resumePositionMs)}",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.5.sp
+                            ),
+                            color = PureWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = ObsidianCard,
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                    onClick = onStartOver,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .tvFocusHighlight(RoundedCornerShape(14.dp), CinemaRed)
+                        .testTag("detail_start_over_button")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Start over from beginning",
+                            tint = PureWhite,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Start Over",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp
+                            ),
+                            color = PureWhite,
+                            maxLines = 1
+                        )
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         // Flagship 3-Pill Glass Action Row (Wishlist, Share, Download) — clean sizing so labels never truncate
         Row(

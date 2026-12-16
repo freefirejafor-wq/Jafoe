@@ -24,8 +24,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,25 +43,37 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.model.BrandSanitizer
+import com.example.data.model.CastMember
 import com.example.data.model.DubOption
+import com.example.data.model.MediaDetail
 import com.example.data.model.MediaItem
 import com.example.data.model.SeasonInfo
 import com.example.data.model.StaffDetail
 import com.example.data.model.StreamOption
+import com.example.ui.components.CinedorPosterImage
 import com.example.ui.components.PosterCard
 import com.example.ui.components.tvFocusHighlight
+import com.example.ui.theme.CinemaGold
+import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassSoftRim
 import com.example.ui.theme.ObsidianBackground
@@ -756,6 +772,371 @@ private fun SheetHeaderRow(
                 tint = TextSecondary,
                 modifier = Modifier.size(22.dp)
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MediaInfoSheet(
+    displayItem: MediaItem,
+    detail: MediaDetail?,
+    isLoadingDetail: Boolean,
+    onOpenStaff: (CastMember) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showPosterZoom by remember { mutableStateOf(false) }
+
+    val resolvedItem = detail?.item ?: displayItem
+    val posterUrl = resolvedItem.posterUrl.ifBlank { displayItem.posterUrl }.ifBlank { resolvedItem.backdropUrl }
+    val synopsis = detail?.synopsis?.ifBlank { resolvedItem.description }?.ifBlank { displayItem.description }.orEmpty()
+    val cast = detail?.cast.orEmpty()
+    val metaParts = remember(resolvedItem, displayItem) {
+        buildList {
+            resolvedItem.year.ifBlank { displayItem.year }.takeIf { it.isNotBlank() }?.let { add(it) }
+            resolvedItem.country.ifBlank { displayItem.country }.takeIf { it.isNotBlank() }?.let { add(it) }
+            val genres = resolvedItem.genres.ifEmpty { displayItem.genres }.filter { it.isNotBlank() }
+            if (genres.isNotEmpty()) add(genres.take(3).joinToString(", "))
+        }
+    }
+    val ratingText = resolvedItem.rating.ifBlank { displayItem.rating }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = ObsidianBackground,
+        contentColor = PureWhite
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 18.dp, end = 18.dp, bottom = 28.dp)
+                .testTag("media_info_sheet")
+        ) {
+            // Top Poster + Title + Gold Rating + Close Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 78.dp, height = 108.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ObsidianCard)
+                        .border(1.dp, ObsidianBorder, RoundedCornerShape(10.dp))
+                        .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
+                        .clickable(enabled = posterUrl.isNotBlank()) { showPosterZoom = true }
+                        .testTag("media_info_poster_zoom")
+                ) {
+                    CinedorPosterImage(
+                        primaryUrl = posterUrl,
+                        fallbackUrl = resolvedItem.backdropUrl,
+                        title = resolvedItem.title,
+                        targetWidthPx = 280,
+                        targetHeightPx = 400,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (posterUrl.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(5.dp)
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.68f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Zoom poster",
+                                tint = PureWhite,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            text = resolvedItem.title.ifBlank { displayItem.title },
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 19.sp,
+                                lineHeight = 24.sp
+                            ),
+                            color = PureWhite,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("media_info_close_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close info",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = CinedorIcons.Movie,
+                            contentDescription = null,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        if (ratingText.isNotBlank()) {
+                            Text(
+                                text = "|",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ObsidianBorder
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = null,
+                                tint = CinemaGold,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = ratingText,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 14.sp
+                                ),
+                                color = CinemaGold
+                            )
+                        }
+                        if (metaParts.isNotEmpty()) {
+                            Text(
+                                text = "|",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ObsidianBorder
+                            )
+                            Text(
+                                text = metaParts.joinToString(" | "),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp
+                                ),
+                                color = TextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // Info Synopsis Section
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .width(3.5.dp)
+                        .height(20.dp)
+                        .clip(CircleShape)
+                        .background(CinemaRed)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Info",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 20.sp
+                    ),
+                    color = PureWhite
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (isLoadingDetail && synopsis.isBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(vertical = 8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = CinemaRed,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Loading story & cast info…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                }
+            } else {
+                Text(
+                    text = synopsis.ifBlank {
+                        metaParts.joinToString(" • ").ifBlank { "No synopsis available yet for this title." }
+                    },
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.5.sp,
+                        lineHeight = 22.sp
+                    ),
+                    color = TextSecondary
+                )
+            }
+
+            // Starring (N) 4-Column Portrait Cast Grid (matching reference screenshot)
+            if (cast.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(26.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.5.dp)
+                            .height(20.dp)
+                            .clip(CircleShape)
+                            .background(CinemaRed)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Starring (${cast.size})",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 20.sp
+                        ),
+                        color = PureWhite
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                val castRows = remember(cast) { cast.chunked(4) }
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    castRows.forEach { rowMembers ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowMembers.forEach { member ->
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
+                                        .clickable { onOpenStaff(member) }
+                                        .testTag("info_cast_${member.id}")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(0.74f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(ObsidianCard)
+                                            .border(0.8.dp, ObsidianBorder, RoundedCornerShape(10.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (member.avatarUrl.isNotBlank()) {
+                                            AsyncImage(
+                                                model = member.avatarUrl,
+                                                contentDescription = member.name,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Person,
+                                                    contentDescription = null,
+                                                    tint = TextMuted.copy(alpha = 0.55f),
+                                                    modifier = Modifier.size(30.dp)
+                                                )
+                                                Text(
+                                                    text = member.name.take(2).uppercase(),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = TextMuted
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(7.dp))
+                                    Text(
+                                        text = member.name,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.5.sp,
+                                            lineHeight = 15.5.sp
+                                        ),
+                                        color = PureWhite,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val roleLabel = member.role.trim().ifBlank { "Cast" }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = roleLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 11.5.sp
+                                        ),
+                                        color = TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            repeat(4 - rowMembers.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showPosterZoom && posterUrl.isNotBlank()) {
+        Dialog(
+            onDismissRequest = { showPosterZoom = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.92f))
+                    .clickable { showPosterZoom = false }
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CinedorPosterImage(
+                    primaryUrl = posterUrl,
+                    fallbackUrl = resolvedItem.backdropUrl,
+                    title = resolvedItem.title,
+                    targetWidthPx = 900,
+                    targetHeightPx = 1350,
+                    modifier = Modifier
+                        .fillMaxWidth(0.86f)
+                        .aspectRatio(0.67f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(1.dp, ObsidianBorder, RoundedCornerShape(16.dp))
+                )
+            }
         }
     }
 }

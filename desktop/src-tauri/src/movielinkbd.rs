@@ -342,6 +342,7 @@ pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
         related: Vec::new(),
         comments: Vec::new(),
         total_comments_count: 0,
+        cast: Vec::new(),
     }
 }
 

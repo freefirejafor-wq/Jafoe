@@ -120,6 +120,7 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryProfileScreen
 import com.example.ui.screens.ReelsScreen
 import com.example.ui.theme.CinemaRed
+import com.example.ui.theme.CinemaTintedSurface
 import com.example.ui.theme.CinePulseTheme
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassHairline
@@ -697,7 +698,7 @@ fun CinedorMainShell(
                 Row(modifier = Modifier.fillMaxSize()) {
                     if (useNavRail) {
                         NavigationRail(
-                            containerColor = ObsidianSurface,
+                            containerColor = ObsidianBackground,
                             contentColor = TextPrimary
                         ) {
                             CinedorTab.entries.forEach { tab ->
@@ -714,9 +715,9 @@ fun CinedorMainShell(
                                     },
                                     label = { Text(tabLabel) },
                                     colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = PureWhite,
+                                        selectedIconColor = CinemaRed,
                                         selectedTextColor = PureWhite,
-                                        indicatorColor = ObsidianCard,
+                                        indicatorColor = CinemaTintedSurface,
                                         unselectedIconColor = TextMuted,
                                         unselectedTextColor = TextMuted
                                     ),
@@ -728,7 +729,7 @@ fun CinedorMainShell(
                                                 Modifier
                                             }
                                         )
-                                        .tvFocusHighlight(RoundedCornerShape(12.dp))
+                                        .tvFocusHighlight(RoundedCornerShape(14.dp), CinemaRed)
                                         .testTag(tab.tag)
                                 )
                             }

@@ -636,9 +636,9 @@ internal fun SmartPlayerSettingsDrawer(
                         val showQualitySection = activeTab == SmartPanelTab.ALL || activeTab == SmartPanelTab.QUALITY
                         val showSubtitlesSection = activeTab == SmartPanelTab.ALL || activeTab == SmartPanelTab.SUBTITLES
 
-                        // 1. Brightness & Volume Precision Sliders
+                        // 1. Brightness & Volume Precision Sliders + TV D-Pad -/+ Steppers
                         if (showControlsSection) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -660,11 +660,29 @@ internal fun SmartPlayerSettingsDrawer(
                                         color = TextPrimary
                                     )
                                 }
-                                Text(
-                                    text = "${(brightnessLevel * 100f).roundToInt()}%",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = CinemaGold
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    SmartSettingPill(
+                                        text = "−",
+                                        selected = false,
+                                        onClick = { onBrightnessChange((brightnessLevel - 0.10f).coerceIn(0.15f, 1f)) }
+                                    )
+                                    Text(
+                                        text = "${(brightnessLevel * 100f).roundToInt()}%",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = CinemaGold
+                                    )
+                                    SmartSettingPill(
+                                        text = "+",
+                                        selected = false,
+                                        onClick = { onBrightnessChange((brightnessLevel + 0.10f).coerceIn(0.15f, 1f)) }
+                                    )
+                                }
                             }
                             Slider(
                                 value = brightnessLevel.coerceIn(0.01f, 1f),
@@ -677,7 +695,7 @@ internal fun SmartPlayerSettingsDrawer(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(44.dp)
+                                    .height(40.dp)
                                     .testTag("player_brightness_slider")
                             )
 
@@ -702,11 +720,29 @@ internal fun SmartPlayerSettingsDrawer(
                                         color = TextPrimary
                                     )
                                 }
-                                Text(
-                                    text = if (volumeLevel > 1.02f) "${(volumeLevel * 100f).roundToInt()}% Boost" else "${(volumeLevel * 100f).roundToInt()}%",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = if (volumeLevel > 1.02f) CinemaGold else PureWhite
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    SmartSettingPill(
+                                        text = "−",
+                                        selected = false,
+                                        onClick = { onVolumeChange((volumeLevel - 0.10f).coerceIn(0f, 2f)) }
+                                    )
+                                    Text(
+                                        text = if (volumeLevel > 1.02f) "${(volumeLevel * 100f).roundToInt()}%" else "${(volumeLevel * 100f).roundToInt()}%",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = if (volumeLevel > 1.02f) CinemaGold else PureWhite
+                                    )
+                                    SmartSettingPill(
+                                        text = "+",
+                                        selected = false,
+                                        onClick = { onVolumeChange((volumeLevel + 0.10f).coerceIn(0f, 2f)) }
+                                    )
+                                }
                             }
                             Slider(
                                 value = volumeLevel.coerceIn(0f, 2f),
@@ -719,7 +755,7 @@ internal fun SmartPlayerSettingsDrawer(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(44.dp)
+                                    .height(40.dp)
                                     .testTag("player_volume_slider")
                             )
                         }
@@ -1001,20 +1037,22 @@ internal fun SmartPlayerSettingsDrawer(
                         }
                         }
 
-                        // 5. Display Aspect Ratio
+                        // 5. Display Zoom & Aspect Ratio (Zoom Out 85% -> Fit -> Fill -> Zoom 115%/130%/150% -> Stretch)
                         if (showSpeedSection) {
                         SettingsSectionHeader(
                             icon = CinedorIcons.AspectRatio,
-                            title = "Screen Fit",
+                            title = "Screen Zoom & Fit",
                             badge = resizeOption.label
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            VideoResizeOption.entries.forEach { mode ->
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            contentPadding = PaddingValues(end = 4.dp)
+                        ) {
+                            items(VideoResizeOption.entries) { mode ->
                                 SmartSettingPill(
                                     text = mode.label,
                                     selected = resizeOption == mode,
-                                    onClick = { onSelectResize(mode) },
-                                    modifier = Modifier.weight(1f)
+                                    onClick = { onSelectResize(mode) }
                                 )
                             }
                         }

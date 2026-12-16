@@ -520,11 +520,15 @@ async function openDetail(item) {
   el("detailModal").classList.remove("hidden");
   el("detailTitle").textContent = item.title;
   el("detailBackdropImg").src = item.backdropUrl || item.posterUrl;
-  el("detailMeta").textContent = [item.year, genresText(item), item.country].filter(Boolean).join(" • ");
+  const renderMetaHtml = (it) => {
+    const ratingHtml = it.rating ? `<span class="detail-rating-gold">&#9733; ${escapeHtml(it.rating)}</span>` : "";
+    const parts = [it.year, it.country, genresText(it)].filter(Boolean).map((p) => escapeHtml(p)).join(" &nbsp;|&nbsp; ");
+    return `${ratingHtml}${parts}`;
+  };
+  el("detailMeta").innerHTML = renderMetaHtml(item);
   el("detailDesc").textContent = item.description || "Fetching details...";
-  el("detailBadges").innerHTML = `<span class="badge badge-red">${escapeHtml(item.qualityBadge || "HD")}</span>${
-    item.rating ? `<span class="badge">&#9733; ${escapeHtml(item.rating)}</span>` : ""
-  }<span class="badge">${escapeHtml(item.source)}</span>`;
+  el("detailBadges").innerHTML = `<span class="badge badge-red">${escapeHtml(item.qualityBadge || "HD")}</span><span class="badge">${escapeHtml(item.source)}</span>`;
+  el("castSection").classList.add("hidden");
   el("episodeSection").classList.add("hidden");
   el("commentsSection").classList.add("hidden");
   updateDetailListBtn();
@@ -536,9 +540,23 @@ async function openDetail(item) {
     if (detail.item) {
       state.detailItem = detail.item;
       el("detailDesc").textContent = detail.synopsis || detail.item.description || item.description || "Ready to stream in HD.";
-      el("detailMeta").textContent = [detail.item.year, genresText(detail.item), detail.item.country].filter(Boolean).join(" • ");
+      el("detailMeta").innerHTML = renderMetaHtml(detail.item);
     } else {
       el("detailDesc").textContent = detail.synopsis || item.description || "Ready to stream in HD.";
+    }
+    if (detail.cast && detail.cast.length) {
+      el("castSection").classList.remove("hidden");
+      el("castHeading").textContent = `Starring (${detail.cast.length})`;
+      el("castGrid").innerHTML = detail.cast
+        .map((m) => {
+          const initials = escapeHtml((m.name || "?").slice(0, 2).toUpperCase());
+          const photo = m.avatarUrl
+            ? `<img class="cast-photo" src="${escapeHtml(m.avatarUrl)}" alt="${escapeHtml(m.name)}" loading="lazy" onerror="this.remove()" />`
+            : initials;
+          const role = escapeHtml(m.role || "Cast");
+          return `<div class="cast-card"><div class="cast-photo-wrap">${photo}</div><div class="cast-name">${escapeHtml(m.name)}</div><div class="cast-role">${role}</div></div>`;
+        })
+        .join("");
     }
     if (detail.seasons && detail.seasons.length) {
       renderSeasons(detail.seasons);
@@ -563,7 +581,9 @@ async function openDetail(item) {
 function updateDetailListBtn() {
   if (!state.detailItem) return;
   const saved = state.watchlist.some((w) => w.id === state.detailItem.id && w.source === state.detailItem.source);
-  el("detailListBtn").textContent = saved ? "✓ In My List" : "+ My List";
+  const btn = el("detailListBtn");
+  btn.textContent = saved ? "✓ Saved" : "Wishlist";
+  btn.classList.toggle("active", saved);
 }
 
 function renderSeasons(seasons) {
@@ -574,10 +594,11 @@ function renderSeasons(seasons) {
     const s = seasons[idx];
     const grid = el("episodeGrid");
     grid.innerHTML = "";
-    (s.episodes || []).forEach((ep) => {
+    (s.episodes || []).forEach((ep, epIdx) => {
       const b = document.createElement("button");
-      b.className = "ep-btn";
-      b.textContent = ep.title || `Ep ${ep.episode}`;
+      b.className = epIdx === 0 ? "ep-btn active" : "ep-btn";
+      b.textContent = String(ep.episode).padStart(2, "0");
+      b.title = ep.title || `Episode ${ep.episode}`;
       b.addEventListener("click", () => {
         const item = state.detailItem;
         closeDetail();

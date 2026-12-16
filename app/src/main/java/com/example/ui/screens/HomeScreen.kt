@@ -31,7 +31,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,6 +54,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -80,6 +85,7 @@ import com.example.data.remote.RemoteAppConfig
 import com.example.ui.components.ApiErrorOrKeyCard
 import com.example.ui.components.CategoryBannerChip
 import com.example.ui.components.CineNovaBrandMark
+import com.example.ui.components.CinedorPosterImage
 import com.example.ui.components.EditorialSpotlightCard
 import com.example.ui.components.EmptyLibraryCard
 import com.example.ui.components.HeroBannerCarousel
@@ -92,6 +98,7 @@ import com.example.ui.components.SectionHeaderRow
 import com.example.ui.components.ShimmerPosterRow
 import com.example.ui.components.SportsMatchCard
 import com.example.ui.components.UpcomingReleaseCard
+import com.example.ui.components.formatPlayerTime
 import com.example.ui.components.isAndroidTvDevice
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.CinemaRed
@@ -106,6 +113,7 @@ import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurfaceVariant
 import com.example.ui.theme.OnPureWhite
 import com.example.ui.theme.PureWhite
+import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.HomeUiState
@@ -163,19 +171,56 @@ fun HomeScreen(
     }
 
     val listState = rememberLazyListState()
+    val categoryBarFocusRequester = remember { FocusRequester() }
+    val firstContentFocusRequester = remember { FocusRequester() }
     val selectedMovieSubTab = homeState.selectedMovieSubTab
     val selectedSeriesSubTab = homeState.selectedSeriesSubTab
 
     val successFeed = (homeState.feedState as? UiState.Success)?.data
-    val heroBanners = remember(successFeed?.banners, remoteConfig?.pinnedHeroItems) {
+    val heroPool = remember(successFeed) {
+        if (successFeed == null) {
+            emptyList()
+        } else {
+            val trending = successFeed.trendingItems
+            val sections = successFeed.sections.flatMap { it.items }
+            (trending + sections).distinctBy { "${it.source.lowercase()}:${it.id}" }
+        }
+    }
+
+    // Curated New Releases 2026 (strictly newest year first: 2026 -> 2025, HD before CAM)
+    val newReleases2026 = remember(heroPool, homeState.curatedShelves, homeState.updates24h) {
+        val shelf2026 = homeState.curatedShelves.firstOrNull { it.id == "curated_new_2026" }?.items.orEmpty()
+        val feedFresh = heroPool.filter { it.releaseYearRank() >= 2025 }
+        val fresh24hIds = homeState.updates24h.map { it.id }.toSet()
+        (homeState.updates24h + shelf2026 + feedFresh)
+            .distinctBy { it.title.lowercase().trim() }
+            .sortedWith(
+                compareByDescending<MediaItem> { it.releaseYearRank() }
+                    .thenByDescending { !it.title.contains("[CAM]", ignoreCase = true) }
+                    .thenByDescending { it.id in fresh24hIds }
+            )
+            .take(15)
+    }
+
+    // Hero Carousel: admin pinned first, then strictly latest 2026 HD releases before older years
+    val heroBanners = remember(successFeed?.banners, remoteConfig?.pinnedHeroItems, newReleases2026, homeState.updates24h) {
         val pinned = remoteConfig?.pinnedHeroItems.orEmpty()
-        val base = successFeed?.banners.orEmpty()
-        (pinned + base).distinctBy { it.title.lowercase().trim() }.take(10)
+        val pinnedKeys = pinned.map { it.title.lowercase().trim() }.toSet()
+        val baseCandidates = (successFeed?.banners.orEmpty() + homeState.updates24h + newReleases2026)
+            .filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
+            .filterNot { it.title.lowercase().trim() in pinnedKeys }
+            .distinctBy { it.title.lowercase().trim() }
+            .sortedWith(
+                compareByDescending<MediaItem> { it.releaseYearRank() }
+                    .thenByDescending { !it.title.contains("[CAM]", ignoreCase = true) }
+                    .thenByDescending { it.backdropUrl.isNotBlank() }
+            )
+        (pinned + baseCandidates).distinctBy { it.title.lowercase().trim() }.take(10)
     }
     val effectiveSectionOrder = remember(remoteConfig?.homeLayoutOrder, remoteConfig?.hiddenHomeSections) {
         val configured = remoteConfig?.homeLayoutOrder.orEmpty()
         val hidden = remoteConfig?.hiddenHomeSections.orEmpty()
-        (configured + RemoteAppConfig.DEFAULT_HOME_LAYOUT_ORDER)
+        (listOf("featured", "new2026") + configured + RemoteAppConfig.DEFAULT_HOME_LAYOUT_ORDER)
             .distinct()
             .filterNot { it in hidden || it == "sports" }
     }
@@ -229,15 +274,6 @@ fun HomeScreen(
         }
     }
 
-    val heroPool = remember(successFeed) {
-        if (successFeed == null) {
-            emptyList()
-        } else {
-            val trending = successFeed.trendingItems
-            val sections = successFeed.sections.flatMap { it.items }
-            (trending + sections).distinctBy { "${it.source.lowercase()}:${it.id}" }
-        }
-    }
     val genrePreviews = remember(heroPool) {
         heroPool.mapNotNull { it.posterUrl.ifBlank { null } }
     }
@@ -305,16 +341,6 @@ fun HomeScreen(
                 else -> seriesOnly.ifEmpty { prioritizedPool.reversed() }
             }.take(12)
         }
-    }
-
-    // Curated New Releases 2026 (HD-first, combining curated 2026 shelf + Fresh 24h + 2026 feed hits)
-    val newReleases2026 = remember(heroPool, homeState.curatedShelves, homeState.updates24h) {
-        val shelf2026 = homeState.curatedShelves.firstOrNull { it.id == "curated_new_2026" }?.items.orEmpty()
-        val feedFresh = heroPool.filter { it.year == "2026" || it.year == "2025" }
-        val combined = (shelf2026 + homeState.updates24h + feedFresh)
-            .distinctBy { it.title.lowercase().trim() }
-        val (hdFirst, camLast) = combined.partition { !it.title.contains("[CAM]", ignoreCase = true) }
-        (hdFirst + camLast).take(15)
     }
 
     // Dedicated Top Anime Showcase (promoted high on Home)
@@ -421,6 +447,20 @@ fun HomeScreen(
         }
     }
 
+    val sortedFilteredTabItems = remember(homeState.filteredItems) {
+        homeState.filteredItems.sortedByDescending { it.releaseYearRank() }
+    }
+    val isAtTopOfList by remember {
+        derivedStateOf { listState.firstVisibleItemIndex == 0 }
+    }
+    val canJumpDownToContent = successFeed != null && isAtTopOfList && when (homeState.selectedTab) {
+        "Live Sports" -> leagueTabs.size > 1 || filteredMatches.isNotEmpty()
+        "Upcoming" -> successFeed.upcomingItems.isNotEmpty()
+        "Movies", "Series", "Anime", "Dramas", "Natok", "Music" ->
+            !homeState.isCategoryLoading && sortedFilteredTabItems.isNotEmpty()
+        else -> heroBanners.isNotEmpty()
+    }
+
     val seeAllText = stringResource(R.string.see_all)
     var isPullRefreshing by remember { mutableStateOf(false) }
 
@@ -509,7 +549,9 @@ fun HomeScreen(
                                     ModernSubFilterRow(
                                         tabs = leagueTabs,
                                         selected = homeState.selectedSportsLeague,
-                                        onSelect = onSelectSportsLeague
+                                        onSelect = onSelectSportsLeague,
+                                        firstItemFocusRequester = firstContentFocusRequester,
+                                        upFocusRequester = categoryBarFocusRequester
                                     )
                                     Spacer(modifier = Modifier.height(12.dp))
                                 }
@@ -527,7 +569,8 @@ fun HomeScreen(
                                     )
                                 }
                             } else {
-                                items(filteredMatches.distinctBy { it.id }, key = { it.id }) { match ->
+                                val distinctMatches = filteredMatches.distinctBy { it.id }
+                                itemsIndexed(distinctMatches, key = { _, m -> m.id }) { idx, match ->
                                     SportsMatchCard(
                                         match = match,
                                         cardWidth = null,
@@ -535,6 +578,15 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 16.dp, vertical = 6.dp)
+                                            .then(
+                                                if (idx == 0 && leagueTabs.size <= 1) {
+                                                    Modifier
+                                                        .focusRequester(firstContentFocusRequester)
+                                                        .focusProperties { up = categoryBarFocusRequester }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
                                     )
                                 }
                             }
@@ -554,18 +606,18 @@ fun HomeScreen(
                                     )
                                 }
                             } else {
-                                val rows = feed.upcomingItems.chunked(3)
+                                val rows = feed.upcomingItems.sortedByDescending { it.releaseYearRank() }.chunked(3)
                                 itemsIndexed(
                                     rows,
                                     key = { idx, row -> "up_row_${idx}_${row.firstOrNull()?.id.orEmpty()}" }
-                                ) { _, rowItems ->
+                                ) { rowIdx, rowItems ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 16.dp, vertical = 7.dp),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        rowItems.forEach { item ->
+                                        rowItems.forEachIndexed { colIdx, item ->
                                             val docId = sanitizeLocalDocId(item.id, item.title)
                                             UpcomingReleaseCard(
                                                 item = item,
@@ -573,7 +625,22 @@ fun HomeScreen(
                                                 onToggleReminder = { onToggleReminder(item) },
                                                 onClick = { onOpenMedia(item) },
                                                 cardWidth = null,
-                                                modifier = Modifier.weight(1f)
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .then(
+                                                        if (rowIdx == 0 && colIdx == 0) {
+                                                            Modifier.focusRequester(firstContentFocusRequester)
+                                                        } else {
+                                                            Modifier
+                                                        }
+                                                    )
+                                                    .then(
+                                                        if (rowIdx == 0) {
+                                                            Modifier.focusProperties { up = categoryBarFocusRequester }
+                                                        } else {
+                                                            Modifier
+                                                        }
+                                                    )
                                             )
                                         }
                                         repeat(3 - rowItems.size) {
@@ -603,7 +670,7 @@ fun HomeScreen(
                                         ShimmerPosterRow()
                                     }
                                 }
-                            } else if (homeState.filteredItems.isEmpty()) {
+                            } else if (sortedFilteredTabItems.isEmpty()) {
                                 item(key = "cat_empty") {
                                     EmptyLibraryCard(
                                         icon = CinedorIcons.Movie,
@@ -612,23 +679,39 @@ fun HomeScreen(
                                     )
                                 }
                             } else {
-                                val rows = homeState.filteredItems.chunked(3)
+                                val rows = sortedFilteredTabItems.chunked(3)
                                 itemsIndexed(
                                     rows,
                                     key = { idx, row -> "cat_${homeState.selectedTab}_${idx}_${row.firstOrNull()?.id.orEmpty()}" }
-                                ) { _, rowItems ->
+                                ) { rowIdx, rowItems ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 16.dp, vertical = 7.dp),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        rowItems.forEach { media ->
+                                        rowItems.forEachIndexed { colIdx, media ->
                                             PosterCard(
                                                 item = media,
+                                                showNewBadge = media.releaseYearRank() >= 2026,
                                                 onClick = { onOpenMedia(media) },
                                                 cardWidth = null,
-                                                modifier = Modifier.weight(1f)
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .then(
+                                                        if (rowIdx == 0 && colIdx == 0) {
+                                                            Modifier.focusRequester(firstContentFocusRequester)
+                                                        } else {
+                                                            Modifier
+                                                        }
+                                                    )
+                                                    .then(
+                                                        if (rowIdx == 0) {
+                                                            Modifier.focusProperties { up = categoryBarFocusRequester }
+                                                        } else {
+                                                            Modifier
+                                                        }
+                                                    )
                                             )
                                         }
                                         repeat(3 - rowItems.size) {
@@ -691,7 +774,9 @@ fun HomeScreen(
                                         banners = heroBanners,
                                         watchlistIds = watchlistIds,
                                         onPlayClick = onOpenMedia,
-                                        onToggleWatchlist = onToggleWatchlist
+                                        onToggleWatchlist = onToggleWatchlist,
+                                        playButtonFocusRequester = firstContentFocusRequester,
+                                        upFocusRequester = categoryBarFocusRequester
                                     )
                                     Spacer(modifier = Modifier.height(18.dp))
                                 }
@@ -708,6 +793,59 @@ fun HomeScreen(
                                         onDismiss = onDismissNotice
                                     )
                                     Spacer(modifier = Modifier.height(14.dp))
+                                }
+                            }
+
+                            // Continue Watching Shelf (1-click resume from previous timestamp on TV & Mobile)
+                            if (history.isNotEmpty()) {
+                                item(key = "home_continue_watching_shelf") {
+                                    SectionHeaderRow(
+                                        title = "Continue Watching",
+                                        subtitle = "Resume right where you left off"
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            history.take(15),
+                                            key = { idx, entry -> "cw_${entry.id}_$idx" }
+                                        ) { _, entry ->
+                                            ContinueWatchingHomeCard(
+                                                entry = entry,
+                                                onClick = { onResumeHistory(entry) }
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(22.dp))
+                                }
+                            }
+
+                            // My Watchlist Shelf (instant access to saved titles on TV & Mobile)
+                            if (watchlist.isNotEmpty()) {
+                                item(key = "home_watchlist_shelf") {
+                                    SectionHeaderRow(
+                                        title = "My Watchlist",
+                                        subtitle = "${watchlist.size} saved ${if (watchlist.size == 1) "title" else "titles"}"
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            watchlist.take(20),
+                                            key = { idx, wl -> "wl_${wl.id}_$idx" }
+                                        ) { _, wl ->
+                                            PosterCard(
+                                                item = wl.toMediaItem(),
+                                                highlightRating = wl.rating.isNotBlank(),
+                                                onClick = { onOpenMedia(wl.toMediaItem()) }
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(22.dp))
                                 }
                             }
 
@@ -1294,6 +1432,9 @@ fun HomeScreen(
             selectedTab = homeState.selectedTab,
             source = preferences.source,
             isTvDevice = isTvDevice,
+            categoryBarFocusRequester = categoryBarFocusRequester,
+            firstContentFocusRequester = firstContentFocusRequester,
+            canJumpDownToContent = canJumpDownToContent,
             onCycleSource = onCycleSource,
             onOpenSearch = onOpenSearch,
             onSelectTab = onSelectTab,
@@ -1310,6 +1451,9 @@ private fun FloatingHomeTopBar(
     selectedTab: String,
     source: ContentSource,
     isTvDevice: Boolean,
+    categoryBarFocusRequester: FocusRequester,
+    firstContentFocusRequester: FocusRequester,
+    canJumpDownToContent: Boolean,
     onCycleSource: (ContentSource) -> Unit,
     onOpenSearch: () -> Unit,
     onSelectTab: (String) -> Unit,
@@ -1387,6 +1531,7 @@ private fun FloatingHomeTopBar(
                 modifier = Modifier
                     .weight(1f)
                     .height(40.dp)
+                    .focusProperties { down = categoryBarFocusRequester }
                     .tvFocusHighlight(RoundedCornerShape(10.dp))
                     .clickable(onClick = onOpenSearch)
                     .testTag("home_search_button")
@@ -1443,9 +1588,10 @@ private fun FloatingHomeTopBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items(HomeTopTabs) { (tabKey, labelRes) ->
+            itemsIndexed(HomeTopTabs) { idx, (tabKey, labelRes) ->
                 val selected = selectedTab == tabKey
                 val label = stringResource(labelRes)
+                val isAnchorTab = selected || (HomeTopTabs.none { it.first == selectedTab } && idx == 0)
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
@@ -1463,6 +1609,12 @@ private fun FloatingHomeTopBar(
                             color = if (selected) CinemaRed else ObsidianBorder,
                             shape = RoundedCornerShape(14.dp)
                         )
+                        .then(if (isAnchorTab) Modifier.focusRequester(categoryBarFocusRequester) else Modifier)
+                        .focusProperties {
+                            if (canJumpDownToContent) {
+                                down = firstContentFocusRequester
+                            }
+                        }
                         .tvFocusHighlight(
                             shape = RoundedCornerShape(14.dp),
                             focusBorderColor = if (selected) PureWhite else CinemaRed
@@ -1555,18 +1707,163 @@ private fun buildRecommendedHomeMovies(
     }.take(16)
 }
 
+private val YEAR_EXTRACT_REGEX = Regex("""(20\d{2})""")
+
+private fun MediaItem.releaseYearRank(): Int {
+    val fromField = YEAR_EXTRACT_REGEX.find(year)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    if (fromField != null) return fromField
+    return YEAR_EXTRACT_REGEX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+}
+
+@Composable
+private fun ContinueWatchingHomeCard(
+    entry: WatchHistoryItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val progress = entry.progressFraction.coerceIn(0f, 1f)
+    val isSeries = entry.mediaType != MediaCategoryType.MOVIE.wireValue ||
+        entry.season > 1 || entry.episode > 1
+    val resumeLabel = buildString {
+        if (isSeries) {
+            append("S${entry.season.coerceAtLeast(1)} E${entry.episode.coerceAtLeast(1)} • ")
+        }
+        append(formatPlayerTime(entry.positionMs))
+        if (entry.durationMs > 0L) {
+            append(" / ${formatPlayerTime(entry.durationMs)}")
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = ObsidianCard,
+        border = BorderStroke(1.dp, ObsidianBorder),
+        modifier = modifier
+            .width(214.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .tvFocusHighlight(RoundedCornerShape(14.dp), CinemaRed)
+            .clickable(onClick = onClick)
+            .testTag("continue_watching_card_${entry.id}")
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(ObsidianSurfaceVariant)
+            ) {
+                CinedorPosterImage(
+                    primaryUrl = entry.posterUrl,
+                    fallbackUrl = entry.posterUrl,
+                    title = entry.title,
+                    targetWidthPx = 480,
+                    targetHeightPx = 270,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Black.copy(alpha = 0.14f),
+                                    Color.Black.copy(alpha = 0.72f)
+                                )
+                            )
+                        )
+                )
+                // Centered Crimson Play Orb
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(CinemaRed.copy(alpha = 0.92f))
+                        .border(1.dp, PureWhite.copy(alpha = 0.45f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "Resume ${entry.title}",
+                        tint = PureWhite,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                // Saved Resume Time Pill
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 8.dp, bottom = 8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.78f))
+                        .padding(horizontal = 7.dp, vertical = 2.5.dp)
+                ) {
+                    Text(
+                        text = resumeLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = PureWhite,
+                        maxLines = 1
+                    )
+                }
+                // Bottom Crimson Progress Bar
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(3.5.dp)
+                        .background(Color.White.copy(alpha = 0.22f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress.coerceAtLeast(0.06f))
+                            .height(3.5.dp)
+                            .background(CinemaRed)
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = entry.title,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    ),
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (entry.positionMs > 5_000L) "Resume from ${formatPlayerTime(entry.positionMs)}" else "Watch again",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = TextMuted,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun ModernSubFilterRow(
     tabs: List<String>,
     selected: String,
-    onSelect: (String) -> Unit
+    onSelect: (String) -> Unit,
+    firstItemFocusRequester: FocusRequester? = null,
+    upFocusRequester: FocusRequester? = null
 ) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        items(tabs) { tab ->
+        itemsIndexed(tabs) { idx, tab ->
             val isSelected = selected == tab
             Box(
                 modifier = Modifier
@@ -1576,6 +1873,20 @@ private fun ModernSubFilterRow(
                         width = if (isSelected) 1.2.dp else 1.dp,
                         color = if (isSelected) CinemaRed else ObsidianBorder,
                         shape = RoundedCornerShape(12.dp)
+                    )
+                    .then(
+                        if (idx == 0 && firstItemFocusRequester != null) {
+                            Modifier.focusRequester(firstItemFocusRequester)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .then(
+                        if (upFocusRequester != null) {
+                            Modifier.focusProperties { up = upFocusRequester }
+                        } else {
+                            Modifier
+                        }
                     )
                     .tvFocusHighlight(RoundedCornerShape(12.dp), CinemaRed)
                     .clickable { onSelect(tab) }

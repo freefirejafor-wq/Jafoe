@@ -77,6 +77,7 @@ import com.example.ui.components.AddSubtitleDialog
 import com.example.ui.components.ApiErrorOrKeyCard
 import com.example.ui.components.CinePulseVideoPlayer
 import com.example.ui.components.CinedorPosterImage
+import com.example.ui.components.PipPlaybackBridge
 import com.example.ui.components.isAndroidTvDevice
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.components.PosterCard
@@ -440,6 +441,15 @@ fun DetailPlayerScreen(
                         captions = state.captions,
                         selectedCaption = state.selectedCaption,
                         isTranslatingBangla = state.isTranslatingBangla,
+                        resumePositionMs = state.resumePositionMs,
+                        onResumeFromPrevious = {
+                            PipPlaybackBridge.onSeekTo?.invoke(state.resumePositionMs)
+                            isFullscreen = true
+                        },
+                        onStartOver = {
+                            PipPlaybackBridge.onSeekTo?.invoke(0L)
+                            isFullscreen = true
+                        },
                         onToggleWatchlist = { onToggleWatchlist(displayItem) },
                         onToggleFullscreen = { isFullscreen = !isFullscreen },
                         onShare = {
@@ -692,6 +702,20 @@ fun DetailPlayerScreen(
             onDownloadStream = onDownloadStream,
             onRetryStream = onRetryStream,
             onDismiss = { downloadSheetVisible = false }
+        )
+    }
+
+    if (infoExpanded) {
+        val loadedInfoDetail = (state.detailState as? UiState.Success)?.data
+        MediaInfoSheet(
+            displayItem = loadedInfoDetail?.item ?: item,
+            detail = loadedInfoDetail,
+            isLoadingDetail = state.detailState is UiState.Loading,
+            onOpenStaff = { member ->
+                infoExpanded = false
+                onOpenStaff(member)
+            },
+            onDismiss = { infoExpanded = false }
         )
     }
 

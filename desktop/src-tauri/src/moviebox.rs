@@ -1,6 +1,6 @@
 use crate::models::{
-    CaptionTrack, CommentItem, EpisodeInfo, HomeFeed, HomeSection, MediaDetail, MediaItem,
-    SeasonInfo, StreamOption, StreamsResult,
+    CaptionTrack, CastMember, CommentItem, EpisodeInfo, HomeFeed, HomeSection, MediaDetail,
+    MediaItem, SeasonInfo, StreamOption, StreamsResult,
 };
 use reqwest::Client;
 use serde_json::Value;
@@ -374,6 +374,7 @@ pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
     let mut out_item = item.clone();
     let mut synopsis = item.description.clone();
     let mut seasons = Vec::new();
+    let mut cast: Vec<CastMember> = Vec::new();
 
     if let Ok(val) = det_res {
         if let Some(subj) = val.pointer("/data/subject") {
@@ -383,6 +384,37 @@ pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
             let desc = s(subj, &["description", "overview"]);
             if !desc.is_empty() {
                 synopsis = desc;
+            }
+        }
+        if let Some(stars_arr) = val
+            .pointer("/data/stars")
+            .or_else(|| val.pointer("/data/subject/stars"))
+            .and_then(|x| x.as_array())
+        {
+            let mut seen = std::collections::HashSet::new();
+            for (idx, c_obj) in stars_arr.iter().enumerate() {
+                let name = s(c_obj, &["name", "title"]);
+                if name.is_empty() {
+                    continue;
+                }
+                let raw_id = s(c_obj, &["staffId", "id"]);
+                let id = if raw_id.is_empty() || raw_id == "0" {
+                    format!("cast_{idx}")
+                } else {
+                    raw_id
+                };
+                let dedupe = format!("{}|{}", id, name.to_lowercase());
+                if !seen.insert(dedupe) {
+                    continue;
+                }
+                let role = s(c_obj, &["character", "role", "job"]);
+                let avatar_url = s(c_obj, &["avatarUrl", "avatar", "photo", "image"]);
+                cast.push(CastMember {
+                    id,
+                    name,
+                    role,
+                    avatar_url,
+                });
             }
         }
         if let Some(s_arr) = val.pointer("/data/resource/seasons").and_then(|x| x.as_array()) {
@@ -452,6 +484,7 @@ pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
         related,
         comments: Vec::new(),
         total_comments_count: 0,
+        cast,
     }
 }
 

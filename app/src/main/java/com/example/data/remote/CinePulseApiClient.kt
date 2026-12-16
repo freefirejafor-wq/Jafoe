@@ -1638,8 +1638,52 @@ class CinePulseApiClient(
                 .onFailure { err -> Log.w(TAG, "Direct MovieLinkBD getDetails failed: ${err.message}") }
                 .getOrNull()
             if (directMlbdDetail != null) {
-                detailCache[cacheKey] = TimedCacheEntry(directMlbdDetail, System.currentTimeMillis() + CACHE_TTL_MS)
-                return@supervisorScope directMlbdDetail
+                val enriched = if (directMlbdDetail.cast.isEmpty() || directMlbdDetail.synopsis.isBlank()) {
+                    val cleanTarget = MovieBoxDirectClient.cleanSearchTitle(
+                        directMlbdDetail.item.title.ifBlank { item.title }
+                    )
+                    val mbMeta = if (cleanTarget.length >= 2) {
+                        withTimeoutOrNull(2600L) {
+                            runCatching {
+                                val candidates = movieBoxDirect.search(cleanTarget, 1, lang, safeMode)
+                                val matched = candidates.firstOrNull { cand ->
+                                    MovieBoxDirectClient.cleanSearchTitle(cand.title)
+                                        .equals(cleanTarget, ignoreCase = true)
+                                } ?: candidates.firstOrNull { cand ->
+                                    val cClean = MovieBoxDirectClient.cleanSearchTitle(cand.title)
+                                    cClean.contains(cleanTarget, ignoreCase = true) ||
+                                        cleanTarget.contains(cClean, ignoreCase = true)
+                                }
+                                if (matched != null) {
+                                    movieBoxDirect.getDetails(matched, lang, safeMode)
+                                } else {
+                                    null
+                                }
+                            }.getOrNull()
+                        }
+                    } else {
+                        null
+                    }
+                    if (mbMeta != null) {
+                        directMlbdDetail.copy(
+                            item = directMlbdDetail.item.copy(
+                                rating = directMlbdDetail.item.rating.ifBlank { mbMeta.item.rating },
+                                country = directMlbdDetail.item.country.ifBlank { mbMeta.item.country },
+                                genres = directMlbdDetail.item.genres.ifEmpty { mbMeta.item.genres },
+                                year = directMlbdDetail.item.year.ifBlank { mbMeta.item.year },
+                                description = directMlbdDetail.item.description.ifBlank { mbMeta.synopsis }
+                            ),
+                            synopsis = directMlbdDetail.synopsis.ifBlank { mbMeta.synopsis },
+                            cast = directMlbdDetail.cast.ifEmpty { mbMeta.cast }
+                        )
+                    } else {
+                        directMlbdDetail
+                    }
+                } else {
+                    directMlbdDetail
+                }
+                detailCache[cacheKey] = TimedCacheEntry(enriched, System.currentTimeMillis() + CACHE_TTL_MS)
+                return@supervisorScope enriched
             }
         }
 

@@ -36,6 +36,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -79,6 +82,8 @@ fun HeroBannerCarousel(
     watchlistIds: Set<String>,
     onPlayClick: (MediaItem) -> Unit,
     onToggleWatchlist: (MediaItem) -> Unit,
+    playButtonFocusRequester: FocusRequester? = null,
+    upFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     if (banners.isEmpty()) return
@@ -272,6 +277,20 @@ fun HeroBannerCarousel(
                                 .weight(1.25f)
                                 .height(48.dp)
                                 .clip(RoundedCornerShape(14.dp))
+                                .then(
+                                    if (playButtonFocusRequester != null && page == pagerState.currentPage) {
+                                        Modifier.focusRequester(playButtonFocusRequester)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .then(
+                                    if (upFocusRequester != null) {
+                                        Modifier.focusProperties { up = upFocusRequester }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .tvFocusHighlight(RoundedCornerShape(14.dp), PureWhite)
                                 .clickable { onPlayClick(item) }
                                 .testTag("hero_play_button")
@@ -310,6 +329,13 @@ fun HeroBannerCarousel(
                                 .weight(1f)
                                 .height(48.dp)
                                 .clip(RoundedCornerShape(14.dp))
+                                .then(
+                                    if (upFocusRequester != null) {
+                                        Modifier.focusProperties { up = upFocusRequester }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .tvFocusHighlight(RoundedCornerShape(14.dp), CinemaRed)
                                 .clickable { onToggleWatchlist(item) }
                                 .testTag("hero_watchlist_button")

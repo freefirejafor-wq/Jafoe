@@ -28,12 +28,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -62,8 +64,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -806,6 +810,7 @@ fun CinePulseVideoPlayer(
     }
     var isTempBoosted by remember(stream.url) { mutableStateOf(false) }
     var resizeOption by remember { mutableStateOf(VideoResizeOption.FIT) }
+    var softwareBrightnessLevel by remember { mutableFloatStateOf(1.0f) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
     var sleepRemainingSec by remember { mutableIntStateOf(0) }
     var preservedPositionMs by remember(title) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
@@ -1560,10 +1565,14 @@ fun CinePulseVideoPlayer(
             )
         } else if (exoPlayer != null) {
             val targetResizeMode = when (resizeOption) {
-                VideoResizeOption.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                VideoResizeOption.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                VideoResizeOption.ZOOM_OUT_85, VideoResizeOption.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                VideoResizeOption.ZOOM,
+                VideoResizeOption.ZOOM_115,
+                VideoResizeOption.ZOOM_130,
+                VideoResizeOption.ZOOM_150 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                 VideoResizeOption.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
             }
+            val zoomScale = resizeOption.scaleFactor
             val banglaCaptionStyle = remember(subtitleColorKey, subtitlePillBg) {
                 val fgColor = when (subtitleColorKey) {
                     "GOLD" -> 0xFFFFD54F.toInt()
@@ -1580,69 +1589,111 @@ fun CinePulseVideoPlayer(
                     Typeface.DEFAULT_BOLD
                 )
             }
-            val subBottomPad = if (playerControlsShown && !isInPipMode) {
+            val baseSubBottomPad = if (playerControlsShown && !isInPipMode) {
                 if (isFullscreen) 0.24f else 0.30f
             } else {
                 0.08f
             }
+            // Keep captions safely inside visible screen bounds when SurfaceView is zoomed > 100%
+            val subBottomPad = if (isTvDevice && isFullscreen && zoomScale > 1.01f) {
+                (baseSubBottomPad + (zoomScale - 1f) * 0.38f).coerceAtMost(0.45f)
+            } else {
+                baseSubBottomPad
+            }
             val subConfigKey = remember(banglaCaptionStyle, subBottomPad, activeSubtitleScale, liveCueOverlayActive) {
                 listOf(banglaCaptionStyle, subBottomPad, activeSubtitleScale, liveCueOverlayActive)
             }
-            AndroidView(
-                factory = { ctx ->
-                    val layoutRes = if (isTvDevice) R.layout.cinedor_player_view_tv else R.layout.cinedor_player_view
-                    (LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView).apply {
-                        player = exoPlayer
-                        keepScreenOn = true
-                        useController = false
-                        isClickable = false
-                        isFocusable = false
-                        isFocusableInTouchMode = false
-                        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                        resizeMode = targetResizeMode
-                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                        subtitleView?.apply {
-                            setApplyEmbeddedStyles(false)
-                            setApplyEmbeddedFontSizes(false)
-                            setStyle(banglaCaptionStyle)
-                            setBottomPaddingFraction(subBottomPad)
-                            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * activeSubtitleScale)
-                            visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
-                        }
-                        tag = subConfigKey
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds(),
+                contentAlignment = Alignment.Center
+            ) {
+                // On Android TV fullscreen (SurfaceView), resize actual view bounds so 4K hardware zoom works!
+                // On Mobile / inline (TextureView), apply GPU graphicsLayer scale cleanly inside bounds.
+                val videoZoomModifier = if (isTvDevice && isFullscreen) {
+                    Modifier.requiredSize(
+                        width = maxWidth * zoomScale,
+                        height = maxHeight * zoomScale
+                    )
+                } else {
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer(
+                            scaleX = zoomScale,
+                            scaleY = zoomScale
                         )
-                    }
-                },
-                update = { view ->
-                    if (view.player != exoPlayer) {
-                        view.player = exoPlayer
-                    }
-                    val wantScreenOn = isPlaying && playbackError == null
-                    if (view.keepScreenOn != wantScreenOn) {
-                        view.keepScreenOn = wantScreenOn
-                    }
-                    if (view.resizeMode != targetResizeMode) {
-                        view.resizeMode = targetResizeMode
-                    }
-                    if (view.tag != subConfigKey) {
-                        view.tag = subConfigKey
-                        view.subtitleView?.apply {
-                            setApplyEmbeddedStyles(false)
-                            setApplyEmbeddedFontSizes(false)
-                            setStyle(banglaCaptionStyle)
-                            setBottomPaddingFraction(subBottomPad)
-                            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * activeSubtitleScale)
-                            visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
+                }
+                AndroidView(
+                    factory = { ctx ->
+                        val layoutRes = if (isTvDevice) R.layout.cinedor_player_view_tv else R.layout.cinedor_player_view
+                        (LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView).apply {
+                            player = exoPlayer
+                            keepScreenOn = true
+                            useController = false
+                            isClickable = false
+                            isFocusable = false
+                            isFocusableInTouchMode = false
+                            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                            resizeMode = targetResizeMode
+                            setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                            subtitleView?.apply {
+                                setApplyEmbeddedStyles(false)
+                                setApplyEmbeddedFontSizes(false)
+                                setStyle(banglaCaptionStyle)
+                                setBottomPaddingFraction(subBottomPad)
+                                setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * activeSubtitleScale)
+                                visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
+                            }
+                            tag = subConfigKey
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
                         }
-                    }
-                },
-                onRelease = { view ->
-                    view.player = null
-                },
-                modifier = Modifier.fillMaxSize()
+                    },
+                    update = { view ->
+                        if (view.player != exoPlayer) {
+                            view.player = exoPlayer
+                        }
+                        val wantScreenOn = isPlaying && playbackError == null
+                        if (view.keepScreenOn != wantScreenOn) {
+                            view.keepScreenOn = wantScreenOn
+                        }
+                        if (view.resizeMode != targetResizeMode) {
+                            view.resizeMode = targetResizeMode
+                        }
+                        if (view.tag != subConfigKey) {
+                            view.tag = subConfigKey
+                            view.subtitleView?.apply {
+                                setApplyEmbeddedStyles(false)
+                                setApplyEmbeddedFontSizes(false)
+                                setStyle(banglaCaptionStyle)
+                                setBottomPaddingFraction(subBottomPad)
+                                setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * activeSubtitleScale)
+                                visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
+                            }
+                        }
+                    },
+                    onRelease = { view ->
+                        view.player = null
+                    },
+                    modifier = videoZoomModifier
+                )
+            }
+        }
+
+        // Software Brightness Dimmer Overlay over video frame (guarantees visible Brightness control on Android TV / HDMI!)
+        val softwareDimAlpha = if (isTvDevice) {
+            ((1f - softwareBrightnessLevel) * 0.78f).coerceIn(0f, 0.78f)
+        } else {
+            0f
+        }
+        if (softwareDimAlpha > 0.01f && !isInPipMode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = softwareDimAlpha))
             )
         }
 
@@ -1862,6 +1913,8 @@ fun CinePulseVideoPlayer(
                 dolbyAudioProfile = dolbyAudioProfile,
                 onSelectDolbyProfile = persistDolbyProfile,
                 allowSkipIntro = allowSkipIntro,
+                initialResumeMs = initialPositionMs,
+                onBrightnessLevelChanged = { softwareBrightnessLevel = it },
                 modifier = Modifier.fillMaxSize()
             )
         } else if ((isYouTubeMode || (isWebViewMode && playbackError == null)) && !isInPipMode) {
@@ -1937,16 +1990,23 @@ fun CinePulseVideoPlayer(
                     resizeOption = mode
                     if (isYouTubeMode) {
                         val scale = when (mode) {
+                            VideoResizeOption.ZOOM_OUT_85 -> 0.85f
                             VideoResizeOption.FIT -> 1.0f
-                            VideoResizeOption.ZOOM -> 1.24f
+                            VideoResizeOption.ZOOM -> 1.18f
+                            VideoResizeOption.ZOOM_115 -> 1.15f
+                            VideoResizeOption.ZOOM_130 -> 1.30f
+                            VideoResizeOption.ZOOM_150 -> 1.50f
                             VideoResizeOption.FILL -> 1.34f
                         }
                         ytWebViewRef?.evaluateJavascript("if(window.ytSetScale){window.ytSetScale($scale);}", null)
                     } else {
                         val fitMode = when (mode) {
-                            VideoResizeOption.FIT -> "contain"
+                            VideoResizeOption.ZOOM_OUT_85, VideoResizeOption.FIT -> "contain"
                             VideoResizeOption.FILL -> "fill"
-                            VideoResizeOption.ZOOM -> "cover"
+                            VideoResizeOption.ZOOM,
+                            VideoResizeOption.ZOOM_115,
+                            VideoResizeOption.ZOOM_130,
+                            VideoResizeOption.ZOOM_150 -> "cover"
                         }
                         webViewRef?.evaluateJavascript("if(window.cwSetFit){window.cwSetFit('$fitMode');}", null)
                     }
@@ -1980,6 +2040,8 @@ fun CinePulseVideoPlayer(
                 onControlsVisibilityChanged = { playerControlsShown = it },
                 backgroundAudioEnabled = backgroundAudioEnabled,
                 onToggleBackgroundAudio = persistBackgroundAudio,
+                initialResumeMs = initialPositionMs,
+                onBrightnessLevelChanged = { softwareBrightnessLevel = it },
                 modifier = Modifier.fillMaxSize()
             )
         } else if (playbackError != null) {

@@ -212,10 +212,56 @@ async fn get_detail(
             related: Vec::new(),
             comments: Vec::new(),
             total_comments_count: 0,
+            cast: Vec::new(),
         });
     }
     if item.source == "movielinkbd" {
-        return Ok(movielinkbd::get_detail(&state.client, &item).await);
+        let mut detail = movielinkbd::get_detail(&state.client, &item).await;
+        if detail.cast.is_empty() && !detail.item.title.trim().is_empty() {
+            let clean = detail
+                .item
+                .title
+                .split('(')
+                .next()
+                .unwrap_or(&detail.item.title)
+                .split('[')
+                .next()
+                .unwrap_or(&detail.item.title)
+                .trim()
+                .to_string();
+            if clean.len() >= 2 {
+                if let Ok(found) = tokio::time::timeout(
+                    std::time::Duration::from_millis(2400),
+                    moviebox::search(&state.client, &clean, 1),
+                )
+                .await
+                {
+                    if let Some(m) = found.into_iter().next() {
+                        if let Ok(mb_det) = tokio::time::timeout(
+                            std::time::Duration::from_millis(2400),
+                            moviebox::get_detail(&state.client, &m),
+                        )
+                        .await
+                        {
+                            if detail.synopsis.trim().is_empty() {
+                                detail.synopsis = mb_det.synopsis;
+                            }
+                            if detail.item.rating.trim().is_empty() {
+                                detail.item.rating = mb_det.item.rating;
+                            }
+                            if detail.item.country.trim().is_empty() {
+                                detail.item.country = mb_det.item.country;
+                            }
+                            if detail.item.genres.is_empty() {
+                                detail.item.genres = mb_det.item.genres;
+                            }
+                            detail.cast = mb_det.cast;
+                        }
+                    }
+                }
+            }
+        }
+        return Ok(detail);
     }
     Ok(moviebox::get_detail(&state.client, &item).await)
 }

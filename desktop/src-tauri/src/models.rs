@@ -89,6 +89,15 @@ pub struct CommentItem {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct CastMember {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    pub avatar_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct MediaDetail {
     pub item: MediaItem,
     pub synopsis: String,
@@ -96,6 +105,8 @@ pub struct MediaDetail {
     pub related: Vec<MediaItem>,
     pub comments: Vec<CommentItem>,
     pub total_comments_count: i32,
+    #[serde(default)]
+    pub cast: Vec<CastMember>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
