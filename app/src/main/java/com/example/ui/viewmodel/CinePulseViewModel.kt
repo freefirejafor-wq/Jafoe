@@ -439,11 +439,12 @@ class CinePulseViewModel(
                             }
                         }
                     }
-                    // Load extra curated shelves gently AFTER visible hero & posters finish loading
+                    // Load extra curated shelves gently AFTER visible hero & posters finish loading, batched to avoid scroll jank
                     curatedShelvesJob?.cancel()
                     curatedShelvesJob = viewModelScope.launch {
-                        delay(650L)
+                        delay(800L)
                         val streamed = mutableListOf<com.example.data.model.HomeSection>()
+                        var lastEmitMs = 0L
                         runCatching {
                             apiClient.fetchCuratedHomeShelves(
                                 source = prefs.source,
@@ -451,10 +452,18 @@ class CinePulseViewModel(
                                 lang = prefs.language.code,
                                 onShelfReady = { shelf ->
                                     streamed.add(shelf)
-                                    val snapshot = streamed.toList()
-                                    _homeState.update { cur -> cur.copy(curatedShelves = snapshot) }
+                                    val nowMs = System.currentTimeMillis()
+                                    if (streamed.size == 1 || nowMs - lastEmitMs >= 650L) {
+                                        lastEmitMs = nowMs
+                                        val snapshot = streamed.toList()
+                                        _homeState.update { cur -> cur.copy(curatedShelves = snapshot) }
+                                    }
                                 }
                             )
+                        }
+                        if (streamed.isNotEmpty()) {
+                            val finalSnapshot = streamed.toList()
+                            _homeState.update { cur -> cur.copy(curatedShelves = finalSnapshot) }
                         }
                     }
                     updatesJob.join()

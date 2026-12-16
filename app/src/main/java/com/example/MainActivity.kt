@@ -230,17 +230,17 @@ class MainActivity : ComponentActivity() {
 
                 ImageLoader.Builder(appCtx)
                     .okHttpClient(imageOkHttp)
-                    .allowRgb565(isTv)
+                    .allowRgb565(true)
                     .allowHardware(true)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            .maxSizePercent(if (isTv) 0.18 else 0.35)
+                            .maxSizePercent(if (isTv) 0.18 else 0.25)
                             .build()
                     }
                     .diskCache {
                         DiskCache.Builder()
                             .directory(appCtx.cacheDir.resolve("cinedor_image_cache"))
-                            .maxSizeBytes(if (isTv) 120L * 1024L * 1024L else 260L * 1024L * 1024L)
+                            .maxSizeBytes(if (isTv) 120L * 1024L * 1024L else 180L * 1024L * 1024L)
                             .build()
                     }
                     .respectCacheHeaders(false)

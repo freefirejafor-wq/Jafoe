@@ -250,8 +250,9 @@ fun HomeScreen(
     LaunchedEffect(successFeed, heroBanners, isTvDevice) {
         if (isTvDevice) return@LaunchedEffect
         val feed = successFeed ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(250L)
         val loader = Coil.imageLoader(context)
-        heroBanners.take(2).forEach { banner ->
+        heroBanners.take(1).forEach { banner ->
             val heroUrl = banner.backdropUrl.ifBlank { banner.posterUrl }.trim()
             if (heroUrl.isNotBlank()) {
                 loader.enqueue(
@@ -259,9 +260,9 @@ fun HomeScreen(
                         .data(heroUrl)
                         .memoryCacheKey(heroUrl)
                         .diskCacheKey(heroUrl)
-                        .size(1280, 960)
+                        .size(1080, 640)
                         .precision(Precision.AUTOMATIC)
-                        .allowRgb565(false)
+                        .allowRgb565(true)
                         .allowHardware(true)
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
@@ -271,7 +272,7 @@ fun HomeScreen(
         }
         val firstVisiblePosters = (feed.trendingItems + feed.sections.flatMap { it.items })
             .distinctBy { it.posterUrl }
-            .take(14)
+            .take(6)
         firstVisiblePosters.forEach { posterItem ->
             val url = posterItem.posterUrl.ifBlank { posterItem.backdropUrl }.trim()
             if (url.isNotBlank()) {
@@ -280,9 +281,9 @@ fun HomeScreen(
                         .data(url)
                         .memoryCacheKey(url)
                         .diskCacheKey(url)
-                        .size(520, 780)
+                        .size(320, 480)
                         .precision(Precision.AUTOMATIC)
-                        .allowRgb565(false)
+                        .allowRgb565(true)
                         .allowHardware(true)
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)

@@ -115,9 +115,9 @@ fun HeroBannerCarousel(
                         .data(nextUrl)
                         .memoryCacheKey(nextUrl)
                         .diskCacheKey(nextUrl)
-                        .size(1280, 960)
+                        .size(1080, 640)
                         .precision(Precision.AUTOMATIC)
-                        .allowRgb565(false)
+                        .allowRgb565(true)
                         .allowHardware(true)
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
@@ -149,8 +149,8 @@ fun HeroBannerCarousel(
                     primaryUrl = item.backdropUrl.ifBlank { item.posterUrl },
                     fallbackUrl = item.posterUrl,
                     title = item.title,
-                    targetWidthPx = if (isTvDevice) 960 else 1280,
-                    targetHeightPx = if (isTvDevice) 540 else 960,
+                    targetWidthPx = if (isTvDevice) 960 else 1080,
+                    targetHeightPx = if (isTvDevice) 540 else 640,
                     modifier = Modifier.fillMaxSize()
                 )
 

@@ -933,7 +933,7 @@ fun CinePulseVideoPlayer(
                     .build()
             } else {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(10_000, 35_000, 100, 500)
+                    .setBufferDurationsMs(12_000, 35_000, 350, 1_000)
                     .setBackBuffer(15_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
@@ -1272,9 +1272,15 @@ fun CinePulseVideoPlayer(
             val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
             val buf = exoPlayer.bufferedPosition.coerceAtLeast(0L)
             val dur = exoPlayer.duration
-            currentPositionMs = pos
-            bufferedPositionMs = buf
-            if (dur > 0L) durationMs = dur
+            val needsFineTicks = latestPlayerControlsShown || latestHasExternalSubs || latestLiveCueActive
+            if (needsFineTicks) {
+                currentPositionMs = pos
+                bufferedPositionMs = buf
+            } else if (kotlin.math.abs(pos - currentPositionMs) >= 1_000L) {
+                currentPositionMs = pos
+                bufferedPositionMs = buf
+            }
+            if (dur > 0L && dur != durationMs) durationMs = dur
             if (pos > 0L) preservedPositionMs = pos
 
             if (isMovieLinkBdSource) {
@@ -1295,11 +1301,7 @@ fun CinePulseVideoPlayer(
                 lastSavedAtMs = now
                 latestOnProgressUpdate(pos, dur, false)
             }
-            val pollDelayMs = if (latestPlayerControlsShown || latestHasExternalSubs || latestLiveCueActive) {
-                250L
-            } else {
-                600L
-            }
+            val pollDelayMs = if (needsFineTicks) 250L else 900L
             delay(pollDelayMs)
         }
     }

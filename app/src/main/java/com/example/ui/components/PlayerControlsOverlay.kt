@@ -63,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -507,6 +508,7 @@ internal fun CinedorPlayerControlsOverlay(
     val playerFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
     val seekBarFocusRequester = remember { FocusRequester() }
+    val fullscreenFocusRequester = remember { FocusRequester() }
     val unlockFocusRequester = remember { FocusRequester() }
     var rootDirectlyFocused by remember { mutableStateOf(false) }
     var requestSeekBarFocusOnOpen by remember { mutableStateOf(false) }
@@ -520,16 +522,19 @@ internal fun CinedorPlayerControlsOverlay(
         interactionTick++
     }
 
-    // Only transition initial TV focus when overlay visibility / lock / drawer state changes — NEVER steal focus on buffering/seek!
-    LaunchedEffect(isTvDevice, effectiveControlsVisible, settingsDrawerOpen, isLocked) {
+    // Only transition initial TV focus when overlay visibility / lock / drawer state changes — NEVER steal focus on buffering/seek or when browsing below inline player!
+    LaunchedEffect(isTvDevice, effectiveControlsVisible, settingsDrawerOpen, isLocked, isFullscreen) {
         if (!isTvDevice || settingsDrawerOpen) return@LaunchedEffect
         when {
             isLocked && controlsVisible -> {
                 delay(60L)
                 val moved = runCatching { unlockFocusRequester.requestFocus(); true }.getOrDefault(false)
-                if (!moved) runCatching { playerFocusRequester.requestFocus() }
+                if (!moved && isFullscreen) runCatching { playerFocusRequester.requestFocus() }
             }
             effectiveControlsVisible -> {
+                if (!isFullscreen && !rootDirectlyFocused && !tvScrubActive && !requestSeekBarFocusOnOpen) {
+                    return@LaunchedEffect
+                }
                 delay(60L)
                 val moved = if (requestSeekBarFocusOnOpen || tvScrubActive) {
                     requestSeekBarFocusOnOpen = false
@@ -539,12 +544,14 @@ internal fun CinedorPlayerControlsOverlay(
                 }
                 if (!moved) {
                     val seekFocused = runCatching { seekBarFocusRequester.requestFocus(); true }.getOrDefault(false)
-                    if (!seekFocused) runCatching { playerFocusRequester.requestFocus() }
+                    if (!seekFocused && isFullscreen) runCatching { playerFocusRequester.requestFocus() }
                 }
             }
             else -> {
                 requestSeekBarFocusOnOpen = false
-                runCatching { playerFocusRequester.requestFocus() }
+                if (isFullscreen) {
+                    runCatching { playerFocusRequester.requestFocus() }
+                }
             }
         }
     }
@@ -1397,11 +1404,11 @@ internal fun CinedorPlayerControlsOverlay(
 
                 // 2. SLEEK TRANSLUCENT CINEMA GLASS CENTER TRANSPORT (-10s • Play/Pause • +10s)
                 if (!isBuffering || !isPlaying) {
-                    val sideBtnSize = if (isFullscreen) 48.dp else 40.dp
+                    val sideVisualSize = if (isFullscreen) 48.dp else 40.dp
                     val centerBtnSize = if (isFullscreen) 68.dp else 56.dp
                     Row(
                         modifier = Modifier.align(Alignment.Center),
-                        horizontalArrangement = Arrangement.spacedBy(if (isFullscreen) 52.dp else 32.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (isFullscreen) 52.dp else 26.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
@@ -1415,18 +1422,23 @@ internal fun CinedorPlayerControlsOverlay(
                                 }
                             },
                             modifier = Modifier
-                                .size(sideBtnSize)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.28f))
                                 .tvFocusHighlight(CircleShape)
                                 .testTag("player_rewind_10")
                         ) {
-                            Icon(
-                                imageVector = CinedorIcons.Replay10,
-                                contentDescription = "Rewind 10 seconds",
-                                tint = PureWhite.copy(alpha = 0.94f),
-                                modifier = Modifier.size(if (isFullscreen) 30.dp else 25.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(sideVisualSize)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.28f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = CinedorIcons.Replay10,
+                                    contentDescription = "Rewind 10 seconds",
+                                    tint = PureWhite.copy(alpha = 0.94f),
+                                    modifier = Modifier.size(if (isFullscreen) 30.dp else 25.dp)
+                                )
+                            }
                         }
 
                         // Frosted Dark Cinema Glass Orb with luminous hairline specular border
@@ -1485,18 +1497,30 @@ internal fun CinedorPlayerControlsOverlay(
                                 }
                             },
                             modifier = Modifier
-                                .size(sideBtnSize)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.28f))
+                                .then(
+                                    if (!isFullscreen) {
+                                        Modifier.focusProperties { down = fullscreenFocusRequester }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .tvFocusHighlight(CircleShape)
                                 .testTag("player_forward_10")
                         ) {
-                            Icon(
-                                imageVector = CinedorIcons.Forward10,
-                                contentDescription = "Forward 10 seconds",
-                                tint = PureWhite.copy(alpha = 0.94f),
-                                modifier = Modifier.size(if (isFullscreen) 30.dp else 25.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(sideVisualSize)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.28f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = CinedorIcons.Forward10,
+                                    contentDescription = "Forward 10 seconds",
+                                    tint = PureWhite.copy(alpha = 0.94f),
+                                    modifier = Modifier.size(if (isFullscreen) 30.dp else 25.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1808,19 +1832,24 @@ internal fun CinedorPlayerControlsOverlay(
                                         onToggleFullscreen()
                                     },
                                     modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.42f))
-                                        .border(0.65.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                                         .tvFocusHighlight(CircleShape)
                                         .testTag("player_fullscreen_button")
                                 ) {
-                                    Icon(
-                                        imageVector = CinedorIcons.FullscreenExit,
-                                        contentDescription = "Exit fullscreen",
-                                        tint = PureWhite,
-                                        modifier = Modifier.size(19.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.42f))
+                                            .border(0.65.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = CinedorIcons.FullscreenExit,
+                                            contentDescription = "Exit fullscreen",
+                                            tint = PureWhite,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1898,7 +1927,10 @@ internal fun CinedorPlayerControlsOverlay(
                                         onSelectResize(nextMode)
                                     },
                                     modifier = Modifier
-                                        .size(32.dp)
+                                        .focusProperties {
+                                            right = fullscreenFocusRequester
+                                            down = seekBarFocusRequester
+                                        }
                                         .tvFocusHighlight(CircleShape)
                                         .testTag("player_resize_button")
                                 ) {
@@ -1906,7 +1938,7 @@ internal fun CinedorPlayerControlsOverlay(
                                         imageVector = CinedorIcons.AspectRatio,
                                         contentDescription = "Change aspect ratio",
                                         tint = PureWhite,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
 
@@ -1917,16 +1949,29 @@ internal fun CinedorPlayerControlsOverlay(
                                         onToggleFullscreen()
                                     },
                                     modifier = Modifier
-                                        .size(32.dp)
-                                        .tvFocusHighlight(CircleShape)
+                                        .focusRequester(fullscreenFocusRequester)
+                                        .focusProperties {
+                                            up = playPauseFocusRequester
+                                            down = seekBarFocusRequester
+                                        }
+                                        .tvFocusHighlight(CircleShape, CinemaRed)
                                         .testTag("player_fullscreen_button")
                                 ) {
-                                    Icon(
-                                        imageVector = CinedorIcons.Fullscreen,
-                                        contentDescription = "Enter fullscreen",
-                                        tint = PureWhite,
-                                        modifier = Modifier.size(21.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.42f))
+                                            .border(0.75.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = CinedorIcons.Fullscreen,
+                                            contentDescription = "Enter fullscreen",
+                                            tint = PureWhite,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2595,31 +2640,48 @@ private fun boostLevelFromCombinedVolume(combined: Float): AudioBoostLevel = whe
     else -> AudioBoostLevel.MAX
 }
 
+@Volatile
+private var cachedIsAndroidTvDevice: Boolean? = null
+
 internal fun Context.isAndroidTvDevice(): Boolean {
-    when (com.example.BuildConfig.APP_PLATFORM) {
-        "TV" -> return true
-        "MOBILE" -> return false
+    cachedIsAndroidTvDevice?.let { return it }
+    // TV build always forces TV UX; Mobile/Universal builds still detect real Android TV / TV Box hardware
+    // so installing the Mobile APK on a TV still gets auto-fullscreen and full D-Pad navigation.
+    val detected = if (com.example.BuildConfig.APP_PLATFORM == "TV") {
+        true
+    } else {
+        val uiModeMgr = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val isTvMode = uiModeMgr?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        val pm = packageManager
+        val hasLeanback = pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val noTouch = !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+        isTvMode || hasLeanback || noTouch
     }
-    val uiModeMgr = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-    if (uiModeMgr?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) return true
-    val pm = packageManager
-    if (pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)) return true
-    if (!pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)) return true
-    return false
+    cachedIsAndroidTvDevice = detected
+    return detected
 }
 
 internal fun Modifier.tvFocusHighlight(
     shape: Shape = RoundedCornerShape(10.dp),
     focusBorderColor: Color = PureWhite
-): Modifier = composed {
-    var isFocused by remember { mutableStateOf(false) }
-    this
-        .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
-        .then(
-            if (isFocused) {
-                Modifier.border(2.dp, focusBorderColor, shape)
-            } else {
-                Modifier
-            }
-        )
+): Modifier {
+    // Zero allocation fast-path on Mobile touch devices (eliminates composed + focus state overhead during scrolling)
+    if (cachedIsAndroidTvDevice == false) return this
+    return composed {
+        val ctx = LocalContext.current
+        if (!ctx.isAndroidTvDevice()) {
+            this
+        } else {
+            var isFocused by remember { mutableStateOf(false) }
+            this
+                .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
+                .then(
+                    if (isFocused) {
+                        Modifier.border(2.dp, focusBorderColor, shape)
+                    } else {
+                        Modifier
+                    }
+                )
+        }
+    }
 }

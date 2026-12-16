@@ -128,12 +128,18 @@ fun CinedorPosterImage(
     val context = LocalContext.current
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
     val effWidthPx = remember(targetWidthPx, isTvDevice) {
-        if (!isTvDevice) targetWidthPx
-        else if (targetWidthPx <= 600) minOf(targetWidthPx, 260) else minOf(targetWidthPx, 960)
+        if (isTvDevice) {
+            if (targetWidthPx <= 600) minOf(targetWidthPx, 260) else minOf(targetWidthPx, 960)
+        } else {
+            if (targetWidthPx <= 600) minOf(targetWidthPx, 320) else minOf(targetWidthPx, 1080)
+        }
     }
     val effHeightPx = remember(targetHeightPx, isTvDevice) {
-        if (!isTvDevice) targetHeightPx
-        else if (targetHeightPx <= 800) minOf(targetHeightPx, 390) else minOf(targetHeightPx, 540)
+        if (isTvDevice) {
+            if (targetHeightPx <= 800) minOf(targetHeightPx, 390) else minOf(targetHeightPx, 540)
+        } else {
+            if (targetHeightPx <= 800) minOf(targetHeightPx, 480) else minOf(targetHeightPx, 640)
+        }
     }
     val candidates = remember(primaryUrl, fallbackUrl) {
         listOf(primaryUrl.trim(), fallbackUrl.trim()).filter { it.isNotBlank() }.distinct()
@@ -147,14 +153,14 @@ fun CinedorPosterImage(
         contentAlignment = Alignment.Center
     ) {
         if (activeUrl != null) {
-            val request = remember(activeUrl, effWidthPx, effHeightPx, isTvDevice) {
+            val request = remember(activeUrl, effWidthPx, effHeightPx) {
                 ImageRequest.Builder(context)
                     .data(activeUrl)
                     .memoryCacheKey(activeUrl)
                     .diskCacheKey(activeUrl)
                     .size(effWidthPx, effHeightPx)
                     .precision(Precision.AUTOMATIC)
-                    .allowRgb565(isTvDevice)
+                    .allowRgb565(true)
                     .allowHardware(true)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
@@ -223,6 +229,8 @@ fun CinedorPosterImage(
 
 @Composable
 internal fun Modifier.tvFocusableCard(shape: Shape): Modifier {
+    val context = LocalContext.current
+    if (!context.isAndroidTvDevice()) return this
     var isFocused by remember { mutableStateOf(false) }
     return this
         .onFocusChanged { isFocused = it.isFocused }
@@ -911,7 +919,6 @@ fun EditorialSpotlightCard(
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .aspectRatio(1.55f)
-            .then(if (!isTvDevice) Modifier.tvFocusableCard(cardShape) else Modifier)
             .clip(cardShape)
             .background(ObsidianCard)
             .border(0.75.dp, GlassHairline, cardShape)
@@ -922,8 +929,8 @@ fun EditorialSpotlightCard(
             primaryUrl = item.backdropUrl.ifBlank { item.posterUrl },
             fallbackUrl = item.posterUrl,
             title = item.title,
-            targetWidthPx = if (isTvDevice) 960 else 1280,
-            targetHeightPx = if (isTvDevice) 540 else 820,
+            targetWidthPx = if (isTvDevice) 960 else 1080,
+            targetHeightPx = if (isTvDevice) 540 else 640,
             modifier = Modifier.fillMaxSize()
         )
 

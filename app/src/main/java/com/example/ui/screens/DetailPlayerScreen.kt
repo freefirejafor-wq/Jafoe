@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -163,6 +165,17 @@ fun DetailPlayerScreen(
             }
         }
         val window = activity.window ?: return@LaunchedEffect
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                val lp = window.attributes
+                lp.layoutInDisplayCutoutMode = if (isFullscreen) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                }
+                window.attributes = lp
+            }
+        }
         runCatching {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -240,15 +253,25 @@ fun DetailPlayerScreen(
                     .background(Color.Black)
                 isLandscapeInline -> Modifier
                     .fillMaxWidth()
-                    .heightIn(max = if (isTvDevice) 280.dp else 220.dp)
-                    .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
+                    .height(if (isTvDevice) 280.dp else 220.dp)
                     .background(Color.Black)
                 else -> Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
                     .background(Color.Black)
-            }
+            },
+            contentAlignment = Alignment.Center
         ) {
+            Box(
+                modifier = if (isLandscapeInline) {
+                    Modifier
+                        .height(if (isTvDevice) 280.dp else 220.dp)
+                        .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
+                        .background(Color.Black)
+                } else {
+                    Modifier.fillMaxSize()
+                }
+            ) {
             val activeStream = state.selectedStream
             val detailForTitle: MediaDetail? = (state.detailState as? UiState.Success)?.data
             val playerTitle = buildString {
@@ -400,6 +423,7 @@ fun DetailPlayerScreen(
                     )
                 }
             }
+        }
         }
 
         if (effectivePlayerFull) return@Column

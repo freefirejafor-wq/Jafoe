@@ -377,51 +377,46 @@ internal fun DetailHeaderMetaSection(
             }
         }
 
-        // Sleek Secondary Utility Row (Subtitles / Server / TV Fullscreen)
-        val hasUtilityRow = isTvDevice || !isYouTubeItem
-        if (hasUtilityRow) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (!isYouTubeItem) {
-                    val ccPillLabel = when {
-                        isTranslatingBangla -> "বাংলা…"
-                        selectedCaption != null -> "CC On"
-                        else -> "Subtitles"
-                    }
-                    CompactUtilityPill(
-                        icon = CinedorIcons.ClosedCaption,
-                        label = ccPillLabel,
-                        active = selectedCaption != null || isTranslatingBangla,
-                        onClick = onToggleSubtitlesPanel,
-                        testTag = "detail_subtitles_toggle",
-                        modifier = Modifier.weight(1f)
-                    )
+        // Sleek Secondary Utility Row (Subtitles / Server / Fullscreen)
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (!isYouTubeItem) {
+                val ccPillLabel = when {
+                    isTranslatingBangla -> "বাংলা…"
+                    selectedCaption != null -> "CC On"
+                    else -> "Subtitles"
                 }
-                if (!isPlayingOfflineNow && !isYouTubeItem) {
-                    CompactUtilityPill(
-                        icon = Icons.Rounded.Refresh,
-                        label = if (isSportsLiveItem) "Refresh" else "Server",
-                        active = false,
-                        onClick = onRetryStream,
-                        testTag = "detail_refresh_stream",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                if (isTvDevice) {
-                    CompactUtilityPill(
-                        icon = CinedorIcons.Fullscreen,
-                        label = "Fullscreen",
-                        active = false,
-                        onClick = onToggleFullscreen,
-                        testTag = "detail_fullscreen_action",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                CompactUtilityPill(
+                    icon = CinedorIcons.ClosedCaption,
+                    label = ccPillLabel,
+                    active = selectedCaption != null || isTranslatingBangla,
+                    onClick = onToggleSubtitlesPanel,
+                    testTag = "detail_subtitles_toggle",
+                    modifier = Modifier.weight(1f)
+                )
             }
+            if (!isPlayingOfflineNow && !isYouTubeItem) {
+                CompactUtilityPill(
+                    icon = Icons.Rounded.Refresh,
+                    label = if (isSportsLiveItem) "Refresh" else "Server",
+                    active = false,
+                    onClick = onRetryStream,
+                    testTag = "detail_refresh_stream",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            CompactUtilityPill(
+                icon = CinedorIcons.Fullscreen,
+                label = "Fullscreen",
+                active = false,
+                onClick = onToggleFullscreen,
+                testTag = "detail_fullscreen_action",
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
