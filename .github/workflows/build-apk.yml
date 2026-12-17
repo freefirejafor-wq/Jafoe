@@ -11,7 +11,10 @@ on:
       - "v*"
     paths-ignore:
       - "desktop/**"
+      - "docs/**"
       - ".github/workflows/build-windows.yml"
+      - ".github/workflows/sync-download-page.yml"
+      - ".github/workflows/cleanup-workflow-runs.yml"
   workflow_dispatch:
     inputs:
       target_platform:
@@ -281,44 +284,62 @@ jobs:
           except Exception as exc:
               print(f"Non-fatal config.json sync warning: {exc}")
 
-          # 2. Sync docs/download-page.html -> index.html (Mobile + Android TV + Windows download cards)
-          page_path = "docs/download-page.html"
-          if os.path.isfile(page_path):
-              index_url = f"https://api.github.com/repos/{repo}/contents/index.html"
+          # 2. Sync docs/download-page.html -> index.html and docs/screenshots/* -> screenshots/*
+          def sync_github_file(local_path, remote_path, commit_msg):
+              if not os.path.isfile(local_path):
+                  return
+              file_url = f"https://api.github.com/repos/{repo}/contents/{remote_path}"
               try:
-                  with open(page_path, "rb") as fh:
-                      local_html = fh.read()
+                  with open(local_path, "rb") as fh:
+                      local_bytes = fh.read()
                   existing_sha = None
-                  remote_html = None
+                  remote_bytes = None
                   try:
-                      req = urllib.request.Request(index_url, headers=headers)
-                      with urllib.request.urlopen(req, timeout=15) as r:
+                      req = urllib.request.Request(file_url, headers=headers)
+                      with urllib.request.urlopen(req, timeout=20) as r:
                           meta = json.loads(r.read().decode("utf-8"))
                           existing_sha = meta.get("sha")
                           if meta.get("content"):
-                              remote_html = base64.b64decode(meta["content"])
+                              remote_bytes = base64.b64decode(meta["content"])
                   except urllib.error.HTTPError as he:
                       if he.code != 404:
                           raise
 
-                  if remote_html == local_html:
-                      print("index.html is already up to date on GitHub Pages.")
-                  else:
-                      body = {
-                          "message": f"Update download page with separate Mobile, Android TV & Windows builds (v{ver_name})",
-                          "content": base64.b64encode(local_html).decode("ascii"),
-                          "branch": "main",
-                      }
-                      if existing_sha:
-                          body["sha"] = existing_sha
-                      put_req = urllib.request.Request(
-                          index_url,
-                          data=json.dumps(body).encode("utf-8"),
-                          headers=headers,
-                          method="PUT",
-                      )
-                      with urllib.request.urlopen(put_req, timeout=15) as r:
-                          print(f"Synced index.html to GitHub Pages (HTTP {r.status})")
+                  if remote_bytes == local_bytes:
+                      print(f"{remote_path} is already up to date on GitHub Pages.")
+                      return
+
+                  body = {
+                      "message": commit_msg,
+                      "content": base64.b64encode(local_bytes).decode("ascii"),
+                      "branch": "main",
+                  }
+                  if existing_sha:
+                      body["sha"] = existing_sha
+                  put_req = urllib.request.Request(
+                      file_url,
+                      data=json.dumps(body).encode("utf-8"),
+                      headers=headers,
+                      method="PUT",
+                  )
+                  with urllib.request.urlopen(put_req, timeout=25) as r:
+                      print(f"Synced {remote_path} to GitHub Pages (HTTP {r.status})")
               except Exception as exc:
-                  print(f"Non-fatal index.html sync warning: {exc}")
+                  print(f"Non-fatal {remote_path} sync warning: {exc}")
+
+          sync_github_file(
+              "docs/download-page.html",
+              "index.html",
+              f"Update download page with app screenshots & full features (v{ver_name})",
+          )
+          shots_dir = "docs/screenshots"
+          if os.path.isdir(shots_dir):
+              for fname in sorted(os.listdir(shots_dir)):
+                  fpath = os.path.join(shots_dir, fname)
+                  if os.path.isfile(fpath) and not fname.startswith("."):
+                      sync_github_file(
+                          fpath,
+                          f"screenshots/{fname}",
+                          f"Sync download page screenshot {fname}",
+                      )
           PY
