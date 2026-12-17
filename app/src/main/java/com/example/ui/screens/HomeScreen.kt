@@ -157,6 +157,7 @@ fun HomeScreen(
     onOpenSection: (title: String, categoryPath: String, items: List<MediaItem>) -> Unit = { _, _, _ -> },
     onLoadMoreHomeTab: () -> Unit = {},
     onLoadMoreHomeDiscover: () -> Unit = {},
+    onPrewarmMedia: (MediaItem) -> Unit = {},
     activeNoticeConfig: RemoteAppConfig? = null,
     onDismissNotice: () -> Unit = {},
     activeSponsorConfig: RemoteAppConfig? = null,
@@ -798,6 +799,7 @@ fun HomeScreen(
                                         watchlistIds = watchlistIds,
                                         onPlayClick = onOpenMedia,
                                         onToggleWatchlist = onToggleWatchlist,
+                                        onActiveBannerSettled = onPrewarmMedia,
                                         playButtonFocusRequester = if (isTvDevice) firstContentFocusRequester else null,
                                         upFocusRequester = if (isTvDevice) categoryBarFocusRequester else null
                                     )

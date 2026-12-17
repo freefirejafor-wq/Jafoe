@@ -99,8 +99,11 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import java.io.File
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -112,8 +115,10 @@ import com.example.data.local.BackgroundPlaybackService
 import com.example.data.model.CaptionTrack
 import com.example.data.model.StreamOption
 import com.example.data.remote.BanglaSubtitleEngine
+import com.example.data.remote.CineNovaNetworkEngine
 import com.example.data.remote.CinePulseApiClient
 import com.example.data.remote.MovieBoxDirectClient
+import com.example.data.remote.ServerHealthScorer
 import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassHairline
@@ -241,7 +246,7 @@ private fun buildMediaOkHttpClient(
     useChromeTls12: Boolean
 ): OkHttpClient {
     return OkHttpClient.Builder()
-        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+        .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -917,26 +922,58 @@ fun CinePulseVideoPlayer(
 
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
+
+            // Tuned playback buffer: 15-50s steady cushion + 1.5s fast start / 3.0s rebuffer stability
             val fastLoadControl = if (isTvDevice) {
-                // Larger steady cushion on Android TV boxes/Wi-Fi to prevent mid-stream stutter
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(20_000, 50_000, 900, 2_500)
+                    .setBufferDurationsMs(25_000, 50_000, 1_500, 3_000)
                     .setBackBuffer(15_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else if (!isProgressiveRemote) {
-                // Fast-start HLS/DASH buffer thresholds (~450ms initial playback, ~1.2s rebuffer cushion)
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(12_000, 40_000, 450, 1_200)
-                    .setBackBuffer(10_000, true)
+                    .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
+                    .setBackBuffer(12_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(12_000, 35_000, 350, 1_000)
+                    .setBufferDurationsMs(20_000, 50_000, 1_500, 3_000)
                     .setBackBuffer(15_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
+            }
+
+            // Hardware-first video/audio codec selector + FFmpeg extension renderer for Dolby AC-3 / E-AC-3 / DTS / TrueHD
+            val hwPreferredSelector = MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+                val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                    mimeType,
+                    requiresSecureDecoder,
+                    requiresTunnelingDecoder
+                )
+                codecs.sortedByDescending { codec ->
+                    val name = codec.name.lowercase()
+                    val isSw = codec.softwareOnly ||
+                        name.startsWith("omx.google.") ||
+                        name.startsWith("c2.android.")
+                    if (codec.hardwareAccelerated && !isSw) 2 else if (!isSw) 1 else 0
+                }
+            }
+            val renderersFactory = DefaultRenderersFactory(context)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+                .setEnableDecoderFallback(true)
+                .setMediaCodecSelector(hwPreferredSelector)
+
+            // Constrain adaptive HLS/DASH variants to device hardware-supported resolution (MediaCodecList)
+            val hwProfile = HardwareCodecCapabilities.profile
+            val trackSelector = DefaultTrackSelector(context).apply {
+                setParameters(
+                    buildUponParameters()
+                        .setMaxVideoSize(hwProfile.maxHardwareWidth, hwProfile.maxHardwareHeight)
+                        .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                        .setAllowAudioMixedMimeTypeAdaptiveness(true)
+                        .setExceedRendererCapabilitiesIfNecessary(false)
+                )
             }
 
             val mediaAudioAttributes = AudioAttributes.Builder()
@@ -945,8 +982,9 @@ fun CinePulseVideoPlayer(
                 .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_AUTO)
                 .build()
 
-            ExoPlayer.Builder(context)
+            ExoPlayer.Builder(context, renderersFactory)
                 .setMediaSourceFactory(mediaSourceFactory)
+                .setTrackSelector(trackSelector)
                 .setLoadControl(fastLoadControl)
                 .setAudioAttributes(mediaAudioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
@@ -1053,6 +1091,7 @@ fun CinePulseVideoPlayer(
                 isEnded = state == Player.STATE_ENDED
                 if (state == Player.STATE_READY) {
                     playbackError = null
+                    ServerHealthScorer.recordSuccess(activeProfile.url, 260L)
                     val isHakuna = activeProfile.url.contains(".hakunaymatata.com", ignoreCase = true) ||
                         activeProfile.url.contains(".aoneroom.com", ignoreCase = true)
                     if (isHakuna && activeProfile.engine != TransportEngine.CHROMIUM_WEBVIEW) {
@@ -1132,6 +1171,7 @@ fun CinePulseVideoPlayer(
                 val httpCode = findHttpStatusCode(error)
                 val failedUrl = findFailedRequestUrl(error)
                 val detailed = describePlaybackError(error)
+                ServerHealthScorer.recordFailure(activeProfile.url, httpCode)
                 Log.w(PLAYER_TAG, "Playback error on ${activeProfile.name} (${stream.url}): HTTP=$httpCode ${detailed.first}")
 
                 val currentCap = latestEffectiveCaption

@@ -5,6 +5,8 @@ on:
     branches:
       - main
       - master
+      - beta
+      - test
     tags:
       - "v*"
     paths-ignore:
@@ -30,7 +32,7 @@ on:
           - release
           - debug
       publish_release:
-        description: "Also publish APKs to GitHub Releases (for in-app auto-updates)"
+        description: "Publish APKs to live users (GitHub Releases + in-app update + download page)"
         required: false
         default: false
         type: boolean
@@ -191,7 +193,9 @@ jobs:
           retention-days: 30
 
       - name: Publish Mobile & TV APKs to Public Releases Repo
-        if: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)) && (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') }}
+        # Safe Test-First Mode: normal branch pushes ONLY upload private test Artifacts.
+        # Live users receive updates ONLY when you run workflow with publish_release=true or push a v* tag.
+        if: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)) && (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') }}
         env:
           GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || github.token }}
           RELEASE_REPO: adriyanmimu-tech/CineNova-Releases

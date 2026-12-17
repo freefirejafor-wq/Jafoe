@@ -195,8 +195,8 @@ class MainActivity : ComponentActivity() {
                             maxRequestsPerHost = if (isTv) 6 else 10
                         }
                     )
-                    .connectionPool(ConnectionPool(if (isTv) 8 else 16, 5, TimeUnit.MINUTES))
-                    .dns(MovieBoxDirectClient.TENGINE_CDN_DNS)
+                    .connectionPool(com.example.data.remote.CineNovaNetworkEngine.sharedConnectionPool)
+                    .dns(com.example.data.remote.CineNovaNetworkEngine.dohDns)
                     .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
                     .connectTimeout(4, TimeUnit.SECONDS)
                     .readTimeout(8, TimeUnit.SECONDS)
@@ -361,6 +361,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.example.data.remote.ServerHealthScorer.init(applicationContext)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !pipReceiverRegistered) {
             runCatching {
@@ -778,6 +779,7 @@ fun CinedorMainShell(
                                 },
                                 onLoadMoreHomeTab = { viewModel.loadMoreHomeTab() },
                                 onLoadMoreHomeDiscover = { viewModel.loadMoreHomeDiscover() },
+                                onPrewarmMedia = { viewModel.schedulePrewarmMediaItem(it) },
                                 activeNoticeConfig = remoteConfig.takeIf {
                                     it.hasActiveNotice && !remoteConfigState.noticeDismissed
                                 },

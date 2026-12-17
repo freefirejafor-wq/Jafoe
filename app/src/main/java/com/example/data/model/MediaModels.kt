@@ -1,5 +1,7 @@
 package com.example.data.model
 
+import androidx.compose.runtime.Immutable
+
 enum class ContentSource(val apiValue: String, val label: String) {
     ALL("all", "All Servers"),
     MOVIEBOX("moviebox", "Server 1"),
@@ -70,6 +72,7 @@ enum class MediaCategoryType(val wireValue: String, val label: String) {
     }
 }
 
+@Immutable
 data class MediaItem(
     val id: String,
     val title: String,
@@ -93,6 +96,7 @@ data class MediaItem(
     val maxEpisodeHint: Int = 0
 )
 
+@Immutable
 data class HomeSection(
     val id: String,
     val title: String,
@@ -102,6 +106,7 @@ data class HomeSection(
     val isUpcoming: Boolean = false
 )
 
+@Immutable
 data class SportsMatch(
     val id: String,
     val league: String,
@@ -118,6 +123,7 @@ data class SportsMatch(
     val detailUrl: String = ""
 )
 
+@Immutable
 data class HomeFeed(
     val banners: List<MediaItem> = emptyList(),
     val sections: List<HomeSection> = emptyList(),
@@ -126,12 +132,14 @@ data class HomeFeed(
     val trendingItems: List<MediaItem> = emptyList()
 )
 
+@Immutable
 data class SeasonInfo(
     val seasonNumber: Int,
     val title: String,
     val episodes: List<EpisodeInfo>
 )
 
+@Immutable
 data class EpisodeInfo(
     val season: Int,
     val episode: Int,
@@ -140,6 +148,7 @@ data class EpisodeInfo(
     val durationText: String = ""
 )
 
+@Immutable
 data class StreamOption(
     val id: String,
     val label: String,
@@ -151,6 +160,7 @@ data class StreamOption(
     val headers: Map<String, String> = emptyMap()
 )
 
+@Immutable
 data class CaptionTrack(
     val id: String,
     val language: String,
@@ -158,6 +168,7 @@ data class CaptionTrack(
     val url: String
 )
 
+@Immutable
 data class CommentItem(
     val id: String,
     val author: String,
@@ -168,6 +179,7 @@ data class CommentItem(
     val likesText: String = ""
 )
 
+@Immutable
 data class CastMember(
     val id: String,
     val name: String,
@@ -175,12 +187,14 @@ data class CastMember(
     val avatarUrl: String = ""
 )
 
+@Immutable
 data class StaffDetail(
     val member: CastMember,
     val bio: String = "",
     val works: List<MediaItem> = emptyList()
 )
 
+@Immutable
 data class DubOption(
     val subjectId: String,
     val label: String,
@@ -189,6 +203,7 @@ data class DubOption(
     val isCurrent: Boolean = false
 )
 
+@Immutable
 data class MediaDetail(
     val item: MediaItem,
     val synopsis: String = "",
@@ -207,6 +222,7 @@ data class MediaDetail(
     val totalCommentsCount: Int = 0
 )
 
+@Immutable
 data class ReelItem(
     val id: String,
     val title: String,
@@ -220,6 +236,7 @@ data class ReelItem(
     val likesText: String = ""
 )
 
+@Immutable
 data class CategoryChip(
     val id: String,
     val name: String,

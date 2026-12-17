@@ -5,10 +5,20 @@ on:
     branches:
       - main
       - master
+      - beta
+      - test
+    tags:
+      - "v*"
     paths:
       - "desktop/**"
       - ".github/workflows/build-windows.yml"
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish Windows MSI to live users (GitHub Releases)"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: windows-build-${{ github.ref }}
@@ -67,6 +77,7 @@ jobs:
           path: CineNova-Windows-Setup.msi
 
       - name: Publish CineNova-Windows-Setup.msi to CineNova-Releases
+        if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || github.token }}

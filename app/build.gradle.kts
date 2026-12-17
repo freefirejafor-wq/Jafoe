@@ -140,6 +140,7 @@ dependencies {
   implementation(libs.androidx.media3.exoplayer.dash)
   implementation(libs.androidx.media3.datasource.okhttp)
   implementation(libs.androidx.media3.ui)
+  implementation(libs.jellyfin.media3.ffmpeg.decoder)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.okhttp)
   testImplementation(libs.androidx.compose.ui.test.junit4)

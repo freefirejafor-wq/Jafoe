@@ -31,11 +31,14 @@ import com.example.data.model.SportsMatch
 import com.example.data.model.StaffDetail
 import com.example.data.model.StreamOption
 import com.example.data.remote.BanglaSubtitleEngine
+import com.example.data.remote.CineNovaNetworkEngine
 import com.example.data.remote.CinePulseApiClient
 import com.example.data.remote.CinePulseApiException
 import com.example.data.remote.MovieBoxDirectClient
 import com.example.data.remote.RemoteConfigRepository
+import com.example.data.remote.ServerHealthScorer
 import com.example.data.remote.YouTubeFeedClient
+import com.example.ui.components.HardwareCodecCapabilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -145,11 +148,14 @@ class CinePulseViewModel(
     private var suggestJob: Job? = null
     private var detailJob: Job? = null
     private var streamJob: Job? = null
+    private var prewarmJob: Job? = null
+    private var nextEpisodePrewarmJob: Job? = null
     private var captionResolveJob: Job? = null
     private var staffJob: Job? = null
     private var userDisabledCaptionForSession: Boolean = true
     private var lastSavedProgressMs: Long = -1L
     private var activeDetailSeq: Long = 0L
+    private val prewarmedTimestamps = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     init {
         viewModelScope.launch {
@@ -465,6 +471,11 @@ class CinePulseViewModel(
                             val finalSnapshot = streamed.toList()
                             _homeState.update { cur -> cur.copy(curatedShelves = finalSnapshot) }
                         }
+                    }
+                    // Pre-warm top Hero Banner item streams + CDN DNS silently after feed renders so tapping Play starts instantly
+                    val heroCandidate = feed.banners.firstOrNull() ?: feed.trendingItems.firstOrNull()
+                    if (heroCandidate != null) {
+                        schedulePrewarmMediaItem(heroCandidate, initialDelayMs = 1_400L)
                     }
                     updatesJob.join()
                     mlbdSupplementJob.join()
@@ -1455,11 +1466,98 @@ class CinePulseViewModel(
         return match?.value?.trim().orEmpty()
     }
 
-    private fun pickPreferredStream(streams: List<StreamOption>, item: MediaItem? = null): StreamOption? {
-        if (streams.isEmpty()) return null
-        fun hasRes(opt: StreamOption, res: String): Boolean =
-            opt.quality.contains(res, ignoreCase = true) || opt.label.contains(res, ignoreCase = true)
+    /**
+     * Pre-resolves metadata, stream URLs, and stream CDN DNS in the background BEFORE the user
+     * taps Play so playback starts immediately from CinePulseApiClient's warm cache.
+     */
+    fun schedulePrewarmMediaItem(item: MediaItem, initialDelayMs: Long = 600L) {
+        if (item.id.isBlank() ||
+            item.source.equals("youtube", ignoreCase = true) ||
+            item.source.equals("sports", ignoreCase = true) ||
+            item.source.equals("direct", ignoreCase = true)
+        ) return
+        val key = "${item.source.lowercase()}:${item.id}"
+        val now = System.currentTimeMillis()
+        val last = prewarmedTimestamps[key] ?: 0L
+        if (now - last < 150_000L) return
+        prewarmedTimestamps[key] = now
 
+        prewarmJob?.cancel()
+        prewarmJob = viewModelScope.launch(Dispatchers.IO) {
+            if (initialDelayMs > 0L) delay(initialDelayMs)
+            // Don't compete with an active player screen
+            if (_detailState.value.selectedItem != null) return@launch
+            val prefs = preferences.value
+            val isMovie = item.mediaType == MediaCategoryType.MOVIE
+            val detail = runCatching {
+                apiClient.getDetails(item, prefs.safeMode, prefs.language.code)
+            }.getOrNull()
+            val resolvedItem = detail?.item ?: item
+            val resolvedMovie = if (detail != null) {
+                detail.seasons.isEmpty() && resolvedItem.mediaType != MediaCategoryType.SERIES
+            } else {
+                isMovie
+            }
+            val firstSeason = if (resolvedMovie) 0 else (detail?.seasons?.firstOrNull()?.seasonNumber ?: 1)
+            val firstEp = if (resolvedMovie) 0 else (detail?.seasons?.firstOrNull()?.episodes?.firstOrNull()?.episode ?: 1)
+            val streams = runCatching {
+                apiClient.getStreams(
+                    item = resolvedItem,
+                    isMovie = resolvedMovie,
+                    season = firstSeason,
+                    episode = firstEp,
+                    lang = prefs.language.code,
+                    forceRefresh = false
+                ).first
+            }.getOrDefault(emptyList()).ifEmpty { detail?.streams.orEmpty() }
+
+            // Warm DoH DNS for the top ranked stream host
+            val topStream = rankCandidateStreams(streams, resolvedItem).firstOrNull()
+            if (topStream != null) {
+                CineNovaNetworkEngine.prewarmHost(topStream.url)
+            }
+        }
+    }
+
+    private fun schedulePrewarmNextEpisode(item: MediaItem, currentSeason: Int, currentEpisode: Int) {
+        nextEpisodePrewarmJob?.cancel()
+        val detail = (_detailState.value.detailState as? UiState.Success)?.data ?: return
+        val seasons = detail.seasons
+        if (seasons.isEmpty()) return
+        val curSeasonIdx = seasons.indexOfFirst { it.seasonNumber == currentSeason }.takeIf { it >= 0 } ?: return
+        val curSeasonObj = seasons[curSeasonIdx]
+        val curEpIdx = curSeasonObj.episodes.indexOfFirst { it.episode == currentEpisode }
+        val nextTarget = when {
+            curEpIdx >= 0 && curEpIdx + 1 < curSeasonObj.episodes.size -> {
+                val ep = curSeasonObj.episodes[curEpIdx + 1]
+                ep.season to ep.episode
+            }
+            curSeasonIdx + 1 < seasons.size -> {
+                seasons[curSeasonIdx + 1].episodes.firstOrNull()?.let { it.season to it.episode }
+            }
+            else -> null
+        } ?: return
+
+        nextEpisodePrewarmJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(10_000L)
+            if (_detailState.value.selectedItem?.id != item.id) return@launch
+            val lang = preferences.value.language.code
+            val (nextStreams, _) = runCatching {
+                apiClient.getStreams(
+                    item = item,
+                    isMovie = false,
+                    season = nextTarget.first,
+                    episode = nextTarget.second,
+                    lang = lang,
+                    forceRefresh = false
+                )
+            }.getOrDefault(emptyList<StreamOption>() to emptyList())
+            nextStreams.firstOrNull()?.let { CineNovaNetworkEngine.prewarmHost(it.url) }
+        }
+    }
+
+    private fun rankCandidateStreams(streams: List<StreamOption>, item: MediaItem? = null): List<StreamOption> {
+        if (streams.isEmpty()) return emptyList()
         val savedAudio = item?.let { preferencesRepository.getResumeAudioHint(it.id, it.title)?.audioLabel }.orEmpty()
         val preferredAudioRaw = savedAudio.ifBlank { item?.languageBadge.orEmpty() }.trim()
         val audioToken = preferredAudioRaw.removeSuffix(" dub").removeSuffix(" Dub").trim()
@@ -1471,30 +1569,24 @@ class CinePulseViewModel(
         } else {
             emptyList()
         }
-        val pool = audioMatched.ifEmpty { streams }
-
+        val primaryPool = audioMatched.ifEmpty { streams }
         val preferred = preferences.value.preferredQuality.trim()
-        if (preferred.isBlank() || preferred.equals("Auto", ignoreCase = true)) {
-            // Smart Auto: prioritize instant-start 720p HD first (2-3x faster startup on mobile than 3GB 1080p MP4),
-            // falling back to 1080p -> 480p -> non-4K; users can still switch to 1080p/2160p in 1 tap anytime.
-            return pool.firstOrNull { hasRes(it, "720") }
-                ?: pool.firstOrNull { hasRes(it, "1080") }
-                ?: pool.firstOrNull { hasRes(it, "480") }
-                ?: pool.firstOrNull { !hasRes(it, "2160") && !hasRes(it, "4k") }
-                ?: pool.first()
-        }
-        if (preferred.equals("4K", ignoreCase = true) || preferred.contains("2160")) {
-            return pool.firstOrNull { hasRes(it, "2160") || hasRes(it, "4k") || hasRes(it, "uhd") }
-                ?: pool.firstOrNull { hasRes(it, "1080") }
-                ?: pool.firstOrNull { hasRes(it, "720") }
-                ?: pool.first()
-        }
-        val digits = preferred.filter { it.isDigit() }.takeIf { it.length >= 3 }.orEmpty()
-        return pool.firstOrNull { opt ->
-            opt.quality.contains(preferred, ignoreCase = true) ||
-                opt.label.contains(preferred, ignoreCase = true) ||
-                (digits.isNotBlank() && (opt.quality.contains(digits) || opt.label.contains(digits)))
-        } ?: pool.first()
+        val rankedPrimary = HardwareCodecCapabilities.rankStreamsForDevice(
+            streams = primaryPool,
+            preferredQuality = preferred,
+            isTvDevice = BuildConfig.APP_PLATFORM == "TV"
+        )
+        if (audioMatched.isEmpty() || audioMatched.size == streams.size) return rankedPrimary
+        val remainder = HardwareCodecCapabilities.rankStreamsForDevice(
+            streams = streams.filter { it !in audioMatched },
+            preferredQuality = preferred,
+            isTvDevice = BuildConfig.APP_PLATFORM == "TV"
+        )
+        return rankedPrimary + remainder
+    }
+
+    private fun pickPreferredStream(streams: List<StreamOption>, item: MediaItem? = null): StreamOption? {
+        return rankCandidateStreams(streams, item).firstOrNull()
     }
 
     fun openMediaDetail(
@@ -1921,6 +2013,22 @@ class CinePulseViewModel(
                     (_detailState.value.detailState as? UiState.Success)?.data?.streams.orEmpty()
                 }
                 val resolvedStreams = fetchedStreams.ifEmpty { detailFallback }
+                val rankedStreams = rankCandidateStreams(resolvedStreams, item)
+                // Parallel async + select health probe across distinct hosts/top candidates to pick the fastest live stream
+                val distinctHostTop = rankedStreams
+                    .distinctBy { CineNovaNetworkEngine.extractHost(it.url).ifBlank { it.url } }
+                    .take(3)
+                val probeCandidates = if (distinctHostTop.size >= 2) distinctHostTop else rankedStreams.take(2)
+                val selectedBest = if (probeCandidates.size >= 2) {
+                    ServerHealthScorer.probeFirstHealthyStream(probeCandidates, maxProbes = 3, timeoutMs = 1_800L)
+                        ?: rankedStreams.firstOrNull()
+                } else {
+                    rankedStreams.firstOrNull()?.also { top ->
+                        withContext(Dispatchers.IO) { CineNovaNetworkEngine.prewarmHost(top.url) }
+                    }
+                }
+                if (activeDetailSeq != reqSeq) return@launch
+
                 val orderedCaptions = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(captions)
                 val initialAutoCap = if (!userDisabledCaptionForSession) {
                     orderedCaptions.firstOrNull { BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(it) }
@@ -1929,13 +2037,13 @@ class CinePulseViewModel(
                 }
                 _detailState.update {
                     it.copy(
-                        streams = resolvedStreams,
-                        selectedStream = pickPreferredStream(resolvedStreams, item),
+                        streams = rankedStreams,
+                        selectedStream = selectedBest,
                         failedStreamUrls = emptySet(),
                         captions = orderedCaptions,
                         selectedCaption = initialAutoCap,
                         isStreamLoading = false,
-                        streamError = if (resolvedStreams.isEmpty()) {
+                        streamError = if (rankedStreams.isEmpty()) {
                             if (isMovie) {
                                 "No playable stream available yet for this movie."
                             } else {
@@ -1947,14 +2055,18 @@ class CinePulseViewModel(
                     )
                 }
 
-                if (resolvedStreams.isNotEmpty() && !userDisabledCaptionForSession) {
+                if (rankedStreams.isNotEmpty() && !isMovie) {
+                    schedulePrewarmNextEpisode(item, season, episode)
+                }
+
+                if (rankedStreams.isNotEmpty() && !userDisabledCaptionForSession) {
                     startBanglaCaptionResolution(
                         item = item,
                         season = season,
                         episode = episode,
                         isMovie = isMovie,
                         initialCaptions = orderedCaptions,
-                        streams = resolvedStreams
+                        streams = rankedStreams
                     )
                 }
             } catch (e: CancellationException) {
@@ -2041,6 +2153,7 @@ class CinePulseViewModel(
      *   and ONLY auto-switches to a stream on a DIFFERENT host.
      */
     fun fallbackToNextStream(failedStream: StreamOption, httpCode: Int? = null): Boolean {
+        ServerHealthScorer.recordFailure(failedStream.url, httpCode)
         val current = _detailState.value
         val failedHost = runCatching { Uri.parse(failedStream.url).host?.lowercase().orEmpty() }.getOrDefault("")
         val sameHostUrls = if (httpCode == 429 && failedHost.isNotBlank()) {
@@ -2052,7 +2165,10 @@ class CinePulseViewModel(
             emptySet()
         }
         val updatedFailed = current.failedStreamUrls + failedStream.url + sameHostUrls
-        val remaining = current.streams.filter { it.url !in updatedFailed }
+        val remaining = rankCandidateStreams(
+            streams = current.streams.filter { it.url !in updatedFailed },
+            item = current.selectedItem
+        )
 
         val differentHostCandidate = remaining.firstOrNull { candidate ->
             val candidateHost = runCatching { Uri.parse(candidate.url).host?.lowercase().orEmpty() }.getOrDefault("")

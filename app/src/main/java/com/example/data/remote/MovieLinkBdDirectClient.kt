@@ -160,7 +160,8 @@ class MovieLinkBdDirectClient {
     private val homeHtmlCache = ConcurrentHashMap<String, MlbdTimedCache<HomeFeed>>()
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+        .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
+        .dns(CineNovaNetworkEngine.dohDns)
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -169,12 +170,13 @@ class MovieLinkBdDirectClient {
 
     private fun orderedHosts(): List<Pair<Int, String>> {
         val start = preferredHostIndex.coerceIn(0, HOSTS.lastIndex)
-        return buildList {
+        val rotated = buildList {
             for (offset in HOSTS.indices) {
                 val idx = (start + offset) % HOSTS.size
                 add(idx to HOSTS[idx])
             }
         }
+        return rotated.sortedByDescending { (_, host) -> ServerHealthScorer.getScore(host) }
     }
 
     private fun activeBaseHost(): String = HOSTS[preferredHostIndex.coerceIn(0, HOSTS.lastIndex)]

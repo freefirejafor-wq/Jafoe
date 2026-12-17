@@ -82,6 +82,7 @@ fun HeroBannerCarousel(
     watchlistIds: Set<String>,
     onPlayClick: (MediaItem) -> Unit,
     onToggleWatchlist: (MediaItem) -> Unit,
+    onActiveBannerSettled: (MediaItem) -> Unit = {},
     playButtonFocusRequester: FocusRequester? = null,
     upFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
@@ -101,6 +102,13 @@ fun HeroBannerCarousel(
                     pagerState.animateScrollToPage(next)
                 }
             }
+        }
+    }
+
+    LaunchedEffect(pagerState.currentPage, banners, pagerState.isScrollInProgress) {
+        if (!pagerState.isScrollInProgress) {
+            delay(700L)
+            banners.getOrNull(pagerState.currentPage)?.let(onActiveBannerSettled)
         }
     }
 

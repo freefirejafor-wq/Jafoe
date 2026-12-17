@@ -127,7 +127,8 @@ class CinePulseApiClient(
     private val searchCache = ConcurrentHashMap<String, TimedCacheEntry<List<MediaItem>>>()
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+        .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
+        .dns(CineNovaNetworkEngine.dohDns)
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(14, TimeUnit.SECONDS)
         .addInterceptor { chain ->

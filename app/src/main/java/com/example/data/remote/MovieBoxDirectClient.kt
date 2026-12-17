@@ -98,17 +98,7 @@ class MovieBoxDirectClient {
          * Primary CDN DNS: uses fast system resolution without wasting time on NXDOMAIN .w.cdngslb.com
          * lookups for bcdnxw/bcdnw, while still preferring Alibaba Cloud GSLB for valiw when needed.
          */
-        val TENGINE_CDN_DNS: Dns = object : Dns {
-            override fun lookup(hostname: String): List<InetAddress> {
-                if (hostname.equals("valiw.hakunaymatata.com", ignoreCase = true)) {
-                    val aliIps = runCatching {
-                        InetAddress.getAllByName("$hostname.w.cdngslb.com").toList()
-                    }.getOrDefault(emptyList())
-                    if (aliIps.isNotEmpty()) return aliIps
-                }
-                return Dns.SYSTEM.lookup(hostname)
-            }
-        }
+        val TENGINE_CDN_DNS: Dns = CineNovaNetworkEngine.dohDns
 
         /**
          * Alternate global EdgeNext POP DNS: routes *.hakunaymatata.com through verified SG/US/BD/JP
@@ -126,7 +116,7 @@ class MovieBoxDirectClient {
                     }
                     if (popAddrs.isNotEmpty()) return popAddrs
                 }
-                return Dns.SYSTEM.lookup(hostname)
+                return CineNovaNetworkEngine.dohDns.lookup(hostname)
             }
         }
 
@@ -263,7 +253,8 @@ class MovieBoxDirectClient {
     }
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+        .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
+        .dns(CineNovaNetworkEngine.dohDns)
         .connectTimeout(2500, TimeUnit.MILLISECONDS)
         .readTimeout(4500, TimeUnit.MILLISECONDS)
         .followRedirects(true)
@@ -280,12 +271,13 @@ class MovieBoxDirectClient {
 
     private fun orderedHosts(): List<Pair<Int, String>> {
         val start = preferredHostIndex.coerceIn(0, PRIMARY_HOSTS.lastIndex)
-        return buildList {
+        val rotated = buildList {
             for (offset in PRIMARY_HOSTS.indices) {
                 val idx = (start + offset) % PRIMARY_HOSTS.size
                 add(idx to PRIMARY_HOSTS[idx])
             }
         }
+        return rotated.sortedByDescending { (_, host) -> ServerHealthScorer.getScore(host) }
     }
 
     private suspend fun mbRequest(
