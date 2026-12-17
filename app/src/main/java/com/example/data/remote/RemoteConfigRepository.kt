@@ -240,11 +240,24 @@ class RemoteConfigRepository {
                 if (apkUrl.isBlank()) apkUrl = fallbackApkUrl
                 if (apkUrl.isBlank()) return@use null
 
+                val tvMetaCode = Regex("""tvVersionCode\s*=\s*(\d+)""", RegexOption.IGNORE_CASE)
+                    .find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                val mobileMetaCode = Regex("""mobileVersionCode\s*=\s*(\d+)""", RegexOption.IGNORE_CASE)
+                    .find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                if (isTvBuild && tvMetaCode == null && mobileMetaCode != null) {
+                    // Mobile-only release — do not prompt Android TV users to reinstall an older TV APK.
+                    return@use null
+                }
+                if (!isTvBuild && mobileMetaCode == null && tvMetaCode != null) {
+                    // TV-only release — do not prompt Mobile users to reinstall an older Mobile APK.
+                    return@use null
+                }
+                val platformMetaCode = if (isTvBuild) tvMetaCode else mobileMetaCode
                 val explicitCode = Regex("""versionCode\s*=\s*(\d+)""", RegexOption.IGNORE_CASE)
                     .find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 val derivedFromTag = Regex("""v?\d+\.(\d+)""")
                     .find(tag)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { it + 10 }
-                val versionCode = explicitCode ?: derivedFromTag ?: return@use null
+                val versionCode = platformMetaCode ?: explicitCode ?: derivedFromTag ?: return@use null
                 val versionName = Regex("""versionName\s*=\s*([0-9A-Za-z._-]+)""", RegexOption.IGNORE_CASE)
                     .find(body)?.groupValues?.getOrNull(1)
                     ?: tag.removePrefix("v").removePrefix("V").ifBlank { versionCode.toString() }
@@ -254,7 +267,9 @@ class RemoteConfigRepository {
                     .filter {
                         it.isNotBlank() &&
                             !it.startsWith("versionCode=", ignoreCase = true) &&
-                            !it.startsWith("versionName=", ignoreCase = true)
+                            !it.startsWith("versionName=", ignoreCase = true) &&
+                            !it.startsWith("mobileVersionCode=", ignoreCase = true) &&
+                            !it.startsWith("tvVersionCode=", ignoreCase = true)
                     }
                     .take(3)
                     .joinToString("\n")
@@ -329,11 +344,24 @@ class RemoteConfigRepository {
             "all", "moviebox", "movielinkbd" -> rawSource
             else -> ""
         }
+        val isTvBuild = BuildConfig.APP_PLATFORM.equals("TV", ignoreCase = true)
+        val platformCodeKey = if (isTvBuild) "tvLatestVersionCode" else "mobileLatestVersionCode"
+        val platformNameKey = if (isTvBuild) "tvLatestVersionName" else "mobileLatestVersionName"
+        val platformUrlKey = if (isTvBuild) "tvUpdateUrl" else "mobileUpdateUrl"
+        val resolvedVersionCode = if (obj.has(platformCodeKey)) {
+            obj.optInt(platformCodeKey, BuildConfig.VERSION_CODE)
+        } else {
+            obj.optInt("latestVersionCode", BuildConfig.VERSION_CODE)
+        }
+        val resolvedVersionName = obj.optString(platformNameKey, "").trim()
+            .ifBlank { obj.optString("latestVersionName", BuildConfig.VERSION_NAME).trim() }
+            .ifBlank { BuildConfig.VERSION_NAME }
+        val resolvedUpdateUrl = sanitizeHttpsUrl(obj.optString(platformUrlKey, ""))
+            .ifBlank { sanitizeHttpsUrl(obj.optString("updateUrl", "")) }
         return RemoteAppConfig(
             appName = obj.optString("appName", "CineNova").trim().ifBlank { "CineNova" },
-            latestVersionCode = obj.optInt("latestVersionCode", BuildConfig.VERSION_CODE),
-            latestVersionName = obj.optString("latestVersionName", BuildConfig.VERSION_NAME).trim()
-                .ifBlank { BuildConfig.VERSION_NAME },
+            latestVersionCode = resolvedVersionCode,
+            latestVersionName = resolvedVersionName,
             forceUpdate = obj.optBoolean("forceUpdate", false),
             updateTitle = obj.optString("updateTitle", "New Update Available").trim()
                 .ifBlank { "New Update Available" },
@@ -341,7 +369,7 @@ class RemoteConfigRepository {
                 "updateMessage",
                 "A newer version of CineNova is available."
             ).trim(),
-            updateUrl = sanitizeHttpsUrl(obj.optString("updateUrl", "")),
+            updateUrl = resolvedUpdateUrl,
             maintenanceMode = obj.optBoolean("maintenanceMode", false),
             maintenanceTitle = obj.optString("maintenanceTitle", "Server Maintenance").trim()
                 .ifBlank { "Server Maintenance" },

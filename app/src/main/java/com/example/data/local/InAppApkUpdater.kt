@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -95,8 +96,29 @@ object InAppApkUpdater {
                 tempFile.copyTo(finalFile, overwrite = true)
                 tempFile.delete()
             }
+
+            // Guard against server metadata mismatch: never reinstall the same or older APK in a loop
+            val apkVersionCode = readApkVersionCode(context, finalFile)
+            if (apkVersionCode != null && apkVersionCode <= BuildConfig.VERSION_CODE.toLong()) {
+                finalFile.delete()
+                throw IllegalStateException("Already up to date (v${BuildConfig.VERSION_NAME}).")
+            }
+
             finalFile
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readApkVersionCode(context: Context, apkFile: File): Long? {
+        return runCatching {
+            val info = context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+                ?: return@runCatching null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                info.versionCode.toLong()
+            }
+        }.getOrNull()
     }
 
     fun canInstallPackages(context: Context): Boolean {

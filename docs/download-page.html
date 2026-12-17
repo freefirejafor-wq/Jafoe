@@ -5,6 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>CineNova — Official Download (Android, Android TV &amp; Windows)</title>
   <meta name="description" content="Download CineNova free for Android, Android TV &amp; Windows. Stream HD movies, series, anime, Bangla natok &amp; live sports with 1-tap Bangla subtitles and Offline Cinema Vault." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="CineNova — Free 4K Movies, Series, Anime &amp; Android TV" />
+  <meta property="og:description" content="Stream Hollywood, Bollywood, Bangla, K-Dramas, Anime &amp; Live Sports free with 1-tap বাংলা subtitles and Offline Cinema Vault." />
+  <meta property="og:image" content="https://adriyanmimu-tech.github.io/CineNova-Releases/screenshots/promo-banner.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://adriyanmimu-tech.github.io/CineNova-Releases/screenshots/promo-banner.jpg" />
   <meta name="theme-color" content="#060608" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -603,6 +611,682 @@
       font-size: 0.9rem;
       color: var(--text-2);
       max-width: 560px;
+    }
+
+    /* MOTION PROMO REEL — Pure GPU transform/opacity (zero blur/layout lag) */
+    .motion-shell {
+      background: #0a0b10;
+      border: 1px solid var(--border-strong);
+      border-radius: 24px;
+      overflow: hidden;
+      box-shadow: 0 22px 44px -22px rgba(0, 0, 0, 0.9);
+    }
+
+    .motion-stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      min-height: 310px;
+      background: #050508;
+      overflow: hidden;
+      isolation: isolate;
+    }
+
+    @media (max-width: 639px) {
+      .motion-stage {
+        aspect-ratio: 4 / 5;
+        min-height: 410px;
+      }
+    }
+
+    .motion-bars {
+      position: absolute;
+      top: 12px;
+      left: 14px;
+      right: 14px;
+      z-index: 10;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+
+    .motion-bar {
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.2);
+      overflow: hidden;
+      cursor: pointer;
+      border: none;
+      padding: 0;
+    }
+
+    .motion-bar-fill {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(90deg, var(--red-hi), #ff7a85);
+      transform-origin: left center;
+      transform: scaleX(0);
+    }
+
+    .motion-bar.done .motion-bar-fill {
+      transform: scaleX(1);
+    }
+
+    .motion-bar.active .motion-bar-fill {
+      animation: motionProgress 4.5s linear forwards;
+    }
+
+    .motion-stage.is-paused .motion-bar.active .motion-bar-fill,
+    .motion-stage.is-paused .motion-scene.active * {
+      animation-play-state: paused !important;
+    }
+
+    @keyframes motionProgress {
+      from { transform: scaleX(0); }
+      to { transform: scaleX(1); }
+    }
+
+    .motion-scene {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.45s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 42px 20px 64px;
+      overflow: hidden;
+    }
+
+    .motion-scene.active {
+      opacity: 1;
+      pointer-events: auto;
+      z-index: 2;
+    }
+
+    .motion-bg-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0.72;
+      will-change: transform;
+    }
+
+    .motion-scene.active .motion-bg-img {
+      animation: kenBurns 4.8s ease-out forwards;
+    }
+
+    @keyframes kenBurns {
+      from { transform: scale(1.0); }
+      to { transform: scale(1.09); }
+    }
+
+    .motion-scrim {
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(180deg, rgba(6, 6, 10, 0.72) 0%, rgba(6, 6, 10, 0.28) 42%, rgba(6, 6, 10, 0.92) 100%),
+        radial-gradient(circle at 20% 25%, rgba(229, 9, 20, 0.24), transparent 55%);
+      z-index: 1;
+    }
+
+    .motion-scrim--deep {
+      background:
+        radial-gradient(ellipse 75% 65% at 50% 45%, rgba(229, 9, 20, 0.22), rgba(7, 8, 13, 0.96) 72%),
+        #07080d;
+    }
+
+    .motion-sweep {
+      position: absolute;
+      inset: -20% -40%;
+      z-index: 1;
+      pointer-events: none;
+      background: linear-gradient(112deg, transparent 42%, rgba(255, 65, 82, 0.22) 50%, transparent 58%);
+      transform: translateX(-65%);
+    }
+
+    .motion-scene.active .motion-sweep {
+      animation: cinemaSweep 2.6s ease-out forwards;
+    }
+
+    @keyframes cinemaSweep {
+      from { transform: translateX(-65%); }
+      to { transform: translateX(65%); }
+    }
+
+    .motion-inner {
+      position: relative;
+      z-index: 3;
+      width: 100%;
+      max-width: 860px;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 18px;
+      align-items: center;
+      text-align: center;
+    }
+
+    @media (min-width: 640px) {
+      .motion-inner--split {
+        grid-template-columns: 1.05fr 0.95fr;
+        text-align: left;
+        gap: 28px;
+      }
+    }
+
+    .motion-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(229, 9, 20, 0.22);
+      border: 1px solid rgba(255, 80, 95, 0.45);
+      color: #ffd5d9;
+      font-size: 0.7rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+      opacity: 0;
+      transform: translateY(12px);
+    }
+
+    .motion-heading {
+      font-size: clamp(1.38rem, 3.8vw, 2.35rem);
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+      color: #ffffff;
+      margin-bottom: 8px;
+      opacity: 0;
+      transform: translateY(16px);
+    }
+
+    .motion-heading span {
+      color: var(--red-hi);
+    }
+
+    .motion-copy {
+      font-size: clamp(0.82rem, 1.9vw, 0.96rem);
+      color: #d4d4d8;
+      max-width: 440px;
+      margin: 0 auto 14px;
+      opacity: 0;
+      transform: translateY(16px);
+    }
+
+    @media (min-width: 640px) {
+      .motion-inner--split .motion-copy {
+        margin: 0 0 14px;
+      }
+    }
+
+    .motion-chips {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 7px;
+      opacity: 0;
+      transform: translateY(14px);
+    }
+
+    @media (min-width: 640px) {
+      .motion-inner--split .motion-chips {
+        justify-content: flex-start;
+      }
+    }
+
+    .motion-chip {
+      font-size: 0.71rem;
+      font-weight: 700;
+      padding: 5px 10px;
+      border-radius: 9px;
+      background: rgba(20, 22, 30, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #f4f4f5;
+    }
+
+    .motion-scene.active .motion-badge {
+      animation: kineticUp 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) 0.08s forwards;
+    }
+
+    .motion-scene.active .motion-heading {
+      animation: kineticUp 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) 0.18s forwards;
+    }
+
+    .motion-scene.active .motion-copy {
+      animation: kineticUp 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) 0.3s forwards;
+    }
+
+    .motion-scene.active .motion-chips {
+      animation: kineticUp 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) 0.42s forwards;
+    }
+
+    @keyframes kineticUp {
+      from { opacity: 0; transform: translateY(16px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Dual Floating App Frames inside Motion Scenes */
+    .motion-phones {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      position: relative;
+    }
+
+    .motion-phone {
+      width: clamp(92px, 24vw, 152px);
+      aspect-ratio: 540 / 1158;
+      border-radius: 18px;
+      padding: 4px;
+      background: linear-gradient(150deg, #323544, #14151c);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 18px 34px -12px rgba(0, 0, 0, 0.9);
+      overflow: hidden;
+      opacity: 0;
+      will-change: transform, opacity;
+    }
+
+    .motion-phone img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 14px;
+      display: block;
+    }
+
+    .motion-phone--a {
+      transform: translateY(24px) rotate(-5deg);
+    }
+
+    .motion-phone--b {
+      transform: translateY(34px) rotate(5deg);
+    }
+
+    .motion-scene.active .motion-phone--a {
+      animation: floatPhoneA 0.7s cubic-bezier(0.2, 0.85, 0.25, 1) 0.18s forwards;
+    }
+
+    .motion-scene.active .motion-phone--b {
+      animation: floatPhoneB 0.75s cubic-bezier(0.2, 0.85, 0.25, 1) 0.3s forwards;
+    }
+
+    @keyframes floatPhoneA {
+      from { opacity: 0; transform: translateY(26px) rotate(-8deg) scale(0.94); }
+      to { opacity: 1; transform: translateY(-4px) rotate(-4deg) scale(1); }
+    }
+
+    @keyframes floatPhoneB {
+      from { opacity: 0; transform: translateY(36px) rotate(8deg) scale(0.94); }
+      to { opacity: 1; transform: translateY(10px) rotate(4deg) scale(1); }
+    }
+
+    .motion-poster-card {
+      width: clamp(118px, 30vw, 174px);
+      aspect-ratio: 9 / 16;
+      border-radius: 18px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 65, 82, 0.4);
+      box-shadow: 0 20px 40px -12px rgba(229, 9, 20, 0.45);
+      margin: 0 auto;
+      opacity: 0;
+      transform: scale(0.92);
+    }
+
+    .motion-poster-card img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .motion-scene.active .motion-poster-card {
+      animation: posterPop 0.7s cubic-bezier(0.2, 0.85, 0.25, 1) 0.15s forwards;
+    }
+
+    @keyframes posterPop {
+      from { opacity: 0; transform: scale(0.9) translateY(14px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    .motion-cta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 14px;
+      padding: 11px 18px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--red-hi), var(--red));
+      color: #ffffff;
+      font-size: 0.86rem;
+      font-weight: 800;
+      text-decoration: none;
+      border: 1px solid rgba(255, 170, 178, 0.35);
+      opacity: 0;
+      transform: translateY(12px);
+    }
+
+    .motion-scene.active .motion-cta {
+      animation: kineticUp 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) 0.46s forwards;
+    }
+
+    .motion-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 16px;
+      background: #101118;
+      border-top: 1px solid var(--border);
+    }
+
+    .motion-ctrl-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .motion-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      color: #ffffff;
+      font-family: inherit;
+      font-size: 0.77rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease;
+    }
+
+    .motion-btn:hover {
+      background: #232632;
+      border-color: var(--red-border);
+    }
+
+    .motion-btn--accent {
+      background: var(--red-soft);
+      border-color: var(--red-border);
+      color: #ff9ea6;
+    }
+
+    .motion-btn--accent:hover {
+      background: var(--red);
+      color: #ffffff;
+    }
+
+    .motion-time {
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: var(--text-2);
+      padding: 0 4px;
+    }
+
+    /* Promo Artwork Kit Strip */
+    .promo-kit {
+      margin-top: 14px;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+
+    @media (min-width: 700px) {
+      .promo-kit {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    .promo-asset-card {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 12px;
+      border-radius: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+
+    .promo-thumb {
+      width: 84px;
+      height: 54px;
+      border-radius: 10px;
+      overflow: hidden;
+      flex-shrink: 0;
+      border: 1px solid var(--border-strong);
+      background: #050508;
+    }
+
+    .promo-thumb--tall {
+      width: 44px;
+      height: 74px;
+    }
+
+    .promo-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .promo-asset-info {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .promo-asset-title {
+      font-size: 0.88rem;
+      font-weight: 800;
+      color: #ffffff;
+      line-height: 1.25;
+    }
+
+    .promo-asset-sub {
+      font-size: 0.74rem;
+      color: var(--text-2);
+      margin-top: 2px;
+    }
+
+    .promo-dl-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      color: #ffffff;
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-decoration: none;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .promo-dl-chip:hover {
+      background: var(--red);
+      border-color: var(--red);
+    }
+
+    /* Full-Stage / Record Mode Overlay */
+    .stage-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 92;
+      background: #040407;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      gap: 14px;
+    }
+
+    .stage-modal.open {
+      display: flex;
+    }
+
+    .stage-modal-bar {
+      width: 100%;
+      max-width: 960px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .stage-modal-host {
+      width: 100%;
+      max-width: 960px;
+      display: flex;
+      justify-content: center;
+    }
+
+    .stage-modal-host .motion-stage {
+      border-radius: 20px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    .stage-modal.is-vertical .stage-modal-host .motion-stage {
+      width: min(370px, 92vw);
+      aspect-ratio: 9 / 16;
+      min-height: 0;
+      max-height: 78vh;
+    }
+
+    .stage-modal.is-vertical .motion-inner--split {
+      grid-template-columns: 1fr;
+      text-align: center;
+      gap: 14px;
+    }
+
+    .stage-modal.is-vertical .motion-inner--split .motion-copy {
+      margin: 0 auto 10px;
+    }
+
+    .stage-modal.is-vertical .motion-inner--split .motion-chips {
+      justify-content: center;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .motion-bar.active .motion-bar-fill,
+      .motion-scene.active * {
+        animation: none !important;
+        opacity: 1 !important;
+        transform: none !important;
+      }
+    }
+
+    /* 1-Click HD Promo Video Exporter Modal */
+    .vid-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 94;
+      background: rgba(4, 4, 8, 0.96);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      gap: 12px;
+    }
+
+    .vid-modal.open { display: flex; }
+
+    .vid-box {
+      width: 100%;
+      max-width: 540px;
+      background: #101119;
+      border: 1px solid var(--border-strong);
+      border-radius: 20px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .vid-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .vid-title {
+      font-size: 0.96rem;
+      font-weight: 800;
+      color: #ffffff;
+    }
+
+    .vid-preview-wrap {
+      width: 100%;
+      display: flex;
+      justify-content: center;
+      background: #050508;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      padding: 8px;
+    }
+
+    .vid-preview-wrap canvas,
+    .vid-preview-wrap video {
+      max-width: 100%;
+      max-height: 54vh;
+      border-radius: 10px;
+      display: block;
+      background: #050508;
+    }
+
+    .vid-progress-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+
+    .vid-progress-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, var(--red), #ff6070);
+      transition: width 0.12s linear;
+    }
+
+    .vid-status {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--text-2);
+      text-align: center;
+    }
+
+    .vid-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+    }
+
+    .motion-btn--primary {
+      background: linear-gradient(135deg, var(--red-hi), var(--red));
+      border-color: rgba(255, 160, 168, 0.35);
+      color: #ffffff;
+    }
+
+    .motion-btn--primary:hover {
+      filter: brightness(1.08);
+      background: linear-gradient(135deg, var(--red-hi), var(--red));
     }
 
     /* 7-Screen App Tour Rail */
@@ -1380,6 +2064,7 @@
       </a>
 
       <nav class="nav-links" aria-label="Page sections">
+        <a href="#trailer" data-i18n="nav_trailer">Trailer</a>
         <a href="#preview" data-i18n="nav_preview">Screens</a>
         <a href="#features" data-i18n="nav_features">Features</a>
         <a href="#download" data-i18n="nav_download">Download</a>
@@ -1515,6 +2200,173 @@
       <div class="metric-tile">
         <span class="metric-val red" data-i18n="stat_free_val">100% Free</span>
         <span class="metric-label" data-i18n="stat_free">No Subscription Needed</span>
+      </div>
+    </section>
+
+    <!-- ANIMATED MOTION PROMO REEL + SOCIAL PROMO KIT -->
+    <section class="section" id="trailer">
+      <div class="section-head section-head--row">
+        <div>
+          <div class="section-kicker" data-i18n="trailer_eyebrow">MOTION PROMO REEL</div>
+          <h2 class="section-title" data-i18n="trailer_title">Experience CineNova in Motion</h2>
+          <p class="section-sub" data-i18n="trailer_sub">Auto-playing 18-second interactive showcase—switch to 9:16 Reels Theater to screen-record directly for Facebook, TikTok &amp; Telegram.</p>
+        </div>
+      </div>
+
+      <div class="motion-shell" id="motionShell">
+        <div id="motionInlineHost">
+          <div class="motion-stage" id="motionStage" aria-live="polite">
+            <div class="motion-bars" role="tablist" aria-label="Promo scenes">
+              <button type="button" class="motion-bar active" data-scene="0" aria-label="Scene 1"><span class="motion-bar-fill"></span></button>
+              <button type="button" class="motion-bar" data-scene="1" aria-label="Scene 2"><span class="motion-bar-fill"></span></button>
+              <button type="button" class="motion-bar" data-scene="2" aria-label="Scene 3"><span class="motion-bar-fill"></span></button>
+              <button type="button" class="motion-bar" data-scene="3" aria-label="Scene 4"><span class="motion-bar-fill"></span></button>
+            </div>
+
+            <!-- Scene 1: Brand Hero Reveal -->
+            <div class="motion-scene active" data-scene-idx="0">
+              <img class="motion-bg-img" src="screenshots/promo-banner.webp" alt="CineNova Cinema Banner" width="1280" height="720" loading="lazy" decoding="async" />
+              <div class="motion-scrim" aria-hidden="true"></div>
+              <div class="motion-sweep" aria-hidden="true"></div>
+              <div class="motion-inner">
+                <div>
+                  <div class="motion-badge" data-i18n="m1_badge">OFFICIAL PROMO REEL</div>
+                  <h3 class="motion-heading" data-i18n-html="m1_title">One App. <span>Endless 4K Cinema.</span></h3>
+                  <p class="motion-copy" data-i18n="m1_copy">Stream Hollywood, Bollywood, Bangla, K-Dramas, Anime &amp; Live Sports—100% free with zero subscription.</p>
+                  <div class="motion-chips">
+                    <span class="motion-chip">4K HDR</span>
+                    <span class="motion-chip">Dolby Audio</span>
+                    <span class="motion-chip" data-i18n="stat_free_val">100% Free</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Scene 2: Movies, Series, Anime & Natok -->
+            <div class="motion-scene" data-scene-idx="1">
+              <div class="motion-scrim motion-scrim--deep" aria-hidden="true"></div>
+              <div class="motion-sweep" aria-hidden="true"></div>
+              <div class="motion-inner motion-inner--split">
+                <div>
+                  <div class="motion-badge" data-i18n="m2_badge">MASSIVE LIBRARY</div>
+                  <h3 class="motion-heading" data-i18n-html="m2_title">2026 Drops, <span>Anime &amp; Natok</span></h3>
+                  <p class="motion-copy" data-i18n="m2_copy">Fresh daily releases, IMDb Top Charts, Voice Search, and Dual-Audio Hindi/Bangla dubs in one sleek home screen.</p>
+                  <div class="motion-chips">
+                    <span class="motion-chip">Movies &amp; Series</span>
+                    <span class="motion-chip">Anime &amp; K-Drama</span>
+                    <span class="motion-chip">Live Sports</span>
+                  </div>
+                </div>
+                <div class="motion-phones" aria-hidden="true">
+                  <div class="motion-phone motion-phone--a">
+                    <img src="screenshots/01-home.webp" alt="" loading="lazy" decoding="async" />
+                  </div>
+                  <div class="motion-phone motion-phone--b">
+                    <img src="screenshots/03-trending.webp" alt="" loading="lazy" decoding="async" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Scene 3: 1-Tap Bangla Subtitles & Offline Vault -->
+            <div class="motion-scene" data-scene-idx="2">
+              <div class="motion-scrim motion-scrim--deep" aria-hidden="true"></div>
+              <div class="motion-sweep" aria-hidden="true"></div>
+              <div class="motion-inner motion-inner--split">
+                <div>
+                  <div class="motion-badge" data-i18n="m3_badge">SMART PLAYER &amp; VAULT</div>
+                  <h3 class="motion-heading" data-i18n-html="m3_title">1-Tap <span>বাংলা Subtitles</span> &amp; Offline</h3>
+                  <p class="motion-copy" data-i18n="m3_copy">Auto-translate subtitles to Bangla instantly, boost audio to 200%, and save full HD episodes to watch offline.</p>
+                  <div class="motion-chips">
+                    <span class="motion-chip">Auto বাংলা CC</span>
+                    <span class="motion-chip">200% Boost</span>
+                    <span class="motion-chip">Offline Vault</span>
+                  </div>
+                </div>
+                <div class="motion-phones" aria-hidden="true">
+                  <div class="motion-phone motion-phone--a">
+                    <img src="screenshots/02-player.webp" alt="" loading="lazy" decoding="async" />
+                  </div>
+                  <div class="motion-phone motion-phone--b">
+                    <img src="screenshots/06-vault.webp" alt="" loading="lazy" decoding="async" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Scene 4: Mobile, Android TV & Windows CTA -->
+            <div class="motion-scene" data-scene-idx="3">
+              <div class="motion-scrim motion-scrim--deep" aria-hidden="true"></div>
+              <div class="motion-sweep" aria-hidden="true"></div>
+              <div class="motion-inner motion-inner--split">
+                <div>
+                  <div class="motion-badge" data-i18n="m4_badge">EVERY SCREEN READY</div>
+                  <h3 class="motion-heading" data-i18n-html="m4_title">Mobile, <span>Android TV</span> &amp; PC</h3>
+                  <p class="motion-copy" data-i18n="m4_copy">Dedicated Android TV remote edition with D-Pad focus, Family-Safe controls, and 1-tap signed updates.</p>
+                  <div class="motion-chips">
+                    <span class="motion-chip">Android Mobile</span>
+                    <span class="motion-chip">Android TV</span>
+                    <span class="motion-chip">Windows PC</span>
+                  </div>
+                  <a href="#download" class="motion-cta" id="motionCtaBtn">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12"/><polyline points="7 11 12 16 17 11"/><line x1="5" y1="20" x2="19" y2="20"/></svg>
+                    <span data-i18n="m4_cta">Download CineNova Free</span>
+                  </a>
+                </div>
+                <div class="motion-poster-card" aria-hidden="true">
+                  <img src="screenshots/promo-reels.webp" alt="" loading="lazy" decoding="async" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="motion-controls">
+          <div class="motion-ctrl-group">
+            <button type="button" class="motion-btn" id="motionPlayPause" aria-label="Pause or play motion reel">
+              <span id="motionPlayLabel" data-i18n="btn_pause">Pause</span>
+            </button>
+            <button type="button" class="motion-btn" id="motionPrev" aria-label="Previous scene">&lsaquo;</button>
+            <button type="button" class="motion-btn" id="motionNext" aria-label="Next scene">&rsaquo;</button>
+            <span class="motion-time" id="motionCounter">1 / 4</span>
+          </div>
+          <div class="motion-ctrl-group">
+            <button type="button" class="motion-btn motion-btn--primary" id="motionExportReels" data-i18n="btn_dl_vid_reels">
+              Download Video (9:16)
+            </button>
+            <button type="button" class="motion-btn" id="motionExportWide" data-i18n="btn_dl_vid_wide">
+              16:9 Video
+            </button>
+            <button type="button" class="motion-btn motion-btn--accent" id="motionOpenReels" data-i18n="btn_reels_mode">
+              9:16 Reels Theater
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Downloadable Social Promo Artwork Kit -->
+      <div class="promo-kit">
+        <div class="promo-asset-card">
+          <div class="promo-thumb">
+            <img src="screenshots/promo-banner.webp" alt="CineNova 16:9 Promo Banner" loading="lazy" decoding="async" />
+          </div>
+          <div class="promo-asset-info">
+            <div class="promo-asset-title" data-i18n="kit_banner_t">16:9 Cinema Promo Banner</div>
+            <div class="promo-asset-sub" data-i18n="kit_banner_s">Ready for YouTube Thumbnail, Facebook Cover &amp; Telegram</div>
+          </div>
+          <a class="promo-dl-chip" href="screenshots/promo-banner.jpg" download="CineNova-Promo-Banner.jpg" data-i18n="kit_save">Save HD</a>
+        </div>
+
+        <div class="promo-asset-card">
+          <div class="promo-thumb promo-thumb--tall">
+            <img src="screenshots/promo-reels.webp" alt="CineNova 9:16 Reels Poster" loading="lazy" decoding="async" />
+          </div>
+          <div class="promo-asset-info">
+            <div class="promo-asset-title" data-i18n="kit_reels_t">9:16 Reels &amp; Story Poster</div>
+            <div class="promo-asset-sub" data-i18n="kit_reels_s">Vertical key art for Facebook Story, TikTok &amp; Shorts</div>
+          </div>
+          <a class="promo-dl-chip" href="screenshots/promo-reels.webp" download="CineNova-Reels-Poster.webp" data-i18n="kit_save">Save HD</a>
+        </div>
       </div>
     </section>
 
@@ -2008,6 +2860,40 @@
     </div>
   </div>
 
+  <!-- Full-Stage Theater / 9:16 Record Mode Modal -->
+  <div class="stage-modal is-vertical" id="stageModal" role="dialog" aria-modal="true" aria-label="CineNova Motion Theater">
+    <div class="stage-modal-bar">
+      <div class="motion-ctrl-group">
+        <button type="button" class="motion-btn motion-btn--accent" id="stageRatioBtn" data-i18n="btn_switch_wide">16:9 Wide</button>
+        <button type="button" class="motion-btn" id="stageRestartBtn" data-i18n="btn_restart">Restart</button>
+      </div>
+      <button type="button" class="motion-btn" id="stageCloseBtn" data-i18n="btn_close">Close</button>
+    </div>
+    <div class="stage-modal-host" id="stageModalHost"></div>
+  </div>
+
+  <!-- 1-Click HD Promo Video Exporter Modal -->
+  <div class="vid-modal" id="vidModal" role="dialog" aria-modal="true" aria-label="CineNova Promo Video Export">
+    <div class="vid-box">
+      <div class="vid-head">
+        <div class="vid-title" id="vidModalTitle" data-i18n="vid_modal_title">CineNova Motion Video</div>
+        <button type="button" class="motion-btn" id="vidCloseBtn" data-i18n="btn_close">Close</button>
+      </div>
+      <div class="vid-preview-wrap">
+        <canvas id="vidCanvas"></canvas>
+        <video id="vidPlayback" controls playsinline style="display:none;"></video>
+      </div>
+      <div class="vid-progress-track">
+        <div class="vid-progress-fill" id="vidProgressFill"></div>
+      </div>
+      <div class="vid-status" id="vidStatus">Preparing HD motion video...</div>
+      <div class="vid-actions" id="vidActions" style="display:none;">
+        <a class="motion-btn motion-btn--primary" id="vidSaveLink" download="CineNova-Promo.mp4" style="text-decoration:none;" data-i18n="vid_save_btn">Save Video File</a>
+        <button type="button" class="motion-btn" id="vidReRenderBtn" data-i18n="btn_restart">Restart</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>
@@ -2045,11 +2931,47 @@
 
       const I18N = {
         en: {
+          nav_trailer: "Trailer",
           nav_preview: "Screens",
           nav_features: "Features",
           nav_download: "Download",
           nav_guide: "Guide",
           nav_faq: "FAQ",
+          trailer_eyebrow: "MOTION PROMO REEL",
+          trailer_title: "Experience CineNova in Motion",
+          trailer_sub: "Auto-playing 18-second interactive showcase—switch to 9:16 Reels Theater to screen-record directly for Facebook, TikTok & Telegram.",
+          m1_badge: "OFFICIAL PROMO REEL",
+          m1_title: 'One App. <span>Endless 4K Cinema.</span>',
+          m1_copy: "Stream Hollywood, Bollywood, Bangla, K-Dramas, Anime & Live Sports—100% free with zero subscription.",
+          m2_badge: "MASSIVE LIBRARY",
+          m2_title: '2026 Drops, <span>Anime &amp; Natok</span>',
+          m2_copy: "Fresh daily releases, IMDb Top Charts, Voice Search, and Dual-Audio Hindi/Bangla dubs in one sleek home screen.",
+          m3_badge: "SMART PLAYER & VAULT",
+          m3_title: '1-Tap <span>বাংলা Subtitles</span> &amp; Offline',
+          m3_copy: "Auto-translate subtitles to Bangla instantly, boost audio to 200%, and save full HD episodes to watch offline.",
+          m4_badge: "EVERY SCREEN READY",
+          m4_title: 'Mobile, <span>Android TV</span> &amp; PC',
+          m4_copy: "Dedicated Android TV remote edition with D-Pad focus, Family-Safe controls, and 1-tap signed updates.",
+          m4_cta: "Download CineNova Free",
+          btn_pause: "Pause",
+          btn_play: "Play",
+          btn_dl_vid_reels: "Download Video (9:16)",
+          btn_dl_vid_wide: "16:9 Video",
+          btn_reels_mode: "9:16 Reels Theater",
+          btn_switch_wide: "16:9 Wide",
+          btn_switch_reels: "9:16 Reels",
+          btn_restart: "Restart",
+          btn_close: "Close",
+          vid_modal_title: "CineNova Motion Video",
+          vid_save_btn: "Save Video File",
+          vid_rendering: "Rendering HD Motion Video...",
+          vid_ready: "Video ready! Download started automatically.",
+          vid_unsupported: "Your browser doesn't support direct video export. Use 9:16 Reels Theater + screen recorder.",
+          kit_banner_t: "16:9 Cinema Promo Banner",
+          kit_banner_s: "Ready for YouTube Thumbnail, Facebook Cover & Telegram",
+          kit_reels_t: "9:16 Reels & Story Poster",
+          kit_reels_s: "Vertical key art for Facebook Story, TikTok & Shorts",
+          kit_save: "Save HD",
           status_base: "Official Release · Free for Android, TV & PC",
           hero_title: 'Your Pocket Cinema.<br /><span class="accent">Built for Speed.</span>',
           hero_sub: "Watch Hollywood, Bollywood, Bangla, K-Dramas, Anime & Live Sports in crisp HD with 1-tap বাংলা subtitles, Dolby audio boost, and an Offline Cinema Vault.",
@@ -2167,11 +3089,47 @@
           toast_copied: "TV APK link copied!"
         },
         bn: {
+          nav_trailer: "ট্রেইলার",
           nav_preview: "স্ক্রিনশট",
           nav_features: "ফিচার",
           nav_download: "ডাউনলোড",
           nav_guide: "গাইড",
           nav_faq: "প্রশ্ন",
+          trailer_eyebrow: "মোশন প্রোমো রিল",
+          trailer_title: "মোশনে দেখুন CineNova-র জাদু",
+          trailer_sub: "১৮ সেকেন্ডের অটো-প্লেয়িং প্রোমো ট্রেইলার—9:16 Reels Theater চালু করে সরাসরি স্ক্রিন-রেকর্ড করে Facebook, TikTok ও Telegram-এ শেয়ার করুন।",
+          m1_badge: "অফিশিয়াল প্রোমো রিল",
+          m1_title: 'এক অ্যাপেই <span>সব 4K সিনেমা।</span>',
+          m1_copy: "হলিউড, বলিউড, বাংলা, কে-ড্রামা, অ্যানিমে ও লাইভ স্পোর্টস দেখুন—১০০% ফ্রি, কোনো সাবস্ক্রিপশন ছাড়াই।",
+          m2_badge: "বিশাল কালেকশন",
+          m2_title: '২০২৬ রিলিজ, <span>অ্যানিমে ও নাটক</span>',
+          m2_copy: "প্রতিদিন নতুন মুভি, IMDb টপ চার্টস, ভয়েস সার্চ আর হিন্দি/বাংলা ডুয়াল-অডিও একদম এক স্ক্রিনে।",
+          m3_badge: "স্মার্ট প্লেয়ার ও ভল্ট",
+          m3_title: '১-ট্যাপে <span>বাংলা সাবটাইটেল</span> ও অফলাইন',
+          m3_copy: "যেকোনো মুভিতে অটো বাংলা সাবটাইটেল, ২০০% সাউন্ড বুস্ট এবং HD এপিসোড সেভ করে ইন্টারনেট ছাড়াই দেখুন।",
+          m4_badge: "সব স্ক্রিনের জন্য তৈরি",
+          m4_title: 'মোবাইল, <span>Android TV</span> ও পিসি',
+          m4_copy: "আলাদা Android TV রিমোট এডিশন, ফ্যামিলি-সেফ মোড আর অ্যাপের ভেতরেই ১-ট্যাপ সাইনড আপডেট।",
+          m4_cta: "ফ্রি ডাউনলোড করুন",
+          btn_pause: "পজ",
+          btn_play: "প্লে",
+          btn_dl_vid_reels: "ভিডিও ডাউনলোড (9:16)",
+          btn_dl_vid_wide: "16:9 ভিডিও",
+          btn_reels_mode: "9:16 রিলস থিয়েটার",
+          btn_switch_wide: "16:9 ওয়াইড",
+          btn_switch_reels: "9:16 রিলস",
+          btn_restart: "আবার শুরু",
+          btn_close: "বন্ধ করুন",
+          vid_modal_title: "CineNova মোশন ভিডিও",
+          vid_save_btn: "ভিডিও সেভ করুন",
+          vid_rendering: "HD মোশন ভিডিও তৈরি হচ্ছে...",
+          vid_ready: "ভিডিও তৈরি হয়ে গেছে! ডাউনলোড শুরু হয়েছে।",
+          vid_unsupported: "এই ব্রাউজারে অটো ভিডিও এক্সপোর্ট সাপোর্ট নেই—9:16 রিলস থিয়েটার থেকে স্ক্রিন-রেকর্ড করুন।",
+          kit_banner_t: "16:9 সিনেমা প্রোমো ব্যানার",
+          kit_banner_s: "YouTube থাম্বনেইল, Facebook কভার ও Telegram পোস্টের জন্য রেডি",
+          kit_reels_t: "9:16 রিলস ও স্টোরি পোস্টার",
+          kit_reels_s: "Facebook Story, TikTok ও Shorts-এর জন্য ভার্টিক্যাল পোস্টার",
+          kit_save: "HD সেভ",
           status_base: "অফিশিয়াল রিলিজ · Android, TV ও PC-তে ফ্রি",
           hero_title: 'আপনার পকেট সিনেমা।<br /><span class="accent">দ্রুত, ঝকঝকে ও ফ্রি।</span>',
           hero_sub: "হলিউড, বলিউড, বাংলা, কে-ড্রামা, অ্যানিমে ও লাইভ স্পোর্টস দেখুন ঝকঝকে HD-তে—১-ট্যাপ বাংলা সাবটাইটেল, Dolby সাউন্ড বুস্ট এবং অফলাইন সিনেমা ভল্টসহ।",
@@ -2318,6 +3276,14 @@
           if (dict[k]) el.innerHTML = dict[k];
         });
         updateStatusText();
+        if (motionPlayLabel) {
+          motionPlayLabel.textContent = motionUserPaused ? dict.btn_play : dict.btn_pause;
+        }
+        if (stageRatioBtn && stageModal) {
+          stageRatioBtn.textContent = stageModal.classList.contains("is-vertical")
+            ? dict.btn_switch_wide
+            : dict.btn_switch_reels;
+        }
         if (lbOverlay.classList.contains("open")) renderLightbox(activeShotIdx);
       }
 
@@ -2409,11 +3375,537 @@
         if (Math.abs(dx) > 45) renderLightbox(activeShotIdx + (dx < 0 ? 1 : -1));
       }, { passive: true });
       window.addEventListener("keydown", function (e) {
+        if (stageModal && stageModal.classList.contains("open") && e.key === "Escape") {
+          closeStageModal();
+          return;
+        }
         if (!lbOverlay.classList.contains("open")) return;
         if (e.key === "Escape") closeLightbox();
         else if (e.key === "ArrowLeft") renderLightbox(activeShotIdx - 1);
         else if (e.key === "ArrowRight") renderLightbox(activeShotIdx + 1);
       });
+
+      // Lightweight GPU-only Motion Promo Reel Engine
+      const motionStage = document.getElementById("motionStage");
+      const motionInlineHost = document.getElementById("motionInlineHost");
+      const stageModal = document.getElementById("stageModal");
+      const stageModalHost = document.getElementById("stageModalHost");
+      const motionScenes = Array.from(document.querySelectorAll(".motion-scene"));
+      const motionBars = Array.from(document.querySelectorAll(".motion-bar"));
+      const motionPlayLabel = document.getElementById("motionPlayLabel");
+      const motionCounter = document.getElementById("motionCounter");
+      const stageRatioBtn = document.getElementById("stageRatioBtn");
+      const SCENE_DURATION = 4500;
+      let motionIdx = 0;
+      let motionUserPaused = false;
+      let motionInView = true;
+      let motionTimer = null;
+
+      function isMotionPlaying() {
+        return !motionUserPaused && !document.hidden && (motionInView || stageModal.classList.contains("open"));
+      }
+
+      function syncMotionPlayState() {
+        const playing = isMotionPlaying();
+        motionStage.classList.toggle("is-paused", !playing);
+        const dict = I18N[currentLang] || I18N.en;
+        motionPlayLabel.textContent = motionUserPaused ? dict.btn_play : dict.btn_pause;
+        clearTimeout(motionTimer);
+        if (playing) {
+          motionTimer = setTimeout(function () {
+            setMotionScene(motionIdx + 1);
+          }, SCENE_DURATION);
+        }
+      }
+
+      function setMotionScene(idx) {
+        motionIdx = (idx + motionScenes.length) % motionScenes.length;
+        motionScenes.forEach(function (scene, i) {
+          const on = i === motionIdx;
+          scene.classList.remove("active");
+          if (on) {
+            void scene.offsetWidth;
+            scene.classList.add("active");
+          }
+        });
+        motionBars.forEach(function (bar, i) {
+          bar.classList.remove("active", "done");
+          if (i < motionIdx) bar.classList.add("done");
+          else if (i === motionIdx) {
+            void bar.offsetWidth;
+            bar.classList.add("active");
+          }
+        });
+        motionCounter.textContent = (motionIdx + 1) + " / " + motionScenes.length;
+        syncMotionPlayState();
+      }
+
+      motionBars.forEach(function (bar, i) {
+        bar.addEventListener("click", function () { setMotionScene(i); });
+      });
+      document.getElementById("motionPrev").addEventListener("click", function () { setMotionScene(motionIdx - 1); });
+      document.getElementById("motionNext").addEventListener("click", function () { setMotionScene(motionIdx + 1); });
+      document.getElementById("motionPlayPause").addEventListener("click", function () {
+        motionUserPaused = !motionUserPaused;
+        syncMotionPlayState();
+      });
+
+      function openStageModal() {
+        stageModalHost.appendChild(motionStage);
+        stageModal.classList.add("open");
+        document.body.style.overflow = "hidden";
+        motionUserPaused = false;
+        setMotionScene(0);
+      }
+
+      function closeStageModal() {
+        stageModal.classList.remove("open");
+        motionInlineHost.appendChild(motionStage);
+        document.body.style.overflow = "";
+        syncMotionPlayState();
+      }
+
+      document.getElementById("motionOpenReels").addEventListener("click", openStageModal);
+      document.getElementById("stageCloseBtn").addEventListener("click", closeStageModal);
+      document.getElementById("stageRestartBtn").addEventListener("click", function () {
+        motionUserPaused = false;
+        setMotionScene(0);
+      });
+      stageRatioBtn.addEventListener("click", function () {
+        const nowVertical = stageModal.classList.toggle("is-vertical");
+        const dict = I18N[currentLang] || I18N.en;
+        stageRatioBtn.textContent = nowVertical ? dict.btn_switch_wide : dict.btn_switch_reels;
+      });
+      document.getElementById("motionCtaBtn").addEventListener("click", function () {
+        if (stageModal.classList.contains("open")) closeStageModal();
+      });
+      stageModal.addEventListener("click", function (e) {
+        if (e.target === stageModal) closeStageModal();
+      });
+
+      if ("IntersectionObserver" in window) {
+        const motionObserver = new IntersectionObserver(function (entries) {
+          motionInView = entries[0].isIntersecting;
+          syncMotionPlayState();
+        }, { threshold: 0.15 });
+        motionObserver.observe(document.getElementById("motionShell"));
+      }
+      document.addEventListener("visibilitychange", syncMotionPlayState);
+      setMotionScene(0);
+
+      // 1-Click HD Motion Video Exporter (Canvas + MediaRecorder + Web Audio Cinema SFX)
+      const vidModal = document.getElementById("vidModal");
+      const vidCanvas = document.getElementById("vidCanvas");
+      const vidPlayback = document.getElementById("vidPlayback");
+      const vidProgressFill = document.getElementById("vidProgressFill");
+      const vidStatus = document.getElementById("vidStatus");
+      const vidActions = document.getElementById("vidActions");
+      const vidSaveLink = document.getElementById("vidSaveLink");
+      let vidActiveMode = "reels";
+      let vidRaf = 0;
+      let vidRecorder = null;
+      let vidAudioCtx = null;
+      let vidBlobUrl = "";
+      let vidCancelled = false;
+
+      function loadImg(src) {
+        return new Promise(function (resolve) {
+          const im = new Image();
+          im.crossOrigin = "anonymous";
+          im.onload = function () { resolve(im); };
+          im.onerror = function () { resolve(null); };
+          im.src = src;
+        });
+      }
+
+      function drawRoundRect(ctx, x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + w, y, x + w, y + h, r);
+        ctx.arcTo(x + w, y + h, x, y + h, r);
+        ctx.arcTo(x, y + h, x, y, r);
+        ctx.arcTo(x, y, x + w, y, r);
+        ctx.closePath();
+      }
+
+      function drawCover(ctx, img, x, y, w, h, zoom) {
+        if (!img || !img.naturalWidth) return;
+        const sc = Math.max(w / img.naturalWidth, h / img.naturalHeight) * (zoom || 1);
+        const dw = img.naturalWidth * sc;
+        const dh = img.naturalHeight * sc;
+        ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+      }
+
+      function drawPhoneCard(ctx, img, cx, cy, pw, ph, tiltDeg, alpha) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        ctx.translate(cx, cy);
+        ctx.rotate((tiltDeg * Math.PI) / 180);
+        const x = -pw / 2;
+        const y = -ph / 2;
+        const r = Math.round(pw * 0.12);
+        ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
+        ctx.shadowBlur = 28;
+        ctx.shadowOffsetY = 16;
+        drawRoundRect(ctx, x - 6, y - 6, pw + 12, ph + 12, r + 4);
+        ctx.fillStyle = "#20222e";
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = "rgba(255,255,255,0.2)";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.save();
+        drawRoundRect(ctx, x, y, pw, ph, r);
+        ctx.clip();
+        drawCover(ctx, img, x, y, pw, ph, 1.01);
+        ctx.restore();
+        ctx.restore();
+      }
+
+      function drawCenteredText(ctx, text, cx, y, maxW, font, color) {
+        ctx.font = font;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const words = text.split(" ");
+        const lines = [];
+        let line = "";
+        for (let i = 0; i < words.length; i++) {
+          const test = line ? line + " " + words[i] : words[i];
+          if (ctx.measureText(test).width > maxW && line) {
+            lines.push(line);
+            line = words[i];
+          } else {
+            line = test;
+          }
+        }
+        if (line) lines.push(line);
+        const sizeMatch = font.match(/(\d+)px/);
+        const lh = sizeMatch ? parseInt(sizeMatch[1], 10) * 1.24 : 38;
+        lines.forEach(function (ln, idx) {
+          ctx.fillText(ln, cx, y + idx * lh);
+        });
+        return lines.length * lh;
+      }
+
+      function scheduleCinemaAudio(ctx, dest, totalSec) {
+        const hitTimes = [0.05, 3.5, 7.0, 10.5];
+        const freqs = [55, 65.4, 73.4, 82.4];
+        hitTimes.forEach(function (t, i) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freqs[i] * 2, ctx.currentTime + t);
+          osc.frequency.exponentialRampToValueAtTime(freqs[i] * 0.7, ctx.currentTime + t + 0.55);
+          gain.gain.setValueAtTime(0.001, ctx.currentTime + t);
+          gain.gain.linearRampToValueAtTime(0.28, ctx.currentTime + t + 0.04);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t + 0.8);
+          osc.connect(gain);
+          gain.connect(dest);
+          osc.start(ctx.currentTime + t);
+          osc.stop(ctx.currentTime + t + 0.85);
+
+          const pad = ctx.createOscillator();
+          const pGain = ctx.createGain();
+          pad.type = "triangle";
+          pad.frequency.setValueAtTime(freqs[i] * 4, ctx.currentTime + t + 0.06);
+          pGain.gain.setValueAtTime(0.001, ctx.currentTime + t + 0.06);
+          pGain.gain.linearRampToValueAtTime(0.06, ctx.currentTime + t + 0.45);
+          pGain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + Math.min(totalSec, t + 3.4));
+          pad.connect(pGain);
+          pGain.connect(dest);
+          pad.start(ctx.currentTime + t + 0.06);
+          pad.stop(ctx.currentTime + Math.min(totalSec, t + 3.45));
+        });
+      }
+
+      function cleanupVideoExport() {
+        vidCancelled = true;
+        if (vidRaf) cancelAnimationFrame(vidRaf);
+        vidRaf = 0;
+        if (vidRecorder && vidRecorder.state !== "inactive") {
+          try { vidRecorder.stop(); } catch (_) {}
+        }
+        vidRecorder = null;
+        if (vidAudioCtx) {
+          try { vidAudioCtx.close(); } catch (_) {}
+          vidAudioCtx = null;
+        }
+      }
+
+      function closeVidModal() {
+        cleanupVideoExport();
+        vidModal.classList.remove("open");
+        document.body.style.overflow = "";
+        syncMotionPlayState();
+      }
+
+      function startVideoExport(mode) {
+        const dict = I18N[currentLang] || I18N.en;
+        if (typeof MediaRecorder === "undefined" || !vidCanvas.captureStream) {
+          showToast(dict.vid_unsupported);
+          openStageModal();
+          return;
+        }
+        cleanupVideoExport();
+        vidCancelled = false;
+        vidActiveMode = mode === "wide" ? "wide" : "reels";
+        const isVert = vidActiveMode === "reels";
+        const W = isVert ? 720 : 1280;
+        const H = isVert ? 1280 : 720;
+        vidCanvas.width = W;
+        vidCanvas.height = H;
+        vidCanvas.style.display = "block";
+        vidPlayback.style.display = "none";
+        vidPlayback.src = "";
+        vidActions.style.display = "none";
+        vidProgressFill.style.width = "0%";
+        vidStatus.textContent = dict.vid_rendering + " 0%";
+        vidModal.classList.add("open");
+        document.body.style.overflow = "hidden";
+
+        const isBn = currentLang === "bn";
+        const scenesCopy = isBn ? [
+          { badge: "CINENOVA OFFICIAL", title: "এক অ্যাপেই সব 4K সিনেমা", sub: "হলিউড • বলিউড • বাংলা • অ্যানিমে • ১০০% ফ্রি" },
+          { badge: "বিশাল কালেকশন", title: "২০২৬ মুভি, সিরিজ ও নাটক", sub: "IMDb টপ চার্ট • হিন্দি/বাংলা ডাব • লাইভ স্পোর্টস" },
+          { badge: "স্মার্ট প্লেয়ার ও ভল্ট", title: "১-ট্যাপে বাংলা সাবটাইটেল", sub: "২০০% ডলবি বুস্ট • অফলাইন HD সিনেমা ভল্ট" },
+          { badge: "ফ্রি ডাউনলোড", title: "মোবাইল • Android TV • পিসি", sub: "কোনো সাবস্ক্রিপশন নেই • আজই ইনস্টল করুন" }
+        ] : [
+          { badge: "CINENOVA OFFICIAL", title: "One App. Endless 4K Cinema.", sub: "Hollywood • Bollywood • Anime • Bangla • 100% Free" },
+          { badge: "MASSIVE LIBRARY", title: "2026 Drops, Series & Natok", sub: "IMDb Charts • Dual Audio Dubs • Live Sports" },
+          { badge: "SMART PLAYER & VAULT", title: "1-Tap বাংলা Subtitles & Vault", sub: "200% Dolby Boost • Watch Full HD Offline" },
+          { badge: "FREE DOWNLOAD", title: "Mobile • Android TV • Windows", sub: "No Subscription • Official Signed Builds" }
+        ];
+
+        Promise.all([
+          loadImg("screenshots/promo-banner.webp"),
+          loadImg("screenshots/promo-reels.webp"),
+          loadImg("screenshots/01-home.webp"),
+          loadImg("screenshots/03-trending.webp"),
+          loadImg("screenshots/02-player.webp"),
+          loadImg("screenshots/06-vault.webp")
+        ]).then(function (imgs) {
+          if (vidCancelled) return;
+          const imgBanner = imgs[0], imgReels = imgs[1], imgHome = imgs[2], imgTrend = imgs[3], imgPlayer = imgs[4], imgVault = imgs[5];
+          const ctx = vidCanvas.getContext("2d");
+
+          const mimeCandidates = [
+            "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+            "video/mp4",
+            "video/webm;codecs=vp9,opus",
+            "video/webm;codecs=vp8,opus",
+            "video/webm"
+          ];
+          const chosenMime = mimeCandidates.find(function (m) {
+            return MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m);
+          }) || "";
+          const ext = chosenMime.indexOf("mp4") !== -1 ? "mp4" : "webm";
+
+          const canvasStream = vidCanvas.captureStream(30);
+          let combinedStream = canvasStream;
+          try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) {
+              vidAudioCtx = new AudioCtx();
+              const dest = vidAudioCtx.createMediaStreamDestination();
+              scheduleCinemaAudio(vidAudioCtx, dest, 14);
+              combinedStream = new MediaStream(canvasStream.getVideoTracks().concat(dest.stream.getAudioTracks()));
+            }
+          } catch (_) {}
+
+          const chunks = [];
+          try {
+            vidRecorder = chosenMime
+              ? new MediaRecorder(combinedStream, { mimeType: chosenMime, videoBitsPerSecond: 4200000 })
+              : new MediaRecorder(combinedStream);
+          } catch (_) {
+            vidRecorder = new MediaRecorder(canvasStream);
+          }
+
+          vidRecorder.ondataavailable = function (ev) {
+            if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+          };
+
+          vidRecorder.onstop = function () {
+            if (vidCancelled) return;
+            if (vidBlobUrl) URL.revokeObjectURL(vidBlobUrl);
+            const blob = new Blob(chunks, { type: chosenMime || "video/webm" });
+            vidBlobUrl = URL.createObjectURL(blob);
+            const fname = "CineNova-Promo-" + (isVert ? "Reels-9x16." : "HD-16x9.") + ext;
+            vidSaveLink.href = vidBlobUrl;
+            vidSaveLink.download = fname;
+            vidCanvas.style.display = "none";
+            vidPlayback.src = vidBlobUrl;
+            vidPlayback.style.display = "block";
+            vidPlayback.play().catch(function () {});
+            vidProgressFill.style.width = "100%";
+            vidStatus.textContent = dict.vid_ready;
+            vidActions.style.display = "flex";
+            const autoA = document.createElement("a");
+            autoA.href = vidBlobUrl;
+            autoA.download = fname;
+            document.body.appendChild(autoA);
+            autoA.click();
+            document.body.removeChild(autoA);
+          };
+
+          const TOTAL_MS = 14000;
+          const SCENE_MS = 3500;
+          const startTs = performance.now();
+          vidRecorder.start(200);
+
+          function easeOut(t) { return 1 - Math.pow(1 - Math.max(0, Math.min(1, t)), 3); }
+
+          function renderFrame(now) {
+            if (vidCancelled) return;
+            const elapsed = now - startTs;
+            const progress = Math.min(1, elapsed / TOTAL_MS);
+            const sIdx = Math.min(3, Math.floor(elapsed / SCENE_MS));
+            const sT = Math.min(1, (elapsed - sIdx * SCENE_MS) / SCENE_MS);
+            const enter = easeOut(Math.min(1, sT / 0.24));
+            const copy = scenesCopy[sIdx];
+            const fontFamily = '"Plus Jakarta Sans", "Noto Sans Bengali", sans-serif';
+
+            // Base obsidian background + crimson cinema glow
+            ctx.fillStyle = "#06060a";
+            ctx.fillRect(0, 0, W, H);
+            const glow = ctx.createRadialGradient(W * 0.5, H * 0.42, 20, W * 0.5, H * 0.45, Math.max(W, H) * 0.65);
+            glow.addColorStop(0, "rgba(229, 9, 20, 0.28)");
+            glow.addColorStop(1, "rgba(6, 6, 10, 0)");
+            ctx.fillStyle = glow;
+            ctx.fillRect(0, 0, W, H);
+
+            if (sIdx === 0) {
+              drawCover(ctx, isVert ? imgReels : imgBanner, 0, 0, W, H, 1.0 + sT * 0.09);
+              const scrim = ctx.createLinearGradient(0, 0, 0, H);
+              scrim.addColorStop(0, "rgba(6,6,10,0.45)");
+              scrim.addColorStop(0.55, "rgba(6,6,10,0.22)");
+              scrim.addColorStop(1, "rgba(6,6,10,0.92)");
+              ctx.fillStyle = scrim;
+              ctx.fillRect(0, 0, W, H);
+            } else if (sIdx === 1 || sIdx === 2) {
+              const imA = sIdx === 1 ? imgHome : imgPlayer;
+              const imB = sIdx === 1 ? imgTrend : imgVault;
+              const pw = isVert ? 245 : 225;
+              const ph = Math.round(pw * 2.1);
+              const shift = (1 - enter) * 70;
+              if (isVert) {
+                drawPhoneCard(ctx, imA, W * 0.34, H * 0.56 + shift, pw, ph, -6 + sT * 2, enter);
+                drawPhoneCard(ctx, imB, W * 0.67, H * 0.61 + shift * 1.2, pw, ph, 6 - sT * 2, enter);
+              } else {
+                drawPhoneCard(ctx, imA, W * 0.65, H * 0.52 + shift, pw, ph, -5 + sT * 2, enter);
+                drawPhoneCard(ctx, imB, W * 0.83, H * 0.56 + shift * 1.2, pw, ph, 5 - sT * 2, enter);
+              }
+            } else if (sIdx === 3) {
+              const pw = isVert ? 320 : 250;
+              const ph = Math.round(pw * (16 / 9));
+              const cx = isVert ? W * 0.5 : W * 0.76;
+              const cy = isVert ? H * 0.53 : H * 0.52;
+              drawPhoneCard(ctx, imgReels, cx, cy + (1 - enter) * 40, pw, Math.min(ph, H * 0.64), 0, enter);
+            }
+
+            // Diagonal crimson light sweep
+            const sweepX = -W * 0.4 + sT * W * 1.8;
+            ctx.save();
+            const sweep = ctx.createLinearGradient(sweepX - 160, 0, sweepX + 160, H * 0.6);
+            sweep.addColorStop(0, "rgba(255,41,59,0)");
+            sweep.addColorStop(0.5, "rgba(255,41,59,0.16)");
+            sweep.addColorStop(1, "rgba(255,41,59,0)");
+            ctx.fillStyle = sweep;
+            ctx.fillRect(0, 0, W, H);
+            ctx.restore();
+
+            // Typography overlay
+            const textX = (isVert || sIdx === 0) ? W * 0.5 : W * 0.28;
+            const textMaxW = (isVert || sIdx === 0) ? W * 0.86 : W * 0.46;
+            const textBaseY = sIdx === 0
+              ? (isVert ? H * 0.73 : H * 0.68)
+              : (isVert ? H * 0.14 : H * 0.34);
+            const lift = (1 - enter) * 28;
+
+            ctx.save();
+            ctx.globalAlpha = enter;
+            // Badge pill
+            ctx.font = "800 " + (isVert ? 20 : 18) + "px " + fontFamily;
+            const bw = Math.min(textMaxW, ctx.measureText(copy.badge).width + 38);
+            const bh = 38;
+            drawRoundRect(ctx, textX - bw / 2, textBaseY - 22 + lift, bw, bh, 19);
+            ctx.fillStyle = "rgba(229, 9, 20, 0.26)";
+            ctx.fill();
+            ctx.strokeStyle = "rgba(255, 80, 95, 0.65)";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.fillStyle = "#ffd6da";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(copy.badge, textX, textBaseY - 3 + lift);
+
+            const titleSize = isVert ? 46 : 44;
+            const usedH = drawCenteredText(ctx, copy.title, textX, textBaseY + 56 + lift, textMaxW, "800 " + titleSize + "px " + fontFamily, "#ffffff");
+            drawCenteredText(ctx, copy.sub, textX, textBaseY + 62 + usedH + lift, textMaxW, "600 " + (isVert ? 24 : 21) + "px " + fontFamily, "#d4d4d8");
+
+            if (sIdx === 3) {
+              const btnW = isVert ? 360 : 320;
+              const btnH = 58;
+              const btnY = isVert ? H * 0.88 : textBaseY + 115 + usedH;
+              const pulse = 1 + Math.sin(sT * Math.PI * 4) * 0.025;
+              ctx.save();
+              ctx.translate(textX, btnY);
+              ctx.scale(pulse, pulse);
+              drawRoundRect(ctx, -btnW / 2, -btnH / 2, btnW, btnH, 16);
+              ctx.fillStyle = "#e50914";
+              ctx.fill();
+              ctx.fillStyle = "#ffffff";
+              ctx.font = "800 22px " + fontFamily;
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillText(isBn ? "ফ্রি ডাউনলোড করুন • CineNova" : "Download Free • CineNova", 0, 1);
+              ctx.restore();
+            }
+            ctx.restore();
+
+            // Top story progress bars
+            const barPad = 24;
+            const gap = 10;
+            const barW = (W - barPad * 2 - gap * 3) / 4;
+            for (let i = 0; i < 4; i++) {
+              const bx = barPad + i * (barW + gap);
+              ctx.fillStyle = "rgba(255,255,255,0.22)";
+              drawRoundRect(ctx, bx, 20, barW, 6, 3);
+              ctx.fill();
+              const fillRatio = i < sIdx ? 1 : (i === sIdx ? sT : 0);
+              if (fillRatio > 0) {
+                ctx.fillStyle = "#ff293b";
+                drawRoundRect(ctx, bx, 20, barW * fillRatio, 6, 3);
+                ctx.fill();
+              }
+            }
+
+            const pct = Math.round(progress * 100);
+            vidProgressFill.style.width = pct + "%";
+            vidStatus.textContent = dict.vid_rendering + " " + pct + "%";
+
+            if (elapsed < TOTAL_MS) {
+              vidRaf = requestAnimationFrame(renderFrame);
+            } else {
+              try { vidRecorder.stop(); } catch (_) {}
+              if (vidAudioCtx) {
+                try { vidAudioCtx.close(); } catch (_) {}
+                vidAudioCtx = null;
+              }
+            }
+          }
+
+          vidRaf = requestAnimationFrame(renderFrame);
+        });
+      }
+
+      document.getElementById("motionExportReels").addEventListener("click", function () { startVideoExport("reels"); });
+      document.getElementById("motionExportWide").addEventListener("click", function () { startVideoExport("wide"); });
+      document.getElementById("vidCloseBtn").addEventListener("click", closeVidModal);
+      document.getElementById("vidReRenderBtn").addEventListener("click", function () { startVideoExport(vidActiveMode); });
+      vidModal.addEventListener("click", function (e) { if (e.target === vidModal) closeVidModal(); });
 
       // Feature Category Filter
       const filterChips = Array.from(document.querySelectorAll(".filter-chip"));
