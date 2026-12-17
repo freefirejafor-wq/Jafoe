@@ -1127,6 +1127,38 @@ class CinePulseApiClient(
         safeMode: Boolean,
         lang: String = "en"
     ): List<MediaItem> = supervisorScope {
+        if (category.equals("adult", ignoreCase = true) || category.equals("18+", ignoreCase = true)) {
+            if (safeMode) return@supervisorScope emptyList()
+            val mlbdAdultDef = async {
+                if (source == ContentSource.MOVIEBOX) emptyList()
+                else withTimeoutOrNull(9000L) {
+                    runCatching { movieLinkBdDirect.getAdultCatalog(page, safeMode = false) }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            val mbAdultDef = async {
+                if (source == ContentSource.MOVIELINKBD) emptyList()
+                else withTimeoutOrNull(8500L) {
+                    runCatching { movieBoxDirect.getAdultCatalog(page, lang, safeMode = false) }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            val workerAdultDef = async {
+                if (!isApiKeyConfigured) return@async emptyList()
+                withTimeoutOrNull(6000L) {
+                    runCatching {
+                        val (body, _) = getJson(
+                            "/api/v1/catalog",
+                            mapOf("category" to "/category/18+", "page" to page.toString(), "source" to source.apiValue)
+                        )
+                        CinePulseJsonParser.parseMediaList(body, safeMode = false, defaultSource = "movielinkbd")
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            val mlbdAdult = mlbdAdultDef.await()
+            val mbAdult = mbAdultDef.await()
+            val workerAdult = workerAdultDef.await()
+            return@supervisorScope interleaveDualSite(mbAdult, mlbdAdult + workerAdult)
+                .distinctBy { it.title.lowercase().trim() }
+        }
         if (category.equals("natok", ignoreCase = true) || category.equals("youtube_natok", ignoreCase = true)) {
             return@supervisorScope youTubeFeed.fetchNatokCatalog(page = page)
         }

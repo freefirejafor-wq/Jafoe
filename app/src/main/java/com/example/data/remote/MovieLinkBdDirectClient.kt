@@ -11,6 +11,8 @@ import com.example.data.model.MediaItem
 import com.example.data.model.SeasonInfo
 import com.example.data.model.StreamOption
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -519,6 +521,102 @@ class MovieLinkBdDirectClient {
             if (items.isNotEmpty()) items else search(platform, page, safeMode)
         }
 
+    private fun parseOnlyAdultCards(html: String, baseHost: String, maxItems: Int = 80): List<MediaItem> {
+        val matches = CARD_START_REGEX.findAll(html).toList()
+        if (matches.isEmpty()) return emptyList()
+        val adultBlocks = StringBuilder()
+        for (idx in matches.indices) {
+            val openTag = matches[idx].value
+            val start = matches[idx].range.first
+            val nextStart = if (idx + 1 < matches.size) matches[idx + 1].range.first else html.length
+            val end = minOf(nextStart, start + 2400)
+            val cardHtml = html.substring(start, end)
+            val looksAdult = openTag.contains("""data-18="1"""") ||
+                !CinePulseJsonParser.isSafeText(cardHtml)
+            if (looksAdult) {
+                adultBlocks.append(cardHtml).append('\n')
+            }
+        }
+        if (adultBlocks.isEmpty()) return emptyList()
+        return parseMovieCards(adultBlocks.toString(), baseHost, safeMode = false, maxItems = maxItems)
+    }
+
+    suspend fun getAdultCatalog(page: Int = 1, safeMode: Boolean = false): List<MediaItem> =
+        withContext(Dispatchers.Default) {
+            if (safeMode) return@withContext emptyList()
+            supervisorScope {
+                val primaryPaths = listOf(
+                    "/category/18+",
+                    "/category/18plus",
+                    "/category/adult",
+                    "/genre/18+",
+                    "/genre/adult",
+                    "/genre/erotic",
+                    "/category/uncut"
+                )
+                val ottPaths = listOf(
+                    "/ott/ullu",
+                    "/ott/altbalaji",
+                    "/ott/kooku",
+                    "/ott/primeshots",
+                    "/ott/vivamax",
+                    "/ott/atrangii"
+                )
+                val searchQueries = when ((page - 1) % 4) {
+                    0 -> listOf("18+", "Ullu", "Uncut", "Vivamax")
+                    1 -> listOf("Adult", "Erotic", "AltBalaji", "Kooku")
+                    2 -> listOf("18+ Web Series", "Desi", "Uncensored", "Hot")
+                    else -> listOf("Korean 18+", "Hollywood 18+", "Primeshots", "Bold")
+                }
+
+                val catJobs = primaryPaths.map { path ->
+                    async {
+                        runCatching { getCatalog(path, page, safeMode = false) }.getOrDefault(emptyList())
+                    }
+                }
+                val ottJobs = ottPaths.map { path ->
+                    async {
+                        runCatching { getCatalog(path, page, safeMode = false) }.getOrDefault(emptyList())
+                    }
+                }
+                val searchJobs = searchQueries.map { q ->
+                    async {
+                        val searchPage = ((page - 1) / 4) + 1
+                        runCatching { search(q, searchPage, safeMode = false) }.getOrDefault(emptyList())
+                    }
+                }
+                val homeAdultJob = if (page == 1) {
+                    async {
+                        runCatching {
+                            val (html, baseHost) = fetchHtml("/")
+                            val data18 = parseOnlyAdultCards(html, baseHost, maxItems = 60)
+                            val railAdult = getHome(safeMode = false).sections
+                                .filter { sec ->
+                                    val t = sec.title.lowercase()
+                                    t.contains("18+") || t.contains("adult") || t.contains("hot") ||
+                                        t.contains("uncut") || t.contains("erotic") || t.contains("ullu")
+                                }
+                                .flatMap { it.items }
+                            (data18 + railAdult)
+                        }.getOrDefault(emptyList())
+                    }
+                } else {
+                    null
+                }
+
+                val collected = mutableListOf<MediaItem>()
+                catJobs.forEach { collected.addAll(it.await()) }
+                ottJobs.forEach { collected.addAll(it.await()) }
+                homeAdultJob?.let { collected.addAll(it.await()) }
+                searchJobs.forEach { collected.addAll(it.await()) }
+
+                collected
+                    .filter { it.title.isNotBlank() && it.posterUrl.isNotBlank() }
+                    .distinctBy { it.id.lowercase() }
+                    .distinctBy { it.title.lowercase().trim() }
+            }
+        }
+
     suspend fun filter(
         category: String,
         genre: String,
@@ -526,6 +624,10 @@ class MovieLinkBdDirectClient {
         page: Int = 1,
         safeMode: Boolean = true
     ): List<MediaItem> = withContext(Dispatchers.Default) {
+        if (category.equals("adult", ignoreCase = true) || category.equals("18+", ignoreCase = true)) {
+            if (safeMode) return@withContext emptyList()
+            return@withContext getAdultCatalog(page, safeMode = false)
+        }
         val path = when {
             genre.isNotBlank() && !genre.equals("All", ignoreCase = true) -> {
                 val slug = genre.lowercase().trim().replace(" ", "-")

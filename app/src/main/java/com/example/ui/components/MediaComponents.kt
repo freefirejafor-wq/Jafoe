@@ -258,12 +258,15 @@ fun PosterCard(
     showNewBadge: Boolean = false,
     highlightRating: Boolean = false
 ) {
-    val showFooterCaption = cardWidth == null
+    val context = LocalContext.current
+    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
+    val showFooterCaption = cardWidth == null || isTvDevice
+    val effectiveCardWidth = if (isTvDevice && cardWidth != null) maxOf(cardWidth, 126.dp) else cardWidth
     val posterShape = RoundedCornerShape(6.dp)
-    val badgeText = remember(item.languageBadge, item.qualityBadge) {
-        if (showFooterCaption) formatShortPosterBadge(item.languageBadge.ifBlank { item.qualityBadge }) else ""
+    val badgeText = remember(item.languageBadge, item.qualityBadge, cardWidth) {
+        if (cardWidth == null) formatShortPosterBadge(item.languageBadge.ifBlank { item.qualityBadge }) else ""
     }
-    val sizeMod = if (cardWidth != null) modifier.width(cardWidth) else modifier
+    val sizeMod = if (effectiveCardWidth != null) modifier.width(effectiveCardWidth) else modifier
 
     Column(
         modifier = sizeMod
@@ -416,37 +419,43 @@ fun PosterCard(
         }
 
         if (showFooterCaption) {
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.5.sp,
-                    lineHeight = 16.sp
-                ),
-                color = TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            val meta = remember(item.rating, item.year, item.viewCountText, item.mediaType) {
-                buildList {
-                    if (item.rating.isNotBlank()) add("★ ${item.rating}")
-                    if (item.viewCountText.isNotBlank()) add(item.viewCountText)
-                    if (item.year.isNotBlank()) add(item.year)
-                    if (isEmpty()) add(item.mediaType.label)
-                }.joinToString(" • ")
-            }
-            if (meta.isNotBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
+            Column(
+                modifier = if (isTvDevice) {
+                    Modifier.padding(start = 5.dp, end = 5.dp, top = 6.dp, bottom = 5.dp)
+                } else {
+                    Modifier.padding(top = 6.dp)
+                }
+            ) {
                 Text(
-                    text = meta,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = TextSecondary,
+                    text = item.title,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = if (isTvDevice) 12.5.sp else 12.5.sp,
+                        lineHeight = 16.sp
+                    ),
+                    color = TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+
+                val meta = remember(item.rating, item.year, item.viewCountText, item.mediaType) {
+                    buildList {
+                        if (item.rating.isNotBlank()) add("★ ${item.rating}")
+                        if (item.viewCountText.isNotBlank()) add(item.viewCountText)
+                        if (item.year.isNotBlank()) add(item.year)
+                        if (isEmpty()) add(item.mediaType.label)
+                    }.joinToString(" • ")
+                }
+                if (meta.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

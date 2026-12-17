@@ -18,14 +18,14 @@ on:
   workflow_dispatch:
     inputs:
       target_platform:
-        description: "Which Android APK to build (all = Mobile + TV separately; mobile = Phone only; tv = Android TV only)"
+        description: "Which Android APK to build (tv = Android TV only; all = Mobile + TV; mobile = Phone only)"
         required: true
-        default: "all"
+        default: "tv"
         type: choice
         options:
+          - tv
           - all
           - mobile
-          - tv
       build_type:
         description: "APK build variant (release = R8-minified small APK; debug = unminified)"
         required: true
@@ -37,7 +37,7 @@ on:
       publish_release:
         description: "Publish APKs to live users (GitHub Releases + in-app update + download page)"
         required: false
-        default: false
+        default: true
         type: boolean
 
 permissions:
@@ -136,7 +136,7 @@ jobs:
           echo "Auto-versioned build: versionName=$VER_NAME (versionCode=$VER_CODE)"
 
       - name: Build Mobile Release APK (Phone & Tablet)
-        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') && (github.event_name != 'workflow_dispatch' || inputs.target_platform == 'all' || inputs.target_platform == 'mobile') }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_type == 'release' && (inputs.target_platform == 'all' || inputs.target_platform == 'mobile') }}
         env:
           APP_PLATFORM: MOBILE
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || env.STORE_PASSWORD }}
@@ -172,7 +172,7 @@ jobs:
           fi
 
       - name: Upload Mobile Release APK
-        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') && (github.event_name != 'workflow_dispatch' || inputs.target_platform == 'all' || inputs.target_platform == 'mobile') }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_type == 'release' && (inputs.target_platform == 'all' || inputs.target_platform == 'mobile') }}
         uses: actions/upload-artifact@v4
         with:
           name: CineNova-Mobile-release-apk
@@ -196,9 +196,9 @@ jobs:
           retention-days: 30
 
       - name: Publish Mobile & TV APKs to Public Releases Repo
-        # Safe Test-First Mode: normal branch pushes ONLY upload private test Artifacts.
-        # Live users receive updates ONLY when you run workflow with publish_release=true or push a v* tag.
-        if: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)) && (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') }}
+        # Direct Main Publish Mode: pushing to main/master (or v* tags or workflow_dispatch publish_release=true)
+        # immediately publishes the built APK(s) live to CineNova-Releases while preserving existing Mobile/Windows APKs.
+        if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)) && (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') }}
         env:
           GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || github.token }}
           RELEASE_REPO: adriyanmimu-tech/CineNova-Releases

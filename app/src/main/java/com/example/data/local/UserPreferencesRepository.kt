@@ -16,7 +16,7 @@ private val Context.cinePulseDataStore by preferencesDataStore(name = "cinepulse
 data class UserPreferences(
     val source: ContentSource = ContentSource.ALL,
     val language: ContentLanguage = ContentLanguage.EN,
-    val safeMode: Boolean = true,
+    val safeMode: Boolean = false,
     val customApiKey: String = "",
     val remoteConfigUrl: String = "",
     val hasLocalSourceOverride: Boolean = false,
@@ -65,7 +65,7 @@ class UserPreferencesRepository(context: Context) {
         UserPreferences(
             source = ContentSource.ALL,
             language = ContentLanguage.fromCode(prefs[Keys.LANGUAGE]),
-            safeMode = prefs[Keys.SAFE_MODE] ?: true,
+            safeMode = prefs[Keys.SAFE_MODE] ?: false,
             customApiKey = prefs[Keys.CUSTOM_API_KEY].orEmpty(),
             remoteConfigUrl = prefs[Keys.REMOTE_CONFIG_URL].orEmpty(),
             hasLocalSourceOverride = prefs[Keys.HAS_LOCAL_SOURCE_OVERRIDE] ?: false,

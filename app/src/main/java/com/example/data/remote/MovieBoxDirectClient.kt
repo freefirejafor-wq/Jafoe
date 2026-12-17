@@ -594,6 +594,78 @@ class MovieBoxDirectClient {
         return CinePulseJsonParser.parseSuggestions(body, safeMode)
     }
 
+    suspend fun getAdultCatalog(page: Int = 1, lang: String = "en", safeMode: Boolean = false): List<MediaItem> =
+        supervisorScope {
+            if (safeMode) return@supervisorScope emptyList()
+            val vmxBasePage = ((page - 1) * 2) + 1
+            val vmx1Def = async {
+                runCatching { getPlatformCatalog("Vivamax", vmxBasePage, lang, safeMode = false) }.getOrDefault(emptyList())
+            }
+            val vmx2Def = async {
+                runCatching { getPlatformCatalog("Vivamax", vmxBasePage + 1, lang, safeMode = false) }.getOrDefault(emptyList())
+            }
+            val movieFilterDef = async {
+                runCatching {
+                    val payload = JSONObject().apply {
+                        put("channelId", 1)
+                        put("page", page)
+                        put("perPage", 24)
+                        put("sort", "Hottest")
+                        put("genre", "Erotic")
+                    }
+                    val (body, _) = mbRequest(
+                        path = "/wefeed-h5api-bff/subject/filter",
+                        method = "POST",
+                        jsonBody = payload,
+                        lang = lang
+                    )
+                    CinePulseJsonParser.parseMediaList(body, safeMode = false, defaultSource = "moviebox")
+                }.getOrDefault(emptyList())
+            }
+            val seriesFilterDef = async {
+                runCatching {
+                    val payload = JSONObject().apply {
+                        put("channelId", 2)
+                        put("page", page)
+                        put("perPage", 24)
+                        put("sort", "Hottest")
+                        put("genre", "Erotic")
+                    }
+                    val (body, _) = mbRequest(
+                        path = "/wefeed-h5api-bff/subject/filter",
+                        method = "POST",
+                        jsonBody = payload,
+                        lang = lang
+                    )
+                    CinePulseJsonParser.parseMediaList(body, safeMode = false, defaultSource = "moviebox")
+                }.getOrDefault(emptyList())
+            }
+            val searchBatch = when ((page - 1) % 4) {
+                0 -> listOf("18+", "Vivamax", "Ullu", "Erotic")
+                1 -> listOf("Adult", "Uncensored", "AltBalaji", "Steamy")
+                2 -> listOf("Uncut", "Desi", "Kooku", "Korean 18+")
+                else -> listOf("Taboo", "Sensual", "Pinoy", "Ecchi")
+            }
+            val searchPage = ((page - 1) / 4) + 1
+            val searchJobs = searchBatch.map { q ->
+                async {
+                    runCatching { search(q, searchPage, lang, safeMode = false) }.getOrDefault(emptyList())
+                }
+            }
+
+            val merged = mutableListOf<MediaItem>()
+            merged.addAll(vmx1Def.await())
+            merged.addAll(vmx2Def.await())
+            merged.addAll(movieFilterDef.await())
+            merged.addAll(seriesFilterDef.await())
+            searchJobs.forEach { merged.addAll(it.await()) }
+
+            merged
+                .filter { it.title.isNotBlank() && it.posterUrl.isNotBlank() }
+                .distinctBy { it.id.lowercase() }
+                .distinctBy { it.title.lowercase().trim() }
+        }
+
     suspend fun filter(
         category: String,
         genre: String,
@@ -604,6 +676,10 @@ class MovieBoxDirectClient {
         country: String = ""
     ): List<MediaItem> {
         val catLower = category.trim().lowercase()
+        if (catLower in setOf("adult", "18+", "adult18plus")) {
+            if (safeMode) return emptyList()
+            return getAdultCatalog(page = page, lang = lang, safeMode = false)
+        }
         val rawGenre = genre.trim().takeUnless { it.equals("All", ignoreCase = true) }.orEmpty()
         var effectiveCountry = country.trim().takeUnless { it.equals("All", ignoreCase = true) }.orEmpty()
         var effectiveGenre = rawGenre

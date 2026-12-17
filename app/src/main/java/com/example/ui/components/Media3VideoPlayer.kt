@@ -1607,7 +1607,9 @@ fun CinePulseVideoPlayer(
             )
         } else if (exoPlayer != null) {
             val targetResizeMode = when (resizeOption) {
-                VideoResizeOption.ZOOM_OUT_85, VideoResizeOption.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                VideoResizeOption.ZOOM_OUT_85,
+                VideoResizeOption.TV_SAFE_94,
+                VideoResizeOption.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                 VideoResizeOption.ZOOM,
                 VideoResizeOption.ZOOM_115,
                 VideoResizeOption.ZOOM_130,
@@ -1631,10 +1633,12 @@ fun CinePulseVideoPlayer(
                     Typeface.DEFAULT_BOLD
                 )
             }
-            val baseSubBottomPad = if (playerControlsShown && !isInPipMode) {
-                if (isFullscreen) 0.24f else 0.30f
-            } else {
-                0.08f
+            val baseSubBottomPad = when {
+                playerControlsShown && !isInPipMode && isTvDevice && isFullscreen -> 0.28f
+                playerControlsShown && !isInPipMode && isFullscreen -> 0.24f
+                playerControlsShown && !isInPipMode -> 0.30f
+                isTvDevice && isFullscreen -> 0.12f
+                else -> 0.08f
             }
             // Keep captions safely inside visible screen bounds when SurfaceView is zoomed > 100%
             val subBottomPad = if (isTvDevice && isFullscreen && zoomScale > 1.01f) {
@@ -1645,20 +1649,36 @@ fun CinePulseVideoPlayer(
             val subConfigKey = remember(banglaCaptionStyle, subBottomPad, activeSubtitleScale, liveCueOverlayActive) {
                 listOf(banglaCaptionStyle, subBottomPad, activeSubtitleScale, liveCueOverlayActive)
             }
+            var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+            LaunchedEffect(playerViewRef, isFullscreen, targetResizeMode, zoomScale, isTvDevice) {
+                if (!isTvDevice) return@LaunchedEffect
+                val pv = playerViewRef ?: return@LaunchedEffect
+                fun forceSyncSurfaceBounds() {
+                    pv.resizeMode = targetResizeMode
+                    pv.requestLayout()
+                    pv.videoSurfaceView?.requestLayout()
+                    pv.invalidate()
+                }
+                pv.post { forceSyncSurfaceBounds() }
+                delay(120L)
+                pv.post { forceSyncSurfaceBounds() }
+            }
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .clipToBounds(),
                 contentAlignment = Alignment.Center
             ) {
-                // On Android TV fullscreen (SurfaceView), resize actual view bounds so 4K hardware zoom works.
-                // On Mobile, keep the PlayerView strictly fillMaxSize() (no TV zoom transform).
+                // On Android TV fullscreen (SurfaceView): use clean fillMaxSize() at 1.0x so SurfaceView
+                // snaps cleanly to the exact fullscreen viewport without bottom clipping; only apply
+                // requiredSize when user explicitly picks TV Safe (94%) or Zoom Out/In (!= 1.0x).
+                val isScaledOnTv = kotlin.math.abs(zoomScale - 1.0f) >= 0.005f
                 val videoZoomModifier = when {
-                    isTvDevice && isFullscreen -> Modifier.requiredSize(
+                    isTvDevice && isFullscreen && isScaledOnTv -> Modifier.requiredSize(
                         width = maxWidth * zoomScale,
                         height = maxHeight * zoomScale
                     )
-                    isTvDevice -> Modifier
+                    isTvDevice && !isFullscreen && isScaledOnTv -> Modifier
                         .fillMaxSize()
                         .graphicsLayer(
                             scaleX = zoomScale,
@@ -1692,9 +1712,13 @@ fun CinePulseVideoPlayer(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
+                            playerViewRef = this
                         }
                     },
                     update = { view ->
+                        if (playerViewRef !== view) {
+                            playerViewRef = view
+                        }
                         if (view.player != exoPlayer) {
                             view.player = exoPlayer
                         }
@@ -1704,6 +1728,8 @@ fun CinePulseVideoPlayer(
                         }
                         if (view.resizeMode != targetResizeMode) {
                             view.resizeMode = targetResizeMode
+                            view.requestLayout()
+                            view.videoSurfaceView?.requestLayout()
                         }
                         if (view.tag != subConfigKey) {
                             view.tag = subConfigKey
@@ -1718,6 +1744,9 @@ fun CinePulseVideoPlayer(
                         }
                     },
                     onRelease = { view ->
+                        if (playerViewRef === view) {
+                            playerViewRef = null
+                        }
                         view.player = null
                     },
                     modifier = videoZoomModifier
@@ -2039,6 +2068,7 @@ fun CinePulseVideoPlayer(
                     if (isYouTubeMode) {
                         val scale = when (mode) {
                             VideoResizeOption.ZOOM_OUT_85 -> 0.85f
+                            VideoResizeOption.TV_SAFE_94 -> 0.94f
                             VideoResizeOption.FIT -> 1.0f
                             VideoResizeOption.ZOOM -> 1.18f
                             VideoResizeOption.ZOOM_115 -> 1.15f
@@ -2049,7 +2079,9 @@ fun CinePulseVideoPlayer(
                         ytWebViewRef?.evaluateJavascript("if(window.ytSetScale){window.ytSetScale($scale);}", null)
                     } else {
                         val fitMode = when (mode) {
-                            VideoResizeOption.ZOOM_OUT_85, VideoResizeOption.FIT -> "contain"
+                            VideoResizeOption.ZOOM_OUT_85,
+                            VideoResizeOption.TV_SAFE_94,
+                            VideoResizeOption.FIT -> "contain"
                             VideoResizeOption.FILL -> "fill"
                             VideoResizeOption.ZOOM,
                             VideoResizeOption.ZOOM_115,
@@ -2178,8 +2210,10 @@ fun CinePulseVideoPlayer(
                             start = 18.dp,
                             end = 18.dp,
                             bottom = when {
+                                playerControlsShown && isFullscreen && isTvDevice -> 114.dp
                                 playerControlsShown && isFullscreen -> 92.dp
                                 playerControlsShown -> 78.dp
+                                isFullscreen && isTvDevice -> 44.dp
                                 isFullscreen -> 28.dp
                                 else -> 16.dp
                             }
@@ -2208,8 +2242,10 @@ fun CinePulseVideoPlayer(
                         .align(Alignment.BottomCenter)
                         .padding(
                             bottom = when {
+                                playerControlsShown && isFullscreen && isTvDevice -> 114.dp
                                 playerControlsShown && isFullscreen -> 92.dp
                                 playerControlsShown -> 78.dp
+                                isFullscreen && isTvDevice -> 48.dp
                                 isFullscreen -> 32.dp
                                 else -> 16.dp
                             }

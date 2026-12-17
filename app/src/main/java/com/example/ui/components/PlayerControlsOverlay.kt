@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -107,6 +108,7 @@ import kotlin.math.roundToInt
 
 enum class VideoResizeOption(val label: String, val scaleFactor: Float) {
     ZOOM_OUT_85("Zoom 85%", 0.85f),
+    TV_SAFE_94("TV Safe", 0.94f),
     FIT("Fit", 1.0f),
     ZOOM("Fill", 1.0f),
     ZOOM_115("Zoom 115%", 1.15f),
@@ -115,8 +117,8 @@ enum class VideoResizeOption(val label: String, val scaleFactor: Float) {
     FILL("Stretch", 1.0f);
 
     fun stepZoom(zoomIn: Boolean): VideoResizeOption {
-        val ladder = listOf(ZOOM_OUT_85, FIT, ZOOM, ZOOM_115, ZOOM_130, ZOOM_150)
-        val idx = ladder.indexOf(this).takeIf { it >= 0 } ?: 1
+        val ladder = listOf(ZOOM_OUT_85, TV_SAFE_94, FIT, ZOOM, ZOOM_115, ZOOM_130, ZOOM_150)
+        val idx = ladder.indexOf(this).takeIf { it >= 0 } ?: 2
         val nextIdx = (idx + if (zoomIn) 1 else -1).coerceIn(0, ladder.lastIndex)
         return ladder[nextIdx]
     }
@@ -1154,10 +1156,22 @@ internal fun CinedorPlayerControlsOverlay(
                         )
                         .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
                         .padding(
-                            start = if (isFullscreen) 14.dp else 6.dp,
-                            end = if (isFullscreen) 14.dp else 10.dp,
-                            top = if (isFullscreen) 12.dp else 8.dp,
-                            bottom = 16.dp
+                            start = when {
+                                isFullscreen && isTvDevice -> 32.dp
+                                isFullscreen -> 14.dp
+                                else -> 6.dp
+                            },
+                            end = when {
+                                isFullscreen && isTvDevice -> 32.dp
+                                isFullscreen -> 14.dp
+                                else -> 10.dp
+                            },
+                            top = when {
+                                isFullscreen && isTvDevice -> 22.dp
+                                isFullscreen -> 12.dp
+                                else -> 8.dp
+                            },
+                            bottom = 14.dp
                         ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1540,11 +1554,24 @@ internal fun CinedorPlayerControlsOverlay(
                             )
                         )
                         .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
+                        .then(if (isFullscreen && isTvDevice) Modifier.navigationBarsPadding() else Modifier)
                         .padding(
-                            start = if (isFullscreen) 20.dp else 14.dp,
-                            end = if (isFullscreen) 20.dp else 10.dp,
+                            start = when {
+                                isFullscreen && isTvDevice -> 32.dp
+                                isFullscreen -> 20.dp
+                                else -> 14.dp
+                            },
+                            end = when {
+                                isFullscreen && isTvDevice -> 32.dp
+                                isFullscreen -> 20.dp
+                                else -> 10.dp
+                            },
                             top = 12.dp,
-                            bottom = if (isFullscreen) 14.dp else 6.dp
+                            bottom = when {
+                                isFullscreen && isTvDevice -> 28.dp
+                                isFullscreen -> 14.dp
+                                else -> 6.dp
+                            }
                         )
                 ) {
                     if (isFullscreen) {

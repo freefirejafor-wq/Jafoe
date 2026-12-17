@@ -452,10 +452,13 @@ fun LibraryProfileScreen(
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
 
+                    val adultCategoryEnabled = !preferences.safeMode
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onUpdateSafeMode(!preferences.safeMode) }
+                            .clip(RoundedCornerShape(14.dp))
+                            .tvFocusHighlight(RoundedCornerShape(14.dp))
+                            .clickable { onUpdateSafeMode(adultCategoryEnabled) }
                             .padding(horizontal = 16.dp, vertical = 10.dp)
                             .testTag("me_safe_mode_row"),
                         verticalAlignment = Alignment.CenterVertically,
@@ -470,28 +473,44 @@ fun LibraryProfileScreen(
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(ObsidianSurfaceVariant.copy(alpha = 0.72f)),
+                                    .background(
+                                        if (adultCategoryEnabled) CinemaRed.copy(alpha = 0.22f)
+                                        else ObsidianSurfaceVariant.copy(alpha = 0.72f)
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = CinedorIcons.Shield,
                                     contentDescription = null,
-                                    tint = TextPrimary,
+                                    tint = if (adultCategoryEnabled) CinemaRed else TextPrimary,
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
-                            Text(
-                                text = stringResource(R.string.me_safe_mode),
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 15.5.sp
-                                ),
-                                color = TextPrimary
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.me_adult_category),
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 15.5.sp
+                                    ),
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = stringResource(
+                                        if (adultCategoryEnabled) R.string.me_adult_category_on
+                                        else R.string.me_adult_category_off
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Switch(
-                            checked = preferences.safeMode,
-                            onCheckedChange = onUpdateSafeMode,
+                            checked = adultCategoryEnabled,
+                            onCheckedChange = { allowAdult -> onUpdateSafeMode(!allowAdult) },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = PureWhite,
                                 checkedTrackColor = CinemaRed,
@@ -1122,10 +1141,14 @@ fun LibraryProfileScreen(
                         HorizontalDivider(color = GlassSoftRim)
 
                         SettingsToggleRow(
-                            title = stringResource(R.string.me_safe_mode),
-                            subtitle = "Hide mature 18+ categories across browse & search",
-                            checked = preferences.safeMode,
-                            onCheckedChange = onUpdateSafeMode
+                            title = stringResource(R.string.me_adult_category),
+                            subtitle = if (!preferences.safeMode) {
+                                "18+ tab is visible next to Dramas. Turn OFF to hide from kids."
+                            } else {
+                                "18+ tab & mature titles are completely hidden (Kids-Safe Mode)."
+                            },
+                            checked = !preferences.safeMode,
+                            onCheckedChange = { allowAdult -> onUpdateSafeMode(!allowAdult) }
                         )
                     }
                 }
@@ -1146,8 +1169,10 @@ private fun SettingsToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .tvFocusHighlight(RoundedCornerShape(12.dp))
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 2.dp),
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {

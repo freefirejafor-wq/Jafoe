@@ -131,9 +131,13 @@ import com.example.ui.theme.OnPureWhite
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
+import com.example.data.tv.TvDeepLinkTarget
+import com.example.data.tv.TvHomeChannelManager
 import com.example.ui.viewmodel.CinePulseViewModel
 import com.example.ui.viewmodel.UiState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -142,6 +146,7 @@ import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
     private var isInPipModeState by mutableStateOf(false)
+    private var pendingTvDeepLink by mutableStateOf<TvDeepLinkTarget?>(null)
     private var canAutoEnterPip: Boolean = false
     private var isPipMediaPlaying: Boolean = false
     private var pipReceiverRegistered: Boolean = false
@@ -393,6 +398,8 @@ class MainActivity : ComponentActivity() {
         ContentAlertScheduler.ensureNotificationChannel(applicationContext)
         ContentAlertScheduler.schedule(applicationContext)
 
+        pendingTvDeepLink = TvHomeChannelManager.parseWatchDeepLink(intent)
+
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -405,9 +412,19 @@ class MainActivity : ComponentActivity() {
                     onCanAutoPipChanged = { updateAutoPipConfig(it) },
                     onEnterPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         { tryEnterPipMode() }
-                    } else null
+                    } else null,
+                    pendingTvDeepLink = pendingTvDeepLink,
+                    onConsumeTvDeepLink = { pendingTvDeepLink = null }
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        TvHomeChannelManager.parseWatchDeepLink(intent)?.let { target ->
+            pendingTvDeepLink = target
         }
     }
 
@@ -439,7 +456,9 @@ fun CinedorMainShell(
     onSplashFinished: () -> Unit = {},
     isInPipMode: Boolean = false,
     onCanAutoPipChanged: (Boolean) -> Unit = {},
-    onEnterPip: (() -> Unit)? = null
+    onEnterPip: (() -> Unit)? = null,
+    pendingTvDeepLink: TvDeepLinkTarget? = null,
+    onConsumeTvDeepLink: () -> Unit = {}
 ) {
     val viewModel: CinePulseViewModel = viewModel(
         factory = viewModelFactory {
@@ -516,6 +535,39 @@ fun CinedorMainShell(
     val snackbarHostState = remember { SnackbarHostState() }
     val shellHaptics = LocalHapticFeedback.current
     val initialTvNavFocusRequester = remember { FocusRequester() }
+    var hasDoneInitialTvFocus by rememberSaveable { mutableStateOf(false) }
+
+    // Open movie/series directly when launched from Android TV / Google TV Home Screen recommendation channel
+    LaunchedEffect(pendingTvDeepLink) {
+        val target = pendingTvDeepLink ?: return@LaunchedEffect
+        viewModel.openMediaDetail(
+            item = target.item,
+            initialSeason = target.season,
+            initialEpisode = target.episode,
+            resumeMs = target.resumeMs,
+            explicitEpisodeSelection = target.explicitEpisodeSelection
+        )
+        onConsumeTvDeepLink()
+    }
+
+    // Sync CineNova's Android TV Home Screen Recommendation Channel whenever live feed updates
+    val successHomeFeed = (homeState.feedState as? UiState.Success)?.data
+    LaunchedEffect(isTvDevice, successHomeFeed) {
+        if (isTvDevice && successHomeFeed != null) {
+            withContext(Dispatchers.IO) {
+                TvHomeChannelManager.syncHomeChannel(shellContext, successHomeFeed)
+            }
+        }
+    }
+
+    // Sync unfinished Continue Watching items to Android TV / Google TV Play Next shelf
+    LaunchedEffect(isTvDevice, history) {
+        if (isTvDevice) {
+            withContext(Dispatchers.IO) {
+                TvHomeChannelManager.syncWatchNext(shellContext, history)
+            }
+        }
+    }
 
     // Live Network Connectivity Observer (shows Offline Vault banner & auto-reloads when online returns)
     var isOnline by remember { mutableStateOf(true) }
@@ -674,8 +726,9 @@ fun CinedorMainShell(
     ) {
         val useNavRail = maxWidth >= 600.dp || isTvDevice
 
-        LaunchedEffect(isTvDevice, useNavRail, showLaunchSplash) {
-            if (isTvDevice && useNavRail && !showLaunchSplash) {
+        LaunchedEffect(isTvDevice, useNavRail, showLaunchSplash, hasDoneInitialTvFocus) {
+            if (isTvDevice && useNavRail && !showLaunchSplash && !hasDoneInitialTvFocus) {
+                hasDoneInitialTvFocus = true
                 delay(120L)
                 runCatching { initialTvNavFocusRequester.requestFocus() }
             }

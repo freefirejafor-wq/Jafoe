@@ -327,7 +327,7 @@ class CinePulseViewModel(
             loadHome(forceRefresh = true, prefsOverride = updated)
             loadExploreMetadata(prefsOverride = updated)
             val curTab = _homeState.value.selectedTab
-            if (curTab in setOf("Movies", "Series", "Anime", "Dramas")) {
+            if (curTab in setOf("Movies", "Series", "Anime", "Dramas", "18+")) {
                 selectHomeTab(curTab, prefsOverride = updated)
             }
         }
@@ -341,7 +341,7 @@ class CinePulseViewModel(
             loadHome(forceRefresh = true, prefsOverride = updated)
             loadExploreMetadata(prefsOverride = updated)
             val curTab = _homeState.value.selectedTab
-            if (curTab in setOf("Movies", "Series", "Anime", "Dramas")) {
+            if (curTab in setOf("Movies", "Series", "Anime", "Dramas", "18+")) {
                 selectHomeTab(curTab, prefsOverride = updated)
             }
         }
@@ -351,6 +351,21 @@ class CinePulseViewModel(
         viewModelScope.launch {
             preferencesRepository.setSafeMode(enabled)
             val updated = preferences.value.copy(safeMode = enabled)
+            if (enabled && _homeState.value.selectedTab == "18+") {
+                homeTabJob?.cancel()
+                _homeState.update {
+                    it.copy(
+                        selectedTab = "All",
+                        filteredItems = emptyList(),
+                        isCategoryLoading = false,
+                        canLoadMoreHomeTab = false,
+                        isLoadingMoreHomeTab = false
+                    )
+                }
+            }
+            emitToast(
+                if (enabled) "18+ hidden • Kids-Safe Mode ON" else "18+ category enabled"
+            )
             loadHome(forceRefresh = true, prefsOverride = updated)
             loadExploreMetadata(prefsOverride = updated)
             loadFilteredCatalog(reset = true, prefsOverride = updated)
@@ -573,27 +588,34 @@ class CinePulseViewModel(
     }
 
     fun selectHomeTab(tab: String, prefsOverride: UserPreferences? = null) {
+        val activePrefs = prefsOverride ?: preferences.value
+        val effectiveTab = if (tab == "18+" && activePrefs.safeMode) "All" else tab
         homeTabJob?.cancel()
         _homeState.update {
             it.copy(
-                selectedTab = tab,
+                selectedTab = effectiveTab,
                 homeTabPage = 1,
                 canLoadMoreHomeTab = false,
                 isLoadingMoreHomeTab = false
             )
         }
-        if (tab == "All" || tab == "Live Sports" || tab == "Upcoming") {
+        if (effectiveTab == "All" || effectiveTab == "Live Sports" || effectiveTab == "Upcoming") {
             _homeState.update { it.copy(filteredItems = emptyList(), isCategoryLoading = false) }
             return
         }
         homeTabJob = viewModelScope.launch {
             val prefs = prefsOverride ?: preferences.value
+            if (effectiveTab == "18+" && prefs.safeMode) {
+                _homeState.update { it.copy(selectedTab = "All", filteredItems = emptyList(), isCategoryLoading = false) }
+                return@launch
+            }
             _homeState.update { it.copy(isCategoryLoading = true) }
-            val catParam = when (tab) {
+            val catParam = when (effectiveTab) {
                 "Movies" -> "movies"
                 "Series" -> "tv"
                 "Anime" -> "anime"
                 "Dramas" -> "drama"
+                "18+" -> "adult"
                 "Natok" -> "natok"
                 "Music" -> "music"
                 else -> "movies"
@@ -609,7 +631,7 @@ class CinePulseViewModel(
                     lang = prefs.language.code
                 )
             }.getOrDefault(emptyList())
-            if (_homeState.value.selectedTab == tab) {
+            if (_homeState.value.selectedTab == effectiveTab) {
                 _homeState.update {
                     it.copy(
                         filteredItems = items,
@@ -628,6 +650,7 @@ class CinePulseViewModel(
         val tab = current.selectedTab
         if (current.isLoadingMoreHomeTab || !current.canLoadMoreHomeTab) return
         if (tab == "All" || tab == "Live Sports" || tab == "Upcoming") return
+        if (tab == "18+" && preferences.value.safeMode) return
 
         val nextPage = current.homeTabPage + 1
         val catParam = when (tab) {
@@ -635,6 +658,7 @@ class CinePulseViewModel(
             "Series" -> "tv"
             "Anime" -> "anime"
             "Dramas" -> "drama"
+            "18+" -> "adult"
             "Natok" -> "natok"
             "Music" -> "music"
             else -> "movies"

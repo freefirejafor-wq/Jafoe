@@ -141,6 +141,7 @@ dependencies {
   implementation(libs.androidx.media3.datasource.okhttp)
   implementation(libs.androidx.media3.ui)
   implementation(libs.jellyfin.media3.ffmpeg.decoder)
+  implementation(libs.androidx.tvprovider)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.okhttp)
   testImplementation(libs.androidx.compose.ui.test.junit4)

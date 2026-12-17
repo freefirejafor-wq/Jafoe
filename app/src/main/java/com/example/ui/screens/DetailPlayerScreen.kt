@@ -181,8 +181,27 @@ fun DetailPlayerScreen(
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             if (isFullscreen) {
                 controller.hide(WindowInsetsCompat.Type.systemBars())
+                if (isTvDevice && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                    @Suppress("DEPRECATION")
+                    window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    @Suppress("DEPRECATION")
+                    window.decorView.systemUiVisibility = (
+                        android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                            android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                            android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+                            android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                            android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                            android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        )
+                }
             } else {
                 controller.show(WindowInsetsCompat.Type.systemBars())
+                if (isTvDevice && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                    @Suppress("DEPRECATION")
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                    @Suppress("DEPRECATION")
+                    window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_VISIBLE
+                }
             }
         }
     }
@@ -210,6 +229,12 @@ fun DetailPlayerScreen(
             activity?.window?.let { w ->
                 runCatching {
                     WindowCompat.getInsetsController(w, w.decorView).show(WindowInsetsCompat.Type.systemBars())
+                    if (isTvDevice && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                        @Suppress("DEPRECATION")
+                        w.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                        @Suppress("DEPRECATION")
+                        w.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_VISIBLE
+                    }
                 }
             }
         }
@@ -242,7 +267,11 @@ fun DetailPlayerScreen(
             .fillMaxSize()
             .background(if (effectivePlayerFull) Color.Black else ObsidianBackground)
             .then(
-                if (effectivePlayerFull) Modifier else Modifier.statusBarsPadding().navigationBarsPadding()
+                when {
+                    effectivePlayerFull && isTvDevice -> Modifier.navigationBarsPadding()
+                    effectivePlayerFull -> Modifier
+                    else -> Modifier.statusBarsPadding().navigationBarsPadding()
+                }
             )
     ) {
         // Unified Media3 Video Player Area

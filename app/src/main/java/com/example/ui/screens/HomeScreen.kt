@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -121,7 +122,7 @@ import com.example.ui.viewmodel.HomeUiState
 import com.example.ui.viewmodel.UiState
 import kotlinx.coroutines.delay
 
-private val HomeTopTabs = listOf(
+private val BaseHomeTopTabs = listOf(
     "All" to R.string.home_tab_all,
     "Movies" to R.string.home_tab_movies,
     "Series" to R.string.home_tab_series,
@@ -131,6 +132,21 @@ private val HomeTopTabs = listOf(
     "Music" to R.string.home_tab_music,
     "Upcoming" to R.string.home_tab_upcoming
 )
+
+private fun buildVisibleHomeTopTabs(safeMode: Boolean): List<Pair<String, Int>> {
+    if (safeMode) return BaseHomeTopTabs
+    return listOf(
+        "All" to R.string.home_tab_all,
+        "Movies" to R.string.home_tab_movies,
+        "Series" to R.string.home_tab_series,
+        "Anime" to R.string.home_tab_anime,
+        "Dramas" to R.string.home_tab_dramas,
+        "18+" to R.string.home_tab_adult,
+        "Natok" to R.string.home_tab_natok,
+        "Music" to R.string.home_tab_music,
+        "Upcoming" to R.string.home_tab_upcoming
+    )
+}
 
 private val MovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Bollywood")
 private val SeriesSubTabs = listOf("Top Series", "Anime", "Asian Drama", "Indian Drama")
@@ -510,10 +526,18 @@ fun HomeScreen(
     val isAtTopOfList by remember {
         derivedStateOf { listState.firstVisibleItemIndex == 0 }
     }
+    val visibleTopTabs = remember(preferences.safeMode) {
+        buildVisibleHomeTopTabs(preferences.safeMode)
+    }
+    LaunchedEffect(preferences.safeMode, homeState.selectedTab) {
+        if (preferences.safeMode && homeState.selectedTab == "18+") {
+            onSelectTab("All")
+        }
+    }
     val canJumpDownToContent = isTvDevice && successFeed != null && isAtTopOfList && when (homeState.selectedTab) {
         "Live Sports" -> leagueTabs.size > 1 || filteredMatches.isNotEmpty()
         "Upcoming" -> successFeed.upcomingItems.isNotEmpty()
-        "Movies", "Series", "Anime", "Dramas", "Natok", "Music" ->
+        "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
             !homeState.isCategoryLoading && sortedFilteredTabItems.isNotEmpty()
         else -> heroBanners.isNotEmpty()
     }
@@ -546,7 +570,7 @@ fun HomeScreen(
                     "All" -> if (homeState.canLoadMoreDiscover && !homeState.isLoadingDiscoverMore) {
                         onLoadMoreHomeDiscover()
                     }
-                    "Movies", "Series", "Anime", "Dramas", "Natok", "Music" ->
+                    "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
                         if (homeState.canLoadMoreHomeTab && !homeState.isLoadingMoreHomeTab) {
                             onLoadMoreHomeTab()
                         }
@@ -564,6 +588,7 @@ fun HomeScreen(
             listState = listState,
             isFullHomeWithHero = isFullHomeWithHero,
             successFeed = successFeed,
+            tabs = visibleTopTabs,
             selectedTab = homeState.selectedTab,
             source = preferences.source,
             isTvDevice = isTvDevice,
@@ -725,13 +750,19 @@ fun HomeScreen(
                             }
                         }
 
-                        "Movies", "Series", "Anime", "Dramas", "Natok", "Music" -> {
+                        "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music" -> {
                             item(key = "filtered_header") {
                                 SectionHeaderRow(
                                     title = when (homeState.selectedTab) {
+                                        "18+" -> "18+ Mature & Uncut"
                                         "Natok" -> "Bangla Natok & Drama"
                                         "Music" -> "Bangla & Hindi Songs"
                                         else -> "Top ${homeState.selectedTab}"
+                                    },
+                                    subtitle = if (homeState.selectedTab == "18+") {
+                                        "Adults only • Hide anytime from Me → Settings"
+                                    } else {
+                                        null
                                     }
                                 )
                                 Spacer(modifier = Modifier.height(14.dp))
@@ -1502,11 +1533,13 @@ fun HomeScreen(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun FloatingHomeTopBar(
     listState: LazyListState,
     isFullHomeWithHero: Boolean,
     successFeed: HomeFeed?,
+    tabs: List<Pair<String, Int>>,
     selectedTab: String,
     source: ContentSource,
     isTvDevice: Boolean,
@@ -1578,7 +1611,12 @@ private fun FloatingHomeTopBar(
                 modifier = Modifier
                     .weight(1f)
                     .height(40.dp)
-                    .focusProperties { down = categoryBarFocusRequester }
+                    .focusProperties {
+                        down = categoryBarFocusRequester
+                        if (isTvDevice) {
+                            up = FocusRequester.Cancel
+                        }
+                    }
                     .tvFocusHighlight(RoundedCornerShape(10.dp))
                     .clickable(onClick = onOpenSearch)
                     .testTag("home_search_button")
@@ -1635,25 +1673,29 @@ private fun FloatingHomeTopBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            itemsIndexed(HomeTopTabs) { idx, (tabKey, labelRes) ->
+            itemsIndexed(tabs, key = { _, pair -> pair.first }) { idx, (tabKey, labelRes) ->
                 val selected = selectedTab == tabKey
+                val isAdultTab = tabKey == "18+"
                 val label = stringResource(labelRes)
-                val isAnchorTab = selected || (HomeTopTabs.none { it.first == selectedTab } && idx == 0)
+                val isAnchorTab = selected || (tabs.none { it.first == selectedTab } && idx == 0)
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
                         .background(
-                            if (selected) {
-                                CinemaTintedSurface
-                            } else if (isScrolled) {
-                                ObsidianCard.copy(alpha = 0.94f)
-                            } else {
-                                ObsidianCard.copy(alpha = 0.72f)
+                            when {
+                                selected -> CinemaTintedSurface
+                                isAdultTab -> CinemaRed.copy(alpha = 0.16f)
+                                isScrolled -> ObsidianCard.copy(alpha = 0.94f)
+                                else -> ObsidianCard.copy(alpha = 0.72f)
                             }
                         )
                         .border(
                             width = if (selected) 1.3.dp else 1.dp,
-                            color = if (selected) CinemaRed else ObsidianBorder,
+                            color = when {
+                                selected -> CinemaRed
+                                isAdultTab -> CinemaRed.copy(alpha = 0.55f)
+                                else -> ObsidianBorder
+                            },
                             shape = RoundedCornerShape(14.dp)
                         )
                         .then(if (isAnchorTab) Modifier.focusRequester(categoryBarFocusRequester) else Modifier)
@@ -1674,10 +1716,14 @@ private fun FloatingHomeTopBar(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = if (selected || isAdultTab) FontWeight.Bold else FontWeight.Medium,
                             fontSize = 13.sp
                         ),
-                        color = if (selected) PureWhite else TextSecondary
+                        color = when {
+                            selected -> PureWhite
+                            isAdultTab -> PureWhite.copy(alpha = 0.92f)
+                            else -> TextSecondary
+                        }
                     )
                 }
             }
