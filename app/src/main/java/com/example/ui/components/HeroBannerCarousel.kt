@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -135,10 +136,17 @@ fun HeroBannerCarousel(
         }
     }
 
+    val cardShape = RoundedCornerShape(20.dp)
+    val bannerHeight = if (isTvDevice) 304.dp else 258.dp
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(396.dp)
+            .padding(horizontal = 16.dp)
+            .height(bannerHeight)
+            .clip(cardShape)
+            .background(ObsidianCard)
+            .border(1.dp, Color.White.copy(alpha = 0.12f), cardShape)
     ) {
         HorizontalPager(
             state = pagerState,
@@ -158,23 +166,22 @@ fun HeroBannerCarousel(
                     fallbackUrl = item.posterUrl,
                     title = item.title,
                     targetWidthPx = if (isTvDevice) 960 else 1080,
-                    targetHeightPx = if (isTvDevice) 540 else 640,
+                    targetHeightPx = if (isTvDevice) 540 else 600,
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Pure cinematic multi-stop black scrim (zero colored fog)
+                // Clean bottom-weighted cinematic scrim leaving top artwork bright & clear
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
                                 colorStops = arrayOf(
-                                    0.0f to ObsidianBackground.copy(alpha = 0.86f),
-                                    0.22f to ObsidianBackground.copy(alpha = 0.24f),
-                                    0.45f to Color.Transparent,
-                                    0.68f to ObsidianBackground.copy(alpha = 0.68f),
-                                    0.88f to ObsidianBackground.copy(alpha = 0.96f),
-                                    1.0f to ObsidianBackground
+                                    0.0f to Color.Transparent,
+                                    0.38f to Color.Transparent,
+                                    0.64f to ObsidianBackground.copy(alpha = 0.56f),
+                                    0.86f to ObsidianBackground.copy(alpha = 0.88f),
+                                    1.0f to ObsidianBackground.copy(alpha = 0.96f)
                                 )
                             )
                         )
@@ -184,21 +191,25 @@ fun HeroBannerCarousel(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .padding(start = 18.dp, end = 18.dp, bottom = 28.dp)
+                        .padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            bottom = if (banners.size > 1) 24.dp else 14.dp
+                        )
                 ) {
-                    // Minimal Editorial Metadata Row
+                    // Compact Editorial Metadata Row
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(Color.White.copy(alpha = 0.12f))
-                                .border(0.6.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                .background(Color.Black.copy(alpha = 0.42f))
+                                .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.5.dp)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -210,8 +221,8 @@ fun HeroBannerCarousel(
                                 text = item.mediaType.label.uppercase(),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 9.5.sp,
-                                    letterSpacing = 0.9.sp
+                                    fontSize = 9.sp,
+                                    letterSpacing = 0.8.sp
                                 ),
                                 color = PureWhite
                             )
@@ -232,7 +243,7 @@ fun HeroBannerCarousel(
                                     text = item.rating,
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp
+                                        fontSize = 11.5.sp
                                     ),
                                     color = PureWhite
                                 )
@@ -247,7 +258,7 @@ fun HeroBannerCarousel(
                         if (metaTail.isNotBlank()) {
                             Text(
                                 text = if (item.rating.isNotBlank()) "• $metaTail" else metaTail,
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp),
                                 color = TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -255,36 +266,38 @@ fun HeroBannerCarousel(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
                         text = item.title,
-                        style = MaterialTheme.typography.headlineMedium.copy(
+                        style = MaterialTheme.typography.headlineSmall.copy(
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 24.sp,
-                            lineHeight = 28.sp,
-                            letterSpacing = (-0.5).sp
+                            fontSize = if (isTvDevice) 24.sp else 20.5.sp,
+                            lineHeight = if (isTvDevice) 28.sp else 24.sp,
+                            letterSpacing = (-0.4).sp
                         ),
                         color = PureWhite,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                    // Flagship Action Row: CinemaRed Primary Play CTA + Obsidian Glass Wishlist Pill
+                    // Flagship Action Row: CinemaRed Primary Play CTA + Translucent Glass Wishlist Pill
+                    val buttonHeight = if (isTvDevice) 46.dp else 42.dp
+                    val buttonRadius = RoundedCornerShape(12.dp)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = CinemaRed,
+                        Box(
                             modifier = Modifier
-                                .weight(1.25f)
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .weight(1.15f)
+                                .minimumInteractiveComponentSize()
+                                .height(buttonHeight)
+                                .clip(buttonRadius)
+                                .background(CinemaRed)
                                 .then(
                                     if (playButtonFocusRequester != null && page == pagerState.currentPage) {
                                         Modifier.focusRequester(playButtonFocusRequester)
@@ -299,12 +312,12 @@ fun HeroBannerCarousel(
                                         Modifier
                                     }
                                 )
-                                .tvFocusHighlight(RoundedCornerShape(14.dp), PureWhite)
+                                .tvFocusHighlight(buttonRadius, PureWhite)
                                 .clickable { onPlayClick(item) }
-                                .testTag("hero_play_button")
+                                .testTag("hero_play_button"),
+                            contentAlignment = Alignment.Center
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxSize(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
@@ -312,31 +325,32 @@ fun HeroBannerCarousel(
                                     imageVector = Icons.Rounded.PlayArrow,
                                     contentDescription = null,
                                     tint = PureWhite,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = stringResource(R.string.play_now),
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 14.5.sp
+                                        fontSize = 13.5.sp
                                     ),
                                     color = PureWhite
                                 )
                             }
                         }
 
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (inWatchlist) CinemaTintedSurface else ObsidianCard.copy(alpha = 0.86f),
-                            border = BorderStroke(
-                                width = if (inWatchlist) 1.2.dp else 1.dp,
-                                color = if (inWatchlist) CinemaRed else ObsidianBorder
-                            ),
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .minimumInteractiveComponentSize()
+                                .height(buttonHeight)
+                                .clip(buttonRadius)
+                                .background(if (inWatchlist) CinemaTintedSurface else Color.Black.copy(alpha = 0.46f))
+                                .border(
+                                    width = if (inWatchlist) 1.2.dp else 0.9.dp,
+                                    color = if (inWatchlist) CinemaRed else Color.White.copy(alpha = 0.24f),
+                                    shape = buttonRadius
+                                )
                                 .then(
                                     if (upFocusRequester != null) {
                                         Modifier.focusProperties { up = upFocusRequester }
@@ -344,12 +358,12 @@ fun HeroBannerCarousel(
                                         Modifier
                                     }
                                 )
-                                .tvFocusHighlight(RoundedCornerShape(14.dp), CinemaRed)
+                                .tvFocusHighlight(buttonRadius, CinemaRed)
                                 .clickable { onToggleWatchlist(item) }
-                                .testTag("hero_watchlist_button")
+                                .testTag("hero_watchlist_button"),
+                            contentAlignment = Alignment.Center
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxSize(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
@@ -357,14 +371,14 @@ fun HeroBannerCarousel(
                                     imageVector = if (inWatchlist) CinedorIcons.Bookmark else CinedorIcons.BookmarkBorder,
                                     contentDescription = null,
                                     tint = if (inWatchlist) CinemaRed else PureWhite,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = if (inWatchlist) "Saved" else "Wishlist",
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp
+                                        fontSize = 13.5.sp
                                     ),
                                     color = PureWhite,
                                     maxLines = 1,
@@ -377,28 +391,28 @@ fun HeroBannerCarousel(
             }
         }
 
-        // Minimal crisp crimson pagination bars
+        // Crisp pill + dot pager indicator tucked neatly at bottom of the hero card
         if (banners.size > 1) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 9.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 repeat(banners.size) { index ->
                     val active = pagerState.currentPage == index
                     val dotWidth by animateDpAsState(
-                        targetValue = if (active) 22.dp else 5.dp,
+                        targetValue = if (active) 20.dp else 5.dp,
                         label = "hero_dot_width_$index"
                     )
                     Box(
                         modifier = Modifier
-                            .height(3.dp)
+                            .height(4.dp)
                             .width(dotWidth)
                             .clip(CircleShape)
                             .background(
-                                if (active) CinemaRed else Color.White.copy(alpha = 0.28f)
+                                if (active) CinemaRed else Color.White.copy(alpha = 0.34f)
                             )
                     )
                 }

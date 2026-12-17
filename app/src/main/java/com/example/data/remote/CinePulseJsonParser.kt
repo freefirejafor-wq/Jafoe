@@ -222,6 +222,11 @@ object CinePulseJsonParser {
             ?: obj.optInt("maxSe", 0).coerceAtLeast(0)
         val maxEpisodeHint = updateObj?.optInt("maxEp", 0)?.coerceAtLeast(0)
             ?: obj.optInt("maxEp", 0).coerceAtLeast(0)
+        val hasResource = when {
+            obj.has("hasResource") -> obj.optBoolean("hasResource", true)
+            obj.has("has_resource") -> obj.optBoolean("has_resource", true)
+            else -> true
+        }
 
         return MediaItem(
             id = id,
@@ -243,7 +248,8 @@ object CinePulseJsonParser {
             detailPath = detailPath,
             description = description,
             maxSeasonHint = maxSeasonHint,
-            maxEpisodeHint = maxEpisodeHint
+            maxEpisodeHint = maxEpisodeHint,
+            hasResource = hasResource
         )
     }
 

@@ -124,13 +124,15 @@ fun HeroLoadingSkeleton(modifier: Modifier = Modifier) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(486.dp)
+                    .padding(horizontal = 16.dp)
+                    .height(258.dp)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(brush)
             ) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(horizontal = 18.dp, vertical = 28.dp)
+                        .padding(horizontal = 16.dp, vertical = 18.dp)
                 ) {
                     Box(
                         modifier = Modifier

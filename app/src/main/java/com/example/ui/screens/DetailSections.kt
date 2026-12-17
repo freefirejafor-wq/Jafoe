@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -83,6 +84,7 @@ import com.example.data.remote.BanglaSubtitleEngine
 import com.example.data.remote.YouTubeFeedClient
 import com.example.data.remote.CinePulseJsonParser
 import com.example.ui.components.CinedorPosterImage
+import com.example.ui.components.isAndroidTvDevice
 import com.example.ui.components.tvFocusHighlight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -333,90 +335,148 @@ internal fun DetailHeaderMetaSection(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // Flagship 3-Pill Glass Action Row (Wishlist, Share, Download) — clean sizing so labels never truncate
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PremiumActionPill(
-                icon = if (isInWatchlist) CinedorIcons.Bookmark else CinedorIcons.BookmarkBorder,
-                label = if (isInWatchlist) "Saved" else "Wishlist",
-                active = isInWatchlist,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onToggleWatchlist()
-                },
-                testTag = "detail_watchlist_button",
-                modifier = Modifier.weight(1f)
-            )
-            PremiumActionPill(
-                icon = Icons.Rounded.Share,
-                label = stringResource(R.string.share),
-                active = false,
-                onClick = onShare,
-                testTag = "detail_share_button",
-                modifier = Modifier.weight(1f)
-            )
-            if (!isSportsLiveItem && !isYouTubeItem) {
-                val dlLabel = when {
-                    isDownloadDone -> "Vault"
-                    isDownloadActive -> "${currentDownloadRecord?.progressPercent ?: 0}%"
-                    else -> stringResource(R.string.detail_download)
-                }
+        if (isTvDevice) {
+            // Android TV: Preserve classic 2-row D-pad action layout (Wishlist/Share/Download + Subtitles/Server/Fullscreen)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 PremiumActionPill(
-                    icon = if (isDownloadDone) CinedorIcons.DownloadDone else CinedorIcons.Download,
-                    label = dlLabel,
-                    active = isDownloadDone || isDownloadActive,
-                    onClick = if (isDownloadDone) onViewDownloads else onDownloadClick,
-                    testTag = "detail_download_pill",
+                    icon = if (isInWatchlist) CinedorIcons.Bookmark else CinedorIcons.BookmarkBorder,
+                    label = if (isInWatchlist) "Saved" else "Wishlist",
+                    active = isInWatchlist,
+                    compact = false,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onToggleWatchlist()
+                    },
+                    testTag = "detail_watchlist_button",
                     modifier = Modifier.weight(1f)
                 )
+                PremiumActionPill(
+                    icon = Icons.Rounded.Share,
+                    label = stringResource(R.string.share),
+                    active = false,
+                    compact = false,
+                    onClick = onShare,
+                    testTag = "detail_share_button",
+                    modifier = Modifier.weight(1f)
+                )
+                if (!isSportsLiveItem && !isYouTubeItem) {
+                    val dlLabel = when {
+                        isDownloadDone -> "Vault"
+                        isDownloadActive -> "${currentDownloadRecord?.progressPercent ?: 0}%"
+                        else -> stringResource(R.string.detail_download)
+                    }
+                    PremiumActionPill(
+                        icon = if (isDownloadDone) CinedorIcons.DownloadDone else CinedorIcons.Download,
+                        label = dlLabel,
+                        active = isDownloadDone || isDownloadActive,
+                        compact = false,
+                        onClick = if (isDownloadDone) onViewDownloads else onDownloadClick,
+                        testTag = "detail_download_pill",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
-        }
 
-        // Sleek Secondary Utility Row (Subtitles / Server / Fullscreen)
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (!isYouTubeItem) {
-                val ccPillLabel = when {
-                    isTranslatingBangla -> "বাংলা…"
-                    selectedCaption != null -> "CC On"
-                    else -> "Subtitles"
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!isYouTubeItem) {
+                    val ccPillLabel = when {
+                        isTranslatingBangla -> "বাংলা…"
+                        selectedCaption != null -> "CC On"
+                        else -> "Subtitles"
+                    }
+                    CompactUtilityPill(
+                        icon = CinedorIcons.ClosedCaption,
+                        label = ccPillLabel,
+                        active = selectedCaption != null || isTranslatingBangla,
+                        onClick = onToggleSubtitlesPanel,
+                        testTag = "detail_subtitles_toggle",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (!isPlayingOfflineNow && !isYouTubeItem) {
+                    CompactUtilityPill(
+                        icon = Icons.Rounded.Refresh,
+                        label = if (isSportsLiveItem) "Refresh" else "Server",
+                        active = false,
+                        onClick = onRetryStream,
+                        testTag = "detail_refresh_stream",
+                        modifier = Modifier.weight(1f)
+                    )
                 }
                 CompactUtilityPill(
-                    icon = CinedorIcons.ClosedCaption,
-                    label = ccPillLabel,
-                    active = selectedCaption != null || isTranslatingBangla,
-                    onClick = onToggleSubtitlesPanel,
-                    testTag = "detail_subtitles_toggle",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            if (!isPlayingOfflineNow && !isYouTubeItem) {
-                CompactUtilityPill(
-                    icon = Icons.Rounded.Refresh,
-                    label = if (isSportsLiveItem) "Refresh" else "Server",
+                    icon = CinedorIcons.Fullscreen,
+                    label = "Fullscreen",
                     active = false,
-                    onClick = onRetryStream,
-                    testTag = "detail_refresh_stream",
+                    onClick = onToggleFullscreen,
+                    testTag = "detail_fullscreen_action",
                     modifier = Modifier.weight(1f)
                 )
             }
-            CompactUtilityPill(
-                icon = CinedorIcons.Fullscreen,
-                label = "Fullscreen",
-                active = false,
-                onClick = onToggleFullscreen,
-                testTag = "detail_fullscreen_action",
-                modifier = Modifier.weight(1f)
-            )
+        } else {
+            // Mobile ONLY: Single sleek swipeable action row (Wishlist, Share, Download, Server) — Subtitles & Fullscreen removed from here
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PremiumActionPill(
+                    icon = if (isInWatchlist) CinedorIcons.Bookmark else CinedorIcons.BookmarkBorder,
+                    label = if (isInWatchlist) "Saved" else "Wishlist",
+                    active = isInWatchlist,
+                    compact = true,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onToggleWatchlist()
+                    },
+                    testTag = "detail_watchlist_button"
+                )
+                PremiumActionPill(
+                    icon = Icons.Rounded.Share,
+                    label = stringResource(R.string.share),
+                    active = false,
+                    compact = true,
+                    onClick = onShare,
+                    testTag = "detail_share_button"
+                )
+                if (!isSportsLiveItem && !isYouTubeItem) {
+                    val dlLabel = when {
+                        isDownloadDone -> "Vault"
+                        isDownloadActive -> "${currentDownloadRecord?.progressPercent ?: 0}%"
+                        else -> stringResource(R.string.detail_download)
+                    }
+                    PremiumActionPill(
+                        icon = if (isDownloadDone) CinedorIcons.DownloadDone else CinedorIcons.Download,
+                        label = dlLabel,
+                        active = isDownloadDone || isDownloadActive,
+                        compact = true,
+                        onClick = if (isDownloadDone) onViewDownloads else onDownloadClick,
+                        testTag = "detail_download_pill"
+                    )
+                }
+                if (!isPlayingOfflineNow && !isYouTubeItem) {
+                    PremiumActionPill(
+                        icon = Icons.Rounded.Refresh,
+                        label = if (isSportsLiveItem) "Refresh" else "Server",
+                        active = false,
+                        compact = true,
+                        onClick = onRetryStream,
+                        testTag = "detail_refresh_stream"
+                    )
+                }
+            }
         }
     }
 }
@@ -449,6 +509,8 @@ internal fun DetailResourcesSection(
     onTranslateMovieToBangla: () -> Unit = {},
     onOpenAddSubtitle: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
     val seasons = detail?.seasons.orEmpty()
     val currentSeason = seasons.firstOrNull { it.seasonNumber == state.selectedSeason }
         ?: seasons.firstOrNull()
@@ -608,21 +670,30 @@ internal fun DetailResourcesSection(
                 }
             }
         } else {
-            // Signature Dual Dropdown Pills Row (Original Audio + Season X / Quality)
+            // Signature Dual Dropdown Pills Row (Audio Dub + Season / Unified Quality)
             val hasSeasonSelector = currentSeason != null && (seasons.size > 1 || currentSeason.episodes.isNotEmpty())
             val hasStreams = state.streams.isNotEmpty()
             val qLabel = state.selectedStream?.quality?.ifBlank { "HD" } ?: "Auto"
+            val mobileQualityLabel = state.selectedStream?.let { stream ->
+                val q = stream.quality.ifBlank { "HD" }
+                val fmt = stream.format.trim().takeIf {
+                    it.isNotBlank() && it.length <= 4 && !q.contains(it, ignoreCase = true)
+                }
+                if (fmt != null && q.length <= 6) "$q • $fmt" else q
+            } ?: "Auto"
+            val qualityPillText = if (isTvDevice) "${stringResource(R.string.detail_quality)}: $qLabel" else mobileQualityLabel
             val isYouTube = item.source.equals("youtube", ignoreCase = true) || item.id.startsWith("yt_")
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 PremiumResourceDropdownPill(
                     icon = CinedorIcons.GraphicEq,
                     label = activeDub.label,
                     highlighted = false,
+                    compact = !isTvDevice,
                     onClick = onOpenLanguageSheet,
                     testTag = "detail_language_dub_button",
                     modifier = Modifier.weight(1f)
@@ -633,6 +704,7 @@ internal fun DetailResourcesSection(
                         icon = CinedorIcons.Layers,
                         label = formatSeasonTitle(currentSeason),
                         highlighted = false,
+                        compact = !isTvDevice,
                         onClick = onOpenSeasonSheet,
                         testTag = "detail_season_selector_button",
                         modifier = Modifier.weight(1f)
@@ -640,8 +712,9 @@ internal fun DetailResourcesSection(
                 } else if (hasStreams) {
                     PremiumResourceDropdownPill(
                         icon = CinedorIcons.HighQuality,
-                        label = "${stringResource(R.string.detail_quality)}: $qLabel",
+                        label = qualityPillText,
                         highlighted = false,
+                        compact = !isTvDevice,
                         onClick = onOpenQualitySheet,
                         testTag = "detail_quality_selector_button",
                         modifier = Modifier.weight(1f)
@@ -655,14 +728,15 @@ internal fun DetailResourcesSection(
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (showSecondaryQuality) {
                         ResourceSelectorChip(
                             icon = CinedorIcons.HighQuality,
-                            label = "${stringResource(R.string.detail_quality)}: $qLabel",
+                            label = qualityPillText,
                             highlighted = false,
+                            compact = !isTvDevice,
                             onClick = onOpenQualitySheet,
                             testTag = "detail_quality_selector_button",
                             modifier = Modifier.weight(1f)
@@ -678,6 +752,7 @@ internal fun DetailResourcesSection(
                             icon = CinedorIcons.ClosedCaption,
                             label = ccChipLabel,
                             highlighted = state.selectedCaption != null || state.isTranslatingBangla,
+                            compact = !isTvDevice,
                             onClick = onToggleSubtitlesPanel,
                             testTag = "detail_resources_subtitle_chip",
                             modifier = Modifier.weight(1f)
@@ -853,8 +928,8 @@ internal fun DetailResourcesSection(
             }
         }
 
-        // Passive Movie Resource Summary Card (no accidental stream reload on tap)
-        if (!isSportsLiveItem && (currentSeason == null || currentSeason.episodes.isEmpty())) {
+        // Passive Movie Resource Summary Card (TV only — on Mobile, Quality & Switch are unified into the single crisp quality dropdown above)
+        if (isTvDevice && !isSportsLiveItem && (currentSeason == null || currentSeason.episodes.isEmpty())) {
             Spacer(modifier = Modifier.height(12.dp))
             val displayItemForResource = detail?.item ?: item
             val baseResTitle = detail?.resourceTitle?.takeIf { it.isNotBlank() }
@@ -1312,50 +1387,62 @@ private fun PremiumResourceDropdownPill(
     icon: ImageVector,
     label: String,
     highlighted: Boolean = false,
+    compact: Boolean = false,
     onClick: () -> Unit,
     testTag: String? = null,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (highlighted) CinemaTintedSurface else ObsidianCard,
+    val pillRadius = if (compact) RoundedCornerShape(12.dp) else RoundedCornerShape(16.dp)
+    val pillHeight = if (compact) 40.dp else 54.dp
+    val bgBrush = if (highlighted) {
+        Brush.verticalGradient(listOf(CinemaTintedSurface, CinemaTintedSurface))
+    } else if (compact) {
+        Brush.verticalGradient(listOf(Color(0xFF1A1D26), Color(0xFF12141B)))
+    } else {
+        Brush.verticalGradient(listOf(ObsidianCard, ObsidianCard))
+    }
+
+    Box(
         modifier = modifier
-            .height(54.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .minimumInteractiveComponentSize()
+            .height(pillHeight)
+            .clip(pillRadius)
+            .background(bgBrush)
             .border(
-                width = if (highlighted) 1.2.dp else 1.dp,
-                color = if (highlighted) CinemaRed.copy(alpha = 0.78f) else ObsidianBorder,
-                shape = RoundedCornerShape(16.dp)
+                width = if (highlighted) 1.2.dp else 0.9.dp,
+                color = if (highlighted) CinemaRed.copy(alpha = 0.78f) else GlassSoftRim,
+                shape = pillRadius
             )
-            .tvFocusHighlight(RoundedCornerShape(16.dp), CinemaRed)
+            .tvFocusHighlight(pillRadius, CinemaRed)
             .clickable(onClick = onClick)
-            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
+        contentAlignment = Alignment.CenterStart
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = if (compact) 9.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(ObsidianSurfaceVariant),
+                    .size(if (compact) 24.dp else 34.dp)
+                    .clip(RoundedCornerShape(if (compact) 7.dp else 10.dp))
+                    .background(if (compact) CinemaRed.copy(alpha = 0.14f) else ObsidianSurfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = CinemaRed,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(if (compact) 14.dp else 18.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(if (compact) 7.dp else 8.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(
-                    fontSize = 13.5.sp,
+                    fontSize = if (compact) 12.5.sp else 13.5.sp,
                     fontWeight = FontWeight.SemiBold
                 ),
                 color = PureWhite,
@@ -1368,7 +1455,7 @@ private fun PremiumResourceDropdownPill(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
                 tint = TextSecondary,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(if (compact) 16.dp else 18.dp)
             )
         }
     }
@@ -1379,42 +1466,72 @@ private fun ResourceSelectorChip(
     icon: ImageVector? = null,
     label: String,
     highlighted: Boolean = false,
+    compact: Boolean = false,
     onClick: () -> Unit,
     testTag: String? = null,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (highlighted) CinemaTintedSurface else ObsidianCard,
+    val chipRadius = if (compact) RoundedCornerShape(12.dp) else RoundedCornerShape(14.dp)
+    val bgBrush = if (highlighted) {
+        Brush.verticalGradient(listOf(CinemaTintedSurface, CinemaTintedSurface))
+    } else if (compact) {
+        Brush.verticalGradient(listOf(Color(0xFF1A1D26), Color(0xFF12141B)))
+    } else {
+        Brush.verticalGradient(listOf(ObsidianCard, ObsidianCard))
+    }
+
+    Box(
         modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .minimumInteractiveComponentSize()
+            .then(if (compact) Modifier.height(40.dp) else Modifier.heightIn(min = 48.dp))
+            .clip(chipRadius)
+            .background(bgBrush)
             .border(
-                width = if (highlighted) 1.2.dp else 1.dp,
-                color = if (highlighted) CinemaRed.copy(alpha = 0.75f) else ObsidianBorder,
-                shape = RoundedCornerShape(14.dp)
+                width = if (highlighted) 1.2.dp else 0.9.dp,
+                color = if (highlighted) CinemaRed.copy(alpha = 0.78f) else GlassSoftRim,
+                shape = chipRadius
             )
-            .tvFocusHighlight(RoundedCornerShape(14.dp), CinemaRed)
+            .tvFocusHighlight(chipRadius, CinemaRed)
             .clickable(onClick = onClick)
-            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
+        contentAlignment = Alignment.CenterStart
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (compact) 9.dp else 12.dp, vertical = if (compact) 6.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 6.dp)
         ) {
             if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = CinemaRed,
-                    modifier = Modifier.size(16.dp)
-                )
+                if (compact) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(CinemaRed.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = CinemaRed,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = CinemaRed,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(
-                    fontSize = 13.sp,
+                    fontSize = if (compact) 12.5.sp else 13.sp,
                     fontWeight = if (highlighted) FontWeight.Bold else FontWeight.SemiBold
                 ),
                 color = PureWhite,
@@ -1438,29 +1555,40 @@ private fun PremiumActionPill(
     icon: ImageVector,
     label: String,
     active: Boolean,
+    compact: Boolean = false,
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (active) CinemaTintedSurface else ObsidianCard,
+    val pillRadius = if (compact) RoundedCornerShape(12.dp) else RoundedCornerShape(16.dp)
+    val pillHeight = if (compact) 38.dp else 48.dp
+    val bgBrush = if (active) {
+        Brush.verticalGradient(listOf(CinemaTintedSurface, CinemaTintedSurface))
+    } else if (compact) {
+        Brush.verticalGradient(listOf(Color(0xFF1A1D26), Color(0xFF12141B)))
+    } else {
+        Brush.verticalGradient(listOf(ObsidianCard, ObsidianCard))
+    }
+
+    Box(
         modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .minimumInteractiveComponentSize()
+            .then(if (compact) Modifier.widthIn(min = 98.dp) else Modifier)
+            .height(pillHeight)
+            .clip(pillRadius)
+            .background(bgBrush)
             .border(
-                width = if (active) 1.2.dp else 1.dp,
-                color = if (active) CinemaRed else ObsidianBorder,
-                shape = RoundedCornerShape(16.dp)
+                width = if (active) 1.2.dp else 0.9.dp,
+                color = if (active) CinemaRed else GlassSoftRim,
+                shape = pillRadius
             )
-            .tvFocusHighlight(RoundedCornerShape(16.dp), CinemaRed)
+            .tvFocusHighlight(pillRadius, CinemaRed)
             .clickable(onClick = onClick)
-            .testTag(testTag)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 6.dp),
+            modifier = Modifier.padding(horizontal = if (compact) 14.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -1468,14 +1596,14 @@ private fun PremiumActionPill(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (active) CinemaRed else PureWhite,
-                modifier = Modifier.size(17.dp)
+                modifier = Modifier.size(if (compact) 15.5.dp else 17.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp
+                    fontSize = if (compact) 12.5.sp else 13.sp
                 ),
                 color = PureWhite,
                 maxLines = 1,

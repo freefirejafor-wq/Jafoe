@@ -93,8 +93,107 @@ data class MediaItem(
     val detailPath: String = "",
     val description: String = "",
     val maxSeasonHint: Int = 0,
-    val maxEpisodeHint: Int = 0
+    val maxEpisodeHint: Int = 0,
+    val hasResource: Boolean = true
 )
+
+private val mediaYearExtractRegex = Regex("""(19\d{2}|20\d{2})""")
+
+/**
+ * Extracts a 4-digit release year from [MediaItem.year], [MediaItem.releaseDate], or [MediaItem.title].
+ */
+fun MediaItem.extractReleaseYear(): Int {
+    val fromYear = mediaYearExtractRegex.find(year)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    if (fromYear != null) return fromYear
+    val fromDate = mediaYearExtractRegex.find(releaseDate)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    if (fromDate != null) return fromDate
+    return mediaYearExtractRegex.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+}
+
+/**
+ * Returns today's local date as YYYY-MM-DD for filtering out future/unreleased catalog titles.
+ */
+fun currentDeviceDateIso(): String =
+    java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+
+private val isoDateRegex = Regex("""(\d{4})-(\d{2})-(\d{2})""")
+private val dmyMonthRegex = Regex("""(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{2,4})""")
+private val mdyMonthRegex = Regex("""([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{2,4})""")
+
+private fun monthNameToNumber(name: String): Int = when (name.take(3).lowercase(java.util.Locale.US)) {
+    "jan" -> 1
+    "feb" -> 2
+    "mar" -> 3
+    "apr" -> 4
+    "may" -> 5
+    "jun" -> 6
+    "jul" -> 7
+    "aug" -> 8
+    "sep" -> 9
+    "oct" -> 10
+    "nov" -> 11
+    "dec" -> 12
+    else -> 0
+}
+
+private fun parseReleaseDateToIso(raw: String): String? {
+    val cleaned = raw.trim()
+    if (cleaned.isBlank()) return null
+    isoDateRegex.find(cleaned)?.let { m ->
+        return "${m.groupValues[1]}-${m.groupValues[2]}-${m.groupValues[3]}"
+    }
+    dmyMonthRegex.find(cleaned)?.let { m ->
+        val day = m.groupValues[1].toIntOrNull() ?: return null
+        val month = monthNameToNumber(m.groupValues[2])
+        val rawYear = m.groupValues[3].toIntOrNull() ?: return null
+        val year = if (rawYear < 100) 2000 + rawYear else rawYear
+        if (month in 1..12 && day in 1..31) {
+            return String.format(java.util.Locale.US, "%04d-%02d-%02d", year, month, day)
+        }
+    }
+    mdyMonthRegex.find(cleaned)?.let { m ->
+        val month = monthNameToNumber(m.groupValues[1])
+        val day = m.groupValues[2].toIntOrNull() ?: return null
+        val rawYear = m.groupValues[3].toIntOrNull() ?: return null
+        val year = if (rawYear < 100) 2000 + rawYear else rawYear
+        if (month in 1..12 && day in 1..31) {
+            return String.format(java.util.Locale.US, "%04d-%02d-%02d", year, month, day)
+        }
+    }
+    return null
+}
+
+/**
+ * Detects future/unreleased "Coming Soon" catalog entries (e.g. MovieBox items with
+ * hasResource == false, scheduled theatrical releases with future dates, or pre-book
+ * counters without streams) so "New Releases" only shows genuinely watchable recent titles.
+ */
+fun MediaItem.isUnreleasedOrUpcoming(
+    upcomingKeys: Set<String> = emptySet(),
+    todayIso: String = currentDeviceDateIso()
+): Boolean {
+    if (!hasResource) {
+        return true
+    }
+    val normTitle = title.lowercase(java.util.Locale.US).trim()
+    if (upcomingKeys.isNotEmpty() && (normTitle in upcomingKeys || id in upcomingKeys)) {
+        return true
+    }
+    // MovieBox marks unreleased coming-soon items with pre-booking counts and no watch rating
+    if (bookedCount.isNotBlank() && rating.isBlank()) {
+        return true
+    }
+    val parsedReleaseIso = parseReleaseDateToIso(releaseDate)
+    if (parsedReleaseIso != null && parsedReleaseIso > todayIso) {
+        return true
+    }
+    val yearInt = year.trim().take(4).toIntOrNull()
+    val todayYear = todayIso.take(4).toIntOrNull()
+    if (yearInt != null && todayYear != null && yearInt > todayYear) {
+        return true
+    }
+    return false
+}
 
 @Immutable
 data class HomeSection(

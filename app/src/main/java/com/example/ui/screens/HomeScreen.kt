@@ -81,6 +81,7 @@ import com.example.data.model.HomeFeed
 import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaItem
 import com.example.data.model.SportsMatch
+import com.example.data.model.isUnreleasedOrUpcoming
 import com.example.data.remote.RemoteAppConfig
 import com.example.ui.components.ApiErrorOrKeyCard
 import com.example.ui.components.CategoryBannerChip
@@ -186,19 +187,53 @@ fun HomeScreen(
             emptyList()
         } else {
             val trending = successFeed.trendingItems
-            val sections = successFeed.sections.flatMap { it.items }
-            (trending + sections).distinctBy { "${it.source.lowercase()}:${it.id}" }
+            val sections = successFeed.sections
+                .filterNot { it.isUpcoming }
+                .flatMap { it.items }
+            (trending + sections)
+                .filter { it.hasResource }
+                .distinctBy { "${it.source.lowercase()}:${it.id}" }
         }
     }
 
-    // Curated New Releases 2026 (TV strictly prioritizes 2026 newest first; Mobile keeps original order)
-    val newReleases2026 = remember(heroPool, homeState.curatedShelves, homeState.updates24h, isTvDevice) {
-        val shelf2026 = homeState.curatedShelves.firstOrNull { it.id == "curated_new_2026" }?.items.orEmpty()
+    // Curated New Releases 2026: strictly genuine playable 2026 titles first (blocks unreleased hasResource=false & old pre-2025 re-uploads)
+    val newReleases2026 = remember(heroPool, successFeed?.upcomingItems, homeState.curatedShelves, homeState.updates24h, isTvDevice) {
+        val todayIso = com.example.data.model.currentDeviceDateIso()
+        val upcomingKeys = successFeed?.upcomingItems.orEmpty()
+            .flatMap { listOf(it.id, it.title.lowercase().trim()) }
+            .toSet()
+
+        fun MediaItem.isPlayableRelease(): Boolean = !isUnreleasedOrUpcoming(upcomingKeys, todayIso)
+
+        val shelfAll = homeState.curatedShelves
+            .firstOrNull { it.id == "curated_new_2026" }
+            ?.items.orEmpty()
+            .filter { it.isPlayableRelease() }
+        val updatesPlayable = homeState.updates24h.filter { it.isPlayableRelease() }
+        val poolPlayable = heroPool.filter { it.isPlayableRelease() }
+
+        val fresh24h2026 = updatesPlayable.filter { it.releaseYearRank() >= 2026 }
+        val shelf2026 = shelfAll.filter { it.releaseYearRank() >= 2026 }
+        val feed2026 = poolPlayable.filter { it.releaseYearRank() >= 2026 }
+        val fresh24hIds = fresh24h2026.map { it.id }.toSet()
+
+        val combined2026 = (fresh24h2026 + shelf2026 + feed2026)
+            .distinctBy { it.title.lowercase().trim() }
+
+        // Only backfill with playable 2025 titles if fewer than 10 genuine playable 2026 titles exist
+        val poolWithBackfill = if (combined2026.size >= 10) {
+            combined2026
+        } else {
+            val backfill2025 = (
+                updatesPlayable.filter { it.releaseYearRank() == 2025 } +
+                    shelfAll.filter { it.releaseYearRank() == 2025 } +
+                    poolPlayable.filter { it.releaseYearRank() == 2025 }
+                ).distinctBy { it.title.lowercase().trim() }
+            (combined2026 + backfill2025).distinctBy { it.title.lowercase().trim() }
+        }
+
         if (isTvDevice) {
-            val feedFresh = heroPool.filter { it.releaseYearRank() >= 2025 }
-            val fresh24hIds = homeState.updates24h.map { it.id }.toSet()
-            (homeState.updates24h + shelf2026 + feedFresh)
-                .distinctBy { it.title.lowercase().trim() }
+            poolWithBackfill
                 .sortedWith(
                     compareByDescending<MediaItem> { it.releaseYearRank() }
                         .thenByDescending { !it.title.contains("[CAM]", ignoreCase = true) }
@@ -206,11 +241,9 @@ fun HomeScreen(
                 )
                 .take(15)
         } else {
-            val feedFresh = heroPool.filter { it.year == "2026" || it.year == "2025" }
-            val combined = (shelf2026 + homeState.updates24h + feedFresh)
-                .distinctBy { it.title.lowercase().trim() }
-            val (hdFirst, camLast) = combined.partition { !it.title.contains("[CAM]", ignoreCase = true) }
-            (hdFirst + camLast).take(15)
+            val (hdFirst, camLast) = poolWithBackfill.partition { !it.title.contains("[CAM]", ignoreCase = true) }
+            val (hd2026, hd2025) = hdFirst.partition { it.releaseYearRank() >= 2026 }
+            (hd2026 + hd2025 + camLast).take(15)
         }
     }
 
@@ -522,24 +555,41 @@ fun HomeScreen(
         }
     }
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianBackground)
     ) {
+        FloatingHomeTopBar(
+            listState = listState,
+            isFullHomeWithHero = isFullHomeWithHero,
+            successFeed = successFeed,
+            selectedTab = homeState.selectedTab,
+            source = preferences.source,
+            isTvDevice = isTvDevice,
+            categoryBarFocusRequester = categoryBarFocusRequester,
+            firstContentFocusRequester = firstContentFocusRequester,
+            canJumpDownToContent = canJumpDownToContent,
+            onCycleSource = onCycleSource,
+            onOpenSearch = onOpenSearch,
+            onSelectTab = onSelectTab
+        )
+
         PullToRefreshBox(
             isRefreshing = isPullRefreshing,
             onRefresh = {
                 isPullRefreshing = true
                 onRetry()
             },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
         ) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                top = if (isFullHomeWithHero) 0.dp else 144.dp,
+                top = 6.dp,
                 bottom = 88.dp
             )
         ) {
@@ -552,7 +602,7 @@ fun HomeScreen(
 
                 is UiState.Error -> {
                     item(key = "home_error") {
-                        Spacer(modifier = Modifier.height(140.dp))
+                        Spacer(modifier = Modifier.height(24.dp))
                         ApiErrorOrKeyCard(
                             message = feedState.message,
                             isApiKeyMissing = feedState.isApiKeyMissing,
@@ -803,11 +853,11 @@ fun HomeScreen(
                                         playButtonFocusRequester = if (isTvDevice) firstContentFocusRequester else null,
                                         upFocusRequester = if (isTvDevice) categoryBarFocusRequester else null
                                     )
-                                    Spacer(modifier = Modifier.height(18.dp))
+                                    Spacer(modifier = Modifier.height(16.dp))
                                 }
                             } else {
                                 item(key = "top_spacer") {
-                                    Spacer(modifier = Modifier.height(132.dp))
+                                    Spacer(modifier = Modifier.height(8.dp))
                                 }
                             }
 
@@ -1449,22 +1499,6 @@ fun HomeScreen(
             }
         }
         }
-
-        FloatingHomeTopBar(
-            listState = listState,
-            isFullHomeWithHero = isFullHomeWithHero,
-            successFeed = successFeed,
-            selectedTab = homeState.selectedTab,
-            source = preferences.source,
-            isTvDevice = isTvDevice,
-            categoryBarFocusRequester = categoryBarFocusRequester,
-            firstContentFocusRequester = firstContentFocusRequester,
-            canJumpDownToContent = canJumpDownToContent,
-            onCycleSource = onCycleSource,
-            onOpenSearch = onOpenSearch,
-            onSelectTab = onSelectTab,
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
     }
 }
 
@@ -1487,6 +1521,8 @@ private fun FloatingHomeTopBar(
     val isScrolled by remember {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36 }
     }
+    @Suppress("UNUSED_VARIABLE")
+    val unusedHeroFlag = isFullHomeWithHero to isScrolled
 
     val tickerTitles = remember(successFeed) {
         val titles = (successFeed?.trendingItems.orEmpty() + successFeed?.banners.orEmpty())
@@ -1507,23 +1543,9 @@ private fun FloatingHomeTopBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .then(
-                if (isScrolled || !isFullHomeWithHero) {
-                    Modifier.background(ObsidianBackground.copy(alpha = 0.97f))
-                } else {
-                    Modifier.background(
-                        Brush.verticalGradient(
-                            listOf(
-                                ObsidianBackground.copy(alpha = 0.88f),
-                                ObsidianBackground.copy(alpha = 0.45f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-                }
-            )
+            .background(ObsidianBackground)
             .statusBarsPadding()
-            .padding(top = 8.dp, bottom = 10.dp)
+            .padding(top = 8.dp, bottom = 8.dp)
     ) {
         Row(
             modifier = Modifier

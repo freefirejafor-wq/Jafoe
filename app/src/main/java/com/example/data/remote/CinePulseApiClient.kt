@@ -18,6 +18,8 @@ import com.example.data.model.ReelItem
 import com.example.data.model.SportsMatch
 import com.example.data.model.StaffDetail
 import com.example.data.model.StreamOption
+import com.example.data.model.extractReleaseYear
+import com.example.data.model.isUnreleasedOrUpcoming
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -562,7 +564,9 @@ class CinePulseApiClient(
                     detailPath = obj.optString("detailPath"),
                     qualityBadge = obj.optString("qualityBadge"),
                     languageBadge = obj.optString("languageBadge"),
-                    releaseDate = obj.optString("releaseDate")
+                    releaseDate = obj.optString("releaseDate"),
+                    bookedCount = obj.optString("bookedCount"),
+                    hasResource = obj.optBoolean("hasResource", true)
                 )
             }
             fun decodeList(arr: JSONArray?): List<MediaItem> {
@@ -629,6 +633,8 @@ class CinePulseApiClient(
                 put("qualityBadge", item.qualityBadge)
                 put("languageBadge", item.languageBadge)
                 put("releaseDate", item.releaseDate)
+                put("bookedCount", item.bookedCount)
+                put("hasResource", item.hasResource)
             }
             val root = JSONObject().apply {
                 put("banners", JSONArray().apply { feed.banners.take(8).forEach { put(encodeItem(it)) } })
@@ -835,26 +841,46 @@ class CinePulseApiClient(
 
         val specs = listOf(
             ShelfSpec("curated_new_2026", "New Releases 2026", "genre:new2026") {
-                val movies2026 = runCatching {
+                val todayIso = com.example.data.model.currentDeviceDateIso()
+                val movies2026P1 = runCatching {
                     if (source == ContentSource.MOVIELINKBD) emptyList()
                     else movieBoxDirect.filter("movies", "", "2026", 1, lang, safeMode)
                 }.getOrDefault(emptyList())
+                val playableMbMovies = movies2026P1.filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) }
+                val movies2026 = if (playableMbMovies.size < 10 && source != ContentSource.MOVIELINKBD) {
+                    val page2 = runCatching {
+                        movieBoxDirect.filter("movies", "", "2026", 2, lang, safeMode)
+                    }.getOrDefault(emptyList())
+                    (playableMbMovies + page2.filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) })
+                } else {
+                    playableMbMovies
+                }
                 val series2026 = runCatching {
                     if (source == ContentSource.MOVIELINKBD) emptyList()
                     else movieBoxDirect.filter("tv", "", "2026", 1, lang, safeMode)
                 }.getOrDefault(emptyList())
-                val mlbdFresh = runCatching {
+                    .filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) }
+                val mlbdAll = runCatching {
                     if (source == ContentSource.MOVIEBOX) emptyList()
                     else {
                         val mlbdHome = movieLinkBdDirect.getHome(safeMode)
                         (mlbdHome.trendingItems + mlbdHome.sections.flatMap { it.items })
-                            .filter { it.year == "2026" || it.year == "2025" }
+                            .filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) }
                     }
                 }.getOrDefault(emptyList())
-                val mbMerged = interleaveDualSite(movies2026, series2026)
-                val merged = interleaveDualSite(mbMerged, mlbdFresh)
-                // Prefer crisp HD releases ahead of CAM prints
-                val (cleanHd, camPrints) = merged.partition { !it.title.contains("[CAM]", ignoreCase = true) }
+                val mlbd2026 = mlbdAll.filter { it.extractReleaseYear() >= 2026 }
+                val mlbd2025 = mlbdAll.filter { it.extractReleaseYear() == 2025 }
+                val mb2026 = interleaveDualSite(movies2026, series2026)
+                    .filter { it.extractReleaseYear() >= 2026 || it.year.isBlank() }
+                val merged2026 = interleaveDualSite(mlbd2026, mb2026)
+                    .distinctBy { it.title.lowercase().trim() }
+                // Strictly lead with genuine playable 2026 releases; only backfill with 2025 if < 10 found
+                val combined = if (merged2026.size >= 10) {
+                    merged2026
+                } else {
+                    (merged2026 + mlbd2025).distinctBy { it.title.lowercase().trim() }
+                }
+                val (cleanHd, camPrints) = combined.partition { !it.title.contains("[CAM]", ignoreCase = true) }
                 (cleanHd + camPrints).distinctBy { it.title.lowercase().trim() }
             },
             ShelfSpec("curated_anime", "Top Anime Hits", "genre:anime") {
@@ -964,7 +990,20 @@ class CinePulseApiClient(
         if (category.startsWith("genre:", ignoreCase = true)) {
             val gKey = category.substringAfter(":").trim().lowercase()
             return@supervisorScope when (gKey) {
-                "new2026" -> filterCatalog(source, "movies", "", "2026", page, safeMode, lang)
+                "new2026" -> {
+                    val todayIso = com.example.data.model.currentDeviceDateIso()
+                    val filtered = filterCatalog(source, "movies", "", "2026", page, safeMode, lang)
+                        .filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) }
+                        .filter { it.extractReleaseYear() >= 2026 || it.year.isBlank() }
+                    if (filtered.size >= 8) {
+                        filtered
+                    } else {
+                        val nextPage = filterCatalog(source, "movies", "", "2026", page + 1, safeMode, lang)
+                            .filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) }
+                            .filter { it.extractReleaseYear() >= 2026 || it.year.isBlank() }
+                        (filtered + nextPage).distinctBy { it.title.lowercase().trim() }
+                    }
+                }
                 "anime" -> filterCatalog(source, "anime", "", "", page, safeMode, lang)
                 "kdrama" -> filterCatalog(source, "kdrama", "", "", page, safeMode, lang)
                 "drama" -> filterCatalog(source, "drama", "", "", page, safeMode, lang)
