@@ -3,31 +3,39 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>CineNova — Movies, Series &amp; Live Sports</title>
-  <meta name="description" content="Stream Hollywood, Bollywood, বাংলা, K-dramas, anime and live sports in HD — with subtitles in any language and downloads you can watch offline. Free for Android, Android TV &amp; Windows." />
-  <meta name="theme-color" content="#14080d" />
+  <title>CineNova — Official Download (Android, Android TV &amp; Windows)</title>
+  <meta name="description" content="Download CineNova free for Android, Android TV &amp; Windows. Stream HD movies, series, anime, Bangla natok &amp; live sports with 1-tap Bangla subtitles and Offline Cinema Vault." />
+  <meta name="theme-color" content="#060608" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg-base: #0a070b;
-      --red-bright: #ff3648;
-      --red-core: #e1162c;
-      --red-deep: #a50819;
+      --bg: #060608;
+      --bg-elevated: #0e0f13;
+      --surface: #121319;
+      --surface-2: #181a22;
+      --border: rgba(255, 255, 255, 0.085);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --red: #e50914;
+      --red-hi: #ff293b;
+      --red-soft: rgba(229, 9, 20, 0.14);
+      --red-border: rgba(255, 41, 59, 0.36);
       --green: #22c55e;
-      --gold: #fbbf24;
-      --text-primary: #ffffff;
-      --text-secondary: rgba(240, 236, 244, 0.72);
-      --text-muted: rgba(226, 220, 235, 0.52);
-      --glass-bg: rgba(26, 20, 28, 0.56);
-      --glass-strong: rgba(22, 17, 25, 0.72);
-      --glass-border: rgba(255, 255, 255, 0.16);
-      --glass-border-bright: rgba(255, 255, 255, 0.28);
-      --shadow-glass: 0 18px 48px rgba(0, 0, 0, 0.45);
+      --green-soft: rgba(34, 197, 94, 0.14);
+      --amber: #f59e0b;
+      --sky: #38bdf8;
+      --indigo: #818cf8;
+      --text: #f8fafc;
+      --text-2: #a1a1aa;
+      --text-3: #71717a;
+      --radius-lg: 22px;
+      --radius-md: 16px;
+      --radius-sm: 12px;
+      --max-w: 1080px;
     }
 
-    * {
+    *, *::before, *::after {
       box-sizing: border-box;
       margin: 0;
       padding: 0;
@@ -36,1226 +44,1038 @@
 
     html {
       scroll-behavior: smooth;
-      background: var(--bg-base);
+      background: var(--bg);
+      color-scheme: dark;
     }
 
     body {
-      background: var(--bg-base);
-      color: var(--text-primary);
-      font-family: "Plus Jakarta Sans", "Noto Sans Bengali", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      line-height: 1.5;
+      background:
+        radial-gradient(ellipse 80% 420px at 50% -80px, rgba(229, 9, 20, 0.16), transparent 72%),
+        var(--bg);
+      color: var(--text);
+      font-family: "Plus Jakarta Sans", "Noto Sans Bengali", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.55;
       min-height: 100vh;
       overflow-x: hidden;
       -webkit-font-smoothing: antialiased;
     }
 
-    /* Cinematic deeply blurred colorful bokeh backdrop */
-    .ambient-backdrop {
-      position: fixed;
-      inset: -40px;
-      z-index: 0;
-      pointer-events: none;
-      overflow: hidden;
-      background: #0b070c;
-    }
+    a { color: inherit; }
 
-    .ambient-orb {
-      position: absolute;
-      border-radius: 50%;
-      filter: blur(88px);
-      opacity: 0.72;
-      will-change: transform;
-    }
-
-    .orb-1 {
-      width: 520px;
-      height: 460px;
-      top: -120px;
-      left: -80px;
-      background: radial-gradient(circle, rgba(225, 22, 44, 0.72), rgba(145, 16, 46, 0.25) 60%, transparent 75%);
-    }
-
-    .orb-2 {
-      width: 480px;
-      height: 480px;
-      top: 60px;
-      right: -120px;
-      background: radial-gradient(circle, rgba(59, 82, 196, 0.62), rgba(114, 34, 134, 0.28) 60%, transparent 75%);
-    }
-
-    .orb-3 {
-      width: 540px;
-      height: 500px;
-      top: 44%;
-      left: 50%;
-      transform: translateX(-50%);
-      background: radial-gradient(circle, rgba(190, 42, 72, 0.42), rgba(88, 36, 128, 0.34) 55%, transparent 75%);
-    }
-
-    .orb-4 {
-      width: 460px;
-      height: 440px;
-      bottom: -100px;
-      left: -60px;
-      background: radial-gradient(circle, rgba(210, 125, 42, 0.32), rgba(145, 26, 56, 0.26) 55%, transparent 75%);
-    }
-
-    .ambient-poster-wash {
-      position: absolute;
-      inset: 0;
-      background-size: cover;
-      background-position: center;
-      filter: blur(56px) saturate(1.45);
-      opacity: 0.26;
-      transform: scale(1.18);
-      transition: opacity 0.8s ease;
-    }
-
-    .ambient-scrim {
-      position: absolute;
-      inset: 0;
-      background:
-        radial-gradient(ellipse at 50% 0%, rgba(15, 8, 14, 0.16) 0%, rgba(10, 7, 12, 0.76) 72%),
-        linear-gradient(180deg, rgba(16, 8, 12, 0.24) 0%, rgba(9, 7, 11, 0.62) 45%, rgba(8, 6, 10, 0.88) 100%);
-    }
-
-    /* Main content shell */
-    .page-shell {
-      position: relative;
-      z-index: 1;
-      max-width: 780px;
-      margin: 0 auto;
-      padding: 18px 18px 128px;
-    }
-
-    /* Floating Liquid-Glass Top Header Pill */
-    .top-pill-wrap {
+    /* Top Navigation Bar — crisp solid dark, zero blur overhead */
+    .topbar {
       position: sticky;
-      top: max(14px, env(safe-area-inset-top));
-      z-index: 40;
-      display: flex;
-      justify-content: center;
-      margin-bottom: 30px;
+      top: 0;
+      z-index: 50;
+      background: rgba(6, 6, 8, 0.94);
+      border-bottom: 1px solid var(--border);
     }
 
-    .top-pill {
-      width: 100%;
-      max-width: 560px;
+    .topbar-inner {
+      max-width: var(--max-w);
+      margin: 0 auto;
+      height: 60px;
+      padding: 0 18px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      padding: 8px 10px 8px 11px;
-      border-radius: 999px;
-      background: linear-gradient(135deg, rgba(168, 32, 48, 0.44) 0%, rgba(62, 34, 46, 0.56) 48%, rgba(28, 22, 32, 0.68) 100%);
-      backdrop-filter: blur(26px) saturate(175%);
-      -webkit-backdrop-filter: blur(26px) saturate(175%);
-      border: 1px solid rgba(255, 255, 255, 0.26);
-      box-shadow:
-        0 14px 36px rgba(0, 0, 0, 0.42),
-        inset 0 1px 0 rgba(255, 255, 255, 0.34),
-        inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+      gap: 14px;
     }
 
-    .brand-link {
+    .brand {
       display: inline-flex;
       align-items: center;
-      gap: 11px;
+      gap: 10px;
       text-decoration: none;
-      color: #ffffff;
-    }
-
-    .brand-badge {
-      width: 38px;
-      height: 38px;
-      border-radius: 11px;
-      background: linear-gradient(180deg, #ffffff 0%, #f1eef4 100%);
-      display: grid;
-      place-items: center;
-      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34), inset 0 1px 0 #ffffff;
       flex-shrink: 0;
     }
 
-    .brand-wordmark {
-      font-size: 0.96rem;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      color: rgba(255, 255, 255, 0.88);
-      font-weight: 500;
-      user-select: none;
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: #121217;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      display: grid;
+      place-items: center;
     }
 
-    .brand-wordmark strong {
-      color: #ffffff;
+    .brand-name {
+      font-size: 1.05rem;
       font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #ffffff;
     }
 
-    /* EN / বাং Liquid Toggle */
-    .lang-switch {
-      display: inline-flex;
-      align-items: center;
-      padding: 3px;
+    .brand-name span {
+      color: var(--red-hi);
+    }
+
+    .ver-pill {
+      display: none;
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 3px 8px;
       border-radius: 999px;
-      background: rgba(16, 12, 20, 0.48);
-      border: 1px solid rgba(255, 255, 255, 0.22);
-      box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.4);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text-2);
+    }
+
+    @media (min-width: 480px) {
+      .ver-pill { display: inline-flex; }
+    }
+
+    .nav-links {
+      display: none;
+      align-items: center;
+      gap: 6px;
+    }
+
+    @media (min-width: 820px) {
+      .nav-links { display: flex; }
+    }
+
+    .nav-links a {
+      text-decoration: none;
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--text-2);
+      padding: 7px 12px;
+      border-radius: 10px;
+      transition: color 0.15s ease, background 0.15s ease;
+    }
+
+    .nav-links a:hover {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .lang-toggle {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
     }
 
     .lang-btn {
       border: none;
       background: transparent;
-      color: rgba(255, 255, 255, 0.72);
+      color: var(--text-2);
       font-family: inherit;
-      font-size: 0.82rem;
+      font-size: 0.78rem;
       font-weight: 700;
-      padding: 7px 14px;
-      border-radius: 999px;
+      padding: 5px 11px;
+      border-radius: 7px;
       cursor: pointer;
-      transition: background 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+      transition: background 0.15s ease, color 0.15s ease;
     }
 
     .lang-btn.active {
-      background: #ffffff;
-      color: #140d14;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+      background: var(--red);
+      color: #ffffff;
     }
 
-    /* Hero Section */
+    /* Page Container */
+    .container {
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding: 0 18px;
+    }
+
+    /* HERO SECTION — Original CineNova Asymmetric Cinema Stage */
     .hero {
-      text-align: center;
-      max-width: 540px;
-      margin: 0 auto 32px;
-      display: flex;
-      flex-direction: column;
+      padding: 34px 0 42px;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 34px;
       align-items: center;
     }
 
-    .status-pill {
+    @media (min-width: 880px) {
+      .hero {
+        padding: 52px 0 58px;
+        grid-template-columns: 1.15fr 0.85fr;
+        gap: 44px;
+      }
+    }
+
+    .hero-copy {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .live-badge {
       display: inline-flex;
       align-items: center;
-      gap: 9px;
-      padding: 7px 16px;
+      gap: 8px;
+      padding: 6px 13px;
       border-radius: 999px;
-      background: rgba(34, 28, 40, 0.56);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 8px 24px rgba(0, 0, 0, 0.25);
-      font-size: 0.84rem;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      font-size: 0.78rem;
       font-weight: 600;
-      color: rgba(255, 255, 255, 0.9);
-      margin-bottom: 20px;
-    }
-
-    .live-dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      background: var(--green);
-      box-shadow: 0 0 12px rgba(34, 197, 94, 0.9);
-      flex-shrink: 0;
-      animation: pulseDot 2.2s ease-in-out infinite;
-    }
-
-    @keyframes pulseDot {
-      0%, 100% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.18); opacity: 0.72; }
-    }
-
-    .hero-title {
-      font-size: clamp(2.08rem, 7.6vw, 3.35rem);
-      font-weight: 800;
-      letter-spacing: -0.04em;
-      line-height: 1.07;
-      color: #ffffff;
-      margin-bottom: 16px;
-      text-shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
-    }
-
-    .hero-title .accent {
-      color: var(--red-bright);
-    }
-
-    .hero-subtitle {
-      font-size: 0.98rem;
-      line-height: 1.56;
-      color: var(--text-secondary);
-      max-width: 470px;
-      margin-bottom: 24px;
-    }
-
-    /* Announcement Glowing Pill */
-    .release-callout {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      padding: 15px 24px;
-      border-radius: 22px;
-      background: linear-gradient(180deg, rgba(32, 26, 36, 0.78) 0%, rgba(16, 13, 20, 0.88) 100%);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      border: 1px solid rgba(52, 211, 153, 0.34);
-      box-shadow:
-        0 10px 28px rgba(0, 0, 0, 0.36),
-        0 0 0 1px rgba(255, 255, 255, 0.06) inset,
-        inset 0 1px 0 rgba(255, 255, 255, 0.16);
-      color: #ffffff;
-      font-size: 0.94rem;
-      font-weight: 700;
-      text-decoration: none;
-      margin-bottom: 22px;
-      transition: transform 0.18s ease, border-color 0.2s ease;
-    }
-
-    .release-callout:hover {
-      transform: translateY(-2px);
-      border-color: rgba(52, 211, 153, 0.58);
-    }
-
-    /* Glossy 3D Liquid-Glass Download Buttons (Matching Screenshots) */
-    .cta-stack {
-      width: 100%;
-      max-width: 440px;
-      display: flex;
-      flex-direction: column;
-      gap: 13px;
+      color: #e4e4e7;
       margin-bottom: 18px;
     }
 
-    .glass-cta {
-      position: relative;
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      flex-shrink: 0;
+    }
+
+    .hero-title {
+      font-size: clamp(2.15rem, 6.2vw, 3.55rem);
+      font-weight: 800;
+      line-height: 1.08;
+      letter-spacing: -0.035em;
+      color: #ffffff;
+      margin-bottom: 16px;
+    }
+
+    .hero-title .accent {
+      color: var(--red-hi);
+    }
+
+    .hero-desc {
+      font-size: 0.98rem;
+      line-height: 1.62;
+      color: var(--text-2);
+      max-width: 520px;
+      margin-bottom: 24px;
+    }
+
+    /* Primary & Secondary Download Controls */
+    .hero-actions {
+      width: 100%;
+      max-width: 470px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    .btn-primary {
       display: flex;
       align-items: center;
-      gap: 16px;
+      justify-content: space-between;
+      gap: 14px;
       width: 100%;
-      padding: 15px 22px;
-      border-radius: 22px;
-      text-decoration: none;
+      padding: 15px 18px;
+      border-radius: var(--radius-md);
+      background: linear-gradient(135deg, var(--red-hi) 0%, var(--red) 62%, #b80610 100%);
+      border: 1px solid rgba(255, 160, 168, 0.34);
       color: #ffffff;
-      text-align: left;
-      overflow: hidden;
-      transition: transform 0.18s ease, box-shadow 0.2s ease, filter 0.2s ease;
+      text-decoration: none;
+      box-shadow: 0 10px 26px -10px rgba(229, 9, 20, 0.65);
+      transition: transform 0.14s ease, filter 0.14s ease;
     }
 
-    .glass-cta::before {
-      content: "";
-      position: absolute;
-      left: 10px;
-      right: 10px;
-      top: 1px;
-      height: 46%;
-      border-radius: 18px 18px 40% 40%;
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.04) 100%);
-      pointer-events: none;
-    }
-
-    .glass-cta:hover {
-      transform: translateY(-2px);
+    .btn-primary:hover {
       filter: brightness(1.06);
+      transform: translateY(-1px);
     }
 
-    .glass-cta:active {
+    .btn-primary:active {
       transform: scale(0.985);
     }
 
-    .glass-cta--android {
-      background: linear-gradient(180deg, #f24256 0%, #dc142c 48%, #ad091c 100%);
-      border: 1px solid rgba(255, 195, 204, 0.48);
-      box-shadow:
-        0 14px 34px -8px rgba(225, 22, 44, 0.65),
-        inset 0 1px 0 rgba(255, 255, 255, 0.55),
-        inset 0 -2px 6px rgba(102, 0, 14, 0.55);
+    .btn-left {
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      min-width: 0;
     }
 
-    .glass-cta--tv {
-      background: linear-gradient(180deg, rgba(168, 160, 174, 0.42) 0%, rgba(88, 82, 96, 0.48) 52%, rgba(44, 40, 52, 0.68) 100%);
-      backdrop-filter: blur(22px) saturate(150%);
-      -webkit-backdrop-filter: blur(22px) saturate(150%);
-      border: 1px solid rgba(255, 255, 255, 0.3);
-      box-shadow:
-        0 14px 30px -10px rgba(0, 0, 0, 0.52),
-        inset 0 1px 0 rgba(255, 255, 255, 0.42),
-        inset 0 -2px 6px rgba(0, 0, 0, 0.32);
-    }
-
-    .glass-cta--windows {
-      padding: 12px 20px;
-      border-radius: 18px;
-      background: linear-gradient(180deg, rgba(105, 114, 196, 0.32) 0%, rgba(52, 54, 96, 0.46) 55%, rgba(28, 28, 52, 0.64) 100%);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      border: 1px solid rgba(196, 204, 255, 0.24);
-      box-shadow:
-        0 10px 24px -10px rgba(0, 0, 0, 0.46),
-        inset 0 1px 0 rgba(255, 255, 255, 0.28);
-    }
-
-    .cta-icon {
-      width: 34px;
-      height: 34px;
+    .btn-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: rgba(0, 0, 0, 0.22);
       display: grid;
       place-items: center;
       flex-shrink: 0;
-      position: relative;
-      z-index: 1;
     }
 
-    .cta-text {
-      display: flex;
-      flex-direction: column;
-      flex: 1;
-      min-width: 0;
-      position: relative;
-      z-index: 1;
-    }
-
-    .cta-eyebrow {
-      font-size: 0.78rem;
-      font-weight: 500;
+    .btn-eyebrow {
+      display: block;
+      font-size: 0.73rem;
+      font-weight: 600;
       color: rgba(255, 255, 255, 0.84);
       line-height: 1.2;
     }
 
-    .cta-label {
-      font-size: 1.24rem;
+    .btn-label {
+      display: block;
+      font-size: 1.08rem;
       font-weight: 800;
-      letter-spacing: -0.02em;
-      line-height: 1.2;
+      letter-spacing: -0.01em;
+      line-height: 1.25;
       color: #ffffff;
     }
 
-    .glass-cta--windows .cta-label {
-      font-size: 1.02rem;
-    }
-
-    .cta-size-chip {
-      position: relative;
-      z-index: 1;
+    .btn-chip {
       font-size: 0.72rem;
       font-weight: 700;
       padding: 5px 10px;
       border-radius: 999px;
-      background: rgba(0, 0, 0, 0.24);
-      border: 1px solid rgba(255, 255, 255, 0.2);
-      color: rgba(255, 255, 255, 0.92);
+      background: rgba(0, 0, 0, 0.28);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #ffffff;
       white-space: nowrap;
+      flex-shrink: 0;
     }
 
-    /* Trust Row */
-    .trust-row {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-wrap: wrap;
-      gap: 8px;
-      font-size: 0.84rem;
-      color: var(--text-secondary);
-      margin-bottom: 10px;
-    }
-
-    .trust-shield {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      color: rgba(245, 243, 248, 0.9);
-      font-weight: 500;
-    }
-
-    .trust-dot {
-      opacity: 0.45;
-    }
-
-    .how-link {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      color: #ffffff;
-      font-size: 0.92rem;
-      font-weight: 600;
-      text-decoration: none;
-      padding-bottom: 2px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.42);
-      transition: opacity 0.2s ease, border-color 0.2s ease;
-    }
-
-    .how-link:hover {
-      opacity: 0.82;
-      border-color: #ffffff;
-    }
-
-    /* 2x2 Frosted Glass Stats Card (Screenshot 1 Top) */
-    .stats-card {
-      width: 100%;
-      max-width: 560px;
-      margin: 26px auto 44px;
+    .hero-sub-actions {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      border-radius: 26px;
-      background: var(--glass-bg);
-      backdrop-filter: blur(24px) saturate(150%);
-      -webkit-backdrop-filter: blur(24px) saturate(150%);
-      border: 1px solid var(--glass-border);
-      box-shadow: var(--shadow-glass), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-      overflow: hidden;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
     }
 
-    .stat-cell {
-      padding: 22px 16px;
-      text-align: center;
-      position: relative;
-    }
-
-    .stat-cell:nth-child(1),
-    .stat-cell:nth-child(3) {
-      border-right: 1px solid rgba(255, 255, 255, 0.08);
-    }
-
-    .stat-cell:nth-child(1),
-    .stat-cell:nth-child(2) {
-      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    }
-
-    .stat-val {
-      font-size: 1.65rem;
-      font-weight: 800;
-      letter-spacing: -0.03em;
-      color: #ffffff;
-      line-height: 1.15;
-      margin-bottom: 4px;
-    }
-
-    .stat-label {
-      font-size: 0.84rem;
-      color: var(--text-secondary);
-      font-weight: 500;
-    }
-
-    /* Section Header Pattern (Pill Eyebrow + Bold Title) */
-    .section-block {
-      margin-bottom: 46px;
-      scroll-margin-top: 86px;
-    }
-
-    .section-head {
-      text-align: center;
-      margin-bottom: 20px;
-    }
-
-    .section-eyebrow {
-      display: inline-block;
-      padding: 6px 16px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.08);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      color: rgba(255, 255, 255, 0.84);
-      font-size: 0.72rem;
-      font-weight: 700;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      margin-bottom: 12px;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
-    }
-
-    .section-title {
-      font-size: clamp(1.65rem, 5.6vw, 2.25rem);
-      font-weight: 800;
-      letter-spacing: -0.03em;
-      line-height: 1.15;
-      color: #ffffff;
-    }
-
-    /* Top 10 Glass Showcase Container (Screenshot 1 Center) */
-    .top10-glass-box {
-      border-radius: 28px;
-      padding: 16px;
-      background: var(--glass-bg);
-      backdrop-filter: blur(26px) saturate(160%);
-      -webkit-backdrop-filter: blur(26px) saturate(160%);
-      border: 1px solid var(--glass-border);
-      box-shadow: var(--shadow-glass), inset 0 1px 0 rgba(255, 255, 255, 0.16);
-    }
-
-    .top10-rail {
+    .btn-secondary {
       display: flex;
-      gap: 14px;
-      overflow-x: auto;
-      scroll-snap-type: x mandatory;
-      padding-bottom: 4px;
-      scrollbar-width: none;
-    }
-
-    .top10-rail::-webkit-scrollbar {
-      display: none;
-    }
-
-    .poster-card {
-      flex: 0 0 148px;
-      scroll-snap-align: start;
-      cursor: pointer;
-      transition: transform 0.2s ease;
-    }
-
-    @media (min-width: 640px) {
-      .poster-card {
-        flex: 0 0 166px;
-      }
-    }
-
-    .poster-card:hover {
-      transform: translateY(-3px);
-    }
-
-    .poster-frame {
-      position: relative;
-      width: 100%;
-      aspect-ratio: 2 / 3;
-      border-radius: 16px;
-      overflow: hidden;
-      background: linear-gradient(145deg, #24192b 0%, #14101a 100%);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.42);
-      margin-bottom: 10px;
-    }
-
-    .poster-frame img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      display: block;
-      transition: transform 0.35s ease;
-    }
-
-    .poster-card:hover .poster-frame img {
-      transform: scale(1.04);
-    }
-
-    .poster-scrim {
-      position: absolute;
-      inset: 0;
-      background: linear-gradient(180deg, rgba(0, 0, 0, 0.12) 0%, transparent 40%, rgba(0, 0, 0, 0.72) 100%);
-      pointer-events: none;
-    }
-
-    .poster-rating {
-      position: absolute;
-      top: 8px;
-      right: 8px;
-      display: inline-flex;
       align-items: center;
-      gap: 4px;
-      padding: 4px 8px;
-      border-radius: 999px;
-      background: rgba(16, 14, 22, 0.62);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      font-size: 0.74rem;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      color: #ffffff;
+      text-decoration: none;
+      transition: background 0.14s ease, border-color 0.14s ease;
+    }
+
+    .btn-secondary:hover {
+      background: var(--surface-2);
+      border-color: rgba(255, 255, 255, 0.28);
+    }
+
+    .btn-secondary-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      background: var(--surface-2);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      color: var(--text);
+    }
+
+    .btn-secondary--tv .btn-secondary-icon { color: var(--sky); }
+    .btn-secondary--win .btn-secondary-icon { color: var(--indigo); }
+
+    .btn-secondary-text {
+      min-width: 0;
+    }
+
+    .btn-secondary-name {
+      display: block;
+      font-size: 0.86rem;
       font-weight: 700;
-      color: #ffffff;
-    }
-
-    .poster-rating svg {
-      color: var(--gold);
-    }
-
-    .poster-rank {
-      position: absolute;
-      left: 10px;
-      bottom: 6px;
-      font-size: 2.25rem;
-      font-weight: 800;
-      line-height: 0.95;
-      color: #ffffff;
-      letter-spacing: -0.04em;
-      text-shadow: 0 4px 16px rgba(0, 0, 0, 0.85);
-    }
-
-    .poster-title {
-      font-size: 0.9rem;
-      font-weight: 700;
-      color: #ffffff;
+      line-height: 1.2;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      margin-bottom: 2px;
     }
 
-    .poster-meta {
-      font-size: 0.78rem;
-      color: var(--text-muted);
-      font-weight: 500;
+    .btn-secondary-meta {
+      display: block;
+      font-size: 0.71rem;
+      color: var(--text-2);
+      line-height: 1.2;
+      margin-top: 2px;
     }
 
-    /* Why CineNova Feature Cards */
-    .feature-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 14px;
-    }
-
-    @media (max-width: 600px) {
-      .feature-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    .glass-card {
-      border-radius: 24px;
-      padding: 20px;
-      background: var(--glass-bg);
-      backdrop-filter: blur(22px) saturate(150%);
-      -webkit-backdrop-filter: blur(22px) saturate(150%);
-      border: 1px solid var(--glass-border);
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-    }
-
-    .feat-icon {
-      width: 42px;
-      height: 42px;
-      border-radius: 13px;
-      background: linear-gradient(145deg, rgba(255, 54, 72, 0.28), rgba(165, 8, 25, 0.16));
-      border: 1px solid rgba(255, 92, 108, 0.34);
-      color: #ff6b79;
-      display: grid;
-      place-items: center;
-      margin-bottom: 12px;
-    }
-
-    .glass-card h3 {
-      font-size: 1.02rem;
-      font-weight: 700;
-      color: #ffffff;
-      margin-bottom: 6px;
-    }
-
-    .glass-card p {
-      font-size: 0.86rem;
-      color: var(--text-secondary);
-      line-height: 1.5;
-    }
-
-    .feat-tag-row {
+    .trust-strip {
       display: flex;
       flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 16px;
+      font-size: 0.8rem;
+      color: var(--text-2);
+    }
+
+    .trust-item {
+      display: inline-flex;
+      align-items: center;
       gap: 6px;
-      margin-top: 11px;
     }
 
-    .feat-tag {
-      font-size: 0.69rem;
+    .trust-item svg {
+      color: var(--green);
+      flex-shrink: 0;
+    }
+
+    .trust-guide-link {
+      color: #ffffff;
       font-weight: 700;
-      padding: 3px 8px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.07);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      color: rgba(255, 255, 255, 0.84);
+      text-decoration: none;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.35);
     }
 
-    /* App Screenshots Phone-Frame Showcase */
-    .preview-glass-box {
-      border-radius: 28px;
-      padding: 18px 16px 16px;
-      background: linear-gradient(160deg, rgba(34, 22, 34, 0.64) 0%, rgba(16, 12, 20, 0.78) 100%);
-      backdrop-filter: blur(26px) saturate(160%);
-      -webkit-backdrop-filter: blur(26px) saturate(160%);
-      border: 1px solid var(--glass-border);
-      box-shadow: var(--shadow-glass), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    .trust-guide-link:hover {
+      border-color: var(--red-hi);
+      color: var(--red-hi);
     }
 
-    .preview-rail {
-      display: flex;
-      gap: 16px;
-      overflow-x: auto;
-      scroll-snap-type: x mandatory;
-      padding: 4px 2px 10px;
-      scrollbar-width: none;
-    }
-
-    .preview-rail::-webkit-scrollbar {
-      display: none;
-    }
-
-    .phone-shot-card {
-      flex: 0 0 198px;
-      scroll-snap-align: center;
+    /* Hero Interactive Phone Stage */
+    .hero-stage {
       display: flex;
       flex-direction: column;
       align-items: center;
-      cursor: pointer;
-      transition: transform 0.22s ease;
+      gap: 14px;
     }
 
-    @media (min-width: 640px) {
-      .phone-shot-card {
-        flex: 0 0 214px;
-      }
-    }
-
-    .phone-shot-card:hover {
-      transform: translateY(-4px);
-    }
-
-    .phone-bezel {
+    .hero-phone-wrap {
       position: relative;
-      width: 100%;
-      padding: 7px;
-      border-radius: 28px;
-      background: linear-gradient(155deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.06) 45%, rgba(255, 54, 72, 0.22) 100%);
-      box-shadow:
-        0 18px 36px -10px rgba(0, 0, 0, 0.72),
-        0 0 0 1px rgba(255, 255, 255, 0.1) inset;
-      margin-bottom: 12px;
+      width: min(268px, 74vw);
+      padding: 8px;
+      border-radius: 32px;
+      background: linear-gradient(160deg, #2d2f3a 0%, #14151c 55%, #3d121a 100%);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 24px 48px -18px rgba(0, 0, 0, 0.9);
+      cursor: pointer;
     }
 
-    .phone-screen {
+    .hero-phone-screen {
       position: relative;
       width: 100%;
       aspect-ratio: 540 / 1158;
-      border-radius: 22px;
+      border-radius: 24px;
       overflow: hidden;
       background: #050507;
     }
 
-    .phone-notch {
-      position: absolute;
-      top: 7px;
-      left: 50%;
-      transform: translateX(-50%);
-      width: 44px;
-      height: 11px;
-      border-radius: 999px;
-      background: rgba(5, 5, 7, 0.92);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      z-index: 3;
-      pointer-events: none;
-    }
-
-    .phone-screen img {
+    .hero-phone-screen img {
       width: 100%;
       height: 100%;
       object-fit: cover;
       display: block;
-      transition: transform 0.35s ease;
     }
 
-    .phone-shot-card:hover .phone-screen img {
-      transform: scale(1.025);
-    }
-
-    .phone-zoom-hint {
+    .phone-island {
       position: absolute;
-      right: 8px;
-      bottom: 8px;
-      width: 28px;
-      height: 28px;
-      border-radius: 50%;
-      background: rgba(12, 10, 16, 0.72);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      border: 1px solid rgba(255, 255, 255, 0.22);
+      top: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 48px;
+      height: 12px;
+      border-radius: 999px;
+      background: #040406;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    .stage-switcher {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+      max-width: 340px;
+    }
+
+    .stage-pill {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-2);
+      font-family: inherit;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 6px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    }
+
+    .stage-pill:hover {
+      color: #ffffff;
+      border-color: var(--border-strong);
+    }
+
+    .stage-pill.active {
+      background: var(--red-soft);
+      border-color: var(--red-border);
+      color: #ff808b;
+    }
+
+    /* Metrics Strip */
+    .metrics-bar {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-bottom: 54px;
+    }
+
+    @media (min-width: 680px) {
+      .metrics-bar {
+        grid-template-columns: repeat(4, 1fr);
+      }
+    }
+
+    .metric-tile {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 16px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .metric-val {
+      font-size: 1.38rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      color: #ffffff;
+    }
+
+    .metric-val.red { color: var(--red-hi); }
+
+    .metric-label {
+      font-size: 0.78rem;
+      color: var(--text-2);
+      font-weight: 600;
+    }
+
+    /* Section Shell — content-visibility optimizes offscreen paint */
+    .section {
+      padding: 10px 0 58px;
+      scroll-margin-top: 72px;
+      content-visibility: auto;
+      contain-intrinsic-size: 560px;
+    }
+
+    .section-head {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 22px;
+    }
+
+    @media (min-width: 700px) {
+      .section-head--row {
+        flex-direction: row;
+        align-items: flex-end;
+        justify-content: space-between;
+      }
+    }
+
+    .section-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 0.72rem;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--red-hi);
+    }
+
+    .section-kicker::before {
+      content: "";
+      width: 14px;
+      height: 2px;
+      border-radius: 2px;
+      background: var(--red-hi);
+    }
+
+    .section-title {
+      font-size: clamp(1.55rem, 4.5vw, 2.15rem);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+      color: #ffffff;
+    }
+
+    .section-sub {
+      font-size: 0.9rem;
+      color: var(--text-2);
+      max-width: 560px;
+    }
+
+    /* 7-Screen App Tour Rail */
+    .rail-controls {
+      display: none;
+      gap: 8px;
+    }
+
+    @media (min-width: 700px) {
+      .rail-controls { display: inline-flex; }
+    }
+
+    .rail-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
       color: #ffffff;
       display: grid;
       place-items: center;
-      z-index: 3;
-      opacity: 0.86;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease;
     }
 
-    .shot-badge {
-      display: inline-block;
-      font-size: 0.68rem;
-      font-weight: 700;
-      letter-spacing: 0.06em;
+    .rail-btn:hover {
+      background: var(--surface-2);
+      border-color: var(--red-border);
+    }
+
+    .shots-rail {
+      display: flex;
+      gap: 14px;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      padding: 4px 2px 10px;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .shots-rail::-webkit-scrollbar { display: none; }
+
+    .shot-card {
+      flex: 0 0 192px;
+      scroll-snap-align: start;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 10px 10px 14px;
+      display: flex;
+      flex-direction: column;
+      cursor: pointer;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+
+    @media (min-width: 640px) {
+      .shot-card { flex: 0 0 212px; }
+    }
+
+    .shot-card:hover {
+      border-color: var(--red-border);
+      transform: translateY(-2px);
+    }
+
+    .shot-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 540 / 1158;
+      border-radius: 14px;
+      overflow: hidden;
+      background: #050507;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      margin-bottom: 10px;
+    }
+
+    .shot-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .shot-tag {
+      font-size: 0.67rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
       text-transform: uppercase;
-      color: #ff6b79;
+      color: var(--red-hi);
       margin-bottom: 3px;
     }
 
     .shot-title {
-      font-size: 0.9rem;
-      font-weight: 800;
+      font-size: 0.88rem;
+      font-weight: 700;
       color: #ffffff;
-      text-align: center;
       line-height: 1.25;
       margin-bottom: 3px;
     }
 
     .shot-sub {
-      font-size: 0.75rem;
-      color: var(--text-muted);
-      text-align: center;
-      line-height: 1.35;
-    }
-
-    .preview-hint-bar {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 7px;
-      margin-top: 8px;
-      font-size: 0.76rem;
-      color: var(--text-muted);
-      font-weight: 600;
-    }
-
-    /* Full-Screen Glass Screenshot Lightbox */
-    .lightbox-overlay {
-      position: fixed;
-      inset: 0;
-      z-index: 90;
-      background: rgba(6, 4, 9, 0.88);
-      backdrop-filter: blur(22px);
-      -webkit-backdrop-filter: blur(22px);
-      display: none;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 20px 16px;
-    }
-
-    .lightbox-overlay.open {
-      display: flex;
-    }
-
-    .lightbox-stage {
-      position: relative;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 12px;
-      width: 100%;
-      max-width: 520px;
-    }
-
-    .lightbox-frame {
-      padding: 8px;
-      border-radius: 30px;
-      background: linear-gradient(155deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.06) 50%, rgba(255, 54, 72, 0.28));
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.82);
-      max-height: 74vh;
-    }
-
-    .lightbox-frame img {
-      display: block;
-      max-height: calc(74vh - 16px);
-      max-width: min(72vw, 330px);
-      width: auto;
-      height: auto;
-      border-radius: 23px;
-      background: #050507;
-    }
-
-    .lightbox-nav {
-      width: 42px;
-      height: 42px;
-      border-radius: 50%;
-      border: 1px solid rgba(255, 255, 255, 0.24);
-      background: rgba(24, 18, 28, 0.8);
-      color: #ffffff;
-      display: grid;
-      place-items: center;
-      cursor: pointer;
-      flex-shrink: 0;
-      transition: background 0.18s ease, transform 0.15s ease;
-    }
-
-    .lightbox-nav:hover {
-      background: rgba(225, 22, 44, 0.85);
-      transform: scale(1.05);
-    }
-
-    .lightbox-close {
-      position: fixed;
-      top: max(16px, env(safe-area-inset-top));
-      right: 16px;
-      width: 42px;
-      height: 42px;
-      border-radius: 50%;
-      border: 1px solid rgba(255, 255, 255, 0.24);
-      background: rgba(26, 20, 30, 0.86);
-      color: #ffffff;
-      display: grid;
-      place-items: center;
-      cursor: pointer;
-    }
-
-    .lightbox-caption {
-      margin-top: 14px;
-      text-align: center;
-      max-width: 360px;
-    }
-
-    .lightbox-caption-title {
-      font-size: 1rem;
-      font-weight: 800;
-      color: #ffffff;
-      margin-bottom: 3px;
-    }
-
-    .lightbox-caption-sub {
-      font-size: 0.82rem;
-      color: var(--text-secondary);
-    }
-
-    .lightbox-counter {
-      margin-top: 6px;
       font-size: 0.74rem;
-      color: var(--text-muted);
-      font-weight: 700;
+      color: var(--text-2);
+      line-height: 1.38;
     }
 
-    /* Devices Cards */
-    .device-grid {
+    /* Feature Filter Chips + Bento Grid */
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-bottom: 18px;
+    }
+
+    .filter-chip {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-2);
+      font-family: inherit;
+      font-size: 0.78rem;
+      font-weight: 700;
+      padding: 7px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    }
+
+    .filter-chip.active {
+      background: #ffffff;
+      border-color: #ffffff;
+      color: #09090b;
+    }
+
+    .bento-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+
+    @media (min-width: 640px) {
+      .bento-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (min-width: 960px) {
+      .bento-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .feat-card--wide {
+        grid-column: span 2;
+      }
+    }
+
+    .feat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.15s ease;
+    }
+
+    .feat-card:hover {
+      border-color: var(--border-strong);
+    }
+
+    .feat-card--accent {
+      background: linear-gradient(155deg, rgba(229, 9, 20, 0.11) 0%, var(--surface) 58%);
+      border-color: rgba(255, 41, 59, 0.24);
+    }
+
+    .feat-card.is-hidden {
+      display: none;
+    }
+
+    .feat-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .feat-ico {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: var(--red-soft);
+      border: 1px solid var(--red-border);
+      color: #ff6b78;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .feat-card h3 {
+      font-size: 1rem;
+      font-weight: 700;
+      color: #ffffff;
+      line-height: 1.3;
+    }
+
+    .feat-card p {
+      font-size: 0.85rem;
+      color: var(--text-2);
+      line-height: 1.55;
+      flex: 1;
+    }
+
+    .tag-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .tag {
+      font-size: 0.69rem;
+      font-weight: 700;
+      padding: 4px 9px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: #d4d4d8;
+    }
+
+    /* Platform Download Cards */
+    .platform-grid {
       display: grid;
       grid-template-columns: 1fr;
       gap: 14px;
     }
 
-    @media (min-width: 680px) {
-      .device-grid {
+    @media (min-width: 760px) {
+      .platform-grid {
         grid-template-columns: repeat(3, minmax(0, 1fr));
       }
     }
 
-    .device-card {
+    .platform-card {
       position: relative;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 22px 20px 20px;
       display: flex;
       flex-direction: column;
-      border-radius: 24px;
-      padding: 20px 18px 18px;
-      background: var(--glass-strong);
-      backdrop-filter: blur(24px) saturate(155%);
-      -webkit-backdrop-filter: blur(24px) saturate(155%);
-      border: 1px solid var(--glass-border);
-      box-shadow: var(--shadow-glass), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-      transition: transform 0.2s ease, border-color 0.2s ease;
+      gap: 14px;
     }
 
-    .device-card.is-recommended {
-      border-color: rgba(255, 72, 92, 0.56);
-      box-shadow: 0 16px 38px -12px rgba(225, 22, 44, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    .platform-card.is-recommended {
+      border-color: var(--red-border);
+      background: linear-gradient(180deg, rgba(229, 9, 20, 0.09) 0%, var(--surface) 44%);
     }
 
-    .rec-tag {
+    .rec-badge {
       display: none;
-      position: absolute;
-      top: 14px;
-      right: 14px;
+      align-self: flex-start;
+      font-size: 0.69rem;
+      font-weight: 800;
       padding: 4px 10px;
       border-radius: 999px;
-      font-size: 0.68rem;
-      font-weight: 700;
-      background: rgba(34, 197, 94, 0.18);
-      border: 1px solid rgba(52, 211, 153, 0.42);
+      background: var(--green-soft);
+      border: 1px solid rgba(34, 197, 94, 0.36);
       color: #86efac;
     }
 
-    .device-card.is-recommended .rec-tag {
+    .platform-card.is-recommended .rec-badge {
       display: inline-flex;
-      align-items: center;
-      gap: 4px;
     }
 
-    .device-head {
+    .platform-head {
       display: flex;
       align-items: center;
       gap: 12px;
-      margin-bottom: 12px;
     }
 
-    .device-icon {
+    .platform-ico {
       width: 44px;
       height: 44px;
-      border-radius: 14px;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 13px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
       display: grid;
       place-items: center;
-      color: #ffffff;
       flex-shrink: 0;
     }
 
-    .device-card--mobile .device-icon {
-      background: rgba(225, 22, 44, 0.2);
-      border-color: rgba(255, 86, 104, 0.36);
-      color: #ff6b79;
+    .platform-card--mobile .platform-ico {
+      background: var(--red-soft);
+      border-color: var(--red-border);
+      color: #ff6b78;
     }
 
-    .device-card--tv .device-icon {
-      background: rgba(56, 189, 248, 0.16);
-      border-color: rgba(56, 189, 248, 0.34);
-      color: #7dd3fc;
+    .platform-card--tv .platform-ico {
+      background: rgba(56, 189, 248, 0.12);
+      border-color: rgba(56, 189, 248, 0.3);
+      color: var(--sky);
     }
 
-    .device-card--win .device-icon {
-      background: rgba(129, 140, 248, 0.18);
-      border-color: rgba(165, 180, 252, 0.34);
-      color: #c7d2fe;
+    .platform-card--win .platform-ico {
+      background: rgba(129, 140, 248, 0.14);
+      border-color: rgba(129, 140, 248, 0.3);
+      color: var(--indigo);
     }
 
-    .device-name {
-      font-size: 1.04rem;
+    .platform-name {
+      font-size: 1.06rem;
       font-weight: 800;
       color: #ffffff;
     }
 
-    .device-sub {
+    .platform-sub {
       font-size: 0.78rem;
-      color: var(--text-muted);
+      color: var(--text-2);
     }
 
-    .device-chips {
+    .platform-meta {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
-      margin-bottom: 12px;
     }
 
-    .chip {
+    .meta-chip {
       font-size: 0.72rem;
-      font-weight: 600;
+      font-weight: 700;
       padding: 4px 9px;
       border-radius: 8px;
-      background: rgba(255, 255, 255, 0.07);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      color: rgba(255, 255, 255, 0.86);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: #e4e4e7;
     }
 
-    .device-bullets {
+    .check-list {
       list-style: none;
       display: flex;
       flex-direction: column;
-      gap: 7px;
-      margin-bottom: 16px;
+      gap: 8px;
       flex: 1;
     }
 
-    .device-bullets li {
-      font-size: 0.82rem;
-      color: var(--text-secondary);
+    .check-list li {
       display: flex;
       align-items: flex-start;
-      gap: 7px;
+      gap: 8px;
+      font-size: 0.83rem;
+      color: var(--text-2);
     }
 
-    .device-bullets svg {
+    .check-list svg {
+      color: var(--green);
       flex-shrink: 0;
       margin-top: 3px;
-      color: var(--green);
     }
 
-    .card-btn {
+    .card-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 4px;
+    }
+
+    .dl-btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 7px;
+      gap: 8px;
       width: 100%;
-      padding: 11px 14px;
-      border-radius: 14px;
+      padding: 12px 14px;
+      border-radius: var(--radius-sm);
       font-family: inherit;
-      font-size: 0.85rem;
+      font-size: 0.86rem;
       font-weight: 700;
       text-decoration: none;
-      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
       color: #ffffff;
-      background: rgba(255, 255, 255, 0.11);
       cursor: pointer;
-      transition: background 0.18s ease, transform 0.15s ease;
+      transition: background 0.14s ease, border-color 0.14s ease;
     }
 
-    .card-btn:hover {
-      background: rgba(255, 255, 255, 0.18);
+    .dl-btn:hover {
+      background: #232632;
     }
 
-    .card-btn:active {
-      transform: scale(0.98);
+    .dl-btn--red {
+      background: var(--red);
+      border-color: rgba(255, 160, 168, 0.3);
     }
 
-    .card-btn--primary {
-      background: linear-gradient(180deg, #ef3448 0%, #c80e24 100%);
-      border-color: rgba(255, 185, 194, 0.42);
-      box-shadow: 0 8px 20px -6px rgba(225, 22, 44, 0.58);
+    .dl-btn--red:hover {
+      background: var(--red-hi);
     }
 
-    .card-btn--primary:hover {
-      background: linear-gradient(180deg, #f84256 0%, #d41128 100%);
-    }
-
-    .card-btn--ghost {
-      margin-top: 8px;
+    .dl-btn--ghost {
+      background: transparent;
+      border-color: var(--border);
+      color: var(--text-2);
       font-size: 0.78rem;
       padding: 9px 12px;
-      background: rgba(255, 255, 255, 0.05);
-      border-color: rgba(255, 255, 255, 0.12);
-      color: rgba(255, 255, 255, 0.82);
     }
 
-    /* Install Guide Tabs inside Glass Card */
-    .guide-tabs {
-      display: flex;
+    .dl-btn--ghost:hover {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.04);
+    }
+
+    /* Install Guide Card */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+    }
+
+    .tab-bar {
+      display: inline-flex;
+      flex-wrap: wrap;
       gap: 6px;
-      padding: 5px;
-      border-radius: 16px;
-      background: rgba(0, 0, 0, 0.28);
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      margin-bottom: 18px;
+      padding: 4px;
+      border-radius: 13px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      margin-bottom: 20px;
     }
 
-    .guide-tab {
-      flex: 1;
+    .tab-btn {
       border: none;
       background: transparent;
-      color: var(--text-secondary);
+      color: var(--text-2);
       font-family: inherit;
       font-size: 0.82rem;
       font-weight: 700;
-      padding: 9px 10px;
-      border-radius: 12px;
+      padding: 8px 16px;
+      border-radius: 9px;
       cursor: pointer;
-      transition: background 0.2s ease, color 0.2s ease;
+      transition: background 0.14s ease, color 0.14s ease;
     }
 
-    .guide-tab.active {
-      background: rgba(255, 255, 255, 0.16);
+    .tab-btn.active {
+      background: var(--red);
       color: #ffffff;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
     }
 
-    .guide-pane {
-      display: none;
-    }
+    .guide-pane { display: none; }
+    .guide-pane.active { display: block; }
 
-    .guide-pane.active {
-      display: block;
-    }
-
-    .step-list {
+    .steps {
       list-style: none;
       counter-reset: step;
       display: flex;
       flex-direction: column;
-      gap: 13px;
+      gap: 14px;
     }
 
-    .step-list li {
+    .steps li {
       counter-increment: step;
       display: flex;
       align-items: flex-start;
       gap: 12px;
-      font-size: 0.89rem;
-      color: var(--text-secondary);
+      font-size: 0.9rem;
+      color: var(--text-2);
     }
 
-    .step-list li::before {
+    .steps li::before {
       content: counter(step);
       width: 26px;
       height: 26px;
-      border-radius: 50%;
-      background: linear-gradient(145deg, rgba(255, 54, 72, 0.34), rgba(165, 8, 25, 0.22));
-      border: 1px solid rgba(255, 110, 126, 0.42);
-      color: #ffffff;
+      border-radius: 8px;
+      background: var(--red-soft);
+      border: 1px solid var(--red-border);
+      color: #ff808b;
       font-size: 0.78rem;
       font-weight: 800;
       display: grid;
@@ -1264,32 +1084,27 @@
       margin-top: 1px;
     }
 
-    .step-list strong {
-      color: #ffffff;
-    }
+    .steps strong { color: #ffffff; }
 
     /* FAQ Accordion */
-    .faq-stack {
+    .faq-list {
       display: flex;
       flex-direction: column;
       gap: 10px;
     }
 
     .faq-item {
-      border-radius: 20px;
-      background: var(--glass-bg);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      border: 1px solid var(--glass-border);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
       overflow: hidden;
-      transition: border-color 0.2s ease;
     }
 
     .faq-item.open {
-      border-color: rgba(255, 255, 255, 0.28);
+      border-color: var(--border-strong);
     }
 
-    .faq-q {
+    .faq-btn {
       width: 100%;
       background: transparent;
       border: none;
@@ -1297,7 +1112,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 14px;
       color: #ffffff;
       font-family: inherit;
       font-size: 0.93rem;
@@ -1306,162 +1121,237 @@
       cursor: pointer;
     }
 
-    .faq-chevron {
+    .faq-chev {
       flex-shrink: 0;
-      color: var(--text-secondary);
-      transition: transform 0.22s ease;
+      color: var(--text-2);
+      transition: transform 0.16s ease;
     }
 
-    .faq-item.open .faq-chevron {
+    .faq-item.open .faq-chev {
       transform: rotate(180deg);
-      color: #ffffff;
+      color: var(--red-hi);
     }
 
-    .faq-a {
+    .faq-body {
       display: none;
       padding: 0 18px 16px;
       font-size: 0.86rem;
-      color: var(--text-secondary);
-      line-height: 1.55;
+      color: var(--text-2);
+      line-height: 1.6;
     }
 
-    .faq-item.open .faq-a {
+    .faq-item.open .faq-body {
       display: block;
     }
 
     /* Footer */
-    footer {
-      text-align: center;
-      padding-top: 10px;
-      color: var(--text-muted);
-      font-size: 0.8rem;
+    .site-footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 0 92px;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 8px;
+      gap: 10px;
+      text-align: center;
+      color: var(--text-3);
+      font-size: 0.8rem;
     }
 
-    footer a {
-      color: rgba(255, 255, 255, 0.78);
+    @media (min-width: 760px) {
+      .site-footer {
+        padding: 32px 0 42px;
+        flex-direction: row;
+        justify-content: space-between;
+        text-align: left;
+      }
+    }
+
+    .site-footer a {
+      color: var(--text-2);
       text-decoration: none;
       font-weight: 600;
     }
 
-    footer a:hover {
-      text-decoration: underline;
-    }
+    .site-footer a:hover { color: #ffffff; }
 
-    /* Floating Liquid-Glass Bottom Navigation Dock (Exact Match to Both Screenshots) */
-    .bottom-dock-wrap {
+    /* Lightweight Mobile Quick-Download Bar (shown only after scrolling past Hero) */
+    .mobile-sticky-cta {
       position: fixed;
-      left: 0;
-      right: 0;
-      bottom: max(14px, env(safe-area-inset-bottom));
+      left: 14px;
+      right: 14px;
+      bottom: max(12px, env(safe-area-inset-bottom));
       z-index: 45;
-      display: flex;
-      justify-content: center;
-      padding: 0 14px;
-      pointer-events: none;
-    }
-
-    .bottom-dock {
-      pointer-events: auto;
-      width: 100%;
-      max-width: 440px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 4px;
-      padding: 7px 8px 7px 9px;
-      border-radius: 999px;
-      background: linear-gradient(180deg, rgba(64, 54, 68, 0.56) 0%, rgba(26, 20, 30, 0.78) 100%);
-      backdrop-filter: blur(28px) saturate(180%);
-      -webkit-backdrop-filter: blur(28px) saturate(180%);
-      border: 1px solid rgba(255, 255, 255, 0.24);
-      box-shadow:
-        0 18px 46px rgba(0, 0, 0, 0.58),
-        inset 0 1px 0 rgba(255, 255, 255, 0.34),
-        inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+      gap: 12px;
+      padding: 10px 12px 10px 14px;
+      border-radius: 16px;
+      background: #13141b;
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.72);
+      transform: translateY(120%);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.2s ease, opacity 0.2s ease;
     }
 
-    .dock-nav {
-      display: flex;
+    .mobile-sticky-cta.visible {
+      transform: translateY(0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    @media (min-width: 760px) {
+      .mobile-sticky-cta { display: none; }
+    }
+
+    .sticky-meta-title {
+      font-size: 0.86rem;
+      font-weight: 800;
+      color: #ffffff;
+      line-height: 1.2;
+    }
+
+    .sticky-meta-sub {
+      font-size: 0.72rem;
+      color: var(--text-2);
+    }
+
+    .sticky-dl-btn {
+      display: inline-flex;
       align-items: center;
-      flex: 1;
-      justify-content: space-around;
-      gap: 2px;
+      gap: 6px;
+      padding: 9px 15px;
+      border-radius: 11px;
+      background: var(--red);
+      color: #ffffff;
+      font-size: 0.82rem;
+      font-weight: 800;
+      text-decoration: none;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
 
-    .dock-item {
-      display: flex;
+    /* Fast Lightbox (zero backdrop-filter lag) */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: rgba(5, 5, 8, 0.94);
+      display: none;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 3px;
-      min-width: 62px;
-      padding: 8px 10px;
-      border-radius: 999px;
-      color: rgba(255, 255, 255, 0.72);
-      text-decoration: none;
-      font-size: 0.72rem;
-      font-weight: 600;
-      transition: background 0.2s ease, color 0.2s ease;
+      padding: 20px 14px;
     }
 
-    .dock-item.active {
-      background: rgba(255, 255, 255, 0.16);
+    .lightbox.open { display: flex; }
+
+    .lb-close {
+      position: fixed;
+      top: max(14px, env(safe-area-inset-top));
+      right: 14px;
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
       color: #ffffff;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
-    }
-
-    .dock-fab {
-      width: 54px;
-      height: 54px;
-      border-radius: 50%;
-      flex-shrink: 0;
       display: grid;
       place-items: center;
+      cursor: pointer;
+    }
+
+    .lb-stage {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      width: 100%;
+      max-width: 500px;
+    }
+
+    .lb-nav {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
       color: #ffffff;
-      text-decoration: none;
-      background: linear-gradient(180deg, #f54255 0%, #dc142c 52%, #a8081a 100%);
-      border: 1px solid rgba(255, 198, 206, 0.48);
-      box-shadow:
-        0 10px 24px rgba(225, 22, 44, 0.62),
-        inset 0 1px 0 rgba(255, 255, 255, 0.55);
-      transition: transform 0.16s ease, filter 0.18s ease;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
     }
 
-    .dock-fab:hover {
-      filter: brightness(1.08);
-      transform: scale(1.04);
+    .lb-nav:hover {
+      background: var(--red);
+      border-color: var(--red);
     }
 
-    .dock-fab:active {
-      transform: scale(0.95);
+    .lb-frame {
+      padding: 7px;
+      border-radius: 26px;
+      background: #1b1d26;
+      border: 1px solid var(--border-strong);
+      max-height: 74vh;
     }
 
-    /* Floating Toast */
+    .lb-frame img {
+      display: block;
+      max-height: calc(74vh - 14px);
+      max-width: min(70vw, 326px);
+      width: auto;
+      height: auto;
+      border-radius: 20px;
+      background: #050507;
+    }
+
+    .lb-caption {
+      margin-top: 14px;
+      text-align: center;
+      max-width: 360px;
+    }
+
+    .lb-title {
+      font-size: 0.98rem;
+      font-weight: 800;
+      color: #ffffff;
+    }
+
+    .lb-sub {
+      font-size: 0.82rem;
+      color: var(--text-2);
+      margin-top: 2px;
+    }
+
+    .lb-count {
+      font-size: 0.72rem;
+      color: var(--text-3);
+      font-weight: 700;
+      margin-top: 6px;
+    }
+
+    /* Toast */
     .toast {
       position: fixed;
-      bottom: 92px;
+      bottom: 84px;
       left: 50%;
-      transform: translateX(-50%) translateY(16px);
-      background: rgba(20, 16, 26, 0.92);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      border: 1px solid rgba(255, 255, 255, 0.24);
+      transform: translateX(-50%) translateY(14px);
+      background: #181a22;
+      border: 1px solid var(--border-strong);
       color: #ffffff;
       padding: 10px 18px;
-      border-radius: 999px;
-      font-size: 0.84rem;
-      font-weight: 600;
+      border-radius: 12px;
+      font-size: 0.83rem;
+      font-weight: 700;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.22s ease, transform 0.22s ease;
-      z-index: 60;
-      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+      transition: opacity 0.18s ease, transform 0.18s ease;
+      z-index: 95;
       white-space: nowrap;
-      max-width: calc(100vw - 32px);
+      max-width: calc(100vw - 28px);
       overflow: hidden;
       text-overflow: ellipsis;
     }
@@ -1473,628 +1363,538 @@
   </style>
 </head>
 <body>
-  <!-- Deeply Blurred Cinematic Ambient Backdrop -->
-  <div class="ambient-backdrop" aria-hidden="true">
-    <div class="ambient-poster-wash" id="ambientPosterWash"></div>
-    <div class="ambient-orb orb-1"></div>
-    <div class="ambient-orb orb-2"></div>
-    <div class="ambient-orb orb-3"></div>
-    <div class="ambient-orb orb-4"></div>
-    <div class="ambient-scrim"></div>
-  </div>
-
-  <div class="page-shell">
-    <!-- Floating Liquid-Glass Top Header Pill -->
-    <div class="top-pill-wrap">
-      <header class="top-pill">
-        <a class="brand-link" href="#home" aria-label="CineNova Home">
-          <span class="brand-badge" aria-hidden="true">
-            <svg width="26" height="26" viewBox="0 0 64 64" fill="none">
-              <defs>
-                <linearGradient id="cnBack" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="#c40814" />
-                  <stop offset="100%" stop-color="#7a040a" />
-                </linearGradient>
-                <linearGradient id="cnFront" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0%" stop-color="#ff2e3d" />
-                  <stop offset="52%" stop-color="#e50914" />
-                  <stop offset="100%" stop-color="#9e0610" />
-                </linearGradient>
-              </defs>
-              <path d="M14 10 L26 24 L26 54 L14 54 Z" fill="url(#cnBack)" />
-              <path d="M38 10 L50 10 L50 54 L38 40 Z" fill="url(#cnBack)" />
-              <path d="M14 10 L26.5 10 L50 54 L37.5 54 Z" fill="url(#cnFront)" />
-              <path d="M29.5 27.5 L37.5 32 L29.5 36.5 Z" fill="#ffffff" />
-            </svg>
-          </span>
-          <span class="brand-wordmark">CINE<strong>NOVA</strong></span>
-        </a>
-
-        <div class="lang-switch" role="group" aria-label="Language switcher">
-          <button type="button" class="lang-btn active" id="langEn" data-lang="en">EN</button>
-          <button type="button" class="lang-btn" id="langBn" data-lang="bn">বাং</button>
-        </div>
-      </header>
-    </div>
-
-    <!-- HERO SECTION -->
-    <section class="hero" id="home">
-      <div class="status-pill">
-        <span class="live-dot" aria-hidden="true"></span>
-        <span id="statusPillText" data-i18n="status_pill">Free for Android &amp; Android TV · Latest</span>
-      </div>
-
-      <h1 class="hero-title" id="heroTitle" data-i18n-html="hero_title">
-        Movies, series &amp; sports.<br />Beautifully in <span class="accent">one app.</span>
-      </h1>
-
-      <p class="hero-subtitle" data-i18n="hero_sub">
-        Stream Hollywood, Bollywood, বাংলা, K-dramas, anime and live sports in HD — with subtitles in any language and downloads you can watch offline.
-      </p>
-
-      <a class="release-callout" id="releaseCallout" href="#devices">
-        <span class="live-dot" aria-hidden="true"></span>
-        <span data-i18n="callout_text">The new app is out! Download it now</span>
-      </a>
-
-      <!-- Glossy 3D Liquid-Glass Download Buttons -->
-      <div class="cta-stack">
-        <a
-          id="heroMobileBtn"
-          class="glass-cta glass-cta--android"
-          href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-Mobile-release.apk"
-        >
-          <span class="cta-icon" aria-hidden="true">
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M6 18c0 .55.45 1 1 1h1v3.5c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5V19h2v3.5c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5V19h1c.55 0 1-.45 1-1V8H6v10zM3.5 8C2.67 8 2 8.67 2 9.5v7c0 .83.67 1.5 1.5 1.5S5 17.33 5 16.5v-7C5 8.67 4.33 8 3.5 8zm17 0c-.83 0-1.5.67-1.5 1.5v7c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5v-7c0-.83-.67-1.5-1.5-1.5zm-4.97-5.84l1.3-1.3c.2-.2.2-.51 0-.71-.2-.2-.51-.2-.71 0l-1.48 1.48C13.85 1.23 12.95 1 12 1c-.96 0-1.86.23-2.66.63L7.85.15c-.2-.2-.51-.2-.71 0-.2.2-.2.51 0 .71l1.31 1.31C6.97 3.26 6 5.01 6 7h12c0-1.99-.97-3.75-2.47-4.84zM10 5H9V4h1v1zm5 0h-1V4h1v1z"/>
-            </svg>
-          </span>
-          <span class="cta-text">
-            <span class="cta-eyebrow" data-i18n="dl_for">Download for</span>
-            <span class="cta-label" data-i18n="android_label">Android</span>
-          </span>
-          <span class="cta-size-chip" id="heroMobileSize">APK</span>
-        </a>
-
-        <a
-          id="heroTvBtn"
-          class="glass-cta glass-cta--tv"
-          href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-TV-release.apk"
-        >
-          <span class="cta-icon" aria-hidden="true">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="4" width="20" height="14" rx="2.5"/>
-              <line x1="8" y1="21" x2="16" y2="21"/>
-              <line x1="12" y1="18" x2="12" y2="21"/>
-            </svg>
-          </span>
-          <span class="cta-text">
-            <span class="cta-eyebrow" data-i18n="dl_for">Download for</span>
-            <span class="cta-label" data-i18n="tv_label">Android TV</span>
-          </span>
-          <span class="cta-size-chip" id="heroTvSize">TV APK</span>
-        </a>
-
-        <a
-          id="heroWinBtn"
-          class="glass-cta glass-cta--windows"
-          href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-Windows-Setup.msi"
-        >
-          <span class="cta-icon" aria-hidden="true">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="3" width="20" height="14" rx="2"/>
-              <path d="M8 21h8"/>
-              <path d="M12 17v4"/>
-            </svg>
-          </span>
-          <span class="cta-text">
-            <span class="cta-eyebrow" data-i18n="dl_for">Download for</span>
-            <span class="cta-label" data-i18n="win_label">Windows PC</span>
-          </span>
-          <span class="cta-size-chip" id="heroWinSize">.MSI</span>
-        </a>
-      </div>
-
-      <!-- Trust & Install Meta -->
-      <div class="trust-row">
-        <span class="trust-shield">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-            <path d="m9 12 2 2 4-4"/>
+  <!-- Clean Solid Top Bar -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#home" aria-label="CineNova Home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 64 64" fill="none">
+            <path d="M14 10 L26 24 L26 54 L14 54 Z" fill="#9e0610" />
+            <path d="M38 10 L50 10 L50 54 L38 40 Z" fill="#9e0610" />
+            <path d="M14 10 L26.5 10 L50 54 L37.5 54 Z" fill="#ff293b" />
+            <path d="M29.5 27.5 L37.5 32 L29.5 36.5 Z" fill="#ffffff" />
           </svg>
-          <span data-i18n="official_safe">Official &amp; safe</span>
         </span>
-        <span class="trust-dot">&bull;</span>
-        <span id="trustSizeText">18 MB</span>
-        <span class="trust-dot">&bull;</span>
-        <span>Android 7.0+</span>
-      </div>
-
-      <a class="how-link" href="#guide">
-        <span data-i18n="how_to_install">How to install</span>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="9 18 15 12 9 6"/>
-        </svg>
+        <span class="brand-name">Cine<span>Nova</span></span>
+        <span class="ver-pill" id="topVerPill">Latest</span>
       </a>
-    </section>
 
-    <!-- 2x2 Frosted Glass Stats Grid -->
-    <section class="stats-card" aria-label="Highlights">
-      <div class="stat-cell">
-        <div class="stat-val">4K</div>
-        <div class="stat-label" data-i18n="stat_uhd">Ultra HD</div>
+      <nav class="nav-links" aria-label="Page sections">
+        <a href="#preview" data-i18n="nav_preview">Screens</a>
+        <a href="#features" data-i18n="nav_features">Features</a>
+        <a href="#download" data-i18n="nav_download">Download</a>
+        <a href="#guide" data-i18n="nav_guide">Guide</a>
+        <a href="#faq" data-i18n="nav_faq">FAQ</a>
+      </nav>
+
+      <div class="topbar-right">
+        <div class="lang-toggle" role="group" aria-label="Language switch">
+          <button type="button" class="lang-btn active" id="langEn">EN</button>
+          <button type="button" class="lang-btn" id="langBn">বাং</button>
+        </div>
       </div>
-      <div class="stat-cell">
-        <div class="stat-val">10+</div>
-        <div class="stat-label" data-i18n="stat_lang">Languages</div>
-      </div>
-      <div class="stat-cell">
-        <div class="stat-val">100%</div>
-        <div class="stat-label" data-i18n="stat_subs">Subtitles</div>
-      </div>
-      <div class="stat-cell">
-        <div class="stat-val" data-i18n="stat_free_val">$0</div>
-        <div class="stat-label" data-i18n="stat_free">Free</div>
-      </div>
-    </section>
+    </div>
+  </header>
 
-    <!-- INSIDE CINENOVA · APP SCREENSHOTS GALLERY -->
-    <section class="section-block" id="preview">
-      <div class="section-head">
-        <div class="section-eyebrow" data-i18n="preview_eyebrow">INSIDE CINENOVA</div>
-        <h2 class="section-title" data-i18n="preview_title">Real App Screenshots</h2>
-      </div>
-
-      <div class="preview-glass-box">
-        <div class="preview-rail" id="previewRail" aria-label="CineNova App Screenshots">
-          <article class="phone-shot-card" data-shot-index="0" tabindex="0">
-            <div class="phone-bezel">
-              <div class="phone-screen">
-                <div class="phone-notch" aria-hidden="true"></div>
-                <img src="screenshots/01-home.webp" alt="CineNova Home & New Releases 2026" loading="eager" />
-                <span class="phone-zoom-hint" aria-hidden="true">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-                </span>
-              </div>
-            </div>
-            <span class="shot-badge" data-i18n="shot1_b">HOME</span>
-            <div class="shot-title" data-i18n="shot1_t">Cinema Home &amp; 2026 Drops</div>
-            <div class="shot-sub" data-i18n="shot1_s">Hero carousel, fresh releases &amp; categories</div>
-          </article>
-
-          <article class="phone-shot-card" data-shot-index="1" tabindex="0">
-            <div class="phone-bezel">
-              <div class="phone-screen">
-                <div class="phone-notch" aria-hidden="true"></div>
-                <img src="screenshots/02-player.webp" alt="CineNova HD Player & Bangla Subtitles" loading="eager" />
-                <span class="phone-zoom-hint" aria-hidden="true">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-                </span>
-              </div>
-            </div>
-            <span class="shot-badge" data-i18n="shot2_b">PLAYER</span>
-            <div class="shot-title" data-i18n="shot2_t">HD Player &amp; বাংলা CC</div>
-            <div class="shot-sub" data-i18n="shot2_s">Audio dubs, quality picker &amp; 1-tap download</div>
-          </article>
-
-          <article class="phone-shot-card" data-shot-index="2" tabindex="0">
-            <div class="phone-bezel">
-              <div class="phone-screen">
-                <div class="phone-notch" aria-hidden="true"></div>
-                <img src="screenshots/03-trending.webp" alt="CineNova Trending & Top Rated Masterpieces" loading="lazy" />
-                <span class="phone-zoom-hint" aria-hidden="true">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-                </span>
-              </div>
-            </div>
-            <span class="shot-badge" data-i18n="shot3_b">CHARTS</span>
-            <div class="shot-title" data-i18n="shot3_t">Ranked Hits &amp; IMDb 7.2+</div>
-            <div class="shot-sub" data-i18n="shot3_s">Cinema, Top Movies, New Bengali &amp; Series</div>
-          </article>
-
-          <article class="phone-shot-card" data-shot-index="3" tabindex="0">
-            <div class="phone-bezel">
-              <div class="phone-screen">
-                <div class="phone-notch" aria-hidden="true"></div>
-                <img src="screenshots/04-explore.webp" alt="CineNova Smart Explore & Voice Search" loading="lazy" />
-                <span class="phone-zoom-hint" aria-hidden="true">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-                </span>
-              </div>
-            </div>
-            <span class="shot-badge" data-i18n="shot4_b">EXPLORE</span>
-            <div class="shot-title" data-i18n="shot4_t">Smart Voice Search</div>
-            <div class="shot-sub" data-i18n="shot4_s">Trending searches, filters &amp; top rankings</div>
-          </article>
-
-          <article class="phone-shot-card" data-shot-index="4" tabindex="0">
-            <div class="phone-bezel">
-              <div class="phone-screen">
-                <div class="phone-notch" aria-hidden="true"></div>
-                <img src="screenshots/05-shorts.webp" alt="CineNova Trailer Reels & Shorts" loading="lazy" />
-                <span class="phone-zoom-hint" aria-hidden="true">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-                </span>
-              </div>
-            </div>
-            <span class="shot-badge" data-i18n="shot5_b">SHORTS</span>
-            <div class="shot-title" data-i18n="shot5_t">Trailer Reels &amp; Shorts</div>
-            <div class="shot-sub" data-i18n="shot5_s">Vertical cinema clips with Latest &amp; Hottest</div>
-          </article>
-
-          <article class="phone-shot-card" data-shot-index="5" tabindex="0">
-            <div class="phone-bezel">
-              <div class="phone-screen">
-                <div class="phone-notch" aria-hidden="true"></div>
-                <img src="screenshots/06-vault.webp" alt="CineNova Offline Cinema Vault" loading="lazy" />
-                <span class="phone-zoom-hint" aria-hidden="true">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-                </span>
-              </div>
-            </div>
-            <span class="shot-badge" data-i18n="shot6_b">VAULT</span>
-            <div class="shot-title" data-i18n="shot6_t">Offline Cinema Vault</div>
-            <div class="shot-sub" data-i18n="shot6_s">Download HD movies &amp; watch with zero internet</div>
-          </article>
-
-          <article class="phone-shot-card" data-shot-index="6" tabindex="0">
-            <div class="phone-bezel">
-              <div class="phone-screen">
-                <div class="phone-notch" aria-hidden="true"></div>
-                <img src="screenshots/07-profile.webp" alt="CineNova Profile, Watch History & Settings" loading="lazy" />
-                <span class="phone-zoom-hint" aria-hidden="true">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-                </span>
-              </div>
-            </div>
-            <span class="shot-badge" data-i18n="shot7_b">PROFILE</span>
-            <div class="shot-title" data-i18n="shot7_t">History, Reminders &amp; Controls</div>
-            <div class="shot-sub" data-i18n="shot7_s">Continue watching, My List &amp; Family-Safe mode</div>
-          </article>
+  <main class="container">
+    <!-- HERO SPOTLIGHT -->
+    <section class="hero" id="home">
+      <div class="hero-copy">
+        <div class="live-badge">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="statusPillText">Official Release · Free for Android, TV &amp; PC</span>
         </div>
 
-        <div class="preview-hint-bar">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
-          <span data-i18n="preview_hint">Swipe to explore all 7 screens · Tap any screen to zoom</span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 18 15 12 9 6"/></svg>
+        <h1 class="hero-title" data-i18n-html="hero_title">
+          Your Pocket Cinema.<br /><span class="accent">Built for Speed.</span>
+        </h1>
+
+        <p class="hero-desc" data-i18n="hero_sub">
+          Watch Hollywood, Bollywood, Bangla, K-Dramas, Anime &amp; Live Sports in crisp HD with 1-tap বাংলা subtitles, Dolby audio boost, and an Offline Cinema Vault.
+        </p>
+
+        <div class="hero-actions" id="heroActionBlock">
+          <a
+            id="heroMobileBtn"
+            class="btn-primary"
+            href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-Mobile-release.apk"
+          >
+            <span class="btn-left">
+              <span class="btn-icon" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M6 18c0 .55.45 1 1 1h1v3.5c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5V19h2v3.5c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5V19h1c.55 0 1-.45 1-1V8H6v10zM3.5 8C2.67 8 2 8.67 2 9.5v7c0 .83.67 1.5 1.5 1.5S5 17.33 5 16.5v-7C5 8.67 4.33 8 3.5 8zm17 0c-.83 0-1.5.67-1.5 1.5v7c0 .83.67 1.5 1.5 1.5s1.5-.67 1.5-1.5v-7c0-.83-.67-1.5-1.5-1.5zm-4.97-5.84l1.3-1.3c.2-.2.2-.51 0-.71-.2-.2-.51-.2-.71 0l-1.48 1.48C13.85 1.23 12.95 1 12 1c-.96 0-1.86.23-2.66.63L7.85.15c-.2-.2-.51-.2-.71 0-.2.2-.2.51 0 .71l1.31 1.31C6.97 3.26 6 5.01 6 7h12c0-1.99-.97-3.75-2.47-4.84zM10 5H9V4h1v1zm5 0h-1V4h1v1z"/>
+                </svg>
+              </span>
+              <span>
+                <span class="btn-eyebrow" data-i18n="dl_for">Download Official APK</span>
+                <span class="btn-label" data-i18n="android_label">Android Mobile</span>
+              </span>
+            </span>
+            <span class="btn-chip" id="heroMobileSize">APK</span>
+          </a>
+
+          <div class="hero-sub-actions">
+            <a
+              id="heroTvBtn"
+              class="btn-secondary btn-secondary--tv"
+              href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-TV-release.apk"
+            >
+              <span class="btn-secondary-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="4" width="20" height="14" rx="2.5"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/>
+                </svg>
+              </span>
+              <span class="btn-secondary-text">
+                <span class="btn-secondary-name" data-i18n="tv_label">Android TV</span>
+                <span class="btn-secondary-meta" id="heroTvSize">TV APK</span>
+              </span>
+            </a>
+
+            <a
+              id="heroWinBtn"
+              class="btn-secondary btn-secondary--win"
+              href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-Windows-Setup.msi"
+            >
+              <span class="btn-secondary-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>
+                </svg>
+              </span>
+              <span class="btn-secondary-text">
+                <span class="btn-secondary-name" data-i18n="win_label">Windows PC</span>
+                <span class="btn-secondary-meta" id="heroWinSize">.MSI Setup</span>
+              </span>
+            </a>
+          </div>
+        </div>
+
+        <div class="trust-strip">
+          <span class="trust-item">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+            <span data-i18n="official_safe">Signed &amp; Safe</span>
+          </span>
+          <span class="trust-item" id="trustSizeText">Android 7.0+</span>
+          <a class="trust-guide-link" href="#guide" data-i18n="how_to_install">How to install &rarr;</a>
+        </div>
+      </div>
+
+      <!-- Interactive Live App Preview Phone -->
+      <div class="hero-stage">
+        <div class="hero-phone-wrap" id="heroPhoneOpen" role="button" tabindex="0" aria-label="Zoom CineNova preview">
+          <div class="hero-phone-screen">
+            <div class="phone-island" aria-hidden="true"></div>
+            <img id="heroPhoneImg" src="screenshots/01-home.webp" alt="CineNova App Home Screen" width="540" height="1158" decoding="async" fetchpriority="high" />
+          </div>
+        </div>
+        <div class="stage-switcher" id="stageSwitcher" role="tablist" aria-label="Switch preview screen">
+          <button type="button" class="stage-pill active" data-stage="0" data-i18n="shot1_b">Home</button>
+          <button type="button" class="stage-pill" data-stage="1" data-i18n="shot2_b">Player</button>
+          <button type="button" class="stage-pill" data-stage="2" data-i18n="shot3_b">Charts</button>
+          <button type="button" class="stage-pill" data-stage="3" data-i18n="shot4_b">Explore</button>
+          <button type="button" class="stage-pill" data-stage="4" data-i18n="shot5_b">Shorts</button>
+          <button type="button" class="stage-pill" data-stage="5" data-i18n="shot6_b">Vault</button>
+          <button type="button" class="stage-pill" data-stage="6" data-i18n="shot7_b">Profile</button>
         </div>
       </div>
     </section>
 
-    <!-- THIS WEEK · TOP 10 ON CINENOVA -->
-    <section class="section-block" id="top10">
-      <div class="section-head">
-        <div class="section-eyebrow" data-i18n="this_week">THIS WEEK</div>
-        <h2 class="section-title" data-i18n="top10_title">Top 10 on CineNova</h2>
+    <!-- METRICS STRIP -->
+    <section class="metrics-bar" aria-label="CineNova highlights">
+      <div class="metric-tile">
+        <span class="metric-val">4K · HD</span>
+        <span class="metric-label" data-i18n="stat_uhd">Media3 + Dolby Audio</span>
       </div>
-
-      <div class="top10-glass-box">
-        <div class="top10-rail" id="top10Rail" aria-label="Top 10 titles on CineNova"></div>
+      <div class="metric-tile">
+        <span class="metric-val">বাংলা CC</span>
+        <span class="metric-label" data-i18n="stat_subs">1-Tap Live Subtitles</span>
+      </div>
+      <div class="metric-tile">
+        <span class="metric-val">Offline</span>
+        <span class="metric-label" data-i18n="stat_vault">Built-in Cinema Vault</span>
+      </div>
+      <div class="metric-tile">
+        <span class="metric-val red" data-i18n="stat_free_val">100% Free</span>
+        <span class="metric-label" data-i18n="stat_free">No Subscription Needed</span>
       </div>
     </section>
 
-    <!-- ALL APP FEATURES · WHY CINENOVA -->
-    <section class="section-block" id="why">
-      <div class="section-head">
-        <div class="section-eyebrow" data-i18n="why_eyebrow">ALL FEATURES</div>
-        <h2 class="section-title" data-i18n="why_title">Everything built into CineNova.</h2>
+    <!-- APP SCREENSHOTS TOUR (ALL 7 EDITED SCREENSHOTS) -->
+    <section class="section" id="preview">
+      <div class="section-head section-head--row">
+        <div>
+          <div class="section-kicker" data-i18n="preview_eyebrow">INSIDE CINENOVA</div>
+          <h2 class="section-title" data-i18n="preview_title">Explore All 7 Screens</h2>
+          <p class="section-sub" data-i18n="preview_hint">Swipe through real app screenshots. Tap any screen to inspect full size.</p>
+        </div>
+        <div class="rail-controls">
+          <button type="button" class="rail-btn" id="railPrev" aria-label="Scroll left">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <button type="button" class="rail-btn" id="railNext" aria-label="Scroll right">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </div>
       </div>
 
-      <div class="feature-grid">
-        <article class="glass-card">
-          <div class="feat-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-            </svg>
+      <div class="shots-rail" id="shotsRail">
+        <article class="shot-card" data-shot-index="0" tabindex="0">
+          <div class="shot-frame">
+            <img src="screenshots/01-home.webp" alt="CineNova Home & New Releases 2026" width="540" height="1158" loading="lazy" decoding="async" />
+          </div>
+          <span class="shot-tag" data-i18n="shot1_b">HOME</span>
+          <div class="shot-title" data-i18n="shot1_t">Cinema Home &amp; 2026 Drops</div>
+          <div class="shot-sub" data-i18n="shot1_s">Hero carousel, fresh releases &amp; categories</div>
+        </article>
+
+        <article class="shot-card" data-shot-index="1" tabindex="0">
+          <div class="shot-frame">
+            <img src="screenshots/02-player.webp" alt="CineNova HD Player & Bangla Subtitles" width="540" height="1158" loading="lazy" decoding="async" />
+          </div>
+          <span class="shot-tag" data-i18n="shot2_b">PLAYER</span>
+          <div class="shot-title" data-i18n="shot2_t">HD Player &amp; বাংলা CC</div>
+          <div class="shot-sub" data-i18n="shot2_s">Audio dubs, quality picker &amp; 1-tap download</div>
+        </article>
+
+        <article class="shot-card" data-shot-index="2" tabindex="0">
+          <div class="shot-frame">
+            <img src="screenshots/03-trending.webp" alt="CineNova Trending & Top Rated Masterpieces" width="540" height="1158" loading="lazy" decoding="async" />
+          </div>
+          <span class="shot-tag" data-i18n="shot3_b">CHARTS</span>
+          <div class="shot-title" data-i18n="shot3_t">Ranked Hits &amp; IMDb 7.2+</div>
+          <div class="shot-sub" data-i18n="shot3_s">Cinema, Top Movies, New Bengali &amp; Series</div>
+        </article>
+
+        <article class="shot-card" data-shot-index="3" tabindex="0">
+          <div class="shot-frame">
+            <img src="screenshots/04-explore.webp" alt="CineNova Smart Explore & Voice Search" width="540" height="1158" loading="lazy" decoding="async" />
+          </div>
+          <span class="shot-tag" data-i18n="shot4_b">EXPLORE</span>
+          <div class="shot-title" data-i18n="shot4_t">Smart Voice Search</div>
+          <div class="shot-sub" data-i18n="shot4_s">Trending searches, filters &amp; top rankings</div>
+        </article>
+
+        <article class="shot-card" data-shot-index="4" tabindex="0">
+          <div class="shot-frame">
+            <img src="screenshots/05-shorts.webp" alt="CineNova Trailer Reels & Shorts" width="540" height="1158" loading="lazy" decoding="async" />
+          </div>
+          <span class="shot-tag" data-i18n="shot5_b">SHORTS</span>
+          <div class="shot-title" data-i18n="shot5_t">Trailer Reels &amp; Shorts</div>
+          <div class="shot-sub" data-i18n="shot5_s">Vertical cinema clips with Latest &amp; Hottest</div>
+        </article>
+
+        <article class="shot-card" data-shot-index="5" tabindex="0">
+          <div class="shot-frame">
+            <img src="screenshots/06-vault.webp" alt="CineNova Offline Cinema Vault" width="540" height="1158" loading="lazy" decoding="async" />
+          </div>
+          <span class="shot-tag" data-i18n="shot6_b">VAULT</span>
+          <div class="shot-title" data-i18n="shot6_t">Offline Cinema Vault</div>
+          <div class="shot-sub" data-i18n="shot6_s">Download HD movies &amp; watch with zero internet</div>
+        </article>
+
+        <article class="shot-card" data-shot-index="6" tabindex="0">
+          <div class="shot-frame">
+            <img src="screenshots/07-profile.webp" alt="CineNova Profile, Watch History & Settings" width="540" height="1158" loading="lazy" decoding="async" />
+          </div>
+          <span class="shot-tag" data-i18n="shot7_b">PROFILE</span>
+          <div class="shot-title" data-i18n="shot7_t">History, Reminders &amp; Controls</div>
+          <div class="shot-sub" data-i18n="shot7_s">Continue watching, My List &amp; Family-Safe mode</div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ALL APP FEATURES — BENTO GRID WITH CATEGORY FILTERS -->
+    <section class="section" id="features">
+      <div class="section-head">
+        <div class="section-kicker" data-i18n="why_eyebrow">EVERYTHING BUILT IN</div>
+        <h2 class="section-title" data-i18n="why_title">All CineNova Features</h2>
+        <p class="section-sub" data-i18n="why_sub">Engineered for smooth streaming on every network—phones, tablets, Android TV, and Windows.</p>
+      </div>
+
+      <div class="filter-row" role="tablist" aria-label="Filter features">
+        <button type="button" class="filter-chip active" data-filter="all" data-i18n="flt_all">All (10)</button>
+        <button type="button" class="filter-chip" data-filter="playback" data-i18n="flt_playback">Playback &amp; Speed</button>
+        <button type="button" class="filter-chip" data-filter="content" data-i18n="flt_content">Content &amp; Sports</button>
+        <button type="button" class="filter-chip" data-filter="tools" data-i18n="flt_tools">Smart Tools</button>
+      </div>
+
+      <div class="bento-grid" id="featureGrid">
+        <article class="feat-card feat-card--wide feat-card--accent" data-cat="playback">
+          <div class="feat-top">
+            <div class="feat-ico" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            </div>
           </div>
           <h3 data-i18n="feat1_t">Instant HD &amp; 4K Playback</h3>
-          <p data-i18n="feat1_d">Hardware-accelerated Media3 player with built-in FFmpeg Dolby AC3/EAC3/DTS audio decoder, 200% volume boost, PiP, and playback speed control.</p>
-          <div class="feat-tag-row">
-            <span class="feat-tag">Dolby / DTS</span>
-            <span class="feat-tag">200% Boost</span>
-            <span class="feat-tag">PiP Mode</span>
+          <p data-i18n="feat1_d">Hardware-accelerated Media3 player with built-in FFmpeg Dolby AC3/EAC3/DTS audio decoder, 200% volume boost, PiP mode, gesture brightness/volume, and playback speed control.</p>
+          <div class="tag-row">
+            <span class="tag">Media3 + FFmpeg</span>
+            <span class="tag">Dolby / DTS</span>
+            <span class="tag">200% Boost</span>
+            <span class="tag">PiP Mode</span>
           </div>
         </article>
 
-        <article class="glass-card">
-          <div class="feat-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
-              <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
-              <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
-              <line x1="12" y1="20" x2="12.01" y2="20"/>
-            </svg>
+        <article class="feat-card" data-cat="playback">
+          <div class="feat-ico" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
           </div>
           <h3 data-i18n="feat5_t">Ultra-Fast DoH &amp; Auto Server</h3>
           <p data-i18n="feat5_d">Cloudflare &amp; Google DNS-over-HTTPS bypasses ISP blocks, while smart health scoring &amp; parallel probing lock onto the fastest stream with zero buffering.</p>
-          <div class="feat-tag-row">
-            <span class="feat-tag">1.1.1.1 DoH</span>
-            <span class="feat-tag">Auto Failover</span>
-            <span class="feat-tag">Pre-Warm</span>
+          <div class="tag-row">
+            <span class="tag">1.1.1.1 DoH</span>
+            <span class="tag">Auto Failover</span>
           </div>
         </article>
 
-        <article class="glass-card">
-          <div class="feat-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="5" width="20" height="14" rx="2"/>
-              <path d="M7 15h4M15 15h2M7 11h2M13 11h4"/>
-            </svg>
+        <article class="feat-card" data-cat="playback">
+          <div class="feat-ico" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 15h4M15 15h2M7 11h2M13 11h4"/></svg>
           </div>
           <h3 data-i18n="feat2_t">1-Tap Live বাংলা Subtitles</h3>
           <p data-i18n="feat2_d">Automatic English-to-Bangla subtitle translation, live dialogue translation, plus full support for importing your own .srt and .vtt subtitle files.</p>
-          <div class="feat-tag-row">
-            <span class="feat-tag">Auto বাংলা</span>
-            <span class="feat-tag">.SRT / .VTT</span>
+          <div class="tag-row">
+            <span class="tag">Auto বাংলা</span>
+            <span class="tag">.SRT / .VTT</span>
           </div>
         </article>
 
-        <article class="glass-card">
-          <div class="feat-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-              <polyline points="7 10 12 15 17 10"/>
-              <line x1="12" y1="15" x2="12" y2="3"/>
-            </svg>
+        <article class="feat-card" data-cat="tools">
+          <div class="feat-ico" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           </div>
           <h3 data-i18n="feat3_t">Offline Cinema Vault</h3>
           <p data-i18n="feat3_d">Download movies and full series episodes in 480p, 720p, or 1080p directly to your device vault with pause/resume and watch anywhere without internet.</p>
-          <div class="feat-tag-row">
-            <span class="feat-tag">HD Offline</span>
-            <span class="feat-tag">Pause &amp; Resume</span>
+          <div class="tag-row">
+            <span class="tag">HD Offline</span>
+            <span class="tag">Pause &amp; Resume</span>
           </div>
         </article>
 
-        <article class="glass-card">
-          <div class="feat-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-              <line x1="12" y1="19" x2="12" y2="23"/>
-              <line x1="8" y1="23" x2="16" y2="23"/>
-            </svg>
+        <article class="feat-card" data-cat="playback">
+          <div class="feat-ico" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
           </div>
           <h3 data-i18n="feat6_t">Multi-Language Dubs &amp; Audio</h3>
           <p data-i18n="feat6_d">Switch seamlessly between Original, Hindi Dub, Bengali, Dual Audio, South Indian, Korean, and Japanese Anime tracks right inside the player.</p>
-          <div class="feat-tag-row">
-            <span class="feat-tag">Hindi Dub</span>
-            <span class="feat-tag">Bangla</span>
-            <span class="feat-tag">Dual Audio</span>
+          <div class="tag-row">
+            <span class="tag">Hindi Dub</span>
+            <span class="tag">Bangla</span>
+            <span class="tag">Dual Audio</span>
           </div>
         </article>
 
-        <article class="glass-card">
-          <div class="feat-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="7" y="2" width="10" height="20" rx="2.5"/>
-              <polygon points="10.5 9 15 12 10.5 15 10.5 9"/>
-            </svg>
+        <article class="feat-card" data-cat="content">
+          <div class="feat-ico" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2.5"/><polygon points="10.5 9 15 12 10.5 15 10.5 9"/></svg>
           </div>
           <h3 data-i18n="feat7_t">Trailer Reels &amp; Shorts</h3>
           <p data-i18n="feat7_d">Swipe through vertical cinema trailer reels and trending shorts filtered by Latest &amp; Hottest, then jump straight into the full movie or series.</p>
-          <div class="feat-tag-row">
-            <span class="feat-tag">Vertical Reels</span>
-            <span class="feat-tag">Play All</span>
+          <div class="tag-row">
+            <span class="tag">Vertical Reels</span>
+            <span class="tag">Play All</span>
           </div>
         </article>
 
-        <article class="glass-card">
-          <div class="feat-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="11" cy="11" r="8"/>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
-            </svg>
+        <article class="feat-card" data-cat="content">
+          <div class="feat-ico" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           </div>
           <h3 data-i18n="feat8_t">Voice Search, Charts &amp; Natok</h3>
           <p data-i18n="feat8_d">Find anything instantly with Voice Search, Trending Searches, Genre &amp; Year filters, IMDb Top Rated shelves, Bangla Natok, K-Dramas, and Anime.</p>
-          <div class="feat-tag-row">
-            <span class="feat-tag">Voice Search</span>
-            <span class="feat-tag">2026 Releases</span>
-            <span class="feat-tag">Natok</span>
+          <div class="tag-row">
+            <span class="tag">Voice Search</span>
+            <span class="tag">2026 Drops</span>
+            <span class="tag">Natok</span>
           </div>
         </article>
 
-        <article class="glass-card">
-          <div class="feat-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="10"/>
-              <polygon points="10 8 16 12 10 16 10 8"/>
-            </svg>
+        <article class="feat-card" data-cat="content">
+          <div class="feat-ico" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
           </div>
           <h3 data-i18n="feat9_t">Live Sports &amp; Match Streams</h3>
           <p data-i18n="feat9_d">Catch live Cricket, Football, WWE, and live sports TV channels directly inside CineNova with instant match server refresh.</p>
-          <div class="feat-tag-row">
-            <span class="feat-tag">Live Cricket</span>
-            <span class="feat-tag">Football</span>
+          <div class="tag-row">
+            <span class="tag">Live Cricket</span>
+            <span class="tag">Football</span>
           </div>
         </article>
 
-        <article class="glass-card">
-          <div class="feat-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="4" width="20" height="14" rx="2.5"/>
-              <line x1="8" y1="21" x2="16" y2="21"/>
-              <line x1="12" y1="18" x2="12" y2="21"/>
-            </svg>
+        <article class="feat-card" data-cat="tools">
+          <div class="feat-ico" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2.5"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/></svg>
           </div>
           <h3 data-i18n="feat4_t">Dedicated Android TV Edition</h3>
           <p data-i18n="feat4_d">Purpose-built Android TV APK with crisp D-Pad focus highlights, accelerated timeline scrubbing, TV Zoom, Brightness, and Resume from last position.</p>
-          <div class="feat-tag-row">
-            <span class="feat-tag">D-Pad Remote</span>
-            <span class="feat-tag">Fast Scrub</span>
+          <div class="tag-row">
+            <span class="tag">D-Pad Remote</span>
+            <span class="tag">Fast Scrub</span>
           </div>
         </article>
 
-        <article class="glass-card">
-          <div class="feat-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-              <path d="m9 12 2 2 4-4"/>
-            </svg>
+        <article class="feat-card feat-card--wide" data-cat="tools">
+          <div class="feat-ico" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
           </div>
           <h3 data-i18n="feat10_t">History, Reminders &amp; Safe Mode</h3>
           <p data-i18n="feat10_d">Automatic Continue Watching history, My List bookmarks, upcoming release reminders, Family-Safe Mode toggle, and 1-tap signed in-app updates.</p>
-          <div class="feat-tag-row">
-            <span class="feat-tag">Family-Safe</span>
-            <span class="feat-tag">Auto Update</span>
+          <div class="tag-row">
+            <span class="tag">Continue Watching</span>
+            <span class="tag">Family-Safe</span>
+            <span class="tag">In-App Updates</span>
           </div>
         </article>
       </div>
     </section>
 
-    <!-- DEVICES SECTION -->
-    <section class="section-block" id="devices">
+    <!-- ALL PLATFORMS DOWNLOAD HUB -->
+    <section class="section" id="download">
       <div class="section-head">
-        <div class="section-eyebrow" data-i18n="devices_eyebrow">ALL PLATFORMS</div>
-        <h2 class="section-title" data-i18n="devices_title">Choose your device</h2>
+        <div class="section-kicker" data-i18n="devices_eyebrow">OFFICIAL BUILDS</div>
+        <h2 class="section-title" data-i18n="devices_title">Choose Your Platform</h2>
       </div>
 
-      <div class="device-grid">
-        <!-- Android Mobile -->
-        <article class="device-card device-card--mobile" id="cardMobile">
-          <span class="rec-tag" data-i18n="recommended">Recommended</span>
-          <div class="device-head">
-            <div class="device-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="6" y="2" width="12" height="20" rx="3"/>
-                <line x1="12" y1="18" x2="12.01" y2="18"/>
-              </svg>
+      <div class="platform-grid">
+        <!-- Mobile -->
+        <article class="platform-card platform-card--mobile" id="cardMobile">
+          <span class="rec-badge" data-i18n="recommended">Recommended for this device</span>
+          <div class="platform-head">
+            <div class="platform-ico" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="3"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
             </div>
             <div>
-              <div class="device-name" data-i18n="dev_mobile_t">Android Mobile</div>
-              <div class="device-sub" data-i18n="dev_mobile_s">Phones &amp; Tablets</div>
+              <div class="platform-name" data-i18n="dev_mobile_t">Android Mobile</div>
+              <div class="platform-sub" data-i18n="dev_mobile_s">Phones &amp; Tablets</div>
             </div>
           </div>
-          <div class="device-chips">
-            <span class="chip" id="mobileVersion">Mobile APK</span>
-            <span class="chip" id="mobileSize">Android 7.0+</span>
+          <div class="platform-meta">
+            <span class="meta-chip" id="mobileVersion">Mobile APK</span>
+            <span class="meta-chip" id="mobileSize">Android 7.0+</span>
           </div>
-          <ul class="device-bullets">
+          <ul class="check-list">
             <li>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
-              <span data-i18n="mob_b1">Swipe brightness, sound &amp; PiP mode</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
+              <span data-i18n="mob_b1">Swipe brightness, volume &amp; PiP mode</span>
             </li>
             <li>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
               <span data-i18n="mob_b2">1-tap Bangla subtitles &amp; offline downloads</span>
             </li>
             <li>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
-              <span data-i18n="mob_b3">Automatic in-app updates</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
+              <span data-i18n="mob_b3">Automatic signed in-app updates</span>
             </li>
           </ul>
-          <a id="btnMobileDownload" class="card-btn card-btn--primary" href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-Mobile-release.apk">
-            <span data-i18n="dl_mobile_btn">Download Mobile APK</span>
-          </a>
+          <div class="card-actions">
+            <a id="btnMobileDownload" class="dl-btn dl-btn--red" href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-Mobile-release.apk">
+              <span data-i18n="dl_mobile_btn">Download Mobile APK</span>
+            </a>
+          </div>
         </article>
 
         <!-- Android TV -->
-        <article class="device-card device-card--tv" id="cardTv">
-          <span class="rec-tag" data-i18n="recommended">Recommended</span>
-          <div class="device-head">
-            <div class="device-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="2" y="4" width="20" height="14" rx="2.5"/>
-                <line x1="8" y1="21" x2="16" y2="21"/>
-                <line x1="12" y1="18" x2="12" y2="21"/>
-              </svg>
+        <article class="platform-card platform-card--tv" id="cardTv">
+          <span class="rec-badge" data-i18n="recommended">Recommended for this device</span>
+          <div class="platform-head">
+            <div class="platform-ico" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2.5"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/></svg>
             </div>
             <div>
-              <div class="device-name" data-i18n="dev_tv_t">Android TV</div>
-              <div class="device-sub" data-i18n="dev_tv_s">Smart TV &amp; TV Box</div>
+              <div class="platform-name" data-i18n="dev_tv_t">Android TV</div>
+              <div class="platform-sub" data-i18n="dev_tv_s">Smart TV &amp; TV Box</div>
             </div>
           </div>
-          <div class="device-chips">
-            <span class="chip" id="tvVersion">TV APK</span>
-            <span class="chip" id="tvSize">D-Pad Ready</span>
+          <div class="platform-meta">
+            <span class="meta-chip" id="tvVersion">TV APK</span>
+            <span class="meta-chip" id="tvSize">D-Pad Ready</span>
           </div>
-          <ul class="device-bullets">
+          <ul class="check-list">
             <li>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
-              <span data-i18n="tv_b1">Fast D-Pad scrubbing &amp; remote focus</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
+              <span data-i18n="tv_b1">Fast D-Pad scrubbing &amp; crisp remote focus</span>
             </li>
             <li>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
               <span data-i18n="tv_b2">TV Zoom, 200% Boost &amp; Brightness</span>
             </li>
             <li>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
               <span data-i18n="tv_b3">Continue Watching &amp; Resume</span>
             </li>
           </ul>
-          <a id="btnTvDownload" class="card-btn" href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-TV-release.apk">
-            <span data-i18n="dl_tv_btn">Download TV APK</span>
-          </a>
-          <button type="button" class="card-btn card-btn--ghost" id="btnCopyTvLink" data-i18n="copy_tv_link">
-            Copy TV Link (Downloader App)
-          </button>
+          <div class="card-actions">
+            <a id="btnTvDownload" class="dl-btn" href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-TV-release.apk">
+              <span data-i18n="dl_tv_btn">Download TV APK</span>
+            </a>
+            <button type="button" class="dl-btn dl-btn--ghost" id="btnCopyTvLink" data-i18n="copy_tv_link">
+              Copy TV Link (Downloader App)
+            </button>
+          </div>
         </article>
 
-        <!-- Windows PC -->
-        <article class="device-card device-card--win" id="cardWindows">
-          <span class="rec-tag" data-i18n="recommended">Recommended</span>
-          <div class="device-head">
-            <div class="device-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="2" y="3" width="20" height="14" rx="2"/>
-                <path d="M8 21h8"/>
-                <path d="M12 17v4"/>
-              </svg>
+        <!-- Windows -->
+        <article class="platform-card platform-card--win" id="cardWindows">
+          <span class="rec-badge" data-i18n="recommended">Recommended for this device</span>
+          <div class="platform-head">
+            <div class="platform-ico" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
             </div>
             <div>
-              <div class="device-name" data-i18n="dev_win_t">Windows PC</div>
-              <div class="device-sub" data-i18n="dev_win_s">Windows 10 &amp; 11 (64-bit)</div>
+              <div class="platform-name" data-i18n="dev_win_t">Windows PC</div>
+              <div class="platform-sub" data-i18n="dev_win_s">Windows 10 &amp; 11 (64-bit)</div>
             </div>
           </div>
-          <div class="device-chips">
-            <span class="chip" id="winVersion">MSI Setup</span>
-            <span class="chip" id="winSize">64-bit</span>
+          <div class="platform-meta">
+            <span class="meta-chip" id="winVersion">MSI Setup</span>
+            <span class="meta-chip" id="winSize">64-bit</span>
           </div>
-          <ul class="device-bullets">
+          <ul class="check-list">
             <li>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
               <span data-i18n="win_b1">Lightweight native desktop cinema app</span>
             </li>
             <li>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
               <span data-i18n="win_b2">Keyboard shortcuts &amp; subtitles</span>
             </li>
             <li>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="20 6 9 17 4 12"/></svg>
               <span data-i18n="win_b3">Fast 1-click .msi installer</span>
             </li>
           </ul>
-          <a id="btnWinDownload" class="card-btn" href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-Windows-Setup.msi">
-            <span data-i18n="dl_win_btn">Download Windows (.msi)</span>
-          </a>
+          <div class="card-actions">
+            <a id="btnWinDownload" class="dl-btn" href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-Windows-Setup.msi">
+              <span data-i18n="dl_win_btn">Download Windows (.msi)</span>
+            </a>
+          </div>
         </article>
       </div>
     </section>
 
-    <!-- INSTALL GUIDE SECTION -->
-    <section class="section-block" id="guide">
+    <!-- INSTALL GUIDE -->
+    <section class="section" id="guide">
       <div class="section-head">
-        <div class="section-eyebrow" data-i18n="guide_eyebrow">INSTALL GUIDE</div>
-        <h2 class="section-title" data-i18n="guide_title">Ready in 30 seconds</h2>
+        <div class="section-kicker" data-i18n="guide_eyebrow">QUICK SETUP</div>
+        <h2 class="section-title" data-i18n="guide_title">Install in 30 Seconds</h2>
       </div>
 
-      <div class="glass-card">
-        <div class="guide-tabs" role="tablist">
-          <button type="button" class="guide-tab active" data-guide="mobile" data-i18n="tab_mobile">Android</button>
-          <button type="button" class="guide-tab" data-guide="tv" data-i18n="tab_tv">Android TV</button>
-          <button type="button" class="guide-tab" data-guide="win" data-i18n="tab_win">Windows</button>
+      <div class="panel">
+        <div class="tab-bar" role="tablist">
+          <button type="button" class="tab-btn active" data-guide="mobile" data-i18n="tab_mobile">Android</button>
+          <button type="button" class="tab-btn" data-guide="tv" data-i18n="tab_tv">Android TV</button>
+          <button type="button" class="tab-btn" data-guide="win" data-i18n="tab_win">Windows</button>
         </div>
 
         <div class="guide-pane active" id="guide-mobile">
-          <ol class="step-list">
-            <li data-i18n-html="gm_1"><span>Tap <strong>Download for Android</strong> above to save the official <strong>CineNova-Mobile-release.apk</strong> file.</span></li>
-            <li data-i18n-html="gm_2"><span>Open the downloaded APK from your notifications or Files app. If asked, allow <strong>Install unknown apps</strong> for your browser.</span></li>
-            <li data-i18n-html="gm_3"><span>Tap <strong>Install</strong> and open CineNova. Future mobile updates install directly inside the app!</span></li>
+          <ol class="steps">
+            <li data-i18n-html="gm_1"><span>Tap <strong>Android Mobile</strong> above to download the official <strong>CineNova-Mobile-release.apk</strong> file.</span></li>
+            <li data-i18n-html="gm_2"><span>Open the APK from your notifications or Files app. If asked, allow <strong>Install unknown apps</strong> for your browser.</span></li>
+            <li data-i18n-html="gm_3"><span>Tap <strong>Install</strong> and launch CineNova. Future mobile updates install directly inside the app!</span></li>
           </ol>
         </div>
 
         <div class="guide-pane" id="guide-tv">
-          <ol class="step-list">
+          <ol class="steps">
             <li data-i18n-html="gt_1"><span>Install <strong>Downloader</strong> (by AFTVnews) from Google Play on your TV, or download the TV APK on your phone and transfer via <strong>Send Files to TV</strong>.</span></li>
             <li data-i18n-html="gt_2"><span>Open this page or paste the copied <strong>TV Direct APK Link</strong> inside Downloader to fetch <strong>CineNova-TV-release.apk</strong>.</span></li>
             <li data-i18n-html="gt_3"><span>Enable <strong>Install unknown apps</strong> when prompted, tap Install, and launch CineNova right from your TV Apps row.</span></li>
@@ -2102,8 +1902,8 @@
         </div>
 
         <div class="guide-pane" id="guide-win">
-          <ol class="step-list">
-            <li data-i18n-html="gw_1"><span>Click <strong>Download for Windows PC</strong> to get <strong>CineNova-Windows-Setup.msi</strong>.</span></li>
+          <ol class="steps">
+            <li data-i18n-html="gw_1"><span>Click <strong>Windows PC</strong> to get <strong>CineNova-Windows-Setup.msi</strong>.</span></li>
             <li data-i18n-html="gw_2"><span>Double-click the installer. If Windows SmartScreen appears, click <strong>More info &rarr; Run anyway</strong>.</span></li>
             <li data-i18n-html="gw_3"><span>Follow the quick setup wizard and launch CineNova from your Desktop or Start Menu.</span></li>
           </ol>
@@ -2111,143 +1911,104 @@
       </div>
     </section>
 
-    <!-- FAQ SECTION -->
-    <section class="section-block" id="faq">
+    <!-- FAQ -->
+    <section class="section" id="faq">
       <div class="section-head">
-        <div class="section-eyebrow" data-i18n="faq_eyebrow">FAQ</div>
-        <h2 class="section-title" data-i18n="faq_title">Frequently asked questions</h2>
+        <div class="section-kicker" data-i18n="faq_eyebrow">HELP &amp; FAQ</div>
+        <h2 class="section-title" data-i18n="faq_title">Frequently Asked Questions</h2>
       </div>
 
-      <div class="faq-stack">
+      <div class="faq-list">
         <div class="faq-item open">
-          <button type="button" class="faq-q">
+          <button type="button" class="faq-btn">
             <span data-i18n="faq1_q">Is CineNova free and safe to install?</span>
-            <svg class="faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
+            <svg class="faq-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
-          <div class="faq-a" data-i18n="faq1_a">
+          <div class="faq-body" data-i18n="faq1_a">
             Yes! CineNova is 100% free with no subscription required. Every APK and Windows installer is signed and published directly via our official GitHub Releases repository.
           </div>
         </div>
 
         <div class="faq-item">
-          <button type="button" class="faq-q">
+          <button type="button" class="faq-btn">
             <span data-i18n="faq2_q">What is the difference between Android Mobile and Android TV versions?</span>
-            <svg class="faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
+            <svg class="faq-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
-          <div class="faq-a" data-i18n="faq2_a">
+          <div class="faq-body" data-i18n="faq2_a">
             The Mobile APK is crafted for touch gestures, swipe volume/brightness, PiP, and offline downloads. The dedicated Android TV APK is tailored for TV remotes with D-Pad focus highlights, fast timeline scrubbing, TV zoom, and 200% audio boost.
           </div>
         </div>
 
         <div class="faq-item">
-          <button type="button" class="faq-q">
+          <button type="button" class="faq-btn">
             <span data-i18n="faq3_q">Will I lose my watchlist or downloads when updating?</span>
-            <svg class="faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
+            <svg class="faq-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
-          <div class="faq-a" data-i18n="faq3_a">
+          <div class="faq-body" data-i18n="faq3_a">
             No. Simply install the new version over your existing CineNova app (or tap Update inside the app) — your watchlist, watch history, and offline downloads stay safely intact.
           </div>
         </div>
 
         <div class="faq-item">
-          <button type="button" class="faq-q">
+          <button type="button" class="faq-btn">
             <span data-i18n="faq4_q">Does CineNova support Bangla subtitles?</span>
-            <svg class="faq-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
+            <svg class="faq-chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
-          <div class="faq-a" data-i18n="faq4_a">
+          <div class="faq-body" data-i18n="faq4_a">
             Yes! Tap the "→ বাংলা" button inside the player to translate available subtitles into Bangla automatically, or load any custom .srt / .vtt subtitle file.
           </div>
         </div>
       </div>
     </section>
 
-    <footer>
+    <footer class="site-footer">
       <div>&copy; <span id="year"></span> CineNova &bull; <span data-i18n="footer_note">Official signed builds via GitHub Releases</span></div>
       <a href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases" target="_blank" rel="noopener" data-i18n="all_releases">
         View all releases on GitHub &rarr;
       </a>
     </footer>
+  </main>
+
+  <!-- Lightweight Mobile Sticky Download Bar (zero blur, IntersectionObserver-driven) -->
+  <div class="mobile-sticky-cta" id="mobileStickyCta">
+    <div>
+      <div class="sticky-meta-title">CineNova</div>
+      <div class="sticky-meta-sub" id="stickyMetaSub">Free · Android &amp; TV</div>
+    </div>
+    <a
+      id="stickyDownloadBtn"
+      class="sticky-dl-btn"
+      href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-Mobile-release.apk"
+    >
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12"/><polyline points="7 11 12 16 17 11"/><line x1="5" y1="20" x2="19" y2="20"/></svg>
+      <span data-i18n="sticky_dl">Download</span>
+    </a>
   </div>
-
-  <!-- Floating Liquid-Glass Bottom Navigation Dock -->
-  <div class="bottom-dock-wrap">
-    <nav class="bottom-dock" aria-label="Bottom Navigation">
-      <div class="dock-nav">
-        <a href="#home" class="dock-item active" data-section="home">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1v-9.5z"/>
-          </svg>
-          <span data-i18n="nav_home">Home</span>
-        </a>
-        <a href="#devices" class="dock-item" data-section="devices">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="2" y="4" width="20" height="14" rx="2.5"/>
-            <line x1="8" y1="21" x2="16" y2="21"/>
-            <line x1="12" y1="18" x2="12" y2="21"/>
-          </svg>
-          <span data-i18n="nav_devices">Devices</span>
-        </a>
-        <a href="#guide" class="dock-item" data-section="guide">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="8" y1="6" x2="21" y2="6"/>
-            <line x1="8" y1="12" x2="21" y2="12"/>
-            <line x1="8" y1="18" x2="21" y2="18"/>
-            <circle cx="4" cy="6" r="1"/>
-            <circle cx="4" cy="12" r="1"/>
-            <circle cx="4" cy="18" r="1"/>
-          </svg>
-          <span data-i18n="nav_guide">Guide</span>
-        </a>
-        <a href="#faq" class="dock-item" data-section="faq">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="9.5"/>
-            <path d="M9.5 9.2a2.6 2.6 0 0 1 5 1c0 1.8-2.5 2.2-2.5 3.6"/>
-            <circle cx="12" cy="17.2" r="0.7" fill="currentColor"/>
-          </svg>
-          <span data-i18n="nav_faq">FAQ</span>
-        </a>
-      </div>
-
-      <a
-        id="dockDownloadBtn"
-        class="dock-fab"
-        href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-Mobile-release.apk"
-        aria-label="Quick Download CineNova"
-        title="Download CineNova"
-      >
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 4v12"/>
-          <polyline points="7 11 12 16 17 11"/>
-          <line x1="5" y1="20" x2="19" y2="20"/>
-        </svg>
-      </a>
-    </nav>
-  </div>
-
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- Full-Screen App Screenshot Lightbox -->
-  <div class="lightbox-overlay" id="shotLightbox" role="dialog" aria-modal="true" aria-label="App Screenshot Preview">
-    <button type="button" class="lightbox-close" id="lbClose" aria-label="Close preview">
+  <div class="lightbox" id="shotLightbox" role="dialog" aria-modal="true" aria-label="App Screenshot Preview">
+    <button type="button" class="lb-close" id="lbClose" aria-label="Close preview">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
     </button>
-    <div class="lightbox-stage">
-      <button type="button" class="lightbox-nav" id="lbPrev" aria-label="Previous screenshot">
+    <div class="lb-stage">
+      <button type="button" class="lb-nav" id="lbPrev" aria-label="Previous screenshot">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
       </button>
-      <div class="lightbox-frame">
+      <div class="lb-frame">
         <img id="lbImage" src="" alt="" />
       </div>
-      <button type="button" class="lightbox-nav" id="lbNext" aria-label="Next screenshot">
+      <button type="button" class="lb-nav" id="lbNext" aria-label="Next screenshot">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
       </button>
     </div>
-    <div class="lightbox-caption">
-      <div class="lightbox-caption-title" id="lbTitle"></div>
-      <div class="lightbox-caption-sub" id="lbSub"></div>
-      <div class="lightbox-counter" id="lbCounter"></div>
+    <div class="lb-caption">
+      <div class="lb-title" id="lbTitle"></div>
+      <div class="lb-sub" id="lbSub"></div>
+      <div class="lb-count" id="lbCounter"></div>
     </div>
   </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>
     (function () {
@@ -2257,10 +2018,8 @@
 
       document.getElementById("year").textContent = new Date().getFullYear();
 
-      // Detect platform for recommended card & quick-download FAB
       const ua = (navigator.userAgent || "").toLowerCase();
       const isTv = /android.*(tv|aft|bravia|shield|mibox|googletv|smarttv|crkey|firetv)/.test(ua);
-      const isAndroid = /android/.test(ua);
       const isWindows = /windows/.test(ua);
 
       let currentMobileUrl = FALLBACK_BASE + "CineNova-Mobile-release.apk";
@@ -2270,57 +2029,74 @@
       let currentLang = "en";
 
       try {
-        const savedLang = localStorage.getItem("cinenova_dl_lang");
-        if (savedLang === "bn" || savedLang === "en") currentLang = savedLang;
+        const saved = localStorage.getItem("cinenova_dl_lang");
+        if (saved === "bn" || saved === "en") currentLang = saved;
       } catch (_) {}
+
+      const SHOTS = [
+        "screenshots/01-home.webp",
+        "screenshots/02-player.webp",
+        "screenshots/03-trending.webp",
+        "screenshots/04-explore.webp",
+        "screenshots/05-shorts.webp",
+        "screenshots/06-vault.webp",
+        "screenshots/07-profile.webp"
+      ];
 
       const I18N = {
         en: {
-          status_pill_base: "Free for Android & Android TV",
-          hero_title: 'Movies, series &amp; sports.<br />Beautifully in <span class="accent">one app.</span>',
-          hero_sub: "Stream Hollywood, Bollywood, বাংলা, K-dramas, anime and live sports in HD — with subtitles in any language and downloads you can watch offline.",
-          callout_text: "The new app is out! Download it now",
-          dl_for: "Download for",
-          android_label: "Android",
+          nav_preview: "Screens",
+          nav_features: "Features",
+          nav_download: "Download",
+          nav_guide: "Guide",
+          nav_faq: "FAQ",
+          status_base: "Official Release · Free for Android, TV & PC",
+          hero_title: 'Your Pocket Cinema.<br /><span class="accent">Built for Speed.</span>',
+          hero_sub: "Watch Hollywood, Bollywood, Bangla, K-Dramas, Anime & Live Sports in crisp HD with 1-tap বাংলা subtitles, Dolby audio boost, and an Offline Cinema Vault.",
+          dl_for: "Download Official APK",
+          android_label: "Android Mobile",
           tv_label: "Android TV",
           win_label: "Windows PC",
-          official_safe: "Official & safe",
-          how_to_install: "How to install",
-          stat_uhd: "Ultra HD",
-          stat_lang: "Languages",
-          stat_subs: "Subtitles",
-          stat_free_val: "$0",
-          stat_free: "Free",
+          official_safe: "Signed & Safe",
+          how_to_install: "How to install →",
+          stat_uhd: "Media3 + Dolby Audio",
+          stat_subs: "1-Tap Live Subtitles",
+          stat_vault: "Built-in Cinema Vault",
+          stat_free_val: "100% Free",
+          stat_free: "No Subscription Needed",
           preview_eyebrow: "INSIDE CINENOVA",
-          preview_title: "Real App Screenshots",
-          preview_hint: "Swipe to explore all 7 screens · Tap any screen to zoom",
-          shot1_b: "HOME",
+          preview_title: "Explore All 7 Screens",
+          preview_hint: "Swipe through real app screenshots. Tap any screen to inspect full size.",
+          shot1_b: "Home",
           shot1_t: "Cinema Home & 2026 Drops",
           shot1_s: "Hero carousel, fresh releases & categories",
-          shot2_b: "PLAYER",
+          shot2_b: "Player",
           shot2_t: "HD Player & বাংলা CC",
           shot2_s: "Audio dubs, quality picker & 1-tap download",
-          shot3_b: "CHARTS",
+          shot3_b: "Charts",
           shot3_t: "Ranked Hits & IMDb 7.2+",
           shot3_s: "Cinema, Top Movies, New Bengali & Series",
-          shot4_b: "EXPLORE",
+          shot4_b: "Explore",
           shot4_t: "Smart Voice Search",
           shot4_s: "Trending searches, filters & top rankings",
-          shot5_b: "SHORTS",
+          shot5_b: "Shorts",
           shot5_t: "Trailer Reels & Shorts",
           shot5_s: "Vertical cinema clips with Latest & Hottest",
-          shot6_b: "VAULT",
+          shot6_b: "Vault",
           shot6_t: "Offline Cinema Vault",
           shot6_s: "Download HD movies & watch with zero internet",
-          shot7_b: "PROFILE",
+          shot7_b: "Profile",
           shot7_t: "History, Reminders & Controls",
           shot7_s: "Continue watching, My List & Family-Safe mode",
-          this_week: "THIS WEEK",
-          top10_title: "Top 10 on CineNova",
-          why_eyebrow: "ALL FEATURES",
-          why_title: "Everything built into CineNova.",
+          why_eyebrow: "EVERYTHING BUILT IN",
+          why_title: "All CineNova Features",
+          why_sub: "Engineered for smooth streaming on every network—phones, tablets, Android TV, and Windows.",
+          flt_all: "All (10)",
+          flt_playback: "Playback & Speed",
+          flt_content: "Content & Sports",
+          flt_tools: "Smart Tools",
           feat1_t: "Instant HD & 4K Playback",
-          feat1_d: "Hardware-accelerated Media3 player with built-in FFmpeg Dolby AC3/EAC3/DTS audio decoder, 200% volume boost, PiP, and playback speed control.",
+          feat1_d: "Hardware-accelerated Media3 player with built-in FFmpeg Dolby AC3/EAC3/DTS audio decoder, 200% volume boost, PiP mode, gesture brightness/volume, and playback speed control.",
           feat2_t: "1-Tap Live বাংলা Subtitles",
           feat2_d: "Automatic English-to-Bangla subtitle translation, live dialogue translation, plus full support for importing your own .srt and .vtt subtitle files.",
           feat3_t: "Offline Cinema Vault",
@@ -2339,18 +2115,18 @@
           feat9_d: "Catch live Cricket, Football, WWE, and live sports TV channels directly inside CineNova with instant match server refresh.",
           feat10_t: "History, Reminders & Safe Mode",
           feat10_d: "Automatic Continue Watching history, My List bookmarks, upcoming release reminders, Family-Safe Mode toggle, and 1-tap signed in-app updates.",
-          devices_eyebrow: "ALL PLATFORMS",
-          devices_title: "Choose your device",
-          recommended: "Recommended",
+          devices_eyebrow: "OFFICIAL BUILDS",
+          devices_title: "Choose Your Platform",
+          recommended: "Recommended for this device",
           dev_mobile_t: "Android Mobile",
           dev_mobile_s: "Phones & Tablets",
-          mob_b1: "Swipe brightness, sound & PiP mode",
+          mob_b1: "Swipe brightness, volume & PiP mode",
           mob_b2: "1-tap Bangla subtitles & offline downloads",
-          mob_b3: "Automatic in-app updates",
+          mob_b3: "Automatic signed in-app updates",
           dl_mobile_btn: "Download Mobile APK",
           dev_tv_t: "Android TV",
           dev_tv_s: "Smart TV & TV Box",
-          tv_b1: "Fast D-Pad scrubbing & remote focus",
+          tv_b1: "Fast D-Pad scrubbing & crisp remote focus",
           tv_b2: "TV Zoom, 200% Boost & Brightness",
           tv_b3: "Continue Watching & Resume",
           dl_tv_btn: "Download TV APK",
@@ -2361,22 +2137,22 @@
           win_b2: "Keyboard shortcuts & subtitles",
           win_b3: "Fast 1-click .msi installer",
           dl_win_btn: "Download Windows (.msi)",
-          guide_eyebrow: "INSTALL GUIDE",
-          guide_title: "Ready in 30 seconds",
+          guide_eyebrow: "QUICK SETUP",
+          guide_title: "Install in 30 Seconds",
           tab_mobile: "Android",
           tab_tv: "Android TV",
           tab_win: "Windows",
-          gm_1: "<span>Tap <strong>Download for Android</strong> above to save the official <strong>CineNova-Mobile-release.apk</strong> file.</span>",
-          gm_2: "<span>Open the downloaded APK from your notifications or Files app. If asked, allow <strong>Install unknown apps</strong> for your browser.</span>",
-          gm_3: "<span>Tap <strong>Install</strong> and open CineNova. Future mobile updates install directly inside the app!</span>",
+          gm_1: "<span>Tap <strong>Android Mobile</strong> above to download the official <strong>CineNova-Mobile-release.apk</strong> file.</span>",
+          gm_2: "<span>Open the APK from your notifications or Files app. If asked, allow <strong>Install unknown apps</strong> for your browser.</span>",
+          gm_3: "<span>Tap <strong>Install</strong> and launch CineNova. Future mobile updates install directly inside the app!</span>",
           gt_1: "<span>Install <strong>Downloader</strong> (by AFTVnews) from Google Play on your TV, or download the TV APK on your phone and transfer via <strong>Send Files to TV</strong>.</span>",
           gt_2: "<span>Open this page or paste the copied <strong>TV Direct APK Link</strong> inside Downloader to fetch <strong>CineNova-TV-release.apk</strong>.</span>",
           gt_3: "<span>Enable <strong>Install unknown apps</strong> when prompted, tap Install, and launch CineNova right from your TV Apps row.</span>",
-          gw_1: "<span>Click <strong>Download for Windows PC</strong> to get <strong>CineNova-Windows-Setup.msi</strong>.</span>",
+          gw_1: "<span>Click <strong>Windows PC</strong> to get <strong>CineNova-Windows-Setup.msi</strong>.</span>",
           gw_2: "<span>Double-click the installer. If Windows SmartScreen appears, click <strong>More info &rarr; Run anyway</strong>.</span>",
           gw_3: "<span>Follow the quick setup wizard and launch CineNova from your Desktop or Start Menu.</span>",
-          faq_eyebrow: "FAQ",
-          faq_title: "Frequently asked questions",
+          faq_eyebrow: "HELP & FAQ",
+          faq_title: "Frequently Asked Questions",
           faq1_q: "Is CineNova free and safe to install?",
           faq1_a: "Yes! CineNova is 100% free with no subscription required. Every APK and Windows installer is signed and published directly via our official GitHub Releases repository.",
           faq2_q: "What is the difference between Android Mobile and Android TV versions?",
@@ -2387,32 +2163,32 @@
           faq4_a: 'Yes! Tap the "→ বাংলা" button inside the player to translate available subtitles into Bangla automatically, or load any custom .srt / .vtt subtitle file.',
           footer_note: "Official signed builds via GitHub Releases",
           all_releases: "View all releases on GitHub →",
-          nav_home: "Home",
-          nav_devices: "Devices",
-          nav_guide: "Guide",
-          nav_faq: "FAQ",
-          toast_copied: "TV APK link copied!",
-          toast_watch: "Download CineNova above to watch in HD!"
+          sticky_dl: "Download",
+          toast_copied: "TV APK link copied!"
         },
         bn: {
-          status_pill_base: "Android ও Android TV-তে ফ্রি",
-          hero_title: 'মুভি, সিরিজ ও লাইভ স্পোর্টস।<br />সবকিছু সুন্দর <span class="accent">একই অ্যাপে।</span>',
-          hero_sub: "হলিউড, বলিউড, বাংলা, কে-ড্রামা, অ্যানিমে এবং লাইভ স্পোর্টস দেখুন HD কোয়ালিটিতে — যেকোনো ভাষার সাবটাইটেল ও অফলাইন ডাউনলোড সুবিধাসহ।",
-          callout_text: "নতুন আপডেট চলে এসেছে! এখনই ডাউনলোড করুন",
-          dl_for: "ডাউনলোড করুন",
+          nav_preview: "স্ক্রিনশট",
+          nav_features: "ফিচার",
+          nav_download: "ডাউনলোড",
+          nav_guide: "গাইড",
+          nav_faq: "প্রশ্ন",
+          status_base: "অফিশিয়াল রিলিজ · Android, TV ও PC-তে ফ্রি",
+          hero_title: 'আপনার পকেট সিনেমা।<br /><span class="accent">দ্রুত, ঝকঝকে ও ফ্রি।</span>',
+          hero_sub: "হলিউড, বলিউড, বাংলা, কে-ড্রামা, অ্যানিমে ও লাইভ স্পোর্টস দেখুন ঝকঝকে HD-তে—১-ট্যাপ বাংলা সাবটাইটেল, Dolby সাউন্ড বুস্ট এবং অফলাইন সিনেমা ভল্টসহ।",
+          dl_for: "অফিশিয়াল APK ডাউনলোড",
           android_label: "Android মোবাইল",
           tv_label: "Android TV",
           win_label: "Windows PC",
-          official_safe: "অফিশিয়াল ও নিরাপদ",
-          how_to_install: "কীভাবে ইনস্টল করবেন",
-          stat_uhd: "আল্ট্রা HD",
-          stat_lang: "ভাষা সাপোর্ট",
-          stat_subs: "সাবটাইটেল",
-          stat_free_val: "০৳",
-          stat_free: "একদম ফ্রি",
+          official_safe: "সাইনড ও নিরাপদ",
+          how_to_install: "ইনস্টল গাইড দেখুন →",
+          stat_uhd: "Media3 + Dolby অডিও",
+          stat_subs: "১-ট্যাপে বাংলা সাবটাইটেল",
+          stat_vault: "অফলাইন সিনেমা ভল্ট",
+          stat_free_val: "১০০% ফ্রি",
+          stat_free: "কোনো সাবস্ক্রিপশন নেই",
           preview_eyebrow: "অ্যাপের ভেতরের লুক",
-          preview_title: "অ্যাপের আসল স্ক্রিনশট",
-          preview_hint: "ডান-বাম সোয়াইপ করে ৭টি স্ক্রিন দেখুন · বড় করে দেখতে ট্যাপ করুন",
+          preview_title: "অ্যাপের ৭টি আসল স্ক্রিন",
+          preview_hint: "ডান-বাম সোয়াইপ করে সব স্ক্রিন দেখুন · বড় করে দেখতে যেকোনো ছবিতে ট্যাপ করুন।",
           shot1_b: "হোম",
           shot1_t: "সিনেমা হোম ও ২০২৬ রিলিজ",
           shot1_s: "হিরো ব্যানার, নতুন রিলিজ ও জনপ্রিয় ক্যাটাগরি",
@@ -2434,10 +2210,13 @@
           shot7_b: "প্রোফাইল",
           shot7_t: "হিস্ট্রি, রিমাইন্ডার ও কন্ট্রোল",
           shot7_s: "কন্টিনিউ ওয়াচিং, My List ও Family-Safe মোড",
-          this_week: "এই সপ্তাহে",
-          top10_title: "CineNova-তে সেরা ১০",
-          why_eyebrow: "সব ফিচার",
-          why_title: "CineNova-তে যা যা পাচ্ছেন।",
+          why_eyebrow: "সব ফিচার একসাথে",
+          why_title: "CineNova-র সব ফিচার",
+          why_sub: "যেকোনো নেটওয়ার্কে ল্যাগ-ফ্রি স্ট্রিমিং—মোবাইল, ট্যাবলেট, Android TV এবং Windows-এ।",
+          flt_all: "সবগুলো (১০)",
+          flt_playback: "প্লেব্যাক ও স্পিড",
+          flt_content: "কনটেন্ট ও স্পোর্টস",
+          flt_tools: "স্মার্ট টুলস",
           feat1_t: "সুপার ফাস্ট HD ও 4K প্লেব্যাক",
           feat1_d: "হার্ডওয়্যার-অ্যাক্সিলারেটেড Media3 প্লেয়ার, বিল্ট-ইন FFmpeg Dolby AC3/EAC3/DTS ডিকোডার, ২০০% সাউন্ড বুস্ট, PiP এবং স্পিড কন্ট্রোল।",
           feat2_t: "১-ট্যাপে লাইভ বাংলা সাবটাইটেল",
@@ -2458,14 +2237,14 @@
           feat9_d: "লাইভ ক্রিকেট, ফুটবল, WWE এবং লাইভ স্পোর্টস টিভি চ্যানেল দেখুন CineNova-র ভেতর থেকেই, ইনস্ট্যান্ট সার্ভার রিফ্রেশসহ।",
           feat10_t: "হিস্ট্রি, রিমাইন্ডার ও সেফ মোড",
           feat10_d: "অটো কন্টিনিউ ওয়াচিং হিস্ট্রি, My List বুকমার্ক, আপকামিং রিলিজ রিমাইন্ডার, Family-Safe মোড এবং অ্যাপের ভেতরেই ১-ট্যাপ আপডেট।",
-          devices_eyebrow: "সব ডিভাইস",
+          devices_eyebrow: "অফিশিয়াল বিল্ড",
           devices_title: "আপনার ডিভাইস বেছে নিন",
-          recommended: "সাজেস্টেড",
+          recommended: "আপনার ডিভাইসের জন্য সাজেস্টেড",
           dev_mobile_t: "Android মোবাইল",
           dev_mobile_s: "ফোন ও ট্যাবলেট",
           mob_b1: "সোয়াইপ ব্রাইটনেস, সাউন্ড ও PiP মোড",
           mob_b2: "এক ট্যাপে বাংলা সাবটাইটেল ও অফলাইন ডাউনলোড",
-          mob_b3: "অ্যাপের ভেতরেই অটো আপডেট",
+          mob_b3: "অ্যাপের ভেতরেই অটো সাইনড আপডেট",
           dl_mobile_btn: "মোবাইল APK ডাউনলোড",
           dev_tv_t: "Android TV",
           dev_tv_s: "স্মার্ট টিভি ও টিভি বক্স",
@@ -2480,8 +2259,8 @@
           win_b2: "কিবোর্ড শর্টকাট ও সাবটাইটেল সাপোর্ট",
           win_b3: "সহজ ১-ক্লিক .msi ইনস্টলার",
           dl_win_btn: "Windows ডাউনলোড (.msi)",
-          guide_eyebrow: "ইনস্টল গাইড",
-          guide_title: "মাত্র ৩০ সেকেন্ডে চালু করুন",
+          guide_eyebrow: "সহজ সেটআপ",
+          guide_title: "মাত্র ৩০ সেকেন্ডে ইনস্টল করুন",
           tab_mobile: "Android",
           tab_tv: "Android TV",
           tab_win: "Windows",
@@ -2499,26 +2278,26 @@
           faq1_q: "CineNova কি আসলেই ফ্রি এবং নিরাপদ?",
           faq1_a: "হ্যাঁ! CineNova ১০০% ফ্রি, কোনো সাবস্ক্রিপশন লাগে না। প্রতিটি APK ও Windows ফাইল আমাদের অফিশিয়াল GitHub Releases থেকে সাইন করে প্রকাশ করা হয়।",
           faq2_q: "Android Mobile আর Android TV ভার্সনের পার্থক্য কী?",
-          faq2_a: "মোবাইল ভার্সনটি টাচ সোয়াইপ, PiP এবং অফলাইন ডাউনলোডের জন্য তৈরি। আর TV ভার্সনটি টিভি রিমোটের D-Pad ফোকাস, দ্রুত ১০/২০ মিনিট ফরওয়ার্ড, জুম এবং ২০০% সাউন্ড বুস্টের জন্য আলাদাভাবে অপ্টিমাইজ করা।",
+          faq2_a: "মোবাইল ভার্সনটি টাচ সোয়াইপ, PiP এবং অফলাইন ডাউনলোডের জন্য তৈরি। আর TV ভার্সনটি টিভি রিমোটের D-Pad ফোকাস, দ্রুত ফরওয়ার্ড/রিওয়াইন্ড, জুম এবং ২০০% সাউন্ড বুস্টের জন্য আলাদাভাবে অপ্টিমাইজ করা।",
           faq3_q: "অ্যাপ আপডেট করলে কি Watchlist বা ডাউনলোড মুছে যাবে?",
           faq3_a: "একদম না। আগের CineNova অ্যাপের উপরেই নতুন ভার্সন ইনস্টল করুন—আপনার Watchlist, হিস্ট্রি এবং অফলাইন ডাউনলোড সব অক্ষত থাকবে।",
           faq4_q: "CineNova-তে কি বাংলা সাবটাইটেল দেখা যায়?",
           faq4_a: 'হ্যাঁ! প্লেয়ারের ভেতরে "→ বাংলা" বাটনে ট্যাপ করলেই সাবটাইটেল অটো বাংলা হয়ে যাবে, অথবা নিজের .srt / .vtt ফাইলও যোগ করতে পারবেন।',
           footer_note: "GitHub Releases থেকে অফিশিয়াল সাইনড বিল্ড",
           all_releases: "GitHub-এ সব ভার্সন দেখুন →",
-          nav_home: "হোম",
-          nav_devices: "ডিভাইস",
-          nav_guide: "গাইড",
-          nav_faq: "প্রশ্ন",
-          toast_copied: "TV APK লিংক কপি হয়েছে!",
-          toast_watch: "HD-তে দেখতে উপরের বাটন থেকে CineNova ডাউনলোড করুন!"
+          sticky_dl: "ডাউনলোড",
+          toast_copied: "TV APK লিংক কপি হয়েছে!"
         }
       };
 
-      function updateStatusPill() {
+      function updateStatusText() {
         const dict = I18N[currentLang] || I18N.en;
-        const verSuffix = liveVersionTag ? " · " + liveVersionTag : " · Latest";
-        document.getElementById("statusPillText").textContent = dict.status_pill_base + verSuffix;
+        const suffix = liveVersionTag ? " · " + liveVersionTag : "";
+        document.getElementById("statusPillText").textContent = dict.status_base + suffix;
+        if (liveVersionTag) {
+          document.getElementById("topVerPill").textContent = liveVersionTag;
+          document.getElementById("stickyMetaSub").textContent = liveVersionTag + " · " + (currentLang === "bn" ? "ফ্রি · Android ও TV" : "Free · Android & TV");
+        }
       }
 
       function applyLanguage(lang) {
@@ -2531,138 +2310,76 @@
 
         const dict = I18N[currentLang];
         document.querySelectorAll("[data-i18n]").forEach(function (el) {
-          const key = el.getAttribute("data-i18n");
-          if (dict[key]) el.textContent = dict[key];
+          const k = el.getAttribute("data-i18n");
+          if (dict[k]) el.textContent = dict[k];
         });
         document.querySelectorAll("[data-i18n-html]").forEach(function (el) {
-          const key = el.getAttribute("data-i18n-html");
-          if (dict[key]) el.innerHTML = dict[key];
+          const k = el.getAttribute("data-i18n-html");
+          if (dict[k]) el.innerHTML = dict[k];
         });
-        updateStatusPill();
+        updateStatusText();
+        if (lbOverlay.classList.contains("open")) renderLightbox(activeShotIdx);
       }
 
-      document.getElementById("langEn").addEventListener("click", function () { applyLanguage("en"); });
-      document.getElementById("langBn").addEventListener("click", function () { applyLanguage("bn"); });
-      applyLanguage(currentLang);
+      // Hero interactive phone screen switcher
+      const heroPhoneImg = document.getElementById("heroPhoneImg");
+      const stagePills = Array.from(document.querySelectorAll(".stage-pill"));
+      let heroStageIdx = 0;
 
-      // Highlight recommended device & configure bottom FAB
-      const dockFab = document.getElementById("dockDownloadBtn");
-      if (isTv) {
-        document.getElementById("cardTv").classList.add("is-recommended");
-        dockFab.href = currentTvUrl;
-      } else if (isWindows) {
-        document.getElementById("cardWindows").classList.add("is-recommended");
-        dockFab.href = currentWinUrl;
-      } else {
-        document.getElementById("cardMobile").classList.add("is-recommended");
-        dockFab.href = currentMobileUrl;
+      function setHeroStage(idx) {
+        heroStageIdx = (idx + SHOTS.length) % SHOTS.length;
+        heroPhoneImg.src = SHOTS[heroStageIdx];
+        stagePills.forEach(function (pill, i) {
+          pill.classList.toggle("active", i === heroStageIdx);
+        });
       }
 
-      // Toast helper
-      function showToast(msg) {
-        const el = document.getElementById("toast");
-        el.textContent = msg;
-        el.classList.add("show");
-        clearTimeout(window.__toastTimer);
-        window.__toastTimer = setTimeout(function () {
-          el.classList.remove("show");
-        }, 2600);
-      }
+      stagePills.forEach(function (pill) {
+        pill.addEventListener("click", function () {
+          setHeroStage(parseInt(pill.getAttribute("data-stage"), 10) || 0);
+        });
+      });
 
-      // Copy TV APK link button
-      document.getElementById("btnCopyTvLink").addEventListener("click", function () {
-        const copiedMsg = (I18N[currentLang] || I18N.en).toast_copied;
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(currentTvUrl).then(function () {
-            showToast(copiedMsg);
-          }).catch(function () {
-            window.prompt("Copy TV APK link:", currentTvUrl);
-          });
-        } else {
-          window.prompt("Copy TV APK link:", currentTvUrl);
+      document.getElementById("heroPhoneOpen").addEventListener("click", function () {
+        openLightbox(heroStageIdx);
+      });
+      document.getElementById("heroPhoneOpen").addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openLightbox(heroStageIdx);
         }
       });
 
-      // Install guide tab switching
-      document.querySelectorAll(".guide-tab").forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          const target = btn.getAttribute("data-guide");
-          document.querySelectorAll(".guide-tab").forEach(function (b) {
-            b.classList.toggle("active", b === btn);
-          });
-          document.querySelectorAll(".guide-pane").forEach(function (pane) {
-            pane.classList.toggle("active", pane.id === "guide-" + target);
-          });
-        });
+      // Screenshot rail arrow buttons
+      const shotsRail = document.getElementById("shotsRail");
+      document.getElementById("railPrev").addEventListener("click", function () {
+        shotsRail.scrollBy({ left: -260, behavior: "smooth" });
+      });
+      document.getElementById("railNext").addEventListener("click", function () {
+        shotsRail.scrollBy({ left: 260, behavior: "smooth" });
       });
 
-      // Auto-select guide tab matching user device
-      if (isTv) {
-        document.querySelector('.guide-tab[data-guide="tv"]').click();
-      } else if (isWindows) {
-        document.querySelector('.guide-tab[data-guide="win"]').click();
-      }
-
-      // FAQ accordion
-      document.querySelectorAll(".faq-q").forEach(function (btn) {
-        btn.addEventListener("click", function () {
-          const item = btn.closest(".faq-item");
-          const wasOpen = item.classList.contains("open");
-          document.querySelectorAll(".faq-item").forEach(function (el) {
-            el.classList.remove("open");
-          });
-          if (!wasOpen) item.classList.add("open");
-        });
-      });
-
-      // Bottom dock active scroll-spy
-      const dockLinks = Array.from(document.querySelectorAll(".dock-item"));
-      const sections = ["home", "devices", "guide", "faq"]
-        .map(function (id) { return document.getElementById(id); })
-        .filter(Boolean);
-
-      function syncActiveDock() {
-        const scrollY = window.scrollY + window.innerHeight * 0.36;
-        let currentId = "home";
-        for (let i = 0; i < sections.length; i++) {
-          if (sections[i].offsetTop <= scrollY) {
-            currentId = sections[i].id;
-          }
-        }
-        dockLinks.forEach(function (link) {
-          link.classList.toggle("active", link.getAttribute("data-section") === currentId);
-        });
-      }
-      window.addEventListener("scroll", syncActiveDock, { passive: true });
-      syncActiveDock();
-
-      // Interactive App Screenshots Lightbox
-      const shotCards = Array.from(document.querySelectorAll(".phone-shot-card"));
+      // Lightbox with keyboard + touch swipe support
+      const shotCards = Array.from(document.querySelectorAll(".shot-card"));
       const lbOverlay = document.getElementById("shotLightbox");
       const lbImage = document.getElementById("lbImage");
       const lbTitle = document.getElementById("lbTitle");
       const lbSub = document.getElementById("lbSub");
       const lbCounter = document.getElementById("lbCounter");
       let activeShotIdx = 0;
+      let touchStartX = 0;
 
-      function renderLightboxShot(idx) {
-        if (!shotCards.length) return;
+      function renderLightbox(idx) {
         activeShotIdx = (idx + shotCards.length) % shotCards.length;
         const card = shotCards[activeShotIdx];
-        const img = card.querySelector("img");
-        const titleEl = card.querySelector(".shot-title");
-        const subEl = card.querySelector(".shot-sub");
-        if (img) {
-          lbImage.src = img.src;
-          lbImage.alt = img.alt || "";
-        }
-        lbTitle.textContent = titleEl ? titleEl.textContent : "";
-        lbSub.textContent = subEl ? subEl.textContent : "";
+        lbImage.src = SHOTS[activeShotIdx];
+        lbTitle.textContent = card.querySelector(".shot-title").textContent;
+        lbSub.textContent = card.querySelector(".shot-sub").textContent;
         lbCounter.textContent = (activeShotIdx + 1) + " / " + shotCards.length;
       }
 
       function openLightbox(idx) {
-        renderLightboxShot(idx);
+        renderLightbox(idx);
         lbOverlay.classList.add("open");
         document.body.style.overflow = "hidden";
       }
@@ -2683,124 +2400,109 @@
       });
 
       document.getElementById("lbClose").addEventListener("click", closeLightbox);
-      document.getElementById("lbPrev").addEventListener("click", function () { renderLightboxShot(activeShotIdx - 1); });
-      document.getElementById("lbNext").addEventListener("click", function () { renderLightboxShot(activeShotIdx + 1); });
-      lbOverlay.addEventListener("click", function (e) {
-        if (e.target === lbOverlay) closeLightbox();
-      });
+      document.getElementById("lbPrev").addEventListener("click", function () { renderLightbox(activeShotIdx - 1); });
+      document.getElementById("lbNext").addEventListener("click", function () { renderLightbox(activeShotIdx + 1); });
+      lbOverlay.addEventListener("click", function (e) { if (e.target === lbOverlay) closeLightbox(); });
+      lbOverlay.addEventListener("touchstart", function (e) { touchStartX = e.touches[0].clientX; }, { passive: true });
+      lbOverlay.addEventListener("touchend", function (e) {
+        const dx = e.changedTouches[0].clientX - touchStartX;
+        if (Math.abs(dx) > 45) renderLightbox(activeShotIdx + (dx < 0 ? 1 : -1));
+      }, { passive: true });
       window.addEventListener("keydown", function (e) {
         if (!lbOverlay.classList.contains("open")) return;
         if (e.key === "Escape") closeLightbox();
-        else if (e.key === "ArrowLeft") renderLightboxShot(activeShotIdx - 1);
-        else if (e.key === "ArrowRight") renderLightboxShot(activeShotIdx + 1);
+        else if (e.key === "ArrowLeft") renderLightbox(activeShotIdx - 1);
+        else if (e.key === "ArrowRight") renderLightbox(activeShotIdx + 1);
       });
 
-      // Top 10 Poster Carousel (Instant verified curated list + live Apple Top Movies upgrade)
-      const FALLBACK_TOP10 = [
-        { title: "Interstellar", type: "Movie", year: "2026", rating: "8.7", poster: "https://image.tmdb.org/t/p/w500/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg", grad: "linear-gradient(155deg,#1d2d44,#0d1321)" },
-        { title: "Dune", type: "Movie", year: "2026", rating: "8.3", poster: "https://image.tmdb.org/t/p/w500/d5NXSklXo0qyIYkgV94XAgMIckC.jpg", grad: "linear-gradient(155deg,#7c4d25,#1c130d)" },
-        { title: "Oppenheimer", type: "Movie", year: "2026", rating: "8.5", poster: "https://image.tmdb.org/t/p/w500/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg", grad: "linear-gradient(155deg,#8c2f1b,#190c0a)" },
-        { title: "Solo Leveling", type: "Anime", year: "2026", rating: "8.6", poster: "https://image.tmdb.org/t/p/w500/geCRnMIefodHEOYbVznsVvK15eK.jpg", grad: "linear-gradient(155deg,#1d3461,#0c1226)" },
-        { title: "Stranger Things", type: "Series", year: "2026", rating: "8.7", poster: "https://image.tmdb.org/t/p/w500/u3bZgnGQ9T01sWNhyveQz0wH0Hl.jpg", grad: "linear-gradient(155deg,#5b1122,#120912)" },
-        { title: "Breaking Bad", type: "Series", year: "2026", rating: "9.5", poster: "https://image.tmdb.org/t/p/w500/ggFHVNu6YYI5L9pCfOacjizRGt.jpg", grad: "linear-gradient(155deg,#1b4332,#081c15)" }
-      ];
-
-      function renderTop10(list) {
-        const rail = document.getElementById("top10Rail");
-        if (!rail || !list.length) return;
-        rail.innerHTML = "";
-        list.slice(0, 10).forEach(function (item, idx) {
-          const card = document.createElement("article");
-          card.className = "poster-card";
-          card.setAttribute("tabindex", "0");
-
-          const frame = document.createElement("div");
-          frame.className = "poster-frame";
-          frame.style.background = item.grad || "linear-gradient(155deg,#2d182c,#110c16)";
-
-          if (item.poster) {
-            const img = document.createElement("img");
-            img.src = item.poster;
-            img.alt = item.title;
-            img.loading = idx < 4 ? "eager" : "lazy";
-            img.referrerPolicy = "no-referrer";
-            img.onerror = function () { img.style.display = "none"; };
-            frame.appendChild(img);
-          }
-
-          const scrim = document.createElement("div");
-          scrim.className = "poster-scrim";
-          frame.appendChild(scrim);
-
-          const rating = document.createElement("div");
-          rating.className = "poster-rating";
-          rating.innerHTML =
-            '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>' +
-            "<span>" + item.rating + "</span>";
-          frame.appendChild(rating);
-
-          const rank = document.createElement("div");
-          rank.className = "poster-rank";
-          rank.textContent = String(idx + 1);
-          frame.appendChild(rank);
-
-          const titleEl = document.createElement("div");
-          titleEl.className = "poster-title";
-          titleEl.textContent = item.title;
-
-          const metaEl = document.createElement("div");
-          metaEl.className = "poster-meta";
-          metaEl.textContent = item.type + " · " + item.year;
-
-          card.appendChild(frame);
-          card.appendChild(titleEl);
-          card.appendChild(metaEl);
-
-          card.addEventListener("click", function () {
-            showToast((I18N[currentLang] || I18N.en).toast_watch);
-            document.getElementById("home").scrollIntoView({ behavior: "smooth" });
+      // Feature Category Filter
+      const filterChips = Array.from(document.querySelectorAll(".filter-chip"));
+      const featCards = Array.from(document.querySelectorAll("#featureGrid .feat-card"));
+      filterChips.forEach(function (chip) {
+        chip.addEventListener("click", function () {
+          const cat = chip.getAttribute("data-filter");
+          filterChips.forEach(function (c) { c.classList.toggle("active", c === chip); });
+          featCards.forEach(function (card) {
+            const match = cat === "all" || card.getAttribute("data-cat") === cat;
+            card.classList.toggle("is-hidden", !match);
           });
-
-          rail.appendChild(card);
         });
+      });
 
-        // Subtle ambient cinema color wash from #1 poster
-        const wash = document.getElementById("ambientPosterWash");
-        if (wash && list[0] && list[0].poster) {
-          wash.style.backgroundImage = 'url("' + list[0].poster + '")';
-        }
+      // Platform recommendation & sticky CTA target
+      const stickyDlBtn = document.getElementById("stickyDownloadBtn");
+      if (isTv) {
+        document.getElementById("cardTv").classList.add("is-recommended");
+        stickyDlBtn.href = currentTvUrl;
+      } else if (isWindows) {
+        document.getElementById("cardWindows").classList.add("is-recommended");
+        stickyDlBtn.href = currentWinUrl;
+      } else {
+        document.getElementById("cardMobile").classList.add("is-recommended");
+        stickyDlBtn.href = currentMobileUrl;
       }
 
-      renderTop10(FALLBACK_TOP10);
+      // Zero-lag IntersectionObserver for mobile sticky CTA bar
+      const stickyBar = document.getElementById("mobileStickyCta");
+      const heroActionBlock = document.getElementById("heroActionBlock");
+      if ("IntersectionObserver" in window && stickyBar && heroActionBlock) {
+        const io = new IntersectionObserver(function (entries) {
+          stickyBar.classList.toggle("visible", !entries[0].isIntersecting);
+        }, { threshold: 0 });
+        io.observe(heroActionBlock);
+      }
 
-      // Upgrade Top 10 live with current week's Apple Top Movies feed (public, CORS-friendly)
-      fetch("https://itunes.apple.com/us/rss/topmovies/limit=10/json")
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (data) {
-          const entries = data && data.feed && Array.isArray(data.feed.entry) ? data.feed.entry : [];
-          if (entries.length < 4) return;
-          const liveItems = entries.map(function (entry, idx) {
-            const name = (entry["im:name"] && entry["im:name"].label) || "Trending";
-            const imgs = entry["im:image"] || [];
-            const rawImg = imgs.length ? imgs[imgs.length - 1].label : "";
-            const hiRes = rawImg ? rawImg.replace(/\d+x\d+bb\./, "400x600bb.") : "";
-            const relDate = (entry["im:releaseDate"] && entry["im:releaseDate"].label) || "";
-            const yearMatch = relDate.match(/\d{4}/);
-            const year = yearMatch ? yearMatch[0] : String(new Date().getFullYear());
-            const score = (8.9 - idx * 0.14).toFixed(1);
-            return {
-              title: name,
-              type: "Movie",
-              year: year,
-              rating: score,
-              poster: hiRes
-            };
+      // Install guide tabs
+      document.querySelectorAll(".tab-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const target = btn.getAttribute("data-guide");
+          document.querySelectorAll(".tab-btn").forEach(function (b) {
+            b.classList.toggle("active", b === btn);
           });
-          renderTop10(liveItems);
-        })
-        .catch(function () {});
+          document.querySelectorAll(".guide-pane").forEach(function (pane) {
+            pane.classList.toggle("active", pane.id === "guide-" + target);
+          });
+        });
+      });
+      if (isTv) document.querySelector('.tab-btn[data-guide="tv"]').click();
+      else if (isWindows) document.querySelector('.tab-btn[data-guide="win"]').click();
 
-      // Fetch latest GitHub Release version, APK links & exact file sizes
+      // FAQ accordion
+      document.querySelectorAll(".faq-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const item = btn.closest(".faq-item");
+          const wasOpen = item.classList.contains("open");
+          document.querySelectorAll(".faq-item").forEach(function (el) { el.classList.remove("open"); });
+          if (!wasOpen) item.classList.add("open");
+        });
+      });
+
+      // Toast + Copy TV APK Link
+      function showToast(msg) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(window.__cnToast);
+        window.__cnToast = setTimeout(function () { el.classList.remove("show"); }, 2400);
+      }
+
+      document.getElementById("btnCopyTvLink").addEventListener("click", function () {
+        const msg = (I18N[currentLang] || I18N.en).toast_copied;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(currentTvUrl).then(function () { showToast(msg); }).catch(function () {
+            window.prompt("Copy TV APK link:", currentTvUrl);
+          });
+        } else {
+          window.prompt("Copy TV APK link:", currentTvUrl);
+        }
+      });
+
+      // Language Switcher Init
+      document.getElementById("langEn").addEventListener("click", function () { applyLanguage("en"); });
+      document.getElementById("langBn").addEventListener("click", function () { applyLanguage("bn"); });
+      applyLanguage(currentLang);
+
+      // Fetch latest GitHub Release version, APK links & file sizes
       function formatBytes(bytes) {
         if (!bytes || isNaN(bytes)) return "";
         const mb = bytes / (1024 * 1024);
@@ -2808,29 +2510,25 @@
       }
 
       fetch(API_URL, { headers: { Accept: "application/vnd.github+json" } })
-        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (rel) {
           if (!rel) return;
-          const tag = rel.tag_name || "";
-          if (tag) {
-            liveVersionTag = tag;
-            updateStatusPill();
-            document.getElementById("mobileVersion").textContent = tag + " · APK";
-            document.getElementById("tvVersion").textContent = tag + " · TV";
-            document.getElementById("winVersion").textContent = tag + " · MSI";
+          if (rel.tag_name) {
+            liveVersionTag = rel.tag_name;
+            updateStatusText();
+            document.getElementById("mobileVersion").textContent = liveVersionTag + " · APK";
+            document.getElementById("tvVersion").textContent = liveVersionTag + " · TV";
+            document.getElementById("winVersion").textContent = liveVersionTag + " · MSI";
           }
 
           const assets = Array.isArray(rel.assets) ? rel.assets : [];
-
           const mobileAsset =
             assets.find(function (a) { return /cinenova-mobile-release\.apk$/i.test(a.name); }) ||
             assets.find(function (a) { return /cinenova-release\.apk$/i.test(a.name); }) ||
             assets.find(function (a) { return /\.apk$/i.test(a.name) && !/-tv-/i.test(a.name); });
-
           const tvAsset =
             assets.find(function (a) { return /cinenova-tv-release\.apk$/i.test(a.name); }) ||
             assets.find(function (a) { return /-tv-.*\.apk$/i.test(a.name); });
-
           const winAsset =
             assets.find(function (a) { return /\.msi$/i.test(a.name); }) ||
             assets.find(function (a) { return /\.exe$/i.test(a.name); });
@@ -2839,11 +2537,11 @@
             currentMobileUrl = mobileAsset.browser_download_url;
             document.getElementById("heroMobileBtn").href = currentMobileUrl;
             document.getElementById("btnMobileDownload").href = currentMobileUrl;
-            if (!isTv && !isWindows) dockFab.href = currentMobileUrl;
+            if (!isTv && !isWindows) stickyDlBtn.href = currentMobileUrl;
             if (mobileAsset.size) {
               const sz = formatBytes(mobileAsset.size);
               document.getElementById("heroMobileSize").textContent = sz;
-              document.getElementById("trustSizeText").textContent = sz;
+              document.getElementById("trustSizeText").textContent = sz + " · Android 7.0+";
               document.getElementById("mobileSize").textContent = sz;
             }
           }
@@ -2852,7 +2550,7 @@
             currentTvUrl = tvAsset.browser_download_url;
             document.getElementById("heroTvBtn").href = currentTvUrl;
             document.getElementById("btnTvDownload").href = currentTvUrl;
-            if (isTv) dockFab.href = currentTvUrl;
+            if (isTv) stickyDlBtn.href = currentTvUrl;
             if (tvAsset.size) {
               const sz = formatBytes(tvAsset.size);
               document.getElementById("heroTvSize").textContent = sz;
@@ -2864,7 +2562,7 @@
             currentWinUrl = winAsset.browser_download_url;
             document.getElementById("heroWinBtn").href = currentWinUrl;
             document.getElementById("btnWinDownload").href = currentWinUrl;
-            if (isWindows) dockFab.href = currentWinUrl;
+            if (isWindows) stickyDlBtn.href = currentWinUrl;
             if (winAsset.size) {
               const sz = formatBytes(winAsset.size);
               document.getElementById("heroWinSize").textContent = sz;
@@ -2878,7 +2576,7 @@
             .then(function (cfg) {
               if (cfg && cfg.latestVersionName) {
                 liveVersionTag = "v" + cfg.latestVersionName;
-                updateStatusPill();
+                updateStatusText();
               }
             })
             .catch(function () {});
