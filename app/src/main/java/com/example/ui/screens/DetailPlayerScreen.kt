@@ -11,6 +11,7 @@ import android.os.Build
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,13 +34,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -59,7 +63,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -80,16 +86,22 @@ import com.example.ui.components.ApiErrorOrKeyCard
 import com.example.ui.components.CinePulseVideoPlayer
 import com.example.ui.components.CinedorPosterImage
 import com.example.ui.components.PipPlaybackBridge
-import com.example.ui.components.isAndroidTvDevice
-import com.example.ui.components.tvFocusHighlight
 import com.example.ui.components.PosterCard
+import com.example.ui.components.formatPlayerTime
+import com.example.ui.components.isAndroidTvDevice
+import com.example.ui.components.rememberPosterGridColumns
+import com.example.ui.components.tvFocusHighlight
+import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.ObsidianBackground
+import com.example.ui.theme.ObsidianBorder
+import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.OnPureWhite
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.viewmodel.DetailUiState
 import com.example.ui.viewmodel.UiState
+import kotlinx.coroutines.delay
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -133,8 +145,21 @@ fun DetailPlayerScreen(
     val configuration = LocalConfiguration.current
     val appName = stringResource(R.string.app_name)
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
+    val gridColumns = rememberPosterGridColumns(isTvDevice)
     var isFullscreen by rememberSaveable { mutableStateOf(isTvDevice) }
     val activeItemKey = state.selectedItem?.id
+    var showInPlayerResumeBanner by remember(activeItemKey, state.selectedSeason, state.selectedEpisode, state.resumePositionMs) {
+        mutableStateOf(state.resumePositionMs >= 10_000L)
+    }
+    LaunchedEffect(activeItemKey, state.selectedSeason, state.selectedEpisode, state.resumePositionMs) {
+        if (state.resumePositionMs >= 10_000L) {
+            showInPlayerResumeBanner = true
+            delay(8_000L)
+            showInPlayerResumeBanner = false
+        } else {
+            showInPlayerResumeBanner = false
+        }
+    }
     var infoExpanded by remember(activeItemKey) { mutableStateOf(false) }
     var subtitlesExpanded by remember(activeItemKey) { mutableStateOf(false) }
     var allEpisodesExpanded by remember(activeItemKey) { mutableStateOf(false) }
@@ -383,6 +408,69 @@ fun DetailPlayerScreen(
                     onEnterPip = onEnterPip,
                     modifier = Modifier.fillMaxSize()
                 )
+                if (showInPlayerResumeBanner && state.resumePositionMs >= 10_000L && !isSportsStream && !isInPipMode) {
+                    val resumedText = if (!state.isMovie) {
+                        "Resumed S${state.selectedSeason.coerceAtLeast(1)} E${state.selectedEpisode.coerceAtLeast(1)} • ${formatPlayerTime(state.resumePositionMs)}"
+                    } else {
+                        "Resumed • ${formatPlayerTime(state.resumePositionMs)}"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ObsidianCard.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, ObsidianBorder),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = if (isFullscreen) 18.dp else 10.dp, end = 14.dp)
+                            .testTag("player_resumed_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = resumedText,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp
+                                ),
+                                color = PureWhite
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = CinemaRed,
+                                onClick = {
+                                    PipPlaybackBridge.onSeekTo?.invoke(0L)
+                                    showInPlayerResumeBanner = false
+                                },
+                                modifier = Modifier
+                                    .tvFocusHighlight(RoundedCornerShape(8.dp), PureWhite)
+                                    .testTag("player_start_over_pill")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Start over",
+                                        tint = PureWhite,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Start Over",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp
+                                        ),
+                                        color = PureWhite
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             } else {
                 CinedorPosterImage(
                     primaryUrl = item.backdropUrl.ifBlank { item.posterUrl },
@@ -494,14 +582,19 @@ fun DetailPlayerScreen(
                         captions = state.captions,
                         selectedCaption = state.selectedCaption,
                         isTranslatingBangla = state.isTranslatingBangla,
+                        isMovie = state.isMovie,
+                        selectedSeason = state.selectedSeason,
+                        selectedEpisode = state.selectedEpisode,
                         resumePositionMs = state.resumePositionMs,
                         onResumeFromPrevious = {
                             PipPlaybackBridge.onSeekTo?.invoke(state.resumePositionMs)
-                            isFullscreen = true
+                            showInPlayerResumeBanner = false
+                            if (isTvDevice) isFullscreen = true
                         },
                         onStartOver = {
                             PipPlaybackBridge.onSeekTo?.invoke(0L)
-                            isFullscreen = true
+                            showInPlayerResumeBanner = false
+                            if (isTvDevice) isFullscreen = true
                         },
                         onToggleWatchlist = { onToggleWatchlist(displayItem) },
                         onToggleFullscreen = { isFullscreen = !isFullscreen },
@@ -622,7 +715,7 @@ fun DetailPlayerScreen(
                                     )
                                 }
                             } else {
-                                val rows = loadedDetail.related.chunked(3)
+                                val rows = loadedDetail.related.chunked(gridColumns)
                                 itemsIndexed(
                                     rows,
                                     key = { idx, row -> "rel_${idx}_${row.firstOrNull()?.id.orEmpty()}" }
@@ -641,7 +734,7 @@ fun DetailPlayerScreen(
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
-                                        repeat(3 - rowItems.size) {
+                                        repeat(gridColumns - rowItems.size) {
                                             Spacer(modifier = Modifier.weight(1f))
                                         }
                                     }

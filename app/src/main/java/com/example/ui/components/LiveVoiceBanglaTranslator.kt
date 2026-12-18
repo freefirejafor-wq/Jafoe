@@ -49,7 +49,7 @@ fun MovieDialogueBanglaOverlay(
         ) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = Color(0xE009090B),
+                color = Color(0xE6000000),
                 modifier = Modifier.border(
                     width = 0.75.dp,
                     color = GlassHairline,

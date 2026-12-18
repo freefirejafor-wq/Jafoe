@@ -195,6 +195,337 @@ fun MediaItem.isUnreleasedOrUpcoming(
     return false
 }
 
+/**
+ * Full sortable release-date key ("YYYY-MM-DD") so genuinely newest OTT & movie releases
+ * always sort ahead of older releases from earlier in the same year.
+ */
+fun MediaItem.releaseDateSortKey(): String {
+    parseReleaseDateToIso(releaseDate)?.let { return it }
+    val yr = extractReleaseYear()
+    return if (yr in 1900..2100) {
+        String.format(java.util.Locale.US, "%04d-00-00", yr)
+    } else {
+        "0000-00-00"
+    }
+}
+
+/**
+ * Strict 18+ content verifier shared across MovieLinkBD, MovieBox, and Edge Worker sources.
+ * Guarantees kids/family/normal titles (e.g. Gopal Bhar, cartoons, regular dramas) can NEVER
+ * leak into the 18+ tab even if an upstream category URL redirects to a generic homepage.
+ */
+object AdultContentFilter {
+    private val kidsAndFamilyBlockTerms = listOf(
+        "gopal bhar", "gopal var", "gopalbhar", "গোপাল",
+        "motu patlu", "chhota bheem", "doraemon", "shinchan", "shin chan",
+        "pokemon", "ben 10", "tom and jerry", "oggy", "cocomelon", "peppa pig",
+        "masha and the bear", "balveer", "baalveer", "rudra", "little singham",
+        "vir the robot", "thakumar jhuli", "roll no 21", "mr bean", "nursery",
+        "paw patrol", "spongebob", "bluey", "barbie", "cartoon", "kids show",
+        "disney junior", "nickelodeon", "sultan salahuddin", "kurulus", "ertugrul",
+        "natok", "eid natok", "bangla natok", "islamic", "waz"
+    )
+
+    private val blockedGenres = setOf(
+        "kids", "family", "children", "documentary", "news", "talk", "reality"
+    )
+
+    private val strictAdultTokens = listOf(
+        "18+", "18 plus", "18plus", "adult18plus", "adults only", "adult only",
+        "nc-17", "nc17", "xxx", "erotic", "erotica", "softcore", "uncensored",
+        "uncut", "nsfw", "hentai", "ecchi", "b-grade", "b grade",
+        "ullu", "kooku", "altbalaji", "alt balaji", "altt", "vivamax",
+        "primeshots", "prime shots", "primeplay", "prime play", "atrangii",
+        "hotshots", "hot shots", "moodx", "mood x", "fliz", "nuefliks",
+        "rabbit movies", "hunters", "besharams", "voovi", "hitprime", "xprime",
+        "cineprime", "wow originals", "boom movies", "cheekuflix", "desiflix",
+        "hotmasti", "kangan", "bindastimes", "digimovieplex", "feneo", "fugi",
+        "pinoy bold", "hot web series", "bold web series", "desi uncut",
+        "korean 18+", "japanese 18+", "hollywood 18+", "hindi 18+", "bengali 18+",
+        "bangla 18+", "18+ web", "18+ movie", "18+ series"
+    )
+
+    private val wordAdultRegex = Regex("""(?i)\b(adult|erotic|erotica|uncut|uncensored|hentai|ecchi|softcore|xxx|ullu|kooku|vivamax|altbalaji|primeshots|primeplay|atrangii|hotshots|moodx|voovi|besharams|nuefliks|fliz|hunters)\b""")
+
+    fun isBlockedKidsOrFamily(item: MediaItem): Boolean {
+        val haystack = buildString {
+            append(item.title).append(' ')
+            append(item.detailPath).append(' ')
+            append(item.description).append(' ')
+            append(item.genres.joinToString(" "))
+        }.lowercase(java.util.Locale.US)
+
+        if (kidsAndFamilyBlockTerms.any { haystack.contains(it) }) return true
+
+        val lowerGenres = item.genres.map { it.trim().lowercase(java.util.Locale.US) }.toSet()
+        if (lowerGenres.any { it in blockedGenres }) return true
+
+        // Block general Animation/Anime unless explicitly tagged Hentai / Ecchi / 18+
+        if ("animation" in lowerGenres) {
+            val isAdultAnime = haystack.contains("hentai") || haystack.contains("ecchi") || haystack.contains("18+")
+            if (!isAdultAnime) return true
+        }
+        return false
+    }
+
+    fun isStrictlyAdultItem(item: MediaItem, trustedAdultSource: Boolean = false): Boolean {
+        if (isBlockedKidsOrFamily(item)) return false
+        if (trustedAdultSource) return true
+
+        val haystack = buildString {
+            append(item.title).append(' ')
+            append(item.detailPath).append(' ')
+            append(item.qualityBadge).append(' ')
+            append(item.languageBadge).append(' ')
+            append(item.genres.joinToString(" ")).append(' ')
+            append(item.description)
+        }.lowercase(java.util.Locale.US)
+
+        if (strictAdultTokens.any { haystack.contains(it) }) return true
+        if (wordAdultRegex.containsMatchIn(haystack)) return true
+        return false
+    }
+}
+
+/**
+ * Keeps Home Hero & New Releases focused on mainstream South Asian & Global cinema/OTT
+ * (Bangladesh, India/Bollywood/South, Hollywood US/UK, K-Drama, Anime) and blocks
+ * Nollywood/African YouTube uploads and unrelated foreign-dubbed spam from MovieBox's raw feed.
+ */
+object MainstreamRegionFilter {
+    private val blockedRegionTerms = listOf(
+        "nollywood", "nigeria", "nigerian", "yoruba", "hausa", "igbo",
+        "ghana", "ghanaian", "ghallywood", "kumawood",
+        "kenya", "kenyan", "tanzania", "uganda", "swahili", "bongo movie",
+        "zimbabwe", "cameroon", "senegal", "ivory coast", "cote d'ivoire",
+        "ethiopia", "amharic", "somalia", "congo", "angola", "rwanda",
+        "south africa", "zulu", "xhosa", "afrikaans",
+        "morocco", "algeria", "tunisia", "egypt",
+        "russia", "russian", "ukraine", "ukrainian", "poland", "polish",
+        "czech", "romania", "bulgaria", "serbia", "croatia", "hungary", "greece",
+        "brazil", "brazilian", "mexico", "mexican", "colombia", "argentina",
+        "peru", "chile", "venezuela", "iran", "iraq",
+        "vietnam", "vietnamese", "cambodia", "myanmar", "indonesia", "indonesian",
+        "malaysia", "philippines", "tagalog", "pinoy"
+    )
+
+    private val blockedSpamChannelMarkers = listOf(
+        "faaji tv", "faajitv", "apatatv", "apata tv", "yorubaplus", "yoruba plus",
+        "ibakatv", "ibaka tv", "irokotv", "iroko tv", "nollywoodtv", "africamagic",
+        "africa magic", "libra tv", "sceneone", "mount zion", "oyinbo",
+        "vostfr", "[french]", "(french)", "french dub", "vf hd",
+        "[arabic]", "(arabic)", "arabic dub",
+        "[swahili]", "(swahili)", "[yoruba]", "(yoruba)", "[hausa]", "(hausa)",
+        "[spanish]", "(spanish)", "[portuguese]", "(portuguese)",
+        "[russian]", "(russian)", "[vietnamese]", "(vietnamese)",
+        "[indonesian]", "(indonesian)", "[tagalog]", "(tagalog)"
+    )
+
+    private val frenchTitlePrefixRegex = Regex(
+        """(?i)^(d'un|d'une|l'histoire|l'amour|la femme|le fils|les |un homme|une femme|le secret|la revanche|mon mari|ma femme)\b"""
+    )
+
+    private fun hasBlockedScript(text: String): Boolean {
+        // Block Cyrillic (Russian/Ukrainian) and Arabic scripts in mainstream English/South-Asian home rails
+        return text.any { ch ->
+            ch in '\u0400'..'\u04FF' || ch in '\u0600'..'\u06FF'
+        }
+    }
+
+    fun isForeignOrNicheSpam(item: MediaItem): Boolean {
+        // MovieLinkBD is already curated specifically for Bangladesh & South Asian cinema/OTT audiences
+        if (item.source.equals("movielinkbd", ignoreCase = true)) {
+            val lowerTitle = item.title.lowercase(java.util.Locale.US)
+            return blockedSpamChannelMarkers.any { lowerTitle.contains(it) }
+        }
+
+        val countryLower = item.country.trim().lowercase(java.util.Locale.US)
+        val genresLower = item.genres.joinToString(" ").lowercase(java.util.Locale.US)
+        val titleLower = item.title.trim().lowercase(java.util.Locale.US)
+        val badgeLower = "${item.languageBadge} ${item.qualityBadge}".lowercase(java.util.Locale.US)
+
+        if (blockedSpamChannelMarkers.any { titleLower.contains(it) || badgeLower.contains(it) }) {
+            return true
+        }
+        if (frenchTitlePrefixRegex.containsMatchIn(titleLower) || hasBlockedScript(item.title)) {
+            return true
+        }
+        if (blockedRegionTerms.any { term ->
+                countryLower.contains(term) || genresLower.contains(term) || titleLower.contains(term)
+            }
+        ) {
+            return true
+        }
+        return false
+    }
+}
+
+/**
+ * Enforces strict category isolation across Home, Movies, Series, Anime, Dramas, and 18+:
+ * - 18+ content is strictly quarantined to the 18+ tab and NEVER leaks into Movies/Series/Home/Anime/Dramas.
+ * - Movies excludes web series / episodic shows / shorts.
+ * - Series excludes standalone movies.
+ * - Anime excludes non-anime & 18+ hentai/ecchi (which stay in 18+).
+ */
+object CategoryPurityFilter {
+    private val seriesTitleRegex = Regex(
+        """(?i)\b(s0?\d+|season\s*\d+|ep\s*0?\d+|episode\s*\d+|web\s*series|complete\s*series|mini\s*series|tv\s*series|all\s*episodes)\b"""
+    )
+
+    fun isAdultLeak(item: MediaItem): Boolean {
+        return AdultContentFilter.isStrictlyAdultItem(item, trustedAdultSource = false)
+    }
+
+    fun looksLikeSeries(item: MediaItem): Boolean {
+        if (item.mediaType == MediaCategoryType.SERIES || item.mediaType == MediaCategoryType.DRAMA) return true
+        if (item.maxSeasonHint > 0 || item.maxEpisodeHint > 1) return true
+        val pathLower = item.detailPath.lowercase(java.util.Locale.US)
+        if (pathLower.contains("/series/") || pathLower.contains("/tv/") ||
+            pathLower.contains("/drama/") || pathLower.contains("/show/")
+        ) {
+            return true
+        }
+        return seriesTitleRegex.containsMatchIn(item.title)
+    }
+
+    fun looksLikeAnime(item: MediaItem): Boolean {
+        if (item.mediaType == MediaCategoryType.ANIME) return true
+        val pathLower = item.detailPath.lowercase(java.util.Locale.US)
+        if (pathLower.contains("/anime/")) return true
+        if (item.genres.any { it.equals("anime", ignoreCase = true) || it.equals("animation", ignoreCase = true) }) {
+            return true
+        }
+        val titleLower = item.title.lowercase(java.util.Locale.US)
+        return titleLower.contains("anime") || titleLower.contains("crunchyroll")
+    }
+
+    fun filterForCategory(items: List<MediaItem>, category: String): List<MediaItem> {
+        val cat = category.trim().lowercase(java.util.Locale.US)
+        if (cat in setOf("adult", "18+", "adult18plus")) {
+            return items.filter { !AdultContentFilter.isBlockedKidsOrFamily(it) }
+        }
+
+        // Strict quarantine: ZERO 18+ items and ZERO Nollywood/foreign spam in any standard category
+        val cleanBase = items.filterNot { isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+
+        return when (cat) {
+            "movies", "movie" -> {
+                val pureMovies = cleanBase.filter { item ->
+                    !looksLikeSeries(item) &&
+                        item.mediaType != MediaCategoryType.ANIME &&
+                        item.mediaType != MediaCategoryType.SHORT
+                }
+                pureMovies.ifEmpty { cleanBase }
+            }
+            "tv", "series" -> {
+                val pureSeries = cleanBase.filter { item ->
+                    looksLikeSeries(item) && item.mediaType != MediaCategoryType.SHORT
+                }
+                pureSeries.ifEmpty { cleanBase.filter { it.mediaType != MediaCategoryType.SHORT } }
+            }
+            "anime" -> {
+                val pureAnime = cleanBase.filter { looksLikeAnime(it) }
+                pureAnime.ifEmpty { cleanBase }
+            }
+            "drama", "dramas", "kdrama", "k-drama" -> {
+                val pureDramas = cleanBase.filter { item ->
+                    item.mediaType != MediaCategoryType.ANIME && item.mediaType != MediaCategoryType.SHORT
+                }
+                pureDramas.ifEmpty { cleanBase }
+            }
+            else -> cleanBase
+        }
+    }
+}
+
+private val DEDUPE_BRACKETS_REGEX = Regex("""\[[^\]]*]|\([^)]*\)""")
+private val DEDUPE_TRAILING_TAGS_REGEX = Regex(
+    """(?i)(?:\s*[-:|/•]\s*|\s+)(hindi\s*dubbed|tamil\s*dubbed|telugu\s*dubbed|bengali\s*dubbed|bangla\s*dubbed|english\s*dubbed|malayalam\s*dubbed|kannada\s*dubbed|dual\s*audio|multi\s*audio|hindi|tamil|telugu|malayalam|kannada|bengali|bangla|urdu|punjabi|marathi|gujarati|english|french|spanish|arabic|camrip|hdtc|hdts|cam|web-dl|webrip|bluray|hdrip|4k|1080p|720p|480p|uncut|unrated|extended)\s*$"""
+)
+private val DEDUPE_NON_ALNUM_REGEX = Regex("""[^\p{L}\p{N}]+""")
+
+/**
+ * Canonical title key that strips dub/language/quality/year brackets & suffixes so
+ * "Unaccustomed Earth", "Unaccustomed Earth [Hindi]", "Unaccustomed Earth [Tamil]",
+ * and "Unaccustomed Earth (2026)" all resolve to the exact same key.
+ */
+fun MediaItem.canonicalDedupeKey(): String {
+    var cleaned = title.trim()
+    cleaned = DEDUPE_BRACKETS_REGEX.replace(cleaned, " ").trim()
+    repeat(3) {
+        val next = DEDUPE_TRAILING_TAGS_REGEX.replace(cleaned, "").trim()
+        if (next == cleaned) return@repeat
+        cleaned = next
+    }
+    val normalized = DEDUPE_NON_ALNUM_REGEX.replace(cleaned.lowercase(java.util.Locale.US), " ").trim()
+    return normalized.ifBlank {
+        title.lowercase(java.util.Locale.US).trim().ifBlank { id.lowercase(java.util.Locale.US).trim() }
+    }
+}
+
+private fun MediaItem.dedupePreferenceScore(): Int {
+    val t = title.lowercase(java.util.Locale.US)
+    val badge = languageBadge.lowercase(java.util.Locale.US)
+    var score = 0
+    if (!t.contains("[cam]") && !t.contains("camrip") && !t.contains("hdtc")) score += 40
+    if (backdropUrl.isNotBlank()) score += 8
+    if (rating.isNotBlank()) score += 5
+    // Prefer original / clean title or Hindi/Bengali/English over South/foreign dub variants on Home cards
+    val hasBracketDub = t.contains('[')
+    if (!hasBracketDub) {
+        score += 30
+    } else if (t.contains("[hindi]") || t.contains("[bengali]") || t.contains("[bangla]") || t.contains("[dual")) {
+        score += 22
+    } else if (t.contains("[english]")) {
+        score += 18
+    } else if (t.contains("[tamil]") || t.contains("[telugu]") || t.contains("[malayalam]") || t.contains("[kannada]")) {
+        score += 2
+    } else {
+        score += 4
+    }
+    if (badge.contains("hindi") || badge.contains("bengali") || badge.contains("bangla") || badge.contains("dual")) {
+        score += 6
+    }
+    return score
+}
+
+private fun normalizedPosterDedupeKey(posterUrl: String): String {
+    val clean = posterUrl.substringBefore('?').trim().lowercase(java.util.Locale.US)
+    if (clean.length < 16) return ""
+    val fileName = clean.substringAfterLast('/')
+    return if (fileName.length >= 12) fileName else clean
+}
+
+/**
+ * Collapses duplicate dub/source entries (e.g. MovieBox Original + [Hindi] + [Tamil] + [Telugu])
+ * into a single best-quality card while preserving the original first-seen order.
+ */
+fun List<MediaItem>.deduplicateByCanonicalTitle(): List<MediaItem> {
+    if (size <= 1) return this
+    val orderKeys = ArrayList<String>(size)
+    val bestByKey = LinkedHashMap<String, MediaItem>(size)
+    val posterToKey = HashMap<String, String>(size)
+
+    for (item in this) {
+        val titleKey = item.canonicalDedupeKey()
+        val posterKey = normalizedPosterDedupeKey(item.posterUrl)
+        val matchedKey = when {
+            bestByKey.containsKey(titleKey) -> titleKey
+            posterKey.isNotEmpty() && posterToKey.containsKey(posterKey) -> posterToKey.getValue(posterKey)
+            else -> titleKey
+        }
+        val existing = bestByKey[matchedKey]
+        if (existing == null) {
+            orderKeys.add(matchedKey)
+            bestByKey[matchedKey] = item
+            if (posterKey.isNotEmpty()) posterToKey[posterKey] = matchedKey
+        } else if (item.dedupePreferenceScore() > existing.dedupePreferenceScore()) {
+            bestByKey[matchedKey] = item
+        }
+    }
+    return orderKeys.mapNotNull { bestByKey[it] }
+}
+
 @Immutable
 data class HomeSection(
     val id: String,

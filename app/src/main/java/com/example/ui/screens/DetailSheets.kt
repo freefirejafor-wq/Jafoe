@@ -952,10 +952,10 @@ internal fun MediaInfoSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .width(3.5.dp)
-                        .height(20.dp)
+                        .width(3.dp)
+                        .height(18.dp)
                         .clip(CircleShape)
-                        .background(CinemaRed)
+                        .background(PureWhite)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
@@ -977,7 +977,7 @@ internal fun MediaInfoSheet(
                     modifier = Modifier.padding(vertical = 8.dp)
                 ) {
                     CircularProgressIndicator(
-                        color = CinemaRed,
+                        color = PureWhite,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1007,10 +1007,10 @@ internal fun MediaInfoSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .width(3.5.dp)
-                            .height(20.dp)
+                            .width(3.dp)
+                            .height(18.dp)
                             .clip(CircleShape)
-                            .background(CinemaRed)
+                            .background(PureWhite)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
@@ -1037,7 +1037,7 @@ internal fun MediaInfoSheet(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
+                                        .tvFocusHighlight(RoundedCornerShape(10.dp), PureWhite)
                                         .clickable { onOpenStaff(member) }
                                         .testTag("info_cast_${member.id}")
                                 ) {

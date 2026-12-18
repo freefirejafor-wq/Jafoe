@@ -83,7 +83,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -196,8 +199,8 @@ class MainActivity : ComponentActivity() {
                 val imageOkHttp = OkHttpClient.Builder()
                     .dispatcher(
                         Dispatcher().apply {
-                            maxRequests = if (isTv) 12 else 24
-                            maxRequestsPerHost = if (isTv) 6 else 10
+                            maxRequests = if (isTv) 16 else 32
+                            maxRequestsPerHost = if (isTv) 8 else 12
                         }
                     )
                     .connectionPool(com.example.data.remote.CineNovaNetworkEngine.sharedConnectionPool)
@@ -239,13 +242,13 @@ class MainActivity : ComponentActivity() {
                     .allowHardware(true)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            .maxSizePercent(if (isTv) 0.18 else 0.25)
+                            .maxSizePercent(if (isTv) 0.20 else 0.26)
                             .build()
                     }
                     .diskCache {
                         DiskCache.Builder()
                             .directory(appCtx.cacheDir.resolve("cinedor_image_cache"))
-                            .maxSizeBytes(if (isTv) 120L * 1024L * 1024L else 180L * 1024L * 1024L)
+                            .maxSizeBytes(if (isTv) 140L * 1024L * 1024L else 220L * 1024L * 1024L)
                             .build()
                     }
                     .respectCacheHeaders(false)
@@ -612,6 +615,17 @@ fun CinedorMainShell(
         }
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.autoRefreshHomeIfStale()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.toastEvents.collect { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -739,7 +753,7 @@ fun CinedorMainShell(
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarHostState,
-                    modifier = Modifier.padding(bottom = if (useNavRail) 12.dp else 72.dp)
+                    modifier = Modifier.padding(bottom = if (useNavRail) 12.dp else 90.dp)
                 )
             },
             contentWindowInsets = WindowInsets(0, 0, 0, 0)
@@ -769,9 +783,9 @@ fun CinedorMainShell(
                                     },
                                     label = { Text(tabLabel) },
                                     colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = CinemaRed,
+                                        selectedIconColor = PureWhite,
                                         selectedTextColor = PureWhite,
-                                        indicatorColor = CinemaTintedSurface,
+                                        indicatorColor = com.example.ui.theme.GlassActiveFill,
                                         unselectedIconColor = TextMuted,
                                         unselectedTextColor = TextMuted
                                     ),
@@ -783,7 +797,7 @@ fun CinedorMainShell(
                                                 Modifier
                                             }
                                         )
-                                        .tvFocusHighlight(RoundedCornerShape(14.dp), CinemaRed)
+                                        .tvFocusHighlight(RoundedCornerShape(14.dp), PureWhite)
                                         .testTag(tab.tag)
                                 )
                             }
@@ -944,7 +958,7 @@ fun CinedorMainShell(
                         .padding(
                             start = 16.dp,
                             end = 16.dp,
-                            bottom = if (useNavRail) 18.dp else 80.dp
+                            bottom = if (useNavRail) 18.dp else 96.dp
                         )
                 ) {
                     Surface(
@@ -985,7 +999,7 @@ fun CinedorMainShell(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(PureWhite)
-                                    .tvFocusHighlight(CircleShape, CinemaRed)
+                                    .tvFocusHighlight(CircleShape, PureWhite)
                                     .clickable {
                                         shellHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         currentTab = CinedorTab.DOWNLOADS

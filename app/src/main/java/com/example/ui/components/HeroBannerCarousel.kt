@@ -1,15 +1,14 @@
 package com.example.ui.components
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,7 +47,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,27 +55,52 @@ import coil.Coil
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
-import com.example.R
 import com.example.data.local.sanitizeLocalDocId
 import com.example.data.model.MediaItem
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaRed
-import com.example.ui.theme.CinemaTintedSurface
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianCard
+import com.example.ui.theme.OnPureWhite
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 
+private val HeroMiniCardShape = RoundedCornerShape(15.dp)
+private val HeroMiniPosterShape = RoundedCornerShape(9.dp)
+private val HeroMiniCardBg = Color(0xE8080808)
+private val HeroMiniCardInactiveBg = Color(0xC2050505)
+private val HeroMiniCardBorderBrush = Brush.verticalGradient(
+    listOf(
+        Color.White.copy(alpha = 0.28f),
+        Color.White.copy(alpha = 0.06f)
+    )
+)
+private val HeroTopHeaderScrim = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to ObsidianBackground.copy(alpha = 0.82f),
+        0.22f to ObsidianBackground.copy(alpha = 0.44f),
+        0.42f to Color.Transparent
+    )
+)
+private val HeroBottomMeltScrim = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Transparent,
+        0.44f to Color.Transparent,
+        0.66f to ObsidianBackground.copy(alpha = 0.52f),
+        0.84f to ObsidianBackground.copy(alpha = 0.88f),
+        1.0f to ObsidianBackground
+    )
+)
+
 /**
- * Apple TV+ / Netflix Flagship Full-Bleed Cinema Hero Carousel:
- * - Pure neutral OLED vignette scrim (zero colored neon fog)
- * - Editorial display headline + subtle IMDb rating & genre metadata
- * - Iconic crisp solid White Play Now CTA + translucent glass My List CTA
- * - Minimal crisp white dash pager indicator
- * - On Android TV: uses a state-driven Crossfade with explicit Prev/Next D-Pad buttons
- *   (no HorizontalPager) so holding D-Pad UP back to top can never trigger runaway spinning.
+ * Full-Bleed Edge-to-Edge Cinema Hero Banner with Peeking Frosted Mini-Card Carousel:
+ * - Artwork bleeds behind the translucent floating search bar & category tabs
+ * - Smooth Crossfade backdrop synced with a horizontal peeking frosted glass mini-card strip
+ * - Each mini-card displays a crisp vertical thumbnail, title, year/genre/rating metadata,
+ *   bookmark toggle, and a signature Cinema Red circular Play orb
+ * - On Android TV: state-driven Crossfade with explicit D-Pad Prev/Next controls so focus never loops
  */
 @Composable
 fun HeroBannerCarousel(
@@ -110,6 +133,7 @@ fun HeroBannerCarousel(
     }
 
     val pagerState = rememberPagerState(pageCount = { banners.size })
+    val activeItem = banners.getOrNull(pagerState.currentPage) ?: banners.first()
 
     LaunchedEffect(banners.size, pagerState.isScrollInProgress) {
         if (banners.size > 1 && !pagerState.isScrollInProgress) {
@@ -130,6 +154,7 @@ fun HeroBannerCarousel(
         }
     }
 
+    // Pre-warm next slide backdrop for zero-flicker swiping
     LaunchedEffect(pagerState.currentPage, banners) {
         if (banners.size > 1) {
             val loader = Coil.imageLoader(context)
@@ -141,7 +166,7 @@ fun HeroBannerCarousel(
                         .data(nextUrl)
                         .memoryCacheKey(nextUrl)
                         .diskCacheKey(nextUrl)
-                        .size(1080, 640)
+                        .size(1080, 720)
                         .precision(Precision.AUTOMATIC)
                         .allowRgb565(true)
                         .allowHardware(true)
@@ -153,54 +178,113 @@ fun HeroBannerCarousel(
         }
     }
 
-    val cardShape = RoundedCornerShape(20.dp)
-    val bannerHeight = 258.dp
-
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .height(bannerHeight)
-            .clip(cardShape)
-            .background(ObsidianCard)
-            .border(1.dp, Color.White.copy(alpha = 0.12f), cardShape)
+            .height(412.dp)
+            .background(ObsidianBackground)
     ) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxSize()
-        ) { page ->
-            val item = banners.getOrNull(page) ?: return@HorizontalPager
-            val docId = remember(item.id, item.title) { sanitizeLocalDocId(item.id, item.title) }
-            val inWatchlist = watchlistIds.contains(item.id) || watchlistIds.contains(docId)
+        // Full-bleed edge-to-edge backdrop artwork
+        Crossfade(
+            targetState = activeItem,
+            animationSpec = tween(durationMillis = 280),
+            label = "mobile_hero_backdrop",
+            modifier = Modifier
+                .fillMaxSize()
+                .cinemaClickable(shape = RoundedCornerShape(0.dp), pressedScale = 0.995f) { onPlayClick(activeItem) }
+        ) { item ->
+            CinedorPosterImage(
+                primaryUrl = item.backdropUrl.ifBlank { item.posterUrl },
+                fallbackUrl = item.posterUrl,
+                title = item.title,
+                targetWidthPx = 1080,
+                targetHeightPx = 720,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable { onPlayClick(item) }
-            ) {
-                HeroBannerSlideContent(
+        // Top subtle scrim for crisp header legibility + bottom velvet melt into pure #000000 OLED canvas
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(HeroTopHeaderScrim)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(HeroBottomMeltScrim)
+        )
+
+        // Bottom stack: Large Editorial Display Title + Minimalist Progress Pills + Peeking Glass Mini-Card Strip
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(bottom = 12.dp)
+        ) {
+            // Bold cinematic display title floating right above the glass mini-cards
+            Text(
+                text = activeItem.title,
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 27.sp,
+                    lineHeight = 31.sp,
+                    letterSpacing = (-0.6).sp
+                ),
+                color = PureWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+
+            if (banners.size > 1) {
+                Spacer(modifier = Modifier.height(7.dp))
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val dotCount = minOf(banners.size, 8)
+                    val activeDot = pagerState.currentPage % dotCount
+                    repeat(dotCount) { idx ->
+                        val active = idx == activeDot
+                        Box(
+                            modifier = Modifier
+                                .width(if (active) 18.dp else 5.dp)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(if (active) PureWhite else PureWhite.copy(alpha = 0.28f))
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Peeking Horizontal Mini-Card Pager (shows active card + next card peeking on right)
+            HorizontalPager(
+                state = pagerState,
+                contentPadding = PaddingValues(start = 16.dp, end = 64.dp),
+                pageSpacing = 10.dp,
+                beyondViewportPageCount = 1,
+                modifier = Modifier.fillMaxWidth()
+            ) { page ->
+                val item = banners.getOrNull(page) ?: return@HorizontalPager
+                val docId = remember(item.id, item.title) { sanitizeLocalDocId(item.id, item.title) }
+                val inWatchlist = watchlistIds.contains(item.id) || watchlistIds.contains(docId)
+
+                HeroPeekingMiniCard(
                     item = item,
                     inWatchlist = inWatchlist,
-                    isTvDevice = false,
-                    hasMultipleBanners = banners.size > 1,
+                    isActive = page == pagerState.currentPage,
                     onPlayClick = { onPlayClick(item) },
                     onToggleWatchlist = { onToggleWatchlist(item) },
                     playButtonFocusRequester = null,
                     upFocusRequester = null,
-                    onPrevBanner = null,
-                    onNextBanner = null
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }
-
-        // Crisp pill + dot pager indicator tucked neatly at bottom of the hero card
-        HeroBannerIndicators(
-            count = banners.size,
-            activeIndex = pagerState.currentPage,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 9.dp)
-        )
     }
 }
 
@@ -218,13 +302,13 @@ private fun TvHeroBannerCarousel(
     var activeIndex by rememberSaveable(banners.size) { mutableIntStateOf(0) }
     val safeIndex = activeIndex.coerceIn(0, banners.lastIndex)
     val activeItem = banners[safeIndex]
+    val nextItem = if (banners.size > 1) banners[(safeIndex + 1) % banners.size] else null
 
     LaunchedEffect(safeIndex, banners) {
         delay(700L)
         banners.getOrNull(safeIndex)?.let(onActiveBannerSettled)
     }
 
-    val cardShape = RoundedCornerShape(20.dp)
     val docId = remember(activeItem.id, activeItem.title) {
         sanitizeLocalDocId(activeItem.id, activeItem.title)
     }
@@ -233,16 +317,12 @@ private fun TvHeroBannerCarousel(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .height(304.dp)
-            .clip(cardShape)
-            .background(ObsidianCard)
-            .border(1.dp, Color.White.copy(alpha = 0.12f), cardShape)
+            .height(376.dp)
+            .background(ObsidianBackground)
     ) {
-        // Only crossfade the artwork so D-Pad focus on Play / Wishlist / Prev / Next never drops or loops
         Crossfade(
             targetState = activeItem,
-            animationSpec = tween(durationMillis = 220),
+            animationSpec = tween(durationMillis = 240),
             label = "tv_hero_artwork",
             modifier = Modifier.fillMaxSize()
         ) { item ->
@@ -256,289 +336,78 @@ private fun TvHeroBannerCarousel(
             )
         }
 
-        HeroBannerSlideContent(
-            item = activeItem,
-            inWatchlist = inWatchlist,
-            isTvDevice = true,
-            hasMultipleBanners = banners.size > 1,
-            renderBackdropImage = false,
-            onPlayClick = { onPlayClick(activeItem) },
-            onToggleWatchlist = { onToggleWatchlist(activeItem) },
-            playButtonFocusRequester = playButtonFocusRequester,
-            upFocusRequester = upFocusRequester,
-            onPrevBanner = if (banners.size > 1) {
-                { activeIndex = if (safeIndex == 0) banners.lastIndex else safeIndex - 1 }
-            } else {
-                null
-            },
-            onNextBanner = if (banners.size > 1) {
-                { activeIndex = (safeIndex + 1) % banners.size }
-            } else {
-                null
-            }
-        )
-
-        HeroBannerIndicators(
-            count = banners.size,
-            activeIndex = safeIndex,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 9.dp)
-        )
-    }
-}
-
-@Composable
-private fun HeroBannerSlideContent(
-    item: MediaItem,
-    inWatchlist: Boolean,
-    isTvDevice: Boolean,
-    hasMultipleBanners: Boolean,
-    onPlayClick: () -> Unit,
-    onToggleWatchlist: () -> Unit,
-    playButtonFocusRequester: FocusRequester?,
-    upFocusRequester: FocusRequester?,
-    onPrevBanner: (() -> Unit)?,
-    onNextBanner: (() -> Unit)?,
-    renderBackdropImage: Boolean = true
-) {
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (renderBackdropImage) {
-            CinedorPosterImage(
-                primaryUrl = item.backdropUrl.ifBlank { item.posterUrl },
-                fallbackUrl = item.posterUrl,
-                title = item.title,
-                targetWidthPx = if (isTvDevice) 960 else 1080,
-                targetHeightPx = if (isTvDevice) 540 else 600,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-
-        // Clean bottom-weighted cinematic scrim leaving top artwork bright & clear
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Transparent,
-                            0.38f to Color.Transparent,
-                            0.64f to ObsidianBackground.copy(alpha = 0.56f),
-                            0.86f to ObsidianBackground.copy(alpha = 0.88f),
-                            1.0f to ObsidianBackground.copy(alpha = 0.96f)
-                        )
-                    )
-                )
+                .background(HeroTopHeaderScrim)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(HeroBottomMeltScrim)
         )
 
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(
-                    start = 16.dp,
-                    end = 16.dp,
-                    bottom = if (hasMultipleBanners) 24.dp else 14.dp
-                )
+                .padding(horizontal = 20.dp, vertical = 12.dp)
         ) {
-            // Compact Editorial Metadata Row
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.42f))
-                        .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 7.dp, vertical = 2.5.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(CinemaRed)
-                    )
-                    Text(
-                        text = item.mediaType.label.uppercase(),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.sp,
-                            letterSpacing = 0.8.sp
-                        ),
-                        color = PureWhite
-                    )
-                }
-
-                if (item.rating.isNotBlank()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Star,
-                            contentDescription = null,
-                            tint = CinemaGold,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = item.rating,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.5.sp
-                            ),
-                            color = PureWhite
-                        )
-                    }
-                }
-
-                val metaTail = listOfNotNull(
-                    item.year.takeIf { it.isNotBlank() },
-                    item.genres.firstOrNull()?.takeIf { it.isNotBlank() }
-                ).joinToString(" • ")
-
-                if (metaTail.isNotBlank()) {
-                    Text(
-                        text = if (item.rating.isNotBlank()) "• $metaTail" else metaTail,
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp),
-                        color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
             Text(
-                text = item.title,
-                style = MaterialTheme.typography.headlineSmall.copy(
+                text = activeItem.title,
+                style = MaterialTheme.typography.displaySmall.copy(
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = if (isTvDevice) 24.sp else 20.5.sp,
-                    lineHeight = if (isTvDevice) 28.sp else 24.sp,
-                    letterSpacing = (-0.4).sp
+                    fontSize = 30.sp,
+                    lineHeight = 34.sp,
+                    letterSpacing = (-0.6).sp
                 ),
                 color = PureWhite,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // Flagship Action Row: CinemaRed Primary Play CTA + Translucent Glass Wishlist Pill (+ TV Prev/Next pills)
-            val buttonHeight = if (isTvDevice) 46.dp else 42.dp
-            val buttonRadius = RoundedCornerShape(12.dp)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1.15f)
-                        .minimumInteractiveComponentSize()
-                        .height(buttonHeight)
-                        .clip(buttonRadius)
-                        .background(CinemaRed)
-                        .then(
-                            if (playButtonFocusRequester != null) {
-                                Modifier.focusRequester(playButtonFocusRequester)
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .then(
-                            if (upFocusRequester != null) {
-                                Modifier.focusProperties { up = upFocusRequester }
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .tvFocusHighlight(buttonRadius, PureWhite)
-                        .clickable(onClick = onPlayClick)
-                        .testTag("hero_play_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            tint = PureWhite,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = stringResource(R.string.play_now),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.5.sp
-                            ),
-                            color = PureWhite
-                        )
+                HeroPeekingMiniCard(
+                    item = activeItem,
+                    inWatchlist = inWatchlist,
+                    isActive = true,
+                    onPlayClick = { onPlayClick(activeItem) },
+                    onToggleWatchlist = { onToggleWatchlist(activeItem) },
+                    playButtonFocusRequester = playButtonFocusRequester,
+                    upFocusRequester = upFocusRequester,
+                    modifier = Modifier.width(360.dp)
+                )
+
+                if (nextItem != null) {
+                    val nextDocId = remember(nextItem.id, nextItem.title) {
+                        sanitizeLocalDocId(nextItem.id, nextItem.title)
                     }
+                    val nextInWatchlist = watchlistIds.contains(nextItem.id) || watchlistIds.contains(nextDocId)
+                    HeroPeekingMiniCard(
+                        item = nextItem,
+                        inWatchlist = nextInWatchlist,
+                        isActive = false,
+                        onPlayClick = { activeIndex = (safeIndex + 1) % banners.size },
+                        onToggleWatchlist = { onToggleWatchlist(nextItem) },
+                        playButtonFocusRequester = null,
+                        upFocusRequester = upFocusRequester,
+                        modifier = Modifier.width(300.dp)
+                    )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .height(buttonHeight)
-                        .clip(buttonRadius)
-                        .background(if (inWatchlist) CinemaTintedSurface else Color.Black.copy(alpha = 0.46f))
-                        .border(
-                            width = if (inWatchlist) 1.2.dp else 0.9.dp,
-                            color = if (inWatchlist) CinemaRed else Color.White.copy(alpha = 0.24f),
-                            shape = buttonRadius
-                        )
-                        .then(
-                            if (upFocusRequester != null) {
-                                Modifier.focusProperties { up = upFocusRequester }
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .tvFocusHighlight(buttonRadius, CinemaRed)
-                        .clickable(onClick = onToggleWatchlist)
-                        .testTag("hero_watchlist_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = if (inWatchlist) CinedorIcons.Bookmark else CinedorIcons.BookmarkBorder,
-                            contentDescription = null,
-                            tint = if (inWatchlist) CinemaRed else PureWhite,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = if (inWatchlist) "Saved" else "Wishlist",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.5.sp
-                            ),
-                            color = PureWhite,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                Spacer(modifier = Modifier.weight(1f))
 
-                if (isTvDevice && onPrevBanner != null && onNextBanner != null) {
+                if (banners.size > 1) {
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(buttonHeight)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.48f))
-                            .border(0.9.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                            .size(44.dp)
                             .then(
                                 if (upFocusRequester != null) {
                                     Modifier.focusProperties { up = upFocusRequester }
@@ -547,7 +416,11 @@ private fun HeroBannerSlideContent(
                                 }
                             )
                             .tvFocusHighlight(CircleShape, PureWhite)
-                            .clickable(onClick = onPrevBanner)
+                            .cinemaClickable(shape = CircleShape) {
+                                activeIndex = if (safeIndex == 0) banners.lastIndex else safeIndex - 1
+                            }
+                            .background(Color.White.copy(alpha = 0.12f), CircleShape)
+                            .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape)
                             .testTag("hero_tv_prev_button"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -562,10 +435,7 @@ private fun HeroBannerSlideContent(
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(buttonHeight)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.48f))
-                            .border(0.9.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                            .size(44.dp)
                             .then(
                                 if (upFocusRequester != null) {
                                     Modifier.focusProperties { up = upFocusRequester }
@@ -574,7 +444,11 @@ private fun HeroBannerSlideContent(
                                 }
                             )
                             .tvFocusHighlight(CircleShape, PureWhite)
-                            .clickable(onClick = onNextBanner)
+                            .cinemaClickable(shape = CircleShape) {
+                                activeIndex = (safeIndex + 1) % banners.size
+                            }
+                            .background(Color.White.copy(alpha = 0.12f), CircleShape)
+                            .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape)
                             .testTag("hero_tv_next_button"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -592,31 +466,165 @@ private fun HeroBannerSlideContent(
 }
 
 @Composable
-private fun HeroBannerIndicators(
-    count: Int,
-    activeIndex: Int,
+private fun HeroPeekingMiniCard(
+    item: MediaItem,
+    inWatchlist: Boolean,
+    isActive: Boolean,
+    onPlayClick: () -> Unit,
+    onToggleWatchlist: () -> Unit,
+    playButtonFocusRequester: FocusRequester?,
+    upFocusRequester: FocusRequester?,
     modifier: Modifier = Modifier
 ) {
-    if (count <= 1) return
+    val metaLine = remember(item.year, item.genres, item.mediaType) {
+        buildList {
+            if (item.year.isNotBlank()) add(item.year)
+            val firstGenre = item.genres.firstOrNull()?.takeIf { it.isNotBlank() }
+            if (firstGenre != null) add(firstGenre) else add(item.mediaType.label)
+        }.joinToString(" • ")
+    }
+
     Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = modifier
+            .height(78.dp)
+            .then(
+                if (playButtonFocusRequester != null) {
+                    Modifier.focusRequester(playButtonFocusRequester)
+                } else {
+                    Modifier
+                }
+            )
+            .then(
+                if (upFocusRequester != null) {
+                    Modifier.focusProperties { up = upFocusRequester }
+                } else {
+                    Modifier
+                }
+            )
+            .tvFocusHighlight(HeroMiniCardShape, PureWhite)
+            .cinemaClickable(shape = HeroMiniCardShape, pressedScale = 0.97f, onClick = onPlayClick)
+            .background(
+                color = if (isActive) HeroMiniCardBg else HeroMiniCardInactiveBg,
+                shape = HeroMiniCardShape
+            )
+            .border(
+                width = if (isActive) 0.85.dp else 0.6.dp,
+                brush = HeroMiniCardBorderBrush,
+                shape = HeroMiniCardShape
+            )
+            .padding(horizontal = 9.dp, vertical = 7.dp)
+            .testTag("hero_play_button"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        repeat(count) { index ->
-            val active = activeIndex == index
-            val dotWidth by animateDpAsState(
-                targetValue = if (active) 20.dp else 5.dp,
-                label = "hero_dot_width_$index"
+        // Left vertical mini poster thumbnail
+        Box(
+            modifier = Modifier
+                .width(46.dp)
+                .height(64.dp)
+                .clip(HeroMiniPosterShape)
+                .background(ObsidianCard)
+                .border(0.5.dp, Color.White.copy(alpha = 0.16f), HeroMiniPosterShape)
+        ) {
+            CinedorPosterImage(
+                primaryUrl = item.posterUrl.ifBlank { item.backdropUrl },
+                fallbackUrl = item.backdropUrl,
+                title = item.title,
+                targetWidthPx = 160,
+                targetHeightPx = 240,
+                showTitleOnError = false,
+                modifier = Modifier.fillMaxSize()
             )
-            Box(
-                modifier = Modifier
-                    .height(4.dp)
-                    .width(dotWidth)
-                    .clip(CircleShape)
-                    .background(
-                        if (active) CinemaRed else Color.White.copy(alpha = 0.34f)
+        }
+
+        Spacer(modifier = Modifier.width(10.dp))
+
+        // Center Title + Year/Genre/Rating Metadata
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.5.sp,
+                    lineHeight = 17.sp
+                ),
+                color = PureWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (item.rating.isNotBlank()) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        tint = CinemaGold,
+                        modifier = Modifier.size(12.dp)
                     )
+                    Text(
+                        text = item.rating,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        ),
+                        color = PureWhite
+                    )
+                }
+                if (metaLine.isNotBlank()) {
+                    Text(
+                        text = if (item.rating.isNotBlank()) "• $metaLine" else metaLine,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Subtle Wishlist Bookmark icon button (48dp touch target)
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(36.dp)
+                .cinemaClickable(shape = CircleShape, pressedScale = 0.90f, onClick = onToggleWatchlist)
+                .testTag("hero_watchlist_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (inWatchlist) CinedorIcons.Bookmark else CinedorIcons.BookmarkBorder,
+                contentDescription = if (inWatchlist) "Saved" else "Add to Wishlist",
+                tint = if (inWatchlist) PureWhite else PureWhite.copy(alpha = 0.65f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.width(2.dp))
+
+        // Luxury Pure-White circular Play orb with pitch-black icon (Apple TV+ / Cinema Noir contrast)
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(PureWhite)
+                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = "Play ${item.title}",
+                tint = OnPureWhite,
+                modifier = Modifier.size(21.dp)
             )
         }
     }

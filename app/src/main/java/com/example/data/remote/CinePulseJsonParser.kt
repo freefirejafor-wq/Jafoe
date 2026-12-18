@@ -1632,12 +1632,47 @@ object CinePulseJsonParser {
             return ""
         }
 
+        fun formatReadableSize(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) return ""
+            val bytes = trimmed.toLongOrNull() ?: return trimmed
+            if (bytes <= 0L) return ""
+            val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+            if (gb >= 1.0) return String.format(java.util.Locale.US, "%.1f GB", gb)
+            val mb = bytes / (1024.0 * 1024.0)
+            return if (mb >= 1.0) "${mb.toInt()} MB" else ""
+        }
+
+        fun normalizeQualityString(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) return ""
+            val maxNum = Regex("(\\d{3,4})").findAll(trimmed)
+                .mapNotNull { it.groupValues.getOrNull(1)?.toIntOrNull() }
+                .maxOrNull()
+            return when {
+                maxNum != null && maxNum >= 2160 -> "4K 2160p"
+                maxNum != null && maxNum >= 1440 -> "2K 1440p"
+                maxNum != null && maxNum >= 1000 -> "1080p"
+                maxNum != null && maxNum >= 700 -> "720p"
+                maxNum != null && maxNum >= 460 -> "480p"
+                maxNum != null && maxNum >= 300 -> "360p"
+                trimmed.all(Char::isDigit) -> "${trimmed}p"
+                else -> trimmed
+            }
+        }
+
         fun extractHeaders(obj: JSONObject): Map<String, String> {
             val map = LinkedHashMap<String, String>()
             val rootRef = data.firstNonBlank("referer", "Referer")
             if (rootRef.startsWith("http")) map["Referer"] = rootRef
             val objRef = obj.firstNonBlank("referer", "Referer")
             if (objRef.startsWith("http")) map["Referer"] = objRef
+            val signCookie = obj.firstNonBlank("signCookie")
+            val signHeaderKey = obj.firstNonBlank("signHeaderKey")
+            if (signCookie.isNotBlank()) {
+                val headerName = signHeaderKey.ifBlank { "X-MB-Token" }
+                map[headerName] = signCookie
+            }
             val hObj = obj.optJSONObject("headers") ?: data.optJSONObject("headers")
             if (hObj != null) {
                 val keys = hObj.keys()
@@ -1669,7 +1704,7 @@ object CinePulseJsonParser {
                     else -> "MP4"
                 }
             }
-            val cleanQuality = quality.ifBlank { "HD" }
+            val cleanQuality = normalizeQualityString(quality).ifBlank { "HD" }
             val cleanLabel = com.example.data.model.BrandSanitizer.cleanStreamLabel(
                 raw = label,
                 quality = cleanQuality,
@@ -1683,21 +1718,39 @@ object CinePulseJsonParser {
                     url = url,
                     format = resolvedFormat,
                     audioLanguage = audio,
-                    sizeText = size,
+                    sizeText = formatReadableSize(size),
                     headers = headers
                 )
             )
         }
 
-        fun parseArray(arr: JSONArray, sourceTag: String = "") {
+        fun parseArray(arr: JSONArray, sourceTag: String = "", defaultFormat: String = "") {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val quality = obj.firstNonBlank("resolutions", "resolution", "quality", "label", "name")
-                    .let { if (it.all(Char::isDigit) && it.isNotBlank()) "${it}p" else it }
+                if (obj.optBoolean("vipLocked", false) && obj.firstNonBlank("url", "streamUrl", "playUrl").isBlank()) {
+                    continue
+                }
+                val rawQuality = obj.firstNonBlank("resolutions", "resolution", "quality", "label", "name")
+                val quality = normalizeQualityString(rawQuality)
                 val audio = obj.firstNonBlank("audio", "language", "lanName", "dub")
-                val baseLabel = listOf(quality, audio, sourceTag).filter { it.isNotBlank() }.joinToString(" • ")
+                val format = obj.firstNonBlank("format", "type").ifBlank { defaultFormat }
+                val codecRaw = obj.firstNonBlank("codecName", "codec").lowercase()
+                val codecTag = when {
+                    "hevc" in codecRaw || "265" in codecRaw -> "HEVC"
+                    "av1" in codecRaw || "av01" in codecRaw -> "AV1"
+                    else -> ""
+                }
+                val adaptiveTag = when {
+                    format.equals("DASH", ignoreCase = true) -> "Adaptive DASH"
+                    format.equals("HLS", ignoreCase = true) -> "Adaptive HLS"
+                    quality.startsWith("4K", ignoreCase = true) -> "Ultra HD"
+                    else -> ""
+                }
+                val baseLabel = listOf(quality, adaptiveTag, codecTag, audio, sourceTag)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .joinToString(" • ")
                 val streamId = obj.firstNonBlank("id", "streamId")
-                val format = obj.firstNonBlank("format", "type")
                 val size = obj.firstNonBlank("size", "fileSize")
                 val headers = extractHeaders(obj)
 
@@ -1734,6 +1787,9 @@ object CinePulseJsonParser {
         listOf("streams", "processedSources", "sources", "links", "downloads", "qualities", "urls", "files", "items").forEach { k ->
             data.optJSONArray(k)?.let { parseArray(it) }
         }
+        // MovieBox Adaptive HEVC DASH & HLS servers (authenticated via signHeaderKey/X-MB-Token)
+        data.optJSONArray("dash")?.let { parseArray(it, defaultFormat = "DASH") }
+        data.optJSONArray("hls")?.let { parseArray(it, defaultFormat = "HLS") }
 
         listOf("moviebox" to "Server 1", "movielinkbd" to "Server 2").forEach { (srcKey, tag) ->
             val sub = data.optJSONObject(srcKey)
@@ -1741,6 +1797,8 @@ object CinePulseJsonParser {
                 listOf("streams", "processedSources", "sources", "links", "urls").forEach { k ->
                     sub.optJSONArray(k)?.let { parseArray(it, tag) }
                 }
+                sub.optJSONArray("dash")?.let { parseArray(it, tag, defaultFormat = "DASH") }
+                sub.optJSONArray("hls")?.let { parseArray(it, tag, defaultFormat = "HLS") }
                 val proxy = sub.firstNonBlank("proxyUrl", "proxy", "streamProxy")
                 if (proxy.isNotBlank()) {
                     addStream(proxy, "HD", "$tag • Fast Proxy", "${srcKey}_proxy", "", "", "", extractHeaders(sub))
@@ -1764,10 +1822,13 @@ object CinePulseJsonParser {
 
         return out.sortedWith(
             compareByDescending<StreamOption> {
+                Regex("(\\d{3,4})").find(it.quality)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: if (it.quality.contains("4k", ignoreCase = true)) 2160 else 720
+            }.thenByDescending {
+                it.format.equals("MP4", ignoreCase = true) || it.format.equals("DASH", ignoreCase = true)
+            }.thenByDescending {
                 it.label.contains("Proxy", ignoreCase = true) ||
                     (workerBaseUrl.isNotBlank() && it.url.startsWith(workerBaseUrl))
-            }.thenByDescending {
-                Regex("(\\d{3,4})").find(it.quality)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 720
             }
         )
     }

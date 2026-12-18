@@ -179,7 +179,7 @@ internal fun VerticalEdgeMeterHud(
             modifier = Modifier
                 .width(if (isFullscreen) 46.dp else 40.dp)
                 .clip(RoundedCornerShape(23.dp))
-                .background(Color(0xDE0B0B0E))
+                .background(Color(0xE6000000))
                 .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(23.dp))
                 .padding(vertical = if (isFullscreen) 11.dp else 8.dp, horizontal = 6.dp)
                 .testTag(if (isBrightness) "player_brightness_hud" else "player_volume_hud"),
@@ -301,7 +301,7 @@ internal fun GestureSeekPreviewHud(
         Column(
             modifier = Modifier
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xE60B0B0E))
+                .background(Color(0xEB000000))
                 .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
                 .padding(horizontal = 18.dp, vertical = 12.dp)
                 .testTag("player_gesture_seek_hud"),
@@ -362,7 +362,7 @@ internal fun GestureSeekPreviewHud(
                 val fillW = (size.width * fraction).coerceIn(0f, size.width)
                 if (fillW > 0f) {
                     drawRoundRect(
-                        color = CinemaRed,
+                        color = PureWhite,
                         topLeft = Offset.Zero,
                         size = Size(fillW, size.height),
                         cornerRadius = corner
@@ -389,7 +389,7 @@ internal fun SpeedBoostHoldPill(
     ) {
         Surface(
             shape = CircleShape,
-            color = Color(0xE60B0B0E),
+            color = Color(0xEB000000),
             modifier = Modifier
                 .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                 .testTag("player_2x_boost_pill")
@@ -402,7 +402,7 @@ internal fun SpeedBoostHoldPill(
                 Icon(
                     imageVector = CinedorIcons.FastForward,
                     contentDescription = "2x speed boost",
-                    tint = CinemaRed,
+                    tint = PureWhite,
                     modifier = Modifier.size(17.dp)
                 )
                 Text(
@@ -561,7 +561,7 @@ internal fun SmartPlayerSettingsDrawer(
         ) {
             Surface(
                 shape = RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp),
-                color = Color(0xF5111114),
+                color = Color(0xF6080808),
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()

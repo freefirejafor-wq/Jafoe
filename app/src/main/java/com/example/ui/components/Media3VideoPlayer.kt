@@ -104,6 +104,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -627,30 +628,35 @@ private fun buildConfiguredMediaItem(
     // Keep ExoPlayer MediaItem purely video/audio so external subtitles NEVER stall startup
     // or force player.prepare() buffer resets when Bangla subtitles finish translating.
     val itemBuilder = MediaItem.Builder().setUri(Uri.parse(activeProfile.url))
+    val isLiveFormat = stream.format.equals("LIVE", ignoreCase = true)
     when {
         stream.format.equals("HLS", ignoreCase = true) ||
-            stream.format.equals("LIVE", ignoreCase = true) ||
+            isLiveFormat ||
             activeProfile.url.contains(".m3u8", ignoreCase = true) ||
             activeProfile.url.contains("/hls/", ignoreCase = true) -> {
             itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
-            itemBuilder.setLiveConfiguration(
-                MediaItem.LiveConfiguration.Builder()
-                    .setTargetOffsetMs(4_000L)
-                    .setMinPlaybackSpeed(0.97f)
-                    .setMaxPlaybackSpeed(1.03f)
-                    .build()
-            )
+            if (isLiveFormat) {
+                itemBuilder.setLiveConfiguration(
+                    MediaItem.LiveConfiguration.Builder()
+                        .setTargetOffsetMs(4_000L)
+                        .setMinPlaybackSpeed(0.97f)
+                        .setMaxPlaybackSpeed(1.03f)
+                        .build()
+                )
+            }
         }
         stream.format.equals("DASH", ignoreCase = true) ||
             activeProfile.url.contains(".mpd", ignoreCase = true) -> {
             itemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
-            itemBuilder.setLiveConfiguration(
-                MediaItem.LiveConfiguration.Builder()
-                    .setTargetOffsetMs(4_000L)
-                    .setMinPlaybackSpeed(0.97f)
-                    .setMaxPlaybackSpeed(1.03f)
-                    .build()
-            )
+            if (isLiveFormat) {
+                itemBuilder.setLiveConfiguration(
+                    MediaItem.LiveConfiguration.Builder()
+                        .setTargetOffsetMs(4_000L)
+                        .setMinPlaybackSpeed(0.97f)
+                        .setMaxPlaybackSpeed(1.03f)
+                        .build()
+                )
+            }
         }
     }
     return itemBuilder.build()
@@ -964,12 +970,18 @@ fun CinePulseVideoPlayer(
                 .setEnableDecoderFallback(true)
                 .setMediaCodecSelector(hwPreferredSelector)
 
-            // Constrain adaptive HLS/DASH variants to device hardware-supported resolution (MediaCodecList)
+            // Unlock full hardware-supported resolution (up to 4K 2160p) + high initial bitrate so
+            // adaptive HLS (4.93 Mbps 1080p) and MovieBox HEVC DASH start sharp immediately instead of 480p.
             val hwProfile = HardwareCodecCapabilities.profile
+            val highQualityBandwidthMeter = DefaultBandwidthMeter.Builder(context)
+                .setInitialBitrateEstimate(8_000_000L)
+                .build()
             val trackSelector = DefaultTrackSelector(context).apply {
                 setParameters(
                     buildUponParameters()
                         .setMaxVideoSize(hwProfile.maxHardwareWidth, hwProfile.maxHardwareHeight)
+                        .setViewportSize(hwProfile.maxHardwareWidth, hwProfile.maxHardwareHeight, true)
+                        .setMaxVideoBitrate(Int.MAX_VALUE)
                         .setAllowVideoMixedMimeTypeAdaptiveness(true)
                         .setAllowAudioMixedMimeTypeAdaptiveness(true)
                         .setExceedRendererCapabilitiesIfNecessary(false)
@@ -985,6 +997,7 @@ fun CinePulseVideoPlayer(
             ExoPlayer.Builder(context, renderersFactory)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setTrackSelector(trackSelector)
+                .setBandwidthMeter(highQualityBandwidthMeter)
                 .setLoadControl(fastLoadControl)
                 .setAudioAttributes(mediaAudioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
@@ -1538,9 +1551,9 @@ fun CinePulseVideoPlayer(
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color(0xF809090B),
-                                    Color(0xEE09090B),
-                                    Color(0xFA09090B)
+                                    Color(0xF8000000),
+                                    Color(0xEE000000),
+                                    Color(0xFA000000)
                                 )
                             )
                         )
@@ -1805,7 +1818,7 @@ fun CinePulseVideoPlayer(
                 if (slowNetworkHint && lighterFallback != null && !isInPipMode) {
                     Surface(
                         shape = CircleShape,
-                        color = Color(0xD909090B),
+                        color = Color(0xDF000000),
                         modifier = Modifier
                             .border(0.75.dp, GlassHairline, CircleShape)
                             .tvFocusHighlight(CircleShape)
@@ -2219,7 +2232,7 @@ fun CinePulseVideoPlayer(
                             }
                         )
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (subtitlePillBg) Color(0xD9090C12) else Color.Transparent)
+                        .background(if (subtitlePillBg) Color(0xDF000000) else Color.Transparent)
                         .padding(horizontal = 12.dp, vertical = 5.dp)
                 ) {
                     Text(

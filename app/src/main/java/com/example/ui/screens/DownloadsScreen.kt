@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +70,8 @@ import com.example.data.model.MediaItem
 import com.example.ui.components.CinedorPosterImage
 import com.example.ui.components.PosterCard
 import com.example.ui.components.SectionHeaderRow
+import com.example.ui.components.isAndroidTvDevice
+import com.example.ui.components.rememberPosterGridColumns
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaRed
@@ -126,8 +129,10 @@ fun DownloadsScreen(
         }
     }
 
-    val recommendedRows = remember(forYouRecommendations) {
-        forYouRecommendations.take(9).chunked(3)
+    val context = LocalContext.current
+    val gridColumns = rememberPosterGridColumns(remember(context) { context.isAndroidTvDevice() })
+    val recommendedRows = remember(forYouRecommendations, gridColumns) {
+        forYouRecommendations.take(gridColumns * 3).chunked(gridColumns)
     }
 
     LazyColumn(
@@ -136,7 +141,7 @@ fun DownloadsScreen(
             .background(ObsidianBackground)
             .statusBarsPadding()
             .testTag("downloads_screen"),
-        contentPadding = PaddingValues(bottom = 88.dp)
+        contentPadding = PaddingValues(bottom = 108.dp)
     ) {
         item(key = "downloads_top_bar") {
             Row(
@@ -260,7 +265,7 @@ fun DownloadsScreen(
                         Spacer(modifier = Modifier.height(10.dp))
                         LinearProgressIndicator(
                             progress = { usedRatio },
-                            color = CinemaRed,
+                            color = PureWhite,
                             trackColor = ObsidianSurfaceVariant,
                             strokeCap = StrokeCap.Round,
                             modifier = Modifier
@@ -292,13 +297,13 @@ fun DownloadsScreen(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (selected) CinemaTintedSurface else ObsidianCard)
+                            .background(if (selected) PureWhite else ObsidianCard)
                             .border(
-                                width = if (selected) 1.3.dp else 1.dp,
-                                color = if (selected) CinemaRed else ObsidianBorder,
+                                width = if (selected) 1.3.dp else 0.9.dp,
+                                color = if (selected) PureWhite else ObsidianBorder,
                                 shape = RoundedCornerShape(14.dp)
                             )
-                            .tvFocusHighlight(RoundedCornerShape(14.dp), CinemaRed)
+                            .tvFocusHighlight(RoundedCornerShape(14.dp), PureWhite)
                             .clickable { selectedFilter = idx }
                             .padding(horizontal = 15.dp, vertical = 8.dp)
                             .testTag("downloads_filter_$idx"),
@@ -310,7 +315,7 @@ fun DownloadsScreen(
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 fontSize = 13.sp
                             ),
-                            color = if (selected) PureWhite else TextSecondary
+                            color = if (selected) Color.Black else TextSecondary
                         )
                     }
                 }
@@ -411,7 +416,7 @@ fun DownloadsScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    repeat(3 - rowItems.size) {
+                    repeat(gridColumns - rowItems.size) {
                         Spacer(modifier = Modifier.weight(1f))
                     }
                 }

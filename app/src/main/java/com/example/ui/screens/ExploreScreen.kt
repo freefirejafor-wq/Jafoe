@@ -86,6 +86,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import com.example.ui.components.isAndroidTvDevice
+import com.example.ui.components.rememberPosterGridColumns
 import com.example.ui.components.tvFocusHighlight
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -171,6 +172,7 @@ fun ExploreScreen(
     val firstResultFocusRequester = remember { FocusRequester() }
     val context = LocalContext.current
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
+    val gridColumns = rememberPosterGridColumns(isTvDevice)
     val scope = rememberCoroutineScope()
 
     val isShowingResults = state.hasSubmittedSearch ||
@@ -301,7 +303,7 @@ fun ExploreScreen(
                     .background(ObsidianCard)
                     .border(
                         width = if (state.query.isNotEmpty()) 1.2.dp else 1.dp,
-                        color = if (state.query.isNotEmpty()) CinemaRed.copy(alpha = 0.75f) else ObsidianBorder,
+                        color = if (state.query.isNotEmpty()) PureWhite.copy(alpha = 0.65f) else ObsidianBorder,
                         shape = RoundedCornerShape(14.dp)
                     )
                     .padding(start = 13.dp, end = 6.dp),
@@ -407,7 +409,7 @@ fun ExploreScreen(
                             .clip(RoundedCornerShape(8.dp))
                             .background(PureWhite)
                             .then(if (isTvDevice) Modifier.focusProperties { up = FocusRequester.Cancel } else Modifier)
-                            .tvFocusHighlight(RoundedCornerShape(8.dp), CinemaRed)
+                            .tvFocusHighlight(RoundedCornerShape(8.dp), PureWhite)
                             .clickable {
                                 if (!isTvDevice) focusManager.clearFocus()
                                 onExecuteSearch(state.query)
@@ -436,7 +438,7 @@ fun ExploreScreen(
                         RoundedCornerShape(12.dp)
                     )
                     .then(if (isTvDevice) Modifier.focusProperties { up = FocusRequester.Cancel } else Modifier)
-                    .tvFocusHighlight(RoundedCornerShape(12.dp), CinemaRed)
+                    .tvFocusHighlight(RoundedCornerShape(12.dp), PureWhite)
                     .clickable { showFilterSheet = true }
                     .testTag("explore_filter_button"),
                 contentAlignment = Alignment.Center
@@ -515,7 +517,7 @@ fun ExploreScreen(
         LazyColumn(
             state = bodyListState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 88.dp)
+            contentPadding = PaddingValues(bottom = 108.dp)
         ) {
             val showLiveSuggestions = state.query.isNotBlank() && !state.hasSubmittedSearch &&
                 (state.suggestedMovies.isNotEmpty() || state.suggestions.isNotEmpty() || state.isSuggestLoading)
@@ -561,7 +563,7 @@ fun ExploreScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
-                                            .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
+                                            .tvFocusHighlight(RoundedCornerShape(10.dp), PureWhite)
                                             .clickable {
                                                 if (!isTvDevice) focusManager.clearFocus()
                                                 onOpenMedia(movie)
@@ -645,7 +647,7 @@ fun ExploreScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
-                                            .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
+                                            .tvFocusHighlight(RoundedCornerShape(10.dp), PureWhite)
                                             .clickable { triggerSearchAction(suggestion) }
                                             .padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -842,7 +844,7 @@ fun ExploreScreen(
                                                     .weight(1f)
                                                     .border(0.75.dp, GlassSoftRim, RoundedCornerShape(12.dp))
                                                     .clip(RoundedCornerShape(12.dp))
-                                                    .tvFocusHighlight(RoundedCornerShape(12.dp), CinemaRed)
+                                                    .tvFocusHighlight(RoundedCornerShape(12.dp), PureWhite)
                                                     .clickable { triggerSearchAction(hot) }
                                             ) {
                                                 Row(
@@ -903,7 +905,7 @@ fun ExploreScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .tvFocusHighlight(RoundedCornerShape(8.dp), CinemaRed)
+                                    .tvFocusHighlight(RoundedCornerShape(8.dp), PureWhite)
                                     .clickable {
                                         selectedChartIndex = idx
                                         programmaticChartScroll = true
@@ -980,7 +982,7 @@ fun ExploreScreen(
                                         if (selected) PureWhite else GlassSoftRim,
                                         RoundedCornerShape(10.dp)
                                     )
-                                    .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
+                                    .tvFocusHighlight(RoundedCornerShape(10.dp), PureWhite)
                                     .clickable {
                                         if (selected) onSelectPlatform(null, "All") else onSelectPlatform(key, label)
                                     }
@@ -1020,7 +1022,7 @@ fun ExploreScreen(
                                                 if (isGroupSelected) PureWhite else GlassSoftRim,
                                                 CircleShape
                                             )
-                                            .tvFocusHighlight(CircleShape, CinemaRed)
+                                            .tvFocusHighlight(CircleShape, PureWhite)
                                             .clickable { onSelectCategoryGroup(group) }
                                             .padding(horizontal = 13.dp, vertical = 7.dp)
                                     ) {
@@ -1054,7 +1056,7 @@ fun ExploreScreen(
                                             if (selected) PureWhite else GlassSoftRim,
                                             RoundedCornerShape(10.dp)
                                         )
-                                        .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
+                                        .tvFocusHighlight(RoundedCornerShape(10.dp), PureWhite)
                                         .clickable { onSelectCategoryChip(chip) }
                                         .padding(horizontal = 13.dp, vertical = 8.dp)
                                 ) {
@@ -1095,7 +1097,7 @@ fun ExploreScreen(
                                         if (selected) PureWhite else GlassSoftRim,
                                         RoundedCornerShape(10.dp)
                                     )
-                                    .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
+                                    .tvFocusHighlight(RoundedCornerShape(10.dp), PureWhite)
                                     .clickable { onUpdateFilter(null, genre, null) }
                                     .padding(horizontal = 13.dp, vertical = 8.dp)
                             ) {
@@ -1126,7 +1128,7 @@ fun ExploreScreen(
                                         if (selected) PureWhite else GlassSoftRim,
                                         RoundedCornerShape(10.dp)
                                     )
-                                    .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
+                                    .tvFocusHighlight(RoundedCornerShape(10.dp), PureWhite)
                                     .clickable { onUpdateFilter(null, null, year) }
                                     .padding(horizontal = 13.dp, vertical = 8.dp)
                             ) {
@@ -1166,7 +1168,7 @@ fun ExploreScreen(
                             modifier = Modifier
                                 .border(0.9.dp, GlassHairline, CircleShape)
                                 .focusRequester(resultsAnchorFocusRequester)
-                                .tvFocusHighlight(CircleShape, CinemaRed)
+                                .tvFocusHighlight(CircleShape, PureWhite)
                                 .clickable(onClick = onResetSearchHub)
                                 .testTag("reset_search_results_chip")
                         ) {
@@ -1228,7 +1230,7 @@ fun ExploreScreen(
                                             },
                                             shape = CircleShape
                                         )
-                                        .tvFocusHighlight(CircleShape, CinemaRed)
+                                        .tvFocusHighlight(CircleShape, PureWhite)
                                         .clickable { onSelectSearchScope(scopeKey) }
                                         .padding(horizontal = 14.dp, vertical = 7.dp)
                                         .testTag("search_scope_$scopeKey")
@@ -1294,7 +1296,7 @@ fun ExploreScreen(
                                 )
                             }
                         } else {
-                            val rows = filteredList.chunked(3)
+                            val rows = filteredList.chunked(gridColumns)
                             itemsIndexed(
                                 rows,
                                 key = { idx, row -> "res_${idx}_${row.firstOrNull()?.id.orEmpty()}" }
@@ -1333,7 +1335,7 @@ fun ExploreScreen(
                                                 )
                                         )
                                     }
-                                    repeat(3 - rowItems.size) {
+                                    repeat(gridColumns - rowItems.size) {
                                         Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
@@ -1363,7 +1365,7 @@ fun ExploreScreen(
                                                         Modifier
                                                     }
                                                 )
-                                                .tvFocusHighlight(CircleShape, CinemaRed)
+                                                .tvFocusHighlight(CircleShape, PureWhite)
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
@@ -1583,7 +1585,7 @@ private fun FilterSheetPill(
                 if (selected) PureWhite else GlassSoftRim,
                 CircleShape
             )
-            .tvFocusHighlight(CircleShape, CinemaRed)
+            .tvFocusHighlight(CircleShape, PureWhite)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
@@ -1609,7 +1611,7 @@ private fun SearchTagChip(
         modifier = modifier
             .border(0.8.dp, GlassSoftRim, CircleShape)
             .clip(CircleShape)
-            .tvFocusHighlight(CircleShape, CinemaRed)
+            .tvFocusHighlight(CircleShape, PureWhite)
             .clickable(onClick = onClick)
     ) {
         Text(
@@ -1687,7 +1689,7 @@ private fun RankedChartItemRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
+            .tvFocusHighlight(RoundedCornerShape(10.dp), PureWhite)
             .clickable(onClick = onClick)
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically

@@ -150,9 +150,9 @@ object HardwareCodecCapabilities {
     }
 
     /**
-     * Ranks candidate streams by hardware compatibility, crisp resolution (prefers 1080p on 1080p+ hardware,
-     * 4K when preferred & supported, safely caps to 720p on older devices), HLS/adaptive efficiency,
-     * and persistent ServerHealthScorer score.
+     * Ranks candidate streams by hardware compatibility, sharpest resolution (unlocks true 4K 2160p
+     * on 4K-capable phones & TVs in Auto/4K mode, falls back cleanly to 1080p -> 720p),
+     * adaptive efficiency, and persistent ServerHealthScorer score.
      */
     fun rankStreamsForDevice(
         streams: List<StreamOption>,
@@ -170,11 +170,12 @@ object HardwareCodecCapabilities {
             pref.contains("480") -> 480
             pref.contains("360") -> 360
             isAuto -> when {
-                isTvDevice && p.maxHardwareHeight >= 2160 -> 1080
+                p.maxHardwareHeight >= 2160 -> 2160
+                p.maxHardwareHeight >= 1440 -> 1440
                 p.maxHardwareHeight >= 1080 -> 1080
                 else -> 720
             }
-            else -> minOf(1080, p.maxHardwareHeight)
+            else -> minOf(2160, p.maxHardwareHeight)
         }
 
         return streams.sortedByDescending { opt ->
@@ -187,17 +188,24 @@ object HardwareCodecCapabilities {
                 opt.url.contains(".mpd", ignoreCase = true)
 
             var score = health.toDouble()
-            if (smooth) score += 60.0 else score -= 80.0
-            // Strong match for target crisp resolution without overshooting hardware limits
+            if (smooth) score += 80.0 else score -= 90.0
+
+            // Strictly tiered resolution scoring up to targetHeight so 4K > 1080p > 720p > 480p
             score += when {
-                h == targetHeight -> 48.0
-                h in 720..targetHeight -> 34.0
-                h > targetHeight && smooth -> 24.0
-                h >= 480 -> 12.0
+                h == targetHeight -> 90.0
+                h < targetHeight -> when {
+                    h >= 1440 -> 76.0
+                    h >= 1080 -> 66.0
+                    h >= 720 -> 44.0
+                    h >= 480 -> 24.0
+                    else -> 8.0
+                }
+                // Stream exceeds user's explicit cap (e.g., 2160p when user chose 1080p)
+                smooth -> 52.0
                 else -> 0.0
             }
-            // Adaptive HLS/DASH streams start fast & scale smoothly on fluctuating networks
-            if (isHlsOrDash) score += 10.0
+            // Adaptive HLS/DASH gets a light tie-breaker bonus at equal resolution (never overrides 4K over 1080p)
+            if (isHlsOrDash) score += 6.0
             score
         }
     }

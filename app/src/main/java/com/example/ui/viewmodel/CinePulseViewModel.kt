@@ -30,6 +30,7 @@ import com.example.data.model.MediaItem
 import com.example.data.model.SportsMatch
 import com.example.data.model.StaffDetail
 import com.example.data.model.StreamOption
+import com.example.data.model.deduplicateByCanonicalTitle
 import com.example.data.remote.BanglaSubtitleEngine
 import com.example.data.remote.CineNovaNetworkEngine
 import com.example.data.remote.CinePulseApiClient
@@ -155,6 +156,7 @@ class CinePulseViewModel(
     private var userDisabledCaptionForSession: Boolean = true
     private var lastSavedProgressMs: Long = -1L
     private var activeDetailSeq: Long = 0L
+    private var lastHomeAutoSyncMs: Long = 0L
     private val prewarmedTimestamps = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     init {
@@ -397,6 +399,45 @@ class CinePulseViewModel(
         }
     }
 
+    /**
+     * Silently checks MovieBox, MovieLinkBD & YouTube for newly released titles whenever the user
+     * returns to the app after [minIntervalMs], keeping existing posters visible with zero flicker.
+     */
+    fun autoRefreshHomeIfStale(minIntervalMs: Long = 10 * 60 * 1000L) {
+        val now = System.currentTimeMillis()
+        if (lastHomeAutoSyncMs <= 0L || now - lastHomeAutoSyncMs < minIntervalMs) return
+        if (homeJob?.isActive == true) return
+        if (_homeState.value.feedState !is UiState.Success) return
+        lastHomeAutoSyncMs = now
+        val prefs = preferences.value
+        viewModelScope.launch {
+            runCatching {
+                supervisorScope {
+                    launch {
+                        val updates = runCatching { apiClient.getUpdates24h(prefs.source, prefs.safeMode) }
+                            .getOrDefault(emptyList())
+                        if (updates.isNotEmpty()) {
+                            _homeState.update { it.copy(updates24h = updates) }
+                        }
+                    }
+                    val fresh = apiClient.getHome(prefs.source, prefs.language, prefs.safeMode, forceRefresh = true)
+                    _homeState.update { cur -> cur.copy(feedState = UiState.Success(fresh)) }
+                    val enriched = runCatching {
+                        apiClient.enrichHomeFeedWithMovieLinkBd(
+                            baseFeed = fresh,
+                            source = prefs.source,
+                            language = prefs.language,
+                            safeMode = prefs.safeMode
+                        )
+                    }.getOrNull()
+                    if (enriched != null) {
+                        _homeState.update { cur -> cur.copy(feedState = UiState.Success(enriched)) }
+                    }
+                }
+            }
+        }
+    }
+
     fun loadHome(
         forceRefresh: Boolean = false,
         prefsOverride: UserPreferences? = null
@@ -434,6 +475,7 @@ class CinePulseViewModel(
                         _homeState.update { it.copy(updates24h = updates) }
                     }
                     val feed = apiClient.getHome(prefs.source, prefs.language, prefs.safeMode, forceRefresh)
+                    lastHomeAutoSyncMs = System.currentTimeMillis()
                     _homeState.update {
                         it.copy(
                             feedState = UiState.Success(feed),
@@ -679,7 +721,7 @@ class CinePulseViewModel(
             }.getOrDefault(emptyList())
             if (_homeState.value.selectedTab == tab) {
                 val merged = (_homeState.value.filteredItems + fetched)
-                    .distinctBy { "${it.source.lowercase()}:${it.id}" }
+                    .deduplicateByCanonicalTitle()
                 _homeState.update {
                     it.copy(
                         filteredItems = merged,
@@ -721,7 +763,7 @@ class CinePulseViewModel(
                 }
             }
             val merged = (_homeState.value.discoverMoreItems + fetched)
-                .distinctBy { "${it.source.lowercase()}:${it.id}:${it.title.lowercase().trim()}" }
+                .deduplicateByCanonicalTitle()
             _homeState.update {
                 it.copy(
                     discoverMoreItems = merged,
@@ -1678,7 +1720,11 @@ class CinePulseViewModel(
         val useExplicit = explicitEpisodeSelection || resumeMs > 0L || initialSeason > 1 || initialEpisode > 1
         val startSeason = if (useExplicit) initialSeason.coerceAtLeast(1) else (historyMatch?.season?.coerceAtLeast(1) ?: 1)
         val startEpisode = if (useExplicit) initialEpisode.coerceAtLeast(1) else (historyMatch?.episode?.coerceAtLeast(1) ?: 1)
-        val startPos = if (resumeMs > 0L) resumeMs else (historyMatch?.positionMs ?: 0L)
+        val rawSavedPos = if (resumeMs > 0L) resumeMs else (historyMatch?.positionMs ?: 0L)
+        val savedDuration = historyMatch?.durationMs ?: 0L
+        val isNearEndCredits = savedDuration > 60_000L && rawSavedPos >= (savedDuration * 95L) / 100L
+        val startPos = if (resumeMs <= 0L && isNearEndCredits) 0L else rawSavedPos.coerceAtLeast(0L)
+        lastSavedProgressMs = startPos
 
         val effectiveDirectStreamUrl = directStreamUrl.ifBlank {
             if (item.source.equals("direct", ignoreCase = true) && item.detailPath.startsWith("http", ignoreCase = true)) {
@@ -1974,12 +2020,22 @@ class CinePulseViewModel(
         val item = _detailState.value.selectedItem ?: return
         userDisabledCaptionForSession = true
         captionResolveJob?.cancel()
+        val historyMatch = (historyState.value as? UiState.Success)?.data?.firstOrNull {
+            (it.id == sanitizeLocalDocId(item.id, item.title) || it.contentId == item.id) &&
+                it.season == season &&
+                it.episode == episode
+        }
+        val savedPos = historyMatch?.let { h ->
+            val finished = h.durationMs > 60_000L && h.positionMs >= (h.durationMs * 95L) / 100L
+            if (finished) 0L else h.positionMs.coerceAtLeast(0L)
+        } ?: 0L
+        lastSavedProgressMs = savedPos
         _detailState.update {
             it.copy(
                 isMovie = false,
                 selectedSeason = season,
                 selectedEpisode = episode,
-                resumePositionMs = 0L
+                resumePositionMs = savedPos
             )
         }
         loadStreamForEpisode(item, season, episode, isMovie = false)

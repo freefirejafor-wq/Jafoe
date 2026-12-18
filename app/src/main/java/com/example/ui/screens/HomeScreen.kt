@@ -77,12 +77,18 @@ import com.example.data.local.UserPreferences
 import com.example.data.local.WatchHistoryItem
 import com.example.data.local.WatchlistItem
 import com.example.data.local.sanitizeLocalDocId
+import com.example.data.model.AdultContentFilter
+import com.example.data.model.CategoryPurityFilter
 import com.example.data.model.ContentSource
 import com.example.data.model.HomeFeed
+import com.example.data.model.MainstreamRegionFilter
 import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaItem
 import com.example.data.model.SportsMatch
+import com.example.data.model.canonicalDedupeKey
+import com.example.data.model.deduplicateByCanonicalTitle
 import com.example.data.model.isUnreleasedOrUpcoming
+import com.example.data.model.releaseDateSortKey
 import com.example.data.remote.RemoteAppConfig
 import com.example.ui.components.ApiErrorOrKeyCard
 import com.example.ui.components.CategoryBannerChip
@@ -100,8 +106,10 @@ import com.example.ui.components.SectionHeaderRow
 import com.example.ui.components.ShimmerPosterRow
 import com.example.ui.components.SportsMatchCard
 import com.example.ui.components.UpcomingReleaseCard
+import com.example.ui.components.cinemaClickable
 import com.example.ui.components.formatPlayerTime
 import com.example.ui.components.isAndroidTvDevice
+import com.example.ui.components.rememberPosterGridColumns
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinemaTintedSurface
@@ -190,6 +198,7 @@ fun HomeScreen(
 
     val context = LocalContext.current
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
+    val gridColumns = rememberPosterGridColumns(isTvDevice)
 
     val listState = rememberLazyListState()
     val categoryBarFocusRequester = remember { FocusRequester() }
@@ -207,19 +216,20 @@ fun HomeScreen(
                 .filterNot { it.isUpcoming }
                 .flatMap { it.items }
             (trending + sections)
-                .filter { it.hasResource }
-                .distinctBy { "${it.source.lowercase()}:${it.id}" }
+                .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) }
+                .deduplicateByCanonicalTitle()
         }
     }
 
-    // Curated New Releases 2026: strictly genuine playable 2026 titles first (blocks unreleased hasResource=false & old pre-2025 re-uploads)
-    val newReleases2026 = remember(heroPool, successFeed?.upcomingItems, homeState.curatedShelves, homeState.updates24h, isTvDevice) {
+    // Curated New Releases 2026: always lead with genuinely freshest OTT & Movie uploads on BOTH Mobile and TV
+    val newReleases2026 = remember(heroPool, successFeed?.upcomingItems, homeState.curatedShelves, homeState.updates24h) {
         val todayIso = com.example.data.model.currentDeviceDateIso()
         val upcomingKeys = successFeed?.upcomingItems.orEmpty()
-            .flatMap { listOf(it.id, it.title.lowercase().trim()) }
+            .flatMap { listOf(it.id, it.title.lowercase().trim(), it.canonicalDedupeKey()) }
             .toSet()
 
-        fun MediaItem.isPlayableRelease(): Boolean = !isUnreleasedOrUpcoming(upcomingKeys, todayIso)
+        fun MediaItem.isPlayableRelease(): Boolean =
+            !isUnreleasedOrUpcoming(upcomingKeys, todayIso) && !MainstreamRegionFilter.isForeignOrNicheSpam(this)
 
         val shelfAll = homeState.curatedShelves
             .firstOrNull { it.id == "curated_new_2026" }
@@ -228,13 +238,15 @@ fun HomeScreen(
         val updatesPlayable = homeState.updates24h.filter { it.isPlayableRelease() }
         val poolPlayable = heroPool.filter { it.isPlayableRelease() }
 
+        // Preserve freshest-upload-first order from updates24h & curated_new_2026; sort fallback heroPool by full YYYY-MM-DD date
         val fresh24h2026 = updatesPlayable.filter { it.releaseYearRank() >= 2026 }
         val shelf2026 = shelfAll.filter { it.releaseYearRank() >= 2026 }
-        val feed2026 = poolPlayable.filter { it.releaseYearRank() >= 2026 }
-        val fresh24hIds = fresh24h2026.map { it.id }.toSet()
+        val feed2026 = poolPlayable
+            .filter { it.releaseYearRank() >= 2026 }
+            .sortedByDescending { it.releaseDateSortKey() }
 
         val combined2026 = (fresh24h2026 + shelf2026 + feed2026)
-            .distinctBy { it.title.lowercase().trim() }
+            .deduplicateByCanonicalTitle()
 
         // Only backfill with playable 2025 titles if fewer than 10 genuine playable 2026 titles exist
         val poolWithBackfill = if (combined2026.size >= 10) {
@@ -243,54 +255,48 @@ fun HomeScreen(
             val backfill2025 = (
                 updatesPlayable.filter { it.releaseYearRank() == 2025 } +
                     shelfAll.filter { it.releaseYearRank() == 2025 } +
-                    poolPlayable.filter { it.releaseYearRank() == 2025 }
-                ).distinctBy { it.title.lowercase().trim() }
-            (combined2026 + backfill2025).distinctBy { it.title.lowercase().trim() }
+                    poolPlayable
+                        .filter { it.releaseYearRank() == 2025 }
+                        .sortedByDescending { it.releaseDateSortKey() }
+                ).deduplicateByCanonicalTitle()
+            (combined2026 + backfill2025).deduplicateByCanonicalTitle()
         }
 
-        if (isTvDevice) {
-            poolWithBackfill
-                .sortedWith(
-                    compareByDescending<MediaItem> { it.releaseYearRank() }
-                        .thenByDescending { !it.title.contains("[CAM]", ignoreCase = true) }
-                        .thenByDescending { it.id in fresh24hIds }
-                )
-                .take(15)
-        } else {
-            val (hdFirst, camLast) = poolWithBackfill.partition { !it.title.contains("[CAM]", ignoreCase = true) }
-            val (hd2026, hd2025) = hdFirst.partition { it.releaseYearRank() >= 2026 }
-            (hd2026 + hd2025 + camLast).take(15)
-        }
+        val (hdFirst, camLast) = poolWithBackfill.partition { !it.title.contains("[CAM]", ignoreCase = true) }
+        val (hd2026, hd2025) = hdFirst.partition { it.releaseYearRank() >= 2026 }
+        (hd2026 + hd2025 + camLast).deduplicateByCanonicalTitle().take(15)
     }
 
-    // Hero Carousel: TV leads strictly with latest 2026 HD releases; Mobile preserves original banner feed
-    val heroBanners = remember(successFeed?.banners, remoteConfig?.pinnedHeroItems, newReleases2026, homeState.updates24h, isTvDevice) {
+    // Hero Carousel: lead strictly with pinned picks followed by mainstream 2026 HD/OTT cinema banners
+    val heroBanners = remember(successFeed?.banners, remoteConfig?.pinnedHeroItems, newReleases2026, homeState.updates24h) {
         val pinned = remoteConfig?.pinnedHeroItems.orEmpty()
-        if (isTvDevice) {
-            val pinnedKeys = pinned.map { it.title.lowercase().trim() }.toSet()
-            val baseCandidates = (successFeed?.banners.orEmpty() + homeState.updates24h + newReleases2026)
-                .filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
-                .filterNot { it.title.lowercase().trim() in pinnedKeys }
-                .distinctBy { it.title.lowercase().trim() }
-                .sortedWith(
-                    compareByDescending<MediaItem> { it.releaseYearRank() }
-                        .thenByDescending { !it.title.contains("[CAM]", ignoreCase = true) }
-                        .thenByDescending { it.backdropUrl.isNotBlank() }
-                )
-            (pinned + baseCandidates).distinctBy { it.title.lowercase().trim() }.take(10)
-        } else {
-            val base = successFeed?.banners.orEmpty()
-            (pinned + base).distinctBy { it.title.lowercase().trim() }.take(10)
-        }
+        val pinnedKeys = pinned.map { it.canonicalDedupeKey() }.toSet()
+        val fresh2026Hero = (newReleases2026 + homeState.updates24h)
+            .filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+            .filter { it.releaseYearRank() >= 2026 && !it.title.contains("[CAM]", ignoreCase = true) }
+            .filter { it.backdropUrl.isNotBlank() || it.posterUrl.isNotBlank() }
+            .deduplicateByCanonicalTitle()
+            .sortedByDescending { it.backdropUrl.isNotBlank() }
+        val feedBanners = successFeed?.banners.orEmpty()
+            .filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+            .filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
+            .deduplicateByCanonicalTitle()
+            .sortedWith(
+                compareByDescending<MediaItem> { it.releaseYearRank() }
+                    .thenByDescending { !it.title.contains("[CAM]", ignoreCase = true) }
+                    .thenByDescending { it.backdropUrl.isNotBlank() }
+                    .thenByDescending { it.releaseDateSortKey() }
+            )
+        val baseCandidates = (fresh2026Hero.take(5) + feedBanners + newReleases2026)
+            .filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+            .filterNot { it.canonicalDedupeKey() in pinnedKeys }
+            .deduplicateByCanonicalTitle()
+        (pinned + baseCandidates).deduplicateByCanonicalTitle().take(10)
     }
-    val effectiveSectionOrder = remember(remoteConfig?.homeLayoutOrder, remoteConfig?.hiddenHomeSections, isTvDevice) {
+    val effectiveSectionOrder = remember(remoteConfig?.homeLayoutOrder, remoteConfig?.hiddenHomeSections) {
         val configured = remoteConfig?.homeLayoutOrder.orEmpty()
         val hidden = remoteConfig?.hiddenHomeSections.orEmpty()
-        val baseOrder = if (isTvDevice) {
-            listOf("featured", "new2026") + configured + RemoteAppConfig.DEFAULT_HOME_LAYOUT_ORDER
-        } else {
-            configured + RemoteAppConfig.DEFAULT_HOME_LAYOUT_ORDER
-        }
+        val baseOrder = listOf("featured", "new2026") + configured + RemoteAppConfig.DEFAULT_HOME_LAYOUT_ORDER
         baseOrder
             .distinct()
             .filterNot { it in hidden || it == "sports" }
@@ -349,12 +355,12 @@ fun HomeScreen(
 
     val trendingMovies = remember(successFeed, heroPool, selectedMovieSubTab, homeState.subTabMovies) {
         if (selectedMovieSubTab != "Cinema" && homeState.subTabMovies.isNotEmpty()) {
-            homeState.subTabMovies.take(15)
+            homeState.subTabMovies.deduplicateByCanonicalTitle().take(15)
         } else {
             // Preserve true trending order first before topping up from sections
             val orderedTrending = successFeed?.trendingItems.orEmpty()
             val prioritizedPool = (orderedTrending + heroPool)
-                .distinctBy { it.title.lowercase().trim() }
+                .deduplicateByCanonicalTitle()
             val moviesOnly = prioritizedPool.filter {
                 it.mediaType == MediaCategoryType.MOVIE ||
                     (it.mediaType != MediaCategoryType.SERIES &&
@@ -382,11 +388,11 @@ fun HomeScreen(
 
     val trendingSeries = remember(successFeed, heroPool, selectedSeriesSubTab, homeState.subTabSeries) {
         if (selectedSeriesSubTab != "Top Series" && homeState.subTabSeries.isNotEmpty()) {
-            homeState.subTabSeries.take(15)
+            homeState.subTabSeries.deduplicateByCanonicalTitle().take(15)
         } else {
             val orderedTrending = successFeed?.trendingItems.orEmpty()
             val prioritizedPool = (orderedTrending + heroPool)
-                .distinctBy { it.title.lowercase().trim() }
+                .deduplicateByCanonicalTitle()
             val seriesOnly = prioritizedPool.filter {
                 it.mediaType == MediaCategoryType.SERIES ||
                     it.mediaType == MediaCategoryType.ANIME ||
@@ -420,7 +426,7 @@ fun HomeScreen(
                 it.genres.any { g -> g.equals("anime", ignoreCase = true) }
         }
         (curated + fromPool)
-            .distinctBy { it.title.lowercase().trim() }
+            .deduplicateByCanonicalTitle()
             .take(15)
     }
 
@@ -429,14 +435,14 @@ fun HomeScreen(
         val allCandidates = (heroPool + homeState.curatedShelves
             .filterNot { it.id == "curated_music" }
             .flatMap { it.items })
-            .distinctBy { it.title.lowercase().trim() }
-        val topBannerTitle = successFeed?.banners?.firstOrNull()?.title?.lowercase()?.trim()
+            .deduplicateByCanonicalTitle()
+        val topBannerKey = successFeed?.banners?.firstOrNull()?.canonicalDedupeKey()
         allCandidates
             .filter { item ->
                 val score = item.rating.toDoubleOrNull() ?: 0.0
                 score >= 7.2 &&
                     !item.title.contains("[CAM]", ignoreCase = true) &&
-                    item.title.lowercase().trim() != topBannerTitle
+                    item.canonicalDedupeKey() != topBannerKey
             }
             .sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
             .take(15)
@@ -516,11 +522,17 @@ fun HomeScreen(
         }
     }
 
-    val sortedFilteredTabItems = remember(homeState.filteredItems, isTvDevice) {
-        if (isTvDevice) {
-            homeState.filteredItems.sortedByDescending { it.releaseYearRank() }
+    val sortedFilteredTabItems = remember(homeState.filteredItems, homeState.selectedTab, isTvDevice) {
+        val pureItems = CategoryPurityFilter.filterForCategory(homeState.filteredItems, homeState.selectedTab)
+            .deduplicateByCanonicalTitle()
+        if (homeState.selectedTab == "18+") {
+            pureItems
+                .filter { !AdultContentFilter.isBlockedKidsOrFamily(it) }
+                .sortedByDescending { it.releaseYearRank() }
+        } else if (isTvDevice) {
+            pureItems.sortedByDescending { it.releaseDateSortKey() }
         } else {
-            homeState.filteredItems
+            pureItems
         }
     }
     val isAtTopOfList by remember {
@@ -579,43 +591,27 @@ fun HomeScreen(
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianBackground)
     ) {
-        FloatingHomeTopBar(
-            listState = listState,
-            isFullHomeWithHero = isFullHomeWithHero,
-            successFeed = successFeed,
-            tabs = visibleTopTabs,
-            selectedTab = homeState.selectedTab,
-            source = preferences.source,
-            isTvDevice = isTvDevice,
-            categoryBarFocusRequester = categoryBarFocusRequester,
-            firstContentFocusRequester = firstContentFocusRequester,
-            canJumpDownToContent = canJumpDownToContent,
-            onCycleSource = onCycleSource,
-            onOpenSearch = onOpenSearch,
-            onSelectTab = onSelectTab
-        )
-
         PullToRefreshBox(
             isRefreshing = isPullRefreshing,
             onRefresh = {
                 isPullRefreshing = true
                 onRetry()
             },
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
+            modifier = Modifier.fillMaxSize()
         ) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (!isFullHomeWithHero) Modifier.statusBarsPadding() else Modifier),
             contentPadding = PaddingValues(
-                top = 6.dp,
-                bottom = 88.dp
+                top = if (isFullHomeWithHero) 0.dp else 104.dp,
+                bottom = 108.dp
             )
         ) {
             when (val feedState = homeState.feedState) {
@@ -705,7 +701,10 @@ fun HomeScreen(
                                     )
                                 }
                             } else {
-                                val rows = feed.upcomingItems.sortedByDescending { it.releaseYearRank() }.chunked(3)
+                                val rows = feed.upcomingItems
+                                    .filterNot { CategoryPurityFilter.isAdultLeak(it) }
+                                    .sortedByDescending { it.releaseYearRank() }
+                                    .chunked(gridColumns)
                                 itemsIndexed(
                                     rows,
                                     key = { idx, row -> "up_row_${idx}_${row.firstOrNull()?.id.orEmpty()}" }
@@ -742,7 +741,7 @@ fun HomeScreen(
                                                     )
                                             )
                                         }
-                                        repeat(3 - rowItems.size) {
+                                        repeat(gridColumns - rowItems.size) {
                                             Spacer(modifier = Modifier.weight(1f))
                                         }
                                     }
@@ -784,10 +783,11 @@ fun HomeScreen(
                                     )
                                 }
                             } else {
-                                val rows = sortedFilteredTabItems.chunked(3)
+                                val rows = sortedFilteredTabItems.chunked(gridColumns)
                                 itemsIndexed(
                                     rows,
-                                    key = { idx, row -> "cat_${homeState.selectedTab}_${idx}_${row.firstOrNull()?.id.orEmpty()}" }
+                                    key = { idx, row -> "cat_${homeState.selectedTab}_${idx}_${row.firstOrNull()?.id.orEmpty()}" },
+                                    contentType = { _, _ -> "poster_grid_row" }
                                 ) { rowIdx, rowItems ->
                                     Row(
                                         modifier = Modifier
@@ -819,7 +819,7 @@ fun HomeScreen(
                                                     )
                                             )
                                         }
-                                        repeat(3 - rowItems.size) {
+                                        repeat(gridColumns - rowItems.size) {
                                             Spacer(modifier = Modifier.weight(1f))
                                         }
                                     }
@@ -874,7 +874,7 @@ fun HomeScreen(
 
                         else -> {
                             if (heroBanners.isNotEmpty()) {
-                                item(key = "hero_banner") {
+                                item(key = "hero_banner", contentType = "hero") {
                                     HeroBannerCarousel(
                                         banners = heroBanners,
                                         watchlistIds = watchlistIds,
@@ -884,16 +884,16 @@ fun HomeScreen(
                                         playButtonFocusRequester = if (isTvDevice) firstContentFocusRequester else null,
                                         upFocusRequester = if (isTvDevice) categoryBarFocusRequester else null
                                     )
-                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Spacer(modifier = Modifier.height(18.dp))
                                 }
                             } else {
-                                item(key = "top_spacer") {
+                                item(key = "top_spacer", contentType = "spacer") {
                                     Spacer(modifier = Modifier.height(8.dp))
                                 }
                             }
 
                             if (activeNoticeConfig != null) {
-                                item(key = "remote_notice_banner") {
+                                item(key = "remote_notice_banner", contentType = "notice") {
                                     RemoteNoticeBanner(
                                         config = activeNoticeConfig,
                                         onDismiss = onDismissNotice
@@ -902,12 +902,12 @@ fun HomeScreen(
                                 }
                             }
 
-                            // Continue Watching Shelf (Android TV Home only)
-                            if (isTvDevice && history.isNotEmpty()) {
-                                item(key = "home_continue_watching_shelf") {
+                            // Continue Watching Shelf (Resume Movies & Series on BOTH Mobile and Android TV)
+                            if (history.isNotEmpty()) {
+                                item(key = "home_continue_watching_shelf", contentType = "continue_watching") {
                                     SectionHeaderRow(
                                         title = "Continue Watching",
-                                        subtitle = "Resume right where you left off"
+                                        subtitle = "Resume movies & series right where you left off"
                                     )
                                     Spacer(modifier = Modifier.height(12.dp))
                                     LazyRow(
@@ -916,7 +916,8 @@ fun HomeScreen(
                                     ) {
                                         itemsIndexed(
                                             history.take(15),
-                                            key = { idx, entry -> "cw_${entry.id}_$idx" }
+                                            key = { idx, entry -> "cw_${entry.id}_$idx" },
+                                            contentType = { _, _ -> "continue_card" }
                                         ) { _, entry ->
                                             ContinueWatchingHomeCard(
                                                 entry = entry,
@@ -1015,7 +1016,7 @@ fun HomeScreen(
                                     }
 
                                     "new2026" -> if (newReleases2026.isNotEmpty()) {
-                                        item(key = "new_releases_2026_shelf") {
+                                        item(key = "new_releases_2026_shelf", contentType = "poster_shelf") {
                                             SectionHeaderRow(
                                                 title = "New Releases 2026",
                                                 subtitle = "Fresh cinema movies & series",
@@ -1027,11 +1028,12 @@ fun HomeScreen(
                                             Spacer(modifier = Modifier.height(12.dp))
                                             LazyRow(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(9.dp)
                                             ) {
                                                 itemsIndexed(
                                                     newReleases2026,
-                                                    key = { idx, item -> "nr26_${item.source}_${item.id}_$idx" }
+                                                    key = { idx, item -> "nr26_${item.source}_${item.id}_$idx" },
+                                                    contentType = { _, _ -> "poster_card" }
                                                 ) { _, item ->
                                                     PosterCard(
                                                         item = item,
@@ -1052,7 +1054,7 @@ fun HomeScreen(
                                                 actionLabel = seeAllText,
                                                 onActionClick = { onSelectTab("Movies") }
                                             )
-                                            Spacer(modifier = Modifier.height(10.dp))
+                                            Spacer(modifier = Modifier.height(8.dp))
                                             ModernSubFilterRow(
                                                 tabs = MovieSubTabs,
                                                 selected = selectedMovieSubTab,
@@ -1085,7 +1087,7 @@ fun HomeScreen(
                                                     }
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.height(24.dp))
+                                            Spacer(modifier = Modifier.height(26.dp))
                                         }
                                     }
 
@@ -1150,7 +1152,7 @@ fun HomeScreen(
                                                     )
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.height(24.dp))
+                                            Spacer(modifier = Modifier.height(26.dp))
                                         }
                                     }
 
@@ -1443,14 +1445,15 @@ fun HomeScreen(
 
                                     "popular" -> {
                                         val combinedDiscoverGrid = (unseenPopularPool.take(24) + homeState.discoverMoreItems)
-                                            .distinctBy { it.title.lowercase().trim() }
+                                            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
+                                            .deduplicateByCanonicalTitle()
 
                                         if (combinedDiscoverGrid.size >= 3) {
                                             item(key = "most_trending_header") {
                                                 SectionHeaderRow(title = stringResource(R.string.most_popular))
                                                 Spacer(modifier = Modifier.height(12.dp))
                                             }
-                                            val popularRows = combinedDiscoverGrid.chunked(3)
+                                            val popularRows = combinedDiscoverGrid.chunked(gridColumns)
                                             itemsIndexed(
                                                 popularRows,
                                                 key = { idx, row -> "pop_${idx}_${row.firstOrNull()?.id.orEmpty()}" }
@@ -1469,7 +1472,7 @@ fun HomeScreen(
                                                             modifier = Modifier.weight(1f)
                                                         )
                                                     }
-                                                    repeat(3 - rowItems.size) {
+                                                    repeat(gridColumns - rowItems.size) {
                                                         Spacer(modifier = Modifier.weight(1f))
                                                     }
                                                 }
@@ -1530,6 +1533,23 @@ fun HomeScreen(
             }
         }
         }
+
+        FloatingHomeTopBar(
+            listState = listState,
+            isFullHomeWithHero = isFullHomeWithHero,
+            successFeed = successFeed,
+            tabs = visibleTopTabs,
+            selectedTab = homeState.selectedTab,
+            source = preferences.source,
+            isTvDevice = isTvDevice,
+            categoryBarFocusRequester = categoryBarFocusRequester,
+            firstContentFocusRequester = firstContentFocusRequester,
+            canJumpDownToContent = canJumpDownToContent,
+            onCycleSource = onCycleSource,
+            onOpenSearch = onOpenSearch,
+            onSelectTab = onSelectTab,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
     }
 }
 
@@ -1552,10 +1572,9 @@ private fun FloatingHomeTopBar(
     modifier: Modifier = Modifier
 ) {
     val isScrolled by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36 }
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 72 }
     }
-    @Suppress("UNUSED_VARIABLE")
-    val unusedHeroFlag = isFullHomeWithHero to isScrolled
+    val showSolidHeader = !isFullHomeWithHero || isScrolled
 
     val tickerTitles = remember(successFeed) {
         val titles = (successFeed?.trendingItems.orEmpty() + successFeed?.banners.orEmpty())
@@ -1573,24 +1592,39 @@ private fun FloatingHomeTopBar(
         }
     }
 
+    val searchPillShape = RoundedCornerShape(10.dp)
+    val headerBgModifier = if (showSolidHeader) {
+        Modifier.background(ObsidianBackground.copy(alpha = 0.96f))
+    } else {
+        Modifier.background(
+            Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.0f to ObsidianBackground.copy(alpha = 0.74f),
+                    0.65f to ObsidianBackground.copy(alpha = 0.34f),
+                    1.0f to Color.Transparent
+                )
+            )
+        )
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(ObsidianBackground)
+            .then(headerBgModifier)
             .statusBarsPadding()
-            .padding(top = 8.dp, bottom = 8.dp)
+            .padding(top = 8.dp, bottom = 4.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Minimal Editorial Brand Mark Only (Clean Netflix-Style Icon + Wide Search Bar)
+            // Minimal Editorial Brand Mark
             Box(
                 modifier = Modifier
-                    .height(40.dp)
+                    .height(38.dp)
                     .testTag("source_switcher_chip"),
                 contentAlignment = Alignment.Center
             ) {
@@ -1600,14 +1634,8 @@ private fun FloatingHomeTopBar(
                 )
             }
 
-            // Sleek Frosted Glass Search Pill (zero loud gradient button)
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (isScrolled) ObsidianCard.copy(alpha = 0.96f) else GlassPillSurface,
-                border = BorderStroke(
-                    width = 0.6.dp,
-                    color = if (isScrolled) GlassSoftRim else GlassHairline
-                ),
+            // Reference-style Translucent Frosted Search Bar with trailing CineNova Search action
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(40.dp)
@@ -1617,20 +1645,35 @@ private fun FloatingHomeTopBar(
                             up = FocusRequester.Cancel
                         }
                     }
-                    .tvFocusHighlight(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onOpenSearch)
-                    .testTag("home_search_button")
+                    .tvFocusHighlight(searchPillShape, PureWhite)
+                    .cinemaClickable(shape = searchPillShape, pressedScale = 0.98f, onClick = onOpenSearch)
+                    .background(
+                        color = if (showSolidHeader) ObsidianCard else Color(0xA6000000),
+                        shape = searchPillShape
+                    )
+                    .border(
+                        width = 0.75.dp,
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (showSolidHeader) 0.16f else 0.28f),
+                                Color.White.copy(alpha = if (showSolidHeader) 0.05f else 0.08f)
+                            )
+                        ),
+                        shape = searchPillShape
+                    )
+                    .testTag("home_search_button"),
+                contentAlignment = Alignment.CenterStart
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 12.dp),
+                        .padding(start = 12.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = stringResource(R.string.search_action),
-                        tint = TextSecondary,
+                        tint = if (showSolidHeader) TextSecondary else PureWhite.copy(alpha = 0.88f),
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -1639,7 +1682,7 @@ private fun FloatingHomeTopBar(
                             Text(
                                 text = "Search movies, series, anime…",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                                color = TextSecondary,
+                                color = if (showSolidHeader) TextSecondary else PureWhite.copy(alpha = 0.85f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1655,78 +1698,110 @@ private fun FloatingHomeTopBar(
                                 Text(
                                     text = currentTitle,
                                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                                    color = TextSecondary,
+                                    color = if (showSolidHeader) TextSecondary else PureWhite.copy(alpha = 0.90f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
                     }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .border(0.5.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(7.dp))
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Search",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                letterSpacing = 0.2.sp
+                            ),
+                            color = PureWhite
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
+        // Clean Borderless Editorial Text Category Strip with Slim Active Underline (matching video)
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            itemsIndexed(tabs, key = { _, pair -> pair.first }) { idx, (tabKey, labelRes) ->
+            itemsIndexed(
+                tabs,
+                key = { _, pair -> pair.first },
+                contentType = { _, _ -> "home_tab_chip" }
+            ) { idx, (tabKey, labelRes) ->
                 val selected = selectedTab == tabKey
                 val isAdultTab = tabKey == "18+"
                 val label = stringResource(labelRes)
                 val isAnchorTab = selected || (tabs.none { it.first == selectedTab } && idx == 0)
-                Box(
+                Column(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            when {
-                                selected -> CinemaTintedSurface
-                                isAdultTab -> CinemaRed.copy(alpha = 0.16f)
-                                isScrolled -> ObsidianCard.copy(alpha = 0.94f)
-                                else -> ObsidianCard.copy(alpha = 0.72f)
-                            }
-                        )
-                        .border(
-                            width = if (selected) 1.3.dp else 1.dp,
-                            color = when {
-                                selected -> CinemaRed
-                                isAdultTab -> CinemaRed.copy(alpha = 0.55f)
-                                else -> ObsidianBorder
-                            },
-                            shape = RoundedCornerShape(14.dp)
-                        )
                         .then(if (isAnchorTab) Modifier.focusRequester(categoryBarFocusRequester) else Modifier)
                         .focusProperties {
                             if (canJumpDownToContent) {
                                 down = firstContentFocusRequester
                             }
                         }
-                        .tvFocusHighlight(
-                            shape = RoundedCornerShape(14.dp),
-                            focusBorderColor = if (selected) PureWhite else CinemaRed
-                        )
-                        .clickable { onSelectTab(tabKey) }
-                        .padding(horizontal = 15.dp, vertical = 8.dp)
-                        .testTag("home_tab_${tabKey.lowercase().replace(" ", "_")}"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = if (selected || isAdultTab) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 13.sp
-                        ),
-                        color = when {
-                            selected -> PureWhite
-                            isAdultTab -> PureWhite.copy(alpha = 0.92f)
-                            else -> TextSecondary
+                        .tvFocusHighlight(RoundedCornerShape(8.dp), PureWhite)
+                        .cinemaClickable(shape = RoundedCornerShape(8.dp), pressedScale = 0.94f) {
+                            onSelectTab(tabKey)
                         }
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                        .testTag("home_tab_${tabKey.lowercase().replace(" ", "_")}"),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (isAdultTab) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(CinemaRed)
+                            )
+                        }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                fontSize = if (selected) 16.5.sp else 14.sp,
+                                letterSpacing = if (selected) (-0.3).sp else 0.sp
+                            ),
+                            color = if (selected) PureWhite else PureWhite.copy(alpha = 0.72f)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(if (selected) 22.dp else 0.dp)
+                            .height(2.5.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) PureWhite else Color.Transparent)
                     )
                 }
             }
+        }
+
+        if (showSolidHeader) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.6.dp)
+                    .background(Color.White.copy(alpha = 0.08f))
+            )
         }
     }
 }
@@ -1827,118 +1902,115 @@ private fun ContinueWatchingHomeCard(
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = ObsidianCard,
-        border = BorderStroke(1.dp, ObsidianBorder),
+    val cwCardShape = RoundedCornerShape(16.dp)
+    Column(
         modifier = modifier
-            .width(214.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .tvFocusHighlight(RoundedCornerShape(14.dp), CinemaRed)
-            .clickable(onClick = onClick)
+            .width(218.dp)
+            .tvFocusHighlight(cwCardShape, PureWhite)
+            .cinemaClickable(shape = cwCardShape, pressedScale = 0.96f, onClick = onClick)
+            .background(ObsidianCard, cwCardShape)
+            .border(0.75.dp, GlassSoftRim, cwCardShape)
             .testTag("continue_watching_card_${entry.id}")
     ) {
-        Column {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .background(ObsidianSurfaceVariant)
+        ) {
+            CinedorPosterImage(
+                primaryUrl = entry.posterUrl,
+                fallbackUrl = entry.posterUrl,
+                title = entry.title,
+                targetWidthPx = 480,
+                targetHeightPx = 270,
+                modifier = Modifier.fillMaxSize()
+            )
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .background(ObsidianSurfaceVariant)
-            ) {
-                CinedorPosterImage(
-                    primaryUrl = entry.posterUrl,
-                    fallbackUrl = entry.posterUrl,
-                    title = entry.title,
-                    targetWidthPx = 480,
-                    targetHeightPx = 270,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Black.copy(alpha = 0.14f),
-                                    Color.Black.copy(alpha = 0.72f)
-                                )
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.14f),
+                                Color.Black.copy(alpha = 0.74f)
                             )
                         )
+                    )
+            )
+            // Flagship Frosted Pure-White Play Orb
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(PureWhite.copy(alpha = 0.94f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Resume ${entry.title}",
+                    tint = OnPureWhite,
+                    modifier = Modifier.size(24.dp)
                 )
-                // Centered Crimson Play Orb
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(CinemaRed.copy(alpha = 0.92f))
-                        .border(1.dp, PureWhite.copy(alpha = 0.45f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Resume ${entry.title}",
-                        tint = PureWhite,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                // Saved Resume Time Pill
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 8.dp, bottom = 8.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.78f))
-                        .padding(horizontal = 7.dp, vertical = 2.5.dp)
-                ) {
-                    Text(
-                        text = resumeLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = PureWhite,
-                        maxLines = 1
-                    )
-                }
-                // Bottom Crimson Progress Bar
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(3.5.dp)
-                        .background(Color.White.copy(alpha = 0.22f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progress.coerceAtLeast(0.06f))
-                            .height(3.5.dp)
-                            .background(CinemaRed)
-                    )
-                }
             }
-            Column(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+            // Saved Resume Time Pill
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 8.dp, bottom = 9.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.76f))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 7.dp, vertical = 2.5.dp)
             ) {
                 Text(
-                    text = entry.title,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
+                    text = resumeLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
                     ),
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = if (entry.positionMs > 5_000L) "Resume from ${formatPlayerTime(entry.positionMs)}" else "Watch again",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                    color = TextMuted,
+                    color = PureWhite,
                     maxLines = 1
                 )
             }
+            // Crisp High-Contrast Progress Track
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(3.5.dp)
+                    .background(Color.White.copy(alpha = 0.22f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress.coerceAtLeast(0.06f))
+                        .height(3.5.dp)
+                        .background(PureWhite)
+                )
+            }
+        }
+        Column(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp)
+        ) {
+            Text(
+                text = entry.title,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                ),
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = if (entry.positionMs > 5_000L) "Resume from ${formatPlayerTime(entry.positionMs)}" else "Watch again",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                color = TextMuted,
+                maxLines = 1
+            )
         }
     }
 }
@@ -1956,17 +2028,14 @@ private fun ModernSubFilterRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        itemsIndexed(tabs) { idx, tab ->
+        itemsIndexed(
+            tabs,
+            key = { _, tab -> tab },
+            contentType = { _, _ -> "subfilter_chip" }
+        ) { idx, tab ->
             val isSelected = selected == tab
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (isSelected) CinemaTintedSurface else ObsidianCard)
-                    .border(
-                        width = if (isSelected) 1.2.dp else 1.dp,
-                        color = if (isSelected) CinemaRed else ObsidianBorder,
-                        shape = RoundedCornerShape(12.dp)
-                    )
                     .then(
                         if (idx == 0 && firstItemFocusRequester != null) {
                             Modifier.focusRequester(firstItemFocusRequester)
@@ -1981,17 +2050,27 @@ private fun ModernSubFilterRow(
                             Modifier
                         }
                     )
-                    .tvFocusHighlight(RoundedCornerShape(12.dp), CinemaRed)
-                    .clickable { onSelect(tab) }
-                    .padding(horizontal = 14.dp, vertical = 7.5.dp)
+                    .tvFocusHighlight(CircleShape, PureWhite)
+                    .cinemaClickable(shape = CircleShape, pressedScale = 0.94f) { onSelect(tab) }
+                    .background(
+                        color = if (isSelected) PureWhite else ObsidianCard,
+                        shape = CircleShape
+                    )
+                    .border(
+                        width = if (isSelected) 0.dp else 0.7.dp,
+                        color = if (isSelected) Color.Transparent else Color.White.copy(alpha = 0.12f),
+                        shape = CircleShape
+                    )
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
             ) {
                 Text(
                     text = tab,
                     style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 12.5.sp
+                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                        fontSize = 12.5.sp,
+                        letterSpacing = 0.1.sp
                     ),
-                    color = if (isSelected) PureWhite else TextSecondary
+                    color = if (isSelected) OnPureWhite else TextSecondary
                 )
             }
         }

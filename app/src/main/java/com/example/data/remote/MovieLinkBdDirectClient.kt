@@ -1,7 +1,9 @@
 package com.example.data.remote
 
 import android.util.Log
+import com.example.data.model.AdultContentFilter
 import com.example.data.model.CaptionTrack
+import com.example.data.model.CategoryPurityFilter
 import com.example.data.model.EpisodeInfo
 import com.example.data.model.HomeFeed
 import com.example.data.model.HomeSection
@@ -10,6 +12,8 @@ import com.example.data.model.MediaDetail
 import com.example.data.model.MediaItem
 import com.example.data.model.SeasonInfo
 import com.example.data.model.StreamOption
+import com.example.data.model.deduplicateByCanonicalTitle
+import com.example.data.model.releaseDateSortKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.supervisorScope
@@ -36,6 +40,7 @@ private data class MlbdPlayerPayload(
     val languages: String,
     val masterUrl: String,
     val mp4Url: String,
+    val hlsPool: List<String> = emptyList(),
     val subtitles: List<CaptionTrack>,
     val episodes: List<MlbdEpisodeStream>,
     val refererHost: String
@@ -61,11 +66,19 @@ class MovieLinkBdDirectClient {
         private const val CACHE_TTL_MS = 180_000L
 
         val HOSTS = listOf(
+            "https://qk7qvg.movielinkbd.cx",
             "https://movielinkbd.tv",
-            "https://wth3zq.movielinkbd.at"
+            "https://wth3zq.movielinkbd.at",
+            "https://movielinkbd.one"
         )
 
-        const val DEFAULT_REFERER = "https://movielinkbd.tv/"
+        private const val MIRROR_HUB_URL = "https://movielinkbd.com"
+        private val MIRROR_URL_REGEX = Regex(
+            """https://[a-z0-9-]{3,20}\.movielinkbd\.[a-z]{2,8}""",
+            RegexOption.IGNORE_CASE
+        )
+
+        const val DEFAULT_REFERER = "https://qk7qvg.movielinkbd.cx/"
 
         private val CARD_START_REGEX = Regex("""<div\s+class="movie-card"[^>]*>""", RegexOption.IGNORE_CASE)
         private val HREF_REGEX = Regex("""href=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
@@ -170,18 +183,53 @@ class MovieLinkBdDirectClient {
         .followSslRedirects(true)
         .build()
 
+    @Volatile
+    private var discoveredMirrorHost: String = ""
+
     private fun orderedHosts(): List<Pair<Int, String>> {
-        val start = preferredHostIndex.coerceIn(0, HOSTS.lastIndex)
+        val dynamic = discoveredMirrorHost
+        val allHosts = buildList {
+            if (dynamic.startsWith("https://", ignoreCase = true) && HOSTS.none { it.equals(dynamic, ignoreCase = true) }) {
+                add(dynamic)
+            }
+            addAll(HOSTS)
+        }
+        val start = preferredHostIndex.coerceIn(0, allHosts.lastIndex)
         val rotated = buildList {
-            for (offset in HOSTS.indices) {
-                val idx = (start + offset) % HOSTS.size
-                add(idx to HOSTS[idx])
+            for (offset in allHosts.indices) {
+                val idx = (start + offset) % allHosts.size
+                add(idx to allHosts[idx])
             }
         }
         return rotated.sortedByDescending { (_, host) -> ServerHealthScorer.getScore(host) }
     }
 
-    private fun activeBaseHost(): String = HOSTS[preferredHostIndex.coerceIn(0, HOSTS.lastIndex)]
+    private fun activeBaseHost(): String {
+        val dynamic = discoveredMirrorHost
+        if (dynamic.startsWith("https://", ignoreCase = true)) return dynamic
+        return HOSTS[preferredHostIndex.coerceIn(0, HOSTS.lastIndex)]
+    }
+
+    private fun discoverLiveMirrorFromHub(): String {
+        return runCatching {
+            val req = Request.Builder()
+                .url(MIRROR_HUB_URL)
+                .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .build()
+            httpClient.newCall(req).execute().use { res ->
+                val html = res.body?.string().orEmpty()
+                if (!res.isSuccessful || html.isBlank()) return@use ""
+                MIRROR_URL_REGEX.findAll(html)
+                    .map { it.value.trimEnd('/') }
+                    .firstOrNull { candidate ->
+                        !candidate.contains("img.", ignoreCase = true) &&
+                            !candidate.contains("cdn.", ignoreCase = true)
+                    }
+                    .orEmpty()
+            }
+        }.getOrDefault("")
+    }
 
     private suspend fun fetchHtml(pathOrUrl: String, referer: String? = null): Pair<String, String> =
         withContext(Dispatchers.IO) {
@@ -207,8 +255,9 @@ class MovieLinkBdDirectClient {
 
             val cleanPath = if (pathOrUrl.startsWith("/")) pathOrUrl else "/$pathOrUrl"
             var lastErr: Exception? = null
-            for ((idx, host) in orderedHosts()) {
-                try {
+
+            fun attemptHost(host: String, idx: Int): Pair<String, String>? {
+                return try {
                     val reqBuilder = Request.Builder()
                         .url(host + cleanPath)
                         .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
@@ -225,15 +274,31 @@ class MovieLinkBdDirectClient {
                         if (res.isSuccessful && body.isNotBlank() && !looksBlocked) {
                             preferredHostIndex = idx
                             val finalHost = "${res.request.url.scheme}://${res.request.url.host}"
-                            return@withContext body to finalHost
+                            return body to finalHost
                         }
                         lastErr = IOException("Server 2 returned HTTP ${res.code}")
+                        null
                     }
                 } catch (e: Exception) {
                     Log.d(TAG, "Server 2 host $host failed for $cleanPath: ${e.message}")
                     lastErr = e
+                    null
                 }
             }
+
+            for ((idx, host) in orderedHosts()) {
+                attemptHost(host, idx)?.let { return@withContext it }
+            }
+
+            // Auto-discover fresh active mirror from movielinkbd.com hub if all static mirrors rotate/block
+            val freshMirror = discoverLiveMirrorFromHub()
+            if (freshMirror.startsWith("https://", ignoreCase = true) &&
+                !freshMirror.equals(discoveredMirrorHost, ignoreCase = true)
+            ) {
+                discoveredMirrorHost = freshMirror
+                attemptHost(freshMirror, 0)?.let { return@withContext it }
+            }
+
             throw lastErr ?: IOException("Server 2 temporarily unreachable")
         }
 
@@ -338,7 +403,9 @@ class MovieLinkBdDirectClient {
     }
 
     suspend fun getHome(safeMode: Boolean): HomeFeed = withContext(Dispatchers.Default) {
-        val cacheKey = "home:$safeMode"
+        // 18+ belongs strictly inside the dedicated 18+ tab — NEVER leak data-18="1" cards onto Home
+        val effectiveHomeSafeMode = true
+        val cacheKey = "home:$effectiveHomeSafeMode"
         homeHtmlCache[cacheKey]?.takeIf { System.currentTimeMillis() < it.expiresAtMs }?.let {
             return@withContext it.value
         }
@@ -354,7 +421,7 @@ class MovieLinkBdDirectClient {
             val rawTitle = headingMatches[i].groupValues[1]
             val cleanTitle = cleanRailTitle(rawTitle)
             val lowerTitle = cleanTitle.lowercase()
-            if (safeMode && (!CinePulseJsonParser.isSafeText(cleanTitle) || lowerTitle.contains("adult") || lowerTitle.contains("18+"))) {
+            if (!CinePulseJsonParser.isSafeText(cleanTitle) || lowerTitle.contains("adult") || lowerTitle.contains("18+")) {
                 continue
             }
             if (lowerTitle.contains("faq") || lowerTitle.contains("genre") || lowerTitle.contains("language") || lowerTitle.contains("collection")) {
@@ -364,7 +431,8 @@ class MovieLinkBdDirectClient {
             val sliceStart = headingMatches[i].range.last + 1
             val sliceEnd = if (i + 1 < headingMatches.size) headingMatches[i + 1].range.first else html.length
             val chunk = html.substring(sliceStart, sliceEnd)
-            val cards = parseMovieCards(chunk, baseHost, safeMode, maxItems = 24)
+            val cards = parseMovieCards(chunk, baseHost, effectiveHomeSafeMode, maxItems = 24)
+                .filterNot { CategoryPurityFilter.isAdultLeak(it) }
             if (cards.isEmpty()) continue
 
             if (lowerTitle.contains("upcoming") || lowerTitle.contains("release soon")) {
@@ -399,7 +467,8 @@ class MovieLinkBdDirectClient {
 
         // Fallback if rail markup changes: parse all cards on the page into a single shelf
         if (sections.isEmpty()) {
-            val allCards = parseMovieCards(html, baseHost, safeMode, maxItems = 30)
+            val allCards = parseMovieCards(html, baseHost, effectiveHomeSafeMode, maxItems = 30)
+                .filterNot { CategoryPurityFilter.isAdultLeak(it) }
             if (allCards.isNotEmpty()) {
                 sections.add(
                     HomeSection(
@@ -521,24 +590,99 @@ class MovieLinkBdDirectClient {
             if (items.isNotEmpty()) items else search(platform, page, safeMode)
         }
 
-    private fun parseOnlyAdultCards(html: String, baseHost: String, maxItems: Int = 80): List<MediaItem> {
+    /**
+     * Fetches MovieLinkBD's freshest OTT & Movie uploads in newest-uploaded-first order
+     * (homepage Latest/Recently Added rail + /category/movies + /category/series page 1).
+     */
+    suspend fun getLatestReleases(safeMode: Boolean = true): List<MediaItem> =
+        withContext(Dispatchers.Default) {
+            supervisorScope {
+                // Always enforce safeMode=true here so 18+ stays strictly in the 18+ tab
+                val homeJob = async {
+                    runCatching {
+                        val home = getHome(safeMode = true)
+                        val latestRail = home.sections.firstOrNull { sec ->
+                            val t = sec.title.lowercase()
+                            t.contains("latest") || t.contains("recent") || t.contains("new") || t.contains("2026")
+                        }?.items.orEmpty()
+                        latestRail.ifEmpty { home.sections.firstOrNull()?.items.orEmpty() }
+                    }.getOrDefault(emptyList())
+                }
+                val moviesJob = async {
+                    runCatching { getCatalog("/category/movies", 1, safeMode = true) }.getOrDefault(emptyList())
+                }
+                val seriesJob = async {
+                    runCatching { getCatalog("/category/series", 1, safeMode = true) }.getOrDefault(emptyList())
+                }
+                val homeLatest = homeJob.await()
+                val latestMovies = moviesJob.await()
+                val latestSeries = seriesJob.await()
+
+                val merged = buildList {
+                    val maxLen = maxOf(latestMovies.size, latestSeries.size, homeLatest.size)
+                    for (i in 0 until maxLen) {
+                        if (i < homeLatest.size) add(homeLatest[i])
+                        if (i < latestMovies.size) add(latestMovies[i])
+                        if (i < latestSeries.size) add(latestSeries[i])
+                    }
+                }
+                merged
+                    .filter { it.title.isNotBlank() && it.posterUrl.isNotBlank() && !CategoryPurityFilter.isAdultLeak(it) }
+                    .deduplicateByCanonicalTitle()
+            }
+        }
+
+    /**
+     * Strictly extracts ONLY genuine 18+ cards from a MovieLinkBD HTML page.
+     * Even if an upstream category/OTT URL redirects to the normal homepage (containing Gopal Bhar
+     * or family cartoons), every card without `data-18="1"` AND without strict 18+ signals is dropped.
+     */
+    private fun parseStrictAdultCards(
+        html: String,
+        baseHost: String,
+        requireData18Only: Boolean = false,
+        maxItems: Int = 80
+    ): List<MediaItem> {
         val matches = CARD_START_REGEX.findAll(html).toList()
         if (matches.isEmpty()) return emptyList()
-        val adultBlocks = StringBuilder()
+        val verified = mutableListOf<MediaItem>()
+        val seen = mutableSetOf<String>()
         for (idx in matches.indices) {
+            if (verified.size >= maxItems) break
             val openTag = matches[idx].value
             val start = matches[idx].range.first
             val nextStart = if (idx + 1 < matches.size) matches[idx + 1].range.first else html.length
             val end = minOf(nextStart, start + 2400)
             val cardHtml = html.substring(start, end)
-            val looksAdult = openTag.contains("""data-18="1"""") ||
-                !CinePulseJsonParser.isSafeText(cardHtml)
-            if (looksAdult) {
-                adultBlocks.append(cardHtml).append('\n')
+            val hasData18 = openTag.contains("""data-18="1"""") || openTag.contains("""data-18='1'""")
+            if (requireData18Only && !hasData18) continue
+
+            val parsed = parseMovieCards(cardHtml, baseHost, safeMode = false, maxItems = 1)
+                .firstOrNull() ?: continue
+            if (AdultContentFilter.isBlockedKidsOrFamily(parsed)) continue
+
+            val isGenuineAdult = hasData18 || AdultContentFilter.isStrictlyAdultItem(parsed, trustedAdultSource = false)
+            if (isGenuineAdult && seen.add(parsed.id.lowercase())) {
+                verified.add(parsed)
             }
         }
-        if (adultBlocks.isEmpty()) return emptyList()
-        return parseMovieCards(adultBlocks.toString(), baseHost, safeMode = false, maxItems = maxItems)
+        return verified
+    }
+
+    private suspend fun fetchStrictAdultPage(
+        path: String,
+        page: Int = 1,
+        requireData18Only: Boolean = false,
+        maxItems: Int = 60
+    ): List<MediaItem> {
+        val paged = if (page > 1) {
+            val sep = if (path.contains("?")) "&" else "?"
+            "$path${sep}page=$page"
+        } else {
+            path
+        }
+        val (html, baseHost) = fetchHtml(paged)
+        return parseStrictAdultCards(html, baseHost, requireData18Only = requireData18Only, maxItems = maxItems)
     }
 
     suspend fun getAdultCatalog(page: Int = 1, safeMode: Boolean = false): List<MediaItem> =
@@ -547,9 +691,7 @@ class MovieLinkBdDirectClient {
             supervisorScope {
                 val primaryPaths = listOf(
                     "/category/18+",
-                    "/category/18plus",
                     "/category/adult",
-                    "/genre/18+",
                     "/genre/adult",
                     "/genre/erotic",
                     "/category/uncut"
@@ -558,62 +700,73 @@ class MovieLinkBdDirectClient {
                     "/ott/ullu",
                     "/ott/altbalaji",
                     "/ott/kooku",
-                    "/ott/primeshots",
                     "/ott/vivamax",
-                    "/ott/atrangii"
+                    "/ott/primeshots",
+                    "/ott/atrangii",
+                    "/ott/hotshots",
+                    "/ott/moodx",
+                    "/ott/primeplay",
+                    "/ott/hunters"
                 )
+                // Strictly unambiguous 18+ search queries (never generic words like "Hot"/"Desi"/"Bold")
                 val searchQueries = when ((page - 1) % 4) {
-                    0 -> listOf("18+", "Ullu", "Uncut", "Vivamax")
-                    1 -> listOf("Adult", "Erotic", "AltBalaji", "Kooku")
-                    2 -> listOf("18+ Web Series", "Desi", "Uncensored", "Hot")
-                    else -> listOf("Korean 18+", "Hollywood 18+", "Primeshots", "Bold")
+                    0 -> listOf("18+", "Ullu", "Vivamax", "Uncut")
+                    1 -> listOf("Kooku", "AltBalaji", "Erotic", "Uncensored")
+                    2 -> listOf("Primeshots", "Atrangii", "PrimePlay", "Moodx")
+                    else -> listOf("Hunters", "Hotshots", "Hentai", "Ecchi")
                 }
 
                 val catJobs = primaryPaths.map { path ->
                     async {
-                        runCatching { getCatalog(path, page, safeMode = false) }.getOrDefault(emptyList())
+                        runCatching { fetchStrictAdultPage(path, page, requireData18Only = false) }
+                            .getOrDefault(emptyList())
                     }
                 }
                 val ottJobs = ottPaths.map { path ->
                     async {
-                        runCatching { getCatalog(path, page, safeMode = false) }.getOrDefault(emptyList())
+                        runCatching { fetchStrictAdultPage(path, page, requireData18Only = false) }
+                            .getOrDefault(emptyList())
                     }
+                }
+                // Harvest every server-tagged data-18="1" card across homepage, movies & series listings
+                val data18ScanJobs = buildList {
+                    if (page == 1) {
+                        add(async {
+                            runCatching { fetchStrictAdultPage("/", 1, requireData18Only = true, maxItems = 80) }
+                                .getOrDefault(emptyList())
+                        })
+                    }
+                    add(async {
+                        runCatching { fetchStrictAdultPage("/category/movies", page, requireData18Only = true, maxItems = 60) }
+                            .getOrDefault(emptyList())
+                    })
+                    add(async {
+                        runCatching { fetchStrictAdultPage("/category/series", page, requireData18Only = true, maxItems = 60) }
+                            .getOrDefault(emptyList())
+                    })
                 }
                 val searchJobs = searchQueries.map { q ->
                     async {
                         val searchPage = ((page - 1) / 4) + 1
-                        runCatching { search(q, searchPage, safeMode = false) }.getOrDefault(emptyList())
-                    }
-                }
-                val homeAdultJob = if (page == 1) {
-                    async {
+                        val encoded = URLEncoder.encode(q, "UTF-8")
+                        val pageSuffix = if (searchPage > 1) "&page=$searchPage" else ""
                         runCatching {
-                            val (html, baseHost) = fetchHtml("/")
-                            val data18 = parseOnlyAdultCards(html, baseHost, maxItems = 60)
-                            val railAdult = getHome(safeMode = false).sections
-                                .filter { sec ->
-                                    val t = sec.title.lowercase()
-                                    t.contains("18+") || t.contains("adult") || t.contains("hot") ||
-                                        t.contains("uncut") || t.contains("erotic") || t.contains("ullu")
-                                }
-                                .flatMap { it.items }
-                            (data18 + railAdult)
+                            val (html, baseHost) = fetchHtml("/search?q=$encoded$pageSuffix")
+                            parseStrictAdultCards(html, baseHost, requireData18Only = false, maxItems = 40)
                         }.getOrDefault(emptyList())
                     }
-                } else {
-                    null
                 }
 
                 val collected = mutableListOf<MediaItem>()
                 catJobs.forEach { collected.addAll(it.await()) }
+                data18ScanJobs.forEach { collected.addAll(it.await()) }
                 ottJobs.forEach { collected.addAll(it.await()) }
-                homeAdultJob?.let { collected.addAll(it.await()) }
                 searchJobs.forEach { collected.addAll(it.await()) }
 
                 collected
-                    .filter { it.title.isNotBlank() && it.posterUrl.isNotBlank() }
-                    .distinctBy { it.id.lowercase() }
-                    .distinctBy { it.title.lowercase().trim() }
+                    .filter { it.title.isNotBlank() && it.posterUrl.isNotBlank() && !AdultContentFilter.isBlockedKidsOrFamily(it) }
+                    .deduplicateByCanonicalTitle()
+                    .sortedByDescending { it.releaseDateSortKey() }
             }
         }
 
@@ -639,7 +792,9 @@ class MovieLinkBdDirectClient {
             category.equals("bangla", ignoreCase = true) -> "/category/bangla"
             else -> "/category/movies"
         }
-        val items = runCatching { getCatalog(path, page, safeMode) }.getOrDefault(emptyList())
+        // Standard categories NEVER include 18+ content (even when Safe Mode is OFF)
+        val rawItems = runCatching { getCatalog(path, page, safeMode = true) }.getOrDefault(emptyList())
+        val items = CategoryPurityFilter.filterForCategory(rawItems, category)
         if (year.isNotBlank() && !year.equals("All", ignoreCase = true)) {
             items.filter { it.year == year || it.title.contains(year) }.ifEmpty { items }
         } else {
@@ -735,12 +890,24 @@ class MovieLinkBdDirectClient {
             }
         }
 
+        val hlsPoolList = mutableListOf<String>()
+        val poolArr = obj.optJSONArray("hlsPool")
+        if (poolArr != null) {
+            for (i in 0 until poolArr.length()) {
+                val entry = poolArr.optString(i).trim()
+                if (entry.startsWith("http", ignoreCase = true)) {
+                    hlsPoolList.add(entry.trimEnd('/'))
+                }
+            }
+        }
+
         return MlbdPlayerPayload(
             title = obj.optString("title").trim(),
             posterUrl = normalizePosterUrl(obj.optString("poster"), baseHost),
             languages = obj.optString("langs").trim(),
             masterUrl = obj.optString("master").trim(),
             mp4Url = obj.optString("mp4").trim(),
+            hlsPool = hlsPoolList.distinct(),
             subtitles = topSubs,
             episodes = episodes,
             refererHost = baseHost
@@ -751,7 +918,8 @@ class MovieLinkBdDirectClient {
         masterUrl: String,
         mp4Url: String,
         refererHost: String,
-        langsLabel: String
+        langsLabel: String,
+        hlsPool: List<String> = emptyList()
     ): List<StreamOption> {
         val headers = linkedMapOf(
             "User-Agent" to MovieBoxDirectClient.CHROME_USER_AGENT,
@@ -759,21 +927,10 @@ class MovieLinkBdDirectClient {
         )
         val langTag = langsLabel.takeIf { it.isNotBlank() }?.let { " • ${it.take(18)}" }.orEmpty()
         val list = mutableListOf<StreamOption>()
-        // Direct MP4 first (HTTP 206 video/mp4 — instant start + native offline downloads!)
-        if (mp4Url.startsWith("http", ignoreCase = true)) {
-            list.add(
-                StreamOption(
-                    id = "mlbd_mp4",
-                    label = "720p HD • Original$langTag",
-                    quality = "720p",
-                    url = mp4Url,
-                    format = "MP4",
-                    headers = headers
-                )
-            )
-        }
-        // Adaptive 1080p HLS second (explicit format = "HLS" so Media3 sets APPLICATION_M3U8)
-        if (masterUrl.startsWith("http", ignoreCase = true)) {
+        val seenUrls = mutableSetOf<String>()
+
+        // Adaptive High-Bitrate 1080p Full HD HLS FIRST (explicit format = "HLS" so Media3 sets APPLICATION_M3U8)
+        if (masterUrl.startsWith("http", ignoreCase = true) && seenUrls.add(masterUrl)) {
             list.add(
                 StreamOption(
                     id = "mlbd_hls",
@@ -781,6 +938,47 @@ class MovieLinkBdDirectClient {
                     quality = "1080p",
                     url = masterUrl,
                     format = "HLS",
+                    headers = headers
+                )
+            )
+            // Generate backup HLS mirror servers from window.__PD2 hlsPool (same /m/<token> path on alternate worker)
+            val parsedMaster = masterUrl.toHttpUrlOrNull()
+            val masterPath = parsedMaster?.encodedPath.orEmpty()
+            val masterQuery = parsedMaster?.encodedQuery
+            if (masterPath.isNotBlank() && hlsPool.isNotEmpty()) {
+                hlsPool.forEachIndexed { idx, poolOrigin ->
+                    val mirrorUrl = buildString {
+                        append(poolOrigin.trimEnd('/'))
+                        append(masterPath)
+                        if (!masterQuery.isNullOrBlank()) {
+                            append('?')
+                            append(masterQuery)
+                        }
+                    }
+                    if (seenUrls.add(mirrorUrl)) {
+                        list.add(
+                            StreamOption(
+                                id = "mlbd_hls_pool_$idx",
+                                label = "1080p Full HD • Server ${idx + 2}$langTag",
+                                quality = "1080p",
+                                url = mirrorUrl,
+                                format = "HLS",
+                                headers = headers
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        // Direct MP4 fallback (HTTP 206 video/mp4 — supports native offline downloads!)
+        if (mp4Url.startsWith("http", ignoreCase = true) && seenUrls.add(mp4Url)) {
+            list.add(
+                StreamOption(
+                    id = "mlbd_mp4",
+                    label = "720p HD • Direct MP4$langTag",
+                    quality = "720p",
+                    url = mp4Url,
+                    format = "MP4",
                     headers = headers
                 )
             )
@@ -879,9 +1077,9 @@ class MovieLinkBdDirectClient {
         val initialStreams = if (payload != null) {
             val firstEp = payload.episodes.firstOrNull()
             if (firstEp != null) {
-                buildStreamOptions(firstEp.masterUrl, firstEp.mp4Url, payload.refererHost, payload.languages)
+                buildStreamOptions(firstEp.masterUrl, firstEp.mp4Url, payload.refererHost, payload.languages, payload.hlsPool)
             } else {
-                buildStreamOptions(payload.masterUrl, payload.mp4Url, payload.refererHost, payload.languages)
+                buildStreamOptions(payload.masterUrl, payload.mp4Url, payload.refererHost, payload.languages, payload.hlsPool)
             }
         } else {
             emptyList()
@@ -945,7 +1143,8 @@ class MovieLinkBdDirectClient {
                 masterUrl = matched.masterUrl,
                 mp4Url = matched.mp4Url,
                 refererHost = payload.refererHost,
-                langsLabel = payload.languages
+                langsLabel = payload.languages,
+                hlsPool = payload.hlsPool
             )
             return@withContext streams to matched.subtitles
         }
@@ -954,7 +1153,8 @@ class MovieLinkBdDirectClient {
             masterUrl = payload.masterUrl,
             mp4Url = payload.mp4Url,
             refererHost = payload.refererHost,
-            langsLabel = payload.languages
+            langsLabel = payload.languages,
+            hlsPool = payload.hlsPool
         )
         streams to payload.subtitles
     }

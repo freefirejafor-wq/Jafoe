@@ -99,7 +99,9 @@ import com.example.ui.components.CineNovaBrandMark
 import com.example.ui.components.CinedorPosterImage
 import com.example.ui.components.EmptyLibraryCard
 import com.example.ui.components.PosterCard
+import com.example.ui.components.isAndroidTvDevice
 import com.example.ui.components.openExternalHttpsUrl
+import com.example.ui.components.rememberPosterGridColumns
 import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassSoftRim
@@ -167,7 +169,7 @@ fun LibraryProfileScreen(
             .background(ObsidianBackground)
             .statusBarsPadding()
             .testTag("me_profile_screen"),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Profile Hero Card + 3 Quick-Stat Tiles
@@ -474,7 +476,7 @@ fun LibraryProfileScreen(
                                     .size(34.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(
-                                        if (adultCategoryEnabled) CinemaRed.copy(alpha = 0.22f)
+                                        if (adultCategoryEnabled) Color.White.copy(alpha = 0.16f)
                                         else ObsidianSurfaceVariant.copy(alpha = 0.72f)
                                     ),
                                 contentAlignment = Alignment.Center
@@ -482,7 +484,7 @@ fun LibraryProfileScreen(
                                 Icon(
                                     imageVector = CinedorIcons.Shield,
                                     contentDescription = null,
-                                    tint = if (adultCategoryEnabled) CinemaRed else TextPrimary,
+                                    tint = if (adultCategoryEnabled) PureWhite else TextPrimary,
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
@@ -512,8 +514,8 @@ fun LibraryProfileScreen(
                             checked = adultCategoryEnabled,
                             onCheckedChange = { allowAdult -> onUpdateSafeMode(!allowAdult) },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = PureWhite,
-                                checkedTrackColor = CinemaRed,
+                                checkedThumbColor = Color.Black,
+                                checkedTrackColor = PureWhite,
                                 uncheckedThumbColor = TextSecondary,
                                 uncheckedTrackColor = ObsidianSurfaceVariant
                             ),
@@ -575,8 +577,8 @@ fun LibraryProfileScreen(
                                 ).show()
                             },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = PureWhite,
-                                checkedTrackColor = CinemaRed,
+                                checkedThumbColor = Color.Black,
+                                checkedTrackColor = PureWhite,
                                 uncheckedThumbColor = TextSecondary,
                                 uncheckedTrackColor = ObsidianSurfaceVariant
                             ),
@@ -773,7 +775,8 @@ fun LibraryProfileScreen(
                                 subtitle = "Tap + My List on any movie, series, or anime to save it here."
                             )
                         } else {
-                            val rows = remember(watchlist) { watchlist.chunked(3) }
+                            val gridColumns = rememberPosterGridColumns(context.isAndroidTvDevice())
+                            val rows = remember(watchlist, gridColumns) { watchlist.chunked(gridColumns) }
                             LazyColumn(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -801,7 +804,7 @@ fun LibraryProfileScreen(
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
-                                        repeat(3 - rowItems.size) {
+                                        repeat(gridColumns - rowItems.size) {
                                             Spacer(modifier = Modifier.weight(1f))
                                         }
                                     }

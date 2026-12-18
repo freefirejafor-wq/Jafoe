@@ -2,11 +2,14 @@ package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,12 +23,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,7 +39,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -45,12 +51,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
-import com.example.ui.theme.GlassNavSurface
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.PureWhite
-import com.example.ui.theme.TextMuted
 
 enum class CinedorNavDestination(val labelRes: Int, val tag: String) {
     HOME(R.string.nav_home, "nav_home"),
@@ -60,11 +63,46 @@ enum class CinedorNavDestination(val labelRes: Int, val tag: String) {
     ME(R.string.nav_me, "nav_me")
 }
 
+private val FloatingDockShape = RoundedCornerShape(30.dp)
+private val ActiveTabCapsuleShape = RoundedCornerShape(22.dp)
+private val DockGlassFillBrush = Brush.verticalGradient(
+    colors = listOf(
+        Color(0xF2151515),
+        Color(0xFA060606)
+    )
+)
+private val DockSpecularRimBrush = Brush.verticalGradient(
+    colors = listOf(
+        Color.White.copy(alpha = 0.24f),
+        Color.White.copy(alpha = 0.06f)
+    )
+)
+private val ActiveCapsuleFillBrush = Brush.verticalGradient(
+    colors = listOf(
+        Color.White.copy(alpha = 0.19f),
+        Color.White.copy(alpha = 0.08f)
+    )
+)
+private val ActiveCapsuleRimBrush = Brush.verticalGradient(
+    colors = listOf(
+        Color.White.copy(alpha = 0.34f),
+        Color.White.copy(alpha = 0.07f)
+    )
+)
+private val DockBottomAmbientScrim = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Transparent,
+        0.45f to Color(0xCC000000),
+        1.0f to Color(0xFA000000)
+    )
+)
+private val UnselectedNavSilver = Color(0xFF8E8E93)
+
 /**
- * Ultra-Clean Docked Bottom Navigation Bar (Netflix / Apple TV+ Style):
- * - Slim full-width translucent OLED dock with crisp 0.6dp top hairline
- * - Zero floating box, zero neon glows, zero oversized center buttons
- * - Crisp Pure White active icon & label with razor-thin Cinema Red top micro-indicator
+ * Modern Floating Liquid-Glass Obsidian Bottom Navigation Dock:
+ * - Floats cleanly above system gesture bar with an ambient pure-black fade behind it
+ * - Smoked obsidian glass capsule with specular top-lit hairline rim
+ * - Animated frosted-white active tab capsule + luminous top light-beam + crisp platinum icons
  */
 @Composable
 fun CinedorPremium3DNavBar(
@@ -77,26 +115,36 @@ fun CinedorPremium3DNavBar(
     @Suppress("UNUSED_VARIABLE")
     val unusedThumb = shortsThumbUrl
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(GlassNavSurface)
+            .background(DockBottomAmbientScrim)
+            .navigationBarsPadding()
+            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
-        HorizontalDivider(
-            thickness = 0.6.dp,
-            color = Color.White.copy(alpha = 0.09f)
-        )
-
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .height(60.dp)
-                .padding(horizontal = 4.dp),
+                .height(64.dp)
+                .shadow(
+                    elevation = 20.dp,
+                    shape = FloatingDockShape,
+                    ambientColor = Color.Black,
+                    spotColor = Color.Black
+                )
+                .clip(FloatingDockShape)
+                .background(DockGlassFillBrush)
+                .border(
+                    width = 0.85.dp,
+                    brush = DockSpecularRimBrush,
+                    shape = FloatingDockShape
+                )
+                .padding(horizontal = 6.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            DockedNavItem(
+            ModernFloatingNavItem(
                 destination = CinedorNavDestination.HOME,
                 selectedIcon = Icons.Rounded.Home,
                 unselectedIcon = Icons.Outlined.Home,
@@ -106,7 +154,7 @@ fun CinedorPremium3DNavBar(
                 modifier = Modifier.weight(1f)
             )
 
-            DockedNavItem(
+            ModernFloatingNavItem(
                 destination = CinedorNavDestination.EXPLORE,
                 selectedIcon = CinedorIcons.Explore,
                 unselectedIcon = CinedorIcons.ExploreOutlined,
@@ -116,7 +164,7 @@ fun CinedorPremium3DNavBar(
                 modifier = Modifier.weight(1f)
             )
 
-            DockedNavItem(
+            ModernFloatingNavItem(
                 destination = CinedorNavDestination.REELS,
                 selectedIcon = CinedorIcons.PlayCircle,
                 unselectedIcon = CinedorIcons.PlayCircleOutlined,
@@ -126,7 +174,7 @@ fun CinedorPremium3DNavBar(
                 modifier = Modifier.weight(1f)
             )
 
-            DockedNavItem(
+            ModernFloatingNavItem(
                 destination = CinedorNavDestination.DOWNLOADS,
                 selectedIcon = CinedorIcons.DownloadForOffline,
                 unselectedIcon = CinedorIcons.DownloadForOfflineOutlined,
@@ -136,7 +184,7 @@ fun CinedorPremium3DNavBar(
                 modifier = Modifier.weight(1f)
             )
 
-            DockedNavItem(
+            ModernFloatingNavItem(
                 destination = CinedorNavDestination.ME,
                 selectedIcon = Icons.Rounded.Person,
                 unselectedIcon = Icons.Outlined.Person,
@@ -150,7 +198,7 @@ fun CinedorPremium3DNavBar(
 }
 
 @Composable
-private fun DockedNavItem(
+private fun ModernFloatingNavItem(
     destination: CinedorNavDestination,
     selectedIcon: ImageVector,
     unselectedIcon: ImageVector,
@@ -160,83 +208,115 @@ private fun DockedNavItem(
     modifier: Modifier = Modifier
 ) {
     val label = stringResource(destination.labelRes)
-    val indicatorWidth by animateDpAsState(
-        targetValue = if (selected) 20.dp else 0.dp,
-        animationSpec = tween(200),
-        label = "nav_bar_${destination.name}"
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
+        label = "nav_scale_${destination.name}"
     )
-    val tintColor by animateColorAsState(
-        targetValue = if (selected) PureWhite else TextMuted,
-        animationSpec = tween(180),
-        label = "nav_tint_${destination.name}"
+    val iconColor by animateColorAsState(
+        targetValue = if (selected) PureWhite else UnselectedNavSilver,
+        animationSpec = tween(200),
+        label = "nav_icon_${destination.name}"
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) PureWhite else UnselectedNavSilver,
+        animationSpec = tween(200),
+        label = "nav_label_${destination.name}"
+    )
+    val beamWidth by animateDpAsState(
+        targetValue = if (selected) 18.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+        label = "nav_beam_${destination.name}"
     )
 
-    Column(
+    Box(
         modifier = modifier
-            .height(60.dp)
+            .height(54.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(ActiveTabCapsuleShape)
+            .then(
+                if (selected) {
+                    Modifier
+                        .background(ActiveCapsuleFillBrush)
+                        .border(0.65.dp, ActiveCapsuleRimBrush, ActiveTabCapsuleShape)
+                } else {
+                    Modifier
+                }
+            )
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(bounded = false, radius = 34.dp, color = PureWhite.copy(alpha = 0.2f)),
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true, color = PureWhite.copy(alpha = 0.20f)),
                 onClick = onClick
             )
             .testTag(destination.tag),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Top
+        contentAlignment = Alignment.Center
     ) {
-        // Subtle 2dp Cinema Red top hairline indicator
-        Box(
-            modifier = Modifier
-                .width(indicatorWidth)
-                .height(2.dp)
-                .clip(CircleShape)
-                .background(CinemaRed)
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = if (selected) selectedIcon else unselectedIcon,
-                contentDescription = label,
-                tint = tintColor,
-                modifier = Modifier.size(22.dp)
+        if (beamWidth > 0.dp) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 3.dp)
+                    .width(beamWidth)
+                    .height(2.dp)
+                    .clip(CircleShape)
+                    .background(PureWhite.copy(alpha = 0.92f))
             )
-            if (badgeCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 7.dp, y = (-4).dp)
-                        .clip(CircleShape)
-                        .background(CinemaRed)
-                        .border(1.dp, ObsidianBackground, CircleShape)
-                        .padding(horizontal = 4.dp, vertical = 0.5.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (badgeCount > 9) "9+" else badgeCount.toString(),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = 9.5.sp
-                        ),
-                        color = PureWhite
-                    )
-                }
-            }
         }
 
-        Spacer(modifier = Modifier.height(3.dp))
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(top = 2.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (selected) selectedIcon else unselectedIcon,
+                    contentDescription = label,
+                    tint = iconColor,
+                    modifier = Modifier.size(21.dp)
+                )
+                if (badgeCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 9.dp, y = (-4).dp)
+                            .clip(CircleShape)
+                            .background(PureWhite)
+                            .border(1.dp, ObsidianBackground, CircleShape)
+                            .padding(horizontal = 4.dp, vertical = 0.5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (badgeCount > 9) "9+" else badgeCount.toString(),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                lineHeight = 9.sp
+                            ),
+                            color = ObsidianBackground
+                        )
+                    }
+                }
+            }
 
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                fontSize = 10.sp,
-                letterSpacing = 0.1.sp
-            ),
-            color = tintColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+            Spacer(modifier = Modifier.height(3.dp))
+
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.15.sp
+                ),
+                color = labelColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }

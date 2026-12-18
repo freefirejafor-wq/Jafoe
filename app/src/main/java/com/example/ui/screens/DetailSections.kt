@@ -84,6 +84,7 @@ import com.example.data.remote.BanglaSubtitleEngine
 import com.example.data.remote.YouTubeFeedClient
 import com.example.data.remote.CinePulseJsonParser
 import com.example.ui.components.CinedorPosterImage
+import com.example.ui.components.cinemaClickable
 import com.example.ui.components.isAndroidTvDevice
 import com.example.ui.components.tvFocusHighlight
 import androidx.compose.foundation.layout.heightIn
@@ -124,6 +125,9 @@ internal fun DetailHeaderMetaSection(
     captions: List<CaptionTrack>,
     selectedCaption: CaptionTrack?,
     isTranslatingBangla: Boolean = false,
+    isMovie: Boolean = true,
+    selectedSeason: Int = 1,
+    selectedEpisode: Int = 1,
     resumePositionMs: Long = 0L,
     onResumeFromPrevious: () -> Unit = {},
     onStartOver: () -> Unit = {},
@@ -257,8 +261,13 @@ internal fun DetailHeaderMetaSection(
         @Suppress("UNUSED_VARIABLE")
         val unusedInfoState = infoExpanded to onOpenStaff
 
-        if (isTvDevice && resumePositionMs >= 10_000L && !isSportsLiveItem) {
+        if (resumePositionMs >= 5_000L && !isSportsLiveItem) {
             Spacer(modifier = Modifier.height(14.dp))
+            val resumeButtonLabel = if (!isMovie) {
+                "Resume S${selectedSeason.coerceAtLeast(1)} E${selectedEpisode.coerceAtLeast(1)} • ${formatPlayerTime(resumePositionMs)}"
+            } else {
+                "Resume • ${formatPlayerTime(resumePositionMs)}"
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -269,13 +278,15 @@ internal fun DetailHeaderMetaSection(
                     color = CinemaRed,
                     onClick = onResumeFromPrevious,
                     modifier = Modifier
-                        .weight(1.3f)
+                        .weight(1.35f)
                         .height(48.dp)
                         .tvFocusHighlight(RoundedCornerShape(14.dp), PureWhite)
                         .testTag("detail_resume_previous_button")
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
@@ -287,7 +298,7 @@ internal fun DetailHeaderMetaSection(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Resume ${formatPlayerTime(resumePositionMs)}",
+                            text = resumeButtonLabel,
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.5.sp
@@ -994,14 +1005,16 @@ internal fun DetailResourcesSection(
                         modifier = Modifier
                             .size(width = 58.dp, height = 54.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (selected) CinemaTintedSurface else ObsidianCard)
+                            .background(if (selected) PureWhite else ObsidianCard)
                             .border(
-                                width = if (selected) 1.5.dp else 1.dp,
-                                color = if (selected) CinemaRed else ObsidianBorder,
+                                width = if (selected) 1.5.dp else 0.9.dp,
+                                color = if (selected) PureWhite else GlassSoftRim,
                                 shape = RoundedCornerShape(14.dp)
                             )
-                            .tvFocusHighlight(RoundedCornerShape(14.dp), if (selected) PureWhite else CinemaRed)
-                            .clickable { onSelectEpisode(ep.season, ep.episode) }
+                            .tvFocusHighlight(RoundedCornerShape(14.dp), PureWhite)
+                            .cinemaClickable(shape = RoundedCornerShape(14.dp), pressedScale = 0.94f) {
+                                onSelectEpisode(ep.season, ep.episode)
+                            }
                             .testTag("episode_chip_${ep.season}_${ep.episode}"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1011,7 +1024,7 @@ internal fun DetailResourcesSection(
                                 fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
                                 fontSize = 15.5.sp
                             ),
-                            color = if (selected) PureWhite else TextSecondary
+                            color = if (selected) Color.Black else TextSecondary
                         )
                         if (epDownloaded) {
                             Box(
@@ -1079,20 +1092,20 @@ internal fun DetailResourcesSection(
                                 val activeRange = rIdx == safeRangeIdx
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (activeRange) CinemaTintedSurface else ObsidianCard,
+                                    color = if (activeRange) PureWhite else ObsidianCard,
                                     onClick = { selectedRangeIdx = rIdx },
                                     modifier = Modifier
-                                        .tvFocusHighlight(RoundedCornerShape(10.dp))
+                                        .tvFocusHighlight(RoundedCornerShape(10.dp), PureWhite)
                                         .border(
-                                            width = if (activeRange) 1.3.dp else 1.dp,
-                                            color = if (activeRange) CinemaRed else ObsidianBorder,
+                                            width = if (activeRange) 1.3.dp else 0.9.dp,
+                                            color = if (activeRange) PureWhite else GlassSoftRim,
                                             shape = RoundedCornerShape(10.dp)
                                         )
                                 ) {
                                     Text(
                                         text = "$firstNo–$lastNo",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = if (activeRange) PureWhite else TextSecondary,
+                                        color = if (activeRange) Color.Black else TextSecondary,
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                     )
                                 }
@@ -1108,12 +1121,12 @@ internal fun DetailResourcesSection(
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(if (selected) CinemaTintedSurface else ObsidianCard)
                                     .border(
-                                        width = if (selected) 1.3.dp else 1.dp,
-                                        color = if (selected) CinemaRed else ObsidianBorder,
+                                        width = if (selected) 1.3.dp else 0.9.dp,
+                                        color = if (selected) PureWhite.copy(alpha = 0.78f) else GlassSoftRim,
                                         shape = RoundedCornerShape(12.dp)
                                     )
-                                    .tvFocusHighlight(RoundedCornerShape(12.dp))
-                                    .clickable {
+                                    .tvFocusHighlight(RoundedCornerShape(12.dp), PureWhite)
+                                    .cinemaClickable(shape = RoundedCornerShape(12.dp), pressedScale = 0.98f) {
                                         onSelectEpisode(ep.season, ep.episode)
                                         onToggleAllEpisodes()
                                     }
@@ -1157,7 +1170,7 @@ internal fun DetailResourcesSection(
                                     Icon(
                                         imageVector = Icons.Rounded.PlayArrow,
                                         contentDescription = "Playing",
-                                        tint = CinemaRed,
+                                        tint = PureWhite,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -1176,14 +1189,14 @@ internal fun DetailResourcesSection(
                                             .weight(1f)
                                             .height(48.dp)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(if (selected) CinemaTintedSurface else ObsidianCard)
+                                            .background(if (selected) PureWhite else ObsidianCard)
                                             .border(
-                                                width = if (selected) 1.4.dp else 1.dp,
-                                                color = if (selected) CinemaRed else ObsidianBorder,
+                                                width = if (selected) 1.4.dp else 0.9.dp,
+                                                color = if (selected) PureWhite else GlassSoftRim,
                                                 shape = RoundedCornerShape(12.dp)
                                             )
-                                            .tvFocusHighlight(RoundedCornerShape(12.dp))
-                                            .clickable {
+                                            .tvFocusHighlight(RoundedCornerShape(12.dp), PureWhite)
+                                            .cinemaClickable(shape = RoundedCornerShape(12.dp), pressedScale = 0.95f) {
                                                 onSelectEpisode(ep.season, ep.episode)
                                                 onToggleAllEpisodes()
                                             },
@@ -1194,7 +1207,7 @@ internal fun DetailResourcesSection(
                                             style = MaterialTheme.typography.labelLarge.copy(
                                                 fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
                                             ),
-                                            color = if (selected) PureWhite else TextSecondary
+                                            color = if (selected) Color.Black else TextSecondary
                                         )
                                     }
                                 }
@@ -1395,9 +1408,9 @@ private fun PremiumResourceDropdownPill(
     val pillRadius = if (compact) RoundedCornerShape(12.dp) else RoundedCornerShape(16.dp)
     val pillHeight = if (compact) 40.dp else 54.dp
     val bgBrush = if (highlighted) {
-        Brush.verticalGradient(listOf(CinemaTintedSurface, CinemaTintedSurface))
+        Brush.verticalGradient(listOf(CinemaTintedSurface, ObsidianCard))
     } else if (compact) {
-        Brush.verticalGradient(listOf(Color(0xFF1A1D26), Color(0xFF12141B)))
+        Brush.verticalGradient(listOf(Color(0xFF141414), Color(0xFF0A0A0A)))
     } else {
         Brush.verticalGradient(listOf(ObsidianCard, ObsidianCard))
     }
@@ -1409,12 +1422,12 @@ private fun PremiumResourceDropdownPill(
             .clip(pillRadius)
             .background(bgBrush)
             .border(
-                width = if (highlighted) 1.2.dp else 0.9.dp,
-                color = if (highlighted) CinemaRed.copy(alpha = 0.78f) else GlassSoftRim,
+                width = if (highlighted) 1.2.dp else 0.85.dp,
+                color = if (highlighted) PureWhite.copy(alpha = 0.72f) else GlassSoftRim,
                 shape = pillRadius
             )
-            .tvFocusHighlight(pillRadius, CinemaRed)
-            .clickable(onClick = onClick)
+            .tvFocusHighlight(pillRadius, PureWhite)
+            .cinemaClickable(shape = pillRadius, pressedScale = 0.96f, onClick = onClick)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
         contentAlignment = Alignment.CenterStart
     ) {
@@ -1428,13 +1441,13 @@ private fun PremiumResourceDropdownPill(
                 modifier = Modifier
                     .size(if (compact) 24.dp else 34.dp)
                     .clip(RoundedCornerShape(if (compact) 7.dp else 10.dp))
-                    .background(if (compact) CinemaRed.copy(alpha = 0.14f) else ObsidianSurfaceVariant),
+                    .background(if (compact) Color.White.copy(alpha = 0.10f) else ObsidianSurfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = CinemaRed,
+                    tint = PureWhite,
                     modifier = Modifier.size(if (compact) 14.dp else 18.dp)
                 )
             }
@@ -1473,9 +1486,9 @@ private fun ResourceSelectorChip(
 ) {
     val chipRadius = if (compact) RoundedCornerShape(12.dp) else RoundedCornerShape(14.dp)
     val bgBrush = if (highlighted) {
-        Brush.verticalGradient(listOf(CinemaTintedSurface, CinemaTintedSurface))
+        Brush.verticalGradient(listOf(CinemaTintedSurface, ObsidianCard))
     } else if (compact) {
-        Brush.verticalGradient(listOf(Color(0xFF1A1D26), Color(0xFF12141B)))
+        Brush.verticalGradient(listOf(Color(0xFF141414), Color(0xFF0A0A0A)))
     } else {
         Brush.verticalGradient(listOf(ObsidianCard, ObsidianCard))
     }
@@ -1487,12 +1500,12 @@ private fun ResourceSelectorChip(
             .clip(chipRadius)
             .background(bgBrush)
             .border(
-                width = if (highlighted) 1.2.dp else 0.9.dp,
-                color = if (highlighted) CinemaRed.copy(alpha = 0.78f) else GlassSoftRim,
+                width = if (highlighted) 1.2.dp else 0.85.dp,
+                color = if (highlighted) PureWhite.copy(alpha = 0.72f) else GlassSoftRim,
                 shape = chipRadius
             )
-            .tvFocusHighlight(chipRadius, CinemaRed)
-            .clickable(onClick = onClick)
+            .tvFocusHighlight(chipRadius, PureWhite)
+            .cinemaClickable(shape = chipRadius, pressedScale = 0.96f, onClick = onClick)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
         contentAlignment = Alignment.CenterStart
     ) {
@@ -1509,13 +1522,13 @@ private fun ResourceSelectorChip(
                         modifier = Modifier
                             .size(24.dp)
                             .clip(RoundedCornerShape(7.dp))
-                            .background(CinemaRed.copy(alpha = 0.14f)),
+                            .background(Color.White.copy(alpha = 0.10f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            tint = CinemaRed,
+                            tint = PureWhite,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -1523,7 +1536,7 @@ private fun ResourceSelectorChip(
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = CinemaRed,
+                        tint = PureWhite,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -1563,9 +1576,9 @@ private fun PremiumActionPill(
     val pillRadius = if (compact) RoundedCornerShape(12.dp) else RoundedCornerShape(16.dp)
     val pillHeight = if (compact) 38.dp else 48.dp
     val bgBrush = if (active) {
-        Brush.verticalGradient(listOf(CinemaTintedSurface, CinemaTintedSurface))
+        Brush.verticalGradient(listOf(PureWhite, PureWhite))
     } else if (compact) {
-        Brush.verticalGradient(listOf(Color(0xFF1A1D26), Color(0xFF12141B)))
+        Brush.verticalGradient(listOf(Color(0xFF141414), Color(0xFF0A0A0A)))
     } else {
         Brush.verticalGradient(listOf(ObsidianCard, ObsidianCard))
     }
@@ -1578,12 +1591,12 @@ private fun PremiumActionPill(
             .clip(pillRadius)
             .background(bgBrush)
             .border(
-                width = if (active) 1.2.dp else 0.9.dp,
-                color = if (active) CinemaRed else GlassSoftRim,
+                width = if (active) 1.2.dp else 0.85.dp,
+                color = if (active) PureWhite else GlassSoftRim,
                 shape = pillRadius
             )
-            .tvFocusHighlight(pillRadius, CinemaRed)
-            .clickable(onClick = onClick)
+            .tvFocusHighlight(pillRadius, PureWhite)
+            .cinemaClickable(shape = pillRadius, pressedScale = 0.96f, onClick = onClick)
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
@@ -1595,17 +1608,17 @@ private fun PremiumActionPill(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) CinemaRed else PureWhite,
+                tint = if (active) Color.Black else PureWhite,
                 modifier = Modifier.size(if (compact) 15.5.dp else 17.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                     fontSize = if (compact) 12.5.sp else 13.sp
                 ),
-                color = PureWhite,
+                color = if (active) Color.Black else PureWhite,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
@@ -1625,18 +1638,18 @@ private fun CompactUtilityPill(
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (active) CinemaTintedSurface else ObsidianCard,
+        color = if (active) PureWhite else ObsidianCard,
         modifier = modifier
             .minimumInteractiveComponentSize()
             .height(38.dp)
             .clip(RoundedCornerShape(12.dp))
             .border(
-                width = if (active) 1.1.dp else 0.9.dp,
-                color = if (active) CinemaRed else ObsidianBorder,
+                width = if (active) 1.1.dp else 0.85.dp,
+                color = if (active) PureWhite else GlassSoftRim,
                 shape = RoundedCornerShape(12.dp)
             )
-            .tvFocusHighlight(RoundedCornerShape(12.dp), CinemaRed)
-            .clickable(onClick = onClick)
+            .tvFocusHighlight(RoundedCornerShape(12.dp), PureWhite)
+            .cinemaClickable(shape = RoundedCornerShape(12.dp), pressedScale = 0.96f, onClick = onClick)
             .testTag(testTag)
     ) {
         Row(
@@ -1649,7 +1662,7 @@ private fun CompactUtilityPill(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) CinemaRed else TextSecondary,
+                tint = if (active) Color.Black else TextSecondary,
                 modifier = Modifier.size(15.dp)
             )
             Spacer(modifier = Modifier.width(5.dp))
@@ -1659,7 +1672,7 @@ private fun CompactUtilityPill(
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                     fontSize = 12.sp
                 ),
-                color = if (active) PureWhite else TextSecondary,
+                color = if (active) Color.Black else TextSecondary,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis

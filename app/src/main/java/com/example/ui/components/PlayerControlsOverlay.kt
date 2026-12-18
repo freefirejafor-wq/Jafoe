@@ -22,6 +22,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,6 +75,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -1068,7 +1071,7 @@ internal fun CinedorPlayerControlsOverlay(
         ) {
             Surface(
                 shape = CircleShape,
-                color = Color(0xE00B0B0E),
+                color = Color(0xE6000000),
                 modifier = Modifier.border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape)
             ) {
                 Text(
@@ -1094,7 +1097,7 @@ internal fun CinedorPlayerControlsOverlay(
         ) {
             Surface(
                 shape = CircleShape,
-                color = Color(0xD60B0B0E),
+                color = Color(0xDF000000),
                 onClick = {
                     isLocked = false
                     controlsVisible = true
@@ -1464,8 +1467,8 @@ internal fun CinedorPlayerControlsOverlay(
                                 .background(
                                     Brush.verticalGradient(
                                         listOf(
-                                            Color(0xB8202026),
-                                            Color(0xCC0D0D11)
+                                            Color(0xCC181818),
+                                            Color(0xE6050505)
                                         )
                                     )
                                 )
@@ -1753,7 +1756,7 @@ internal fun CinedorPlayerControlsOverlay(
                                             },
                                             modifier = Modifier
                                                 .size(28.dp)
-                                                .tvFocusHighlight(CircleShape, CinemaRed)
+                                                .tvFocusHighlight(CircleShape, PureWhite)
                                                 .testTag("player_zoom_out_button")
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
@@ -1769,7 +1772,7 @@ internal fun CinedorPlayerControlsOverlay(
                                         }
                                         Surface(
                                             shape = CircleShape,
-                                            color = if (resizeOption != VideoResizeOption.FIT) CinemaRed.copy(alpha = 0.88f) else Color.Transparent,
+                                            color = if (resizeOption != VideoResizeOption.FIT) PureWhite.copy(alpha = 0.22f) else Color.Transparent,
                                             onClick = {
                                                 interactionTick++
                                                 val nextIdx = (resizeOption.ordinal + 1) % VideoResizeOption.entries.size
@@ -2205,8 +2208,8 @@ internal fun CinedorPlayerControlsOverlay(
         ) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = Color(0xE6141418),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CinemaRed.copy(alpha = 0.65f)),
+                color = Color(0xEC060606),
+                border = androidx.compose.foundation.BorderStroke(1.dp, PureWhite.copy(alpha = 0.40f)),
                 onClick = {
                     resumeBannerDismissed = true
                     onSeekTo(0L)
@@ -2229,7 +2232,7 @@ internal fun CinedorPlayerControlsOverlay(
                             fontWeight = FontWeight.Medium,
                             fontSize = 11.5.sp
                         ),
-                        color = PureWhite.copy(alpha = 0.85f)
+                        color = PureWhite.copy(alpha = 0.82f)
                     )
                     Text(
                         text = "• Start Over",
@@ -2237,7 +2240,7 @@ internal fun CinedorPlayerControlsOverlay(
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 12.sp
                         ),
-                        color = CinemaRed
+                        color = PureWhite
                     )
                 }
             }
@@ -2624,22 +2627,22 @@ private fun SleekVideoSeekBar(
                 )
             }
 
-            // Played track (signature Netflix Cinema Red)
+            // Played track (Apple TV+ luxury luminous white)
             val playedWidth = (size.width * progressFraction).coerceIn(0f, size.width)
             if (playedWidth > 0f) {
                 drawRoundRect(
-                    color = CinemaRed,
+                    color = PureWhite,
                     topLeft = Offset(0f, trackTop),
                     size = Size(playedWidth, trackHeight),
                     cornerRadius = corner
                 )
             }
 
-            // Minimal refined scrubber dot (Apple TV+ / Netflix style)
+            // Minimal refined scrubber dot (Apple TV+ style)
             val thumbX = playedWidth.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius))
             if (activeHighlight) {
                 drawCircle(
-                    color = CinemaRed.copy(alpha = 0.32f),
+                    color = PureWhite.copy(alpha = 0.28f),
                     radius = thumbRadius * 1.65f,
                     center = Offset(thumbX, centerY)
                 )
@@ -2688,6 +2691,25 @@ internal fun Context.isAndroidTvDevice(): Boolean {
     return detected
 }
 
+/**
+ * Adaptive poster grid column count so Android TV & wide screens show a crisp 6-column cinema grid
+ * instead of 3 giant oversized posters filling the entire TV viewport.
+ */
+@Composable
+internal fun rememberPosterGridColumns(isTvDevice: Boolean): Int {
+    val screenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    return remember(screenWidthDp, isTvDevice) {
+        when {
+            isTvDevice && screenWidthDp >= 900 -> 6
+            isTvDevice -> 5
+            screenWidthDp >= 1000 -> 6
+            screenWidthDp >= 740 -> 5
+            screenWidthDp >= 540 -> 4
+            else -> 3
+        }
+    }
+}
+
 internal fun Modifier.tvFocusHighlight(
     shape: Shape = RoundedCornerShape(10.dp),
     focusBorderColor: Color = PureWhite
@@ -2700,15 +2722,75 @@ internal fun Modifier.tvFocusHighlight(
             this
         } else {
             var isFocused by remember { mutableStateOf(false) }
+            val scale by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (isFocused) 1.035f else 1f,
+                animationSpec = androidx.compose.animation.core.spring(
+                    dampingRatio = 0.72f,
+                    stiffness = 520f
+                ),
+                label = "tv_focus_scale"
+            )
+            // Replace harsh legacy red focus ring with crisp modern platinum-white luminous rim
+            val resolvedRim = if (focusBorderColor == CinemaRed) PureWhite else focusBorderColor
             this
                 .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
                 .then(
                     if (isFocused) {
-                        Modifier.border(2.dp, focusBorderColor, shape)
+                        Modifier
+                            .background(PureWhite.copy(alpha = 0.08f), shape)
+                            .border(
+                                width = 2.dp,
+                                brush = Brush.verticalGradient(
+                                    listOf(
+                                        resolvedRim,
+                                        resolvedRim.copy(alpha = 0.72f)
+                                    )
+                                ),
+                                shape = shape
+                            )
                     } else {
                         Modifier
                     }
                 )
         }
     }
+}
+
+/**
+ * Tactile Apple TV+ / iOS-grade micro-press spring + frosted luminous white specular ripple.
+ * Replaces harsh red click shadows with crisp physical scale feedback and subtle glass shimmer.
+ */
+internal fun Modifier.cinemaClickable(
+    shape: Shape = RoundedCornerShape(10.dp),
+    pressedScale: Float = 0.965f,
+    onClick: () -> Unit
+): Modifier = composed {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = 0.75f,
+            stiffness = 620f
+        ),
+        label = "cinema_press_scale"
+    )
+    this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clip(shape)
+        .clickable(
+            interactionSource = interactionSource,
+            indication = androidx.compose.material3.ripple(
+                bounded = true,
+                color = PureWhite.copy(alpha = 0.24f)
+            ),
+            onClick = onClick
+        )
 }

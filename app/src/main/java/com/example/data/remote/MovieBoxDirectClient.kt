@@ -1,13 +1,16 @@
 package com.example.data.remote
 
 import android.util.Log
+import com.example.data.model.AdultContentFilter
 import com.example.data.model.ApiStatusInfo
 import com.example.data.model.CaptionTrack
+import com.example.data.model.CategoryPurityFilter
 import com.example.data.model.CommentItem
 import com.example.data.model.DubOption
 import com.example.data.model.EpisodeInfo
 import com.example.data.model.FilterOptions
 import com.example.data.model.HomeFeed
+import com.example.data.model.MainstreamRegionFilter
 import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaDetail
 import com.example.data.model.MediaItem
@@ -15,6 +18,9 @@ import com.example.data.model.ReelItem
 import com.example.data.model.SeasonInfo
 import com.example.data.model.SportsMatch
 import com.example.data.model.StreamOption
+import com.example.data.model.deduplicateByCanonicalTitle
+import com.example.data.model.isUnreleasedOrUpcoming
+import com.example.data.model.releaseDateSortKey
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -50,10 +56,10 @@ class MovieBoxDirectClient {
         private const val TAG = "MovieBoxDirect"
 
         val PRIMARY_HOSTS = listOf(
-            "https://themoviebox.xyz",
             "https://movie-box.co",
-            "https://moviebox01.com",
             "https://h5-api.aoneroom.com",
+            "https://themoviebox.xyz",
+            "https://moviebox01.com",
             "https://moviebox.ph"
         )
 
@@ -109,7 +115,8 @@ class MovieBoxDirectClient {
             override fun lookup(hostname: String): List<InetAddress> {
                 if (hostname.endsWith(".hakunaymatata.com", ignoreCase = true) &&
                     !hostname.startsWith("valiw.", ignoreCase = true) &&
-                    !hostname.startsWith("cacdn.", ignoreCase = true)
+                    !hostname.startsWith("cacdn.", ignoreCase = true) &&
+                    !hostname.startsWith("sbcdnw.", ignoreCase = true)
                 ) {
                     val popAddrs = EDGENEXT_FALLBACK_POPS.mapNotNull { ip ->
                         runCatching { InetAddress.getByName(ip) }.getOrNull()
@@ -501,7 +508,9 @@ class MovieBoxDirectClient {
             queryParams = mapOf("page" to page.toString(), "perPage" to "28"),
             lang = lang
         )
-        return CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox")
+        return CinePulseJsonParser.parseMediaList(body, safeMode = true, "moviebox")
+            .filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+            .deduplicateByCanonicalTitle()
     }
 
     suspend fun getRanking(page: Int = 1, lang: String = "en", safeMode: Boolean = true): List<MediaItem> {
@@ -510,7 +519,9 @@ class MovieBoxDirectClient {
             queryParams = mapOf("id" to "872031290915189720", "page" to page.toString(), "perPage" to "20"),
             lang = lang
         )
-        return CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox")
+        return CinePulseJsonParser.parseMediaList(body, safeMode = true, "moviebox")
+            .filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+            .deduplicateByCanonicalTitle()
     }
 
     suspend fun getUpcoming(page: Int = 1, lang: String = "en", safeMode: Boolean = true): List<MediaItem> {
@@ -519,7 +530,9 @@ class MovieBoxDirectClient {
             queryParams = mapOf("page" to page.toString(), "perPage" to "24"),
             lang = lang
         )
-        return CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox")
+        return CinePulseJsonParser.parseMediaList(body, safeMode = true, "moviebox")
+            .filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+            .deduplicateByCanonicalTitle()
     }
 
     suspend fun getReels(page: Int = 1, lang: String = "en", safeMode: Boolean = true): List<ReelItem> = supervisorScope {
@@ -594,23 +607,92 @@ class MovieBoxDirectClient {
         return CinePulseJsonParser.parseSuggestions(body, safeMode)
     }
 
+    suspend fun getLatestReleases(page: Int = 1, lang: String = "en", safeMode: Boolean = true): List<MediaItem> =
+        supervisorScope {
+            val todayIso = com.example.data.model.currentDeviceDateIso()
+            // Query ONLY mainstream relevant regions (India, US/Hollywood, Bangladesh, Korea) so MovieBox's
+            // raw global "Latest" feed never floods Home with Nollywood / African YouTube / foreign-dubbed spam.
+            val inMoviesDef = async {
+                runCatching { filter("movies", "", "2026", page, lang, safeMode, country = "India", sort = "Latest") }
+                    .getOrDefault(emptyList())
+            }
+            val usMoviesDef = async {
+                runCatching { filter("movies", "", "2026", page, lang, safeMode, country = "United States", sort = "Latest") }
+                    .getOrDefault(emptyList())
+            }
+            val inSeriesDef = async {
+                runCatching { filter("tv", "", "2026", page, lang, safeMode, country = "India", sort = "Latest") }
+                    .getOrDefault(emptyList())
+            }
+            val usSeriesDef = async {
+                runCatching { filter("tv", "", "2026", page, lang, safeMode, country = "United States", sort = "Latest") }
+                    .getOrDefault(emptyList())
+            }
+            val bdMoviesDef = async {
+                runCatching { filter("movies", "", "2026", page, lang, safeMode, country = "Bangladesh", sort = "Latest") }
+                    .getOrDefault(emptyList())
+            }
+            val krSeriesDef = async {
+                runCatching { filter("tv", "", "2026", page, lang, safeMode, country = "Korea", sort = "Latest") }
+                    .getOrDefault(emptyList())
+            }
+
+            fun List<MediaItem>.cleanMainstream(): List<MediaItem> =
+                this.filterNot {
+                    it.isUnreleasedOrUpcoming(todayIso = todayIso) ||
+                        CategoryPurityFilter.isAdultLeak(it) ||
+                        MainstreamRegionFilter.isForeignOrNicheSpam(it)
+                }
+                    .sortedWith(
+                        compareByDescending<MediaItem> { it.releaseDateSortKey() }
+                            .thenByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
+                    )
+
+            val inMovies = inMoviesDef.await().cleanMainstream()
+            val usMovies = usMoviesDef.await().cleanMainstream()
+            val inSeries = inSeriesDef.await().cleanMainstream()
+            val usSeries = usSeriesDef.await().cleanMainstream()
+            val bdMovies = bdMoviesDef.await().cleanMainstream()
+            val krSeries = krSeriesDef.await().cleanMainstream()
+
+            val buckets = listOf(inMovies, usMovies, inSeries, usSeries, bdMovies, krSeries)
+            val maxLen = buckets.maxOfOrNull { it.size } ?: 0
+            val interleaved = buildList {
+                for (i in 0 until maxLen) {
+                    buckets.forEach { list ->
+                        if (i < list.size) add(list[i])
+                    }
+                }
+            }
+            interleaved
+                .deduplicateByCanonicalTitle()
+                .sortedWith(
+                    compareByDescending<MediaItem> { it.releaseDateSortKey() }
+                        .thenByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
+                )
+        }
+
     suspend fun getAdultCatalog(page: Int = 1, lang: String = "en", safeMode: Boolean = false): List<MediaItem> =
         supervisorScope {
             if (safeMode) return@supervisorScope emptyList()
-            val vmxBasePage = ((page - 1) * 2) + 1
-            val vmx1Def = async {
-                runCatching { getPlatformCatalog("Vivamax", vmxBasePage, lang, safeMode = false) }.getOrDefault(emptyList())
+            // 1. Trusted 100% 18+ platform: Vivamax (3 pages = 18 items per scroll page)
+            val vmxBasePage = ((page - 1) * 3) + 1
+            val vmxJobs = (0..2).map { offset ->
+                async {
+                    runCatching { getPlatformCatalog("Vivamax", vmxBasePage + offset, lang, safeMode = false) }
+                        .getOrDefault(emptyList())
+                        .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = true) }
+                }
             }
-            val vmx2Def = async {
-                runCatching { getPlatformCatalog("Vivamax", vmxBasePage + 1, lang, safeMode = false) }.getOrDefault(emptyList())
-            }
+
+            // 2. MovieBox Erotic filter — strictly verified so fallback non-18+ movies can never slip through
             val movieFilterDef = async {
                 runCatching {
                     val payload = JSONObject().apply {
                         put("channelId", 1)
                         put("page", page)
                         put("perPage", 24)
-                        put("sort", "Hottest")
+                        put("sort", "Latest")
                         put("genre", "Erotic")
                     }
                     val (body, _) = mbRequest(
@@ -620,6 +702,7 @@ class MovieBoxDirectClient {
                         lang = lang
                     )
                     CinePulseJsonParser.parseMediaList(body, safeMode = false, defaultSource = "moviebox")
+                        .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = false) }
                 }.getOrDefault(emptyList())
             }
             val seriesFilterDef = async {
@@ -628,7 +711,7 @@ class MovieBoxDirectClient {
                         put("channelId", 2)
                         put("page", page)
                         put("perPage", 24)
-                        put("sort", "Hottest")
+                        put("sort", "Latest")
                         put("genre", "Erotic")
                     }
                     val (body, _) = mbRequest(
@@ -638,32 +721,36 @@ class MovieBoxDirectClient {
                         lang = lang
                     )
                     CinePulseJsonParser.parseMediaList(body, safeMode = false, defaultSource = "moviebox")
+                        .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = false) }
                 }.getOrDefault(emptyList())
             }
+
+            // 3. Strictly unambiguous 18+ searches, verified per-item through AdultContentFilter
             val searchBatch = when ((page - 1) % 4) {
-                0 -> listOf("18+", "Vivamax", "Ullu", "Erotic")
-                1 -> listOf("Adult", "Uncensored", "AltBalaji", "Steamy")
-                2 -> listOf("Uncut", "Desi", "Kooku", "Korean 18+")
-                else -> listOf("Taboo", "Sensual", "Pinoy", "Ecchi")
+                0 -> listOf("Vivamax", "18+", "Ullu", "Erotic")
+                1 -> listOf("Uncensored", "AltBalaji", "Kooku", "Uncut")
+                2 -> listOf("Hentai", "Ecchi", "Primeshots", "Atrangii")
+                else -> listOf("Softcore", "PrimePlay", "Moodx", "Hotshots")
             }
             val searchPage = ((page - 1) / 4) + 1
             val searchJobs = searchBatch.map { q ->
                 async {
-                    runCatching { search(q, searchPage, lang, safeMode = false) }.getOrDefault(emptyList())
+                    runCatching { search(q, searchPage, lang, safeMode = false) }
+                        .getOrDefault(emptyList())
+                        .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = false) }
                 }
             }
 
             val merged = mutableListOf<MediaItem>()
-            merged.addAll(vmx1Def.await())
-            merged.addAll(vmx2Def.await())
+            vmxJobs.forEach { merged.addAll(it.await()) }
             merged.addAll(movieFilterDef.await())
             merged.addAll(seriesFilterDef.await())
             searchJobs.forEach { merged.addAll(it.await()) }
 
             merged
-                .filter { it.title.isNotBlank() && it.posterUrl.isNotBlank() }
-                .distinctBy { it.id.lowercase() }
-                .distinctBy { it.title.lowercase().trim() }
+                .filter { it.title.isNotBlank() && it.posterUrl.isNotBlank() && !AdultContentFilter.isBlockedKidsOrFamily(it) }
+                .deduplicateByCanonicalTitle()
+                .sortedByDescending { it.releaseDateSortKey() }
         }
 
     suspend fun filter(
@@ -673,7 +760,8 @@ class MovieBoxDirectClient {
         page: Int = 1,
         lang: String = "en",
         safeMode: Boolean = true,
-        country: String = ""
+        country: String = "",
+        sort: String = "Hottest"
     ): List<MediaItem> {
         val catLower = category.trim().lowercase()
         if (catLower in setOf("adult", "18+", "adult18plus")) {
@@ -727,7 +815,7 @@ class MovieBoxDirectClient {
             put("channelId", channelId)
             put("page", page)
             put("perPage", 24)
-            put("sort", "Hottest")
+            put("sort", sort.ifBlank { "Hottest" })
             if (effectiveGenre.isNotBlank()) {
                 put("genre", effectiveGenre)
             }
@@ -744,7 +832,9 @@ class MovieBoxDirectClient {
             jsonBody = payload,
             lang = lang
         )
-        return CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox")
+        // Standard MovieBox filter categories strictly exclude 18+ and enforce category purity + dedupe
+        val parsed = CinePulseJsonParser.parseMediaList(body, safeMode = true, "moviebox")
+        return CategoryPurityFilter.filterForCategory(parsed, category).deduplicateByCanonicalTitle()
     }
 
     suspend fun getFilterOptions(lang: String = "en", safeMode: Boolean = true): FilterOptions {
