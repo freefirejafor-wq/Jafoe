@@ -361,9 +361,6 @@ fun DetailPlayerScreen(
                 ).distinct().joinToString(" • ")
                 val playerArtwork = (detailForTitle?.item ?: item).posterUrl
                     .ifBlank { (detailForTitle?.item ?: item).backdropUrl }
-                val isMovieLinkBdSource = (detailForTitle?.item ?: item).source.equals("movielinkbd", ignoreCase = true) ||
-                    activeStream.url.contains("movielink", ignoreCase = true) ||
-                    activeStream.label.contains("Server 2", ignoreCase = true)
                 val isSportsStream = (detailForTitle?.item ?: item).source.equals("sports", ignoreCase = true)
 
                 CinePulseVideoPlayer(
@@ -376,7 +373,6 @@ fun DetailPlayerScreen(
                     captions = state.captions,
                     initialPositionMs = state.resumePositionMs,
                     isFullscreen = isFullscreen,
-                    isMovieLinkBdSource = isMovieLinkBdSource,
                     allowSkipIntro = !state.isMovie && !isSportsStream,
                     onBack = {
                         if (isFullscreen) isFullscreen = false else onBack()

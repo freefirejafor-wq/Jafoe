@@ -22,6 +22,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
 /**
@@ -417,7 +418,7 @@ object ServerHealthScorer {
                     recordFailure(url, null)
                     FastLoadCache.forgetUrl(url)
                     if (cont.isActive) {
-                        val token = cont.tryResume(
+                        cont.resume(
                             ProbeOutcome(
                                 stream = stream,
                                 ok = false,
@@ -426,7 +427,6 @@ object ServerHealthScorer {
                                 rankIndex = rankIndex
                             )
                         )
-                        if (token != null) cont.completeResume(token)
                     }
                 }
 
@@ -468,8 +468,7 @@ object ServerHealthScorer {
                         ProbeOutcome(stream, ok = false, httpCode = 0, latencyMs = elapsed, rankIndex = rankIndex)
                     }
                     if (cont.isActive) {
-                        val token = cont.tryResume(outcome)
-                        if (token != null) cont.completeResume(token)
+                        cont.resume(outcome)
                     }
                 }
             })
