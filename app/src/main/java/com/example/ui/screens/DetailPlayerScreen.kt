@@ -229,6 +229,15 @@ fun DetailPlayerScreen(
                 }
             }
         }
+        if (isTvDevice && isFullscreen) {
+            // Some Android TV firmwares re-show system bars/taskbar shortly after window focus;
+            // re-assert immersive fullscreen once more so the video stays truly edge-to-edge.
+            delay(600L)
+            runCatching {
+                WindowCompat.getInsetsController(window, window.decorView)
+                    .hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
     }
 
     LaunchedEffect(isFullscreen, isInPipMode) {
@@ -292,11 +301,8 @@ fun DetailPlayerScreen(
             .fillMaxSize()
             .background(if (effectivePlayerFull) Color.Black else ObsidianBackground)
             .then(
-                when {
-                    effectivePlayerFull && isTvDevice -> Modifier.navigationBarsPadding()
-                    effectivePlayerFull -> Modifier
-                    else -> Modifier.statusBarsPadding().navigationBarsPadding()
-                }
+                if (effectivePlayerFull) Modifier
+                else Modifier.statusBarsPadding().navigationBarsPadding()
             )
     ) {
         // Unified Media3 Video Player Area
