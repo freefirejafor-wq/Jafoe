@@ -23,6 +23,12 @@ android {
     buildConfigField("String", "APP_PLATFORM", "\"$appPlatform\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // Ship only 64-bit ARM native libraries (phones & modern Android TV/boxes).
+    // Drops x86/x86_64 emulator-only and 32-bit armeabi-v7a FFmpeg binaries (~3.9 MB smaller APK).
+    ndk {
+      abiFilters += listOf("arm64-v8a")
+    }
   }
 
   androidResources {
