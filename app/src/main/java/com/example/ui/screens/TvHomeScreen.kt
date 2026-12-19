@@ -290,6 +290,12 @@ fun TvHomeScreen(
         else allSportsMatches.filter { it.league.equals(selected, ignoreCase = true) }
     }
 
+    val tvUpcomingItems = remember(successFeed?.upcomingItems) {
+        successFeed?.upcomingItems.orEmpty()
+            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
+            .sortedByDescending { it.extractReleaseYear() }
+    }
+
     // Automatic lazy loading when the D-pad focus approaches the end of the list.
     LaunchedEffect(
         listState,
@@ -435,11 +441,7 @@ fun TvHomeScreen(
                                     )
                                 }
                             }
-                            val upcoming = remember(feed.upcomingItems) {
-                                feed.upcomingItems.filterNot { CategoryPurityFilter.isAdultLeak(it) }
-                                    .sortedByDescending { it.releaseYearRankForTv() }
-                            }
-                            if (upcoming.isEmpty()) {
+                            if (tvUpcomingItems.isEmpty()) {
                                 item(key = "tv_upcoming_empty") {
                                     TvEmptyState(
                                         title = "No upcoming premieres listed yet",
@@ -447,7 +449,7 @@ fun TvHomeScreen(
                                     )
                                 }
                             } else {
-                                val rows = upcoming.chunked(TvGridColumns)
+                                val rows = tvUpcomingItems.chunked(TvGridColumns)
                                 itemsIndexed(
                                     rows,
                                     key = { idx, row -> "tv_up_row_${idx}_${row.firstOrNull()?.id.orEmpty()}" },
@@ -771,8 +773,6 @@ fun TvHomeScreen(
         )
     }
 }
-
-private fun MediaItem.releaseYearRankForTv(): Int = extractReleaseYear()
 
 private fun curatedSectionSubtitle(sectionId: String): String? = when (sectionId) {
     "curated_kdrama" -> "Acclaimed Korean & Asian series"
