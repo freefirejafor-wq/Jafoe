@@ -749,13 +749,15 @@ class CinePulseViewModel(
                 )
             }.getOrDefault(emptyList())
             if (_homeState.value.selectedTab == tab) {
-                val merged = (_homeState.value.filteredItems + fetched)
+                val previous = _homeState.value.filteredItems
+                val merged = (previous + fetched)
                     .deduplicateByCanonicalTitle()
                 _homeState.update {
                     it.copy(
                         filteredItems = merged,
                         homeTabPage = nextPage,
-                        canLoadMoreHomeTab = fetched.size >= 6,
+                        // Stop paginating when a page adds nothing new (prevents endless auto-load spinners).
+                        canLoadMoreHomeTab = fetched.size >= 6 && merged.size > previous.size,
                         isLoadingMoreHomeTab = false
                     )
                 }
@@ -791,13 +793,15 @@ class CinePulseViewModel(
                     }
                 }
             }
-            val merged = (_homeState.value.discoverMoreItems + fetched)
+            val previous = _homeState.value.discoverMoreItems
+            val merged = (previous + fetched)
                 .deduplicateByCanonicalTitle()
             _homeState.update {
                 it.copy(
                     discoverMoreItems = merged,
                     discoverMorePage = nextPage,
-                    canLoadMoreDiscover = fetched.size >= 6,
+                    // Stop paginating when a page adds nothing new (prevents endless auto-load spinners).
+                    canLoadMoreDiscover = fetched.size >= 6 && merged.size > previous.size,
                     isLoadingDiscoverMore = false
                 )
             }

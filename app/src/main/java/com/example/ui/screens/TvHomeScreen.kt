@@ -272,6 +272,12 @@ fun TvHomeScreen(
             .take(6)
     }
 
+    val discoverItems = remember(homeState.discoverMoreItems) {
+        homeState.discoverMoreItems
+            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
+            .deduplicateByCanonicalTitle()
+    }
+
     val filteredTabItems = remember(homeState.filteredItems, homeState.selectedTab) {
         val pure = CategoryPurityFilter
             .filterForCategory(homeState.filteredItems, homeState.selectedTab)
@@ -747,6 +753,33 @@ fun TvHomeScreen(
                                     onOpenSection = onOpenSection,
                                     onOpenSearch = onOpenSearch
                                 )
+                            }
+
+                            if (discoverItems.isNotEmpty()) {
+                                item(key = "tv_discover_header") {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp, bottom = 2.dp)
+                                    ) {
+                                        TvHeaderBlock(
+                                            title = "More Movies & Shows",
+                                            subtitle = "${discoverItems.size} fresh picks loaded for you"
+                                        )
+                                    }
+                                }
+                                val discoverRows = discoverItems.chunked(TvGridColumns)
+                                itemsIndexed(
+                                    discoverRows,
+                                    key = { idx, row -> "tv_discover_row_${idx}_${row.firstOrNull()?.id.orEmpty()}" },
+                                    contentType = { _, _ -> "tv_poster_grid_row" }
+                                ) { _, rowItems ->
+                                    TvPosterGridRow(
+                                        items = rowItems,
+                                        columns = TvGridColumns,
+                                        onOpenMedia = onOpenMedia
+                                    )
+                                }
                             }
 
                             if (homeState.canLoadMoreDiscover) {
