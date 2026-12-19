@@ -557,8 +557,8 @@ fun HomeScreen(
     val seeAllText = stringResource(R.string.see_all)
     var isPullRefreshing by remember { mutableStateOf(false) }
 
-    LaunchedEffect(homeState.feedState) {
-        if (isPullRefreshing && homeState.feedState !is UiState.Loading) {
+    LaunchedEffect(homeState.feedState, homeState.isRefreshingHome) {
+        if (isPullRefreshing && homeState.feedState !is UiState.Loading && !homeState.isRefreshingHome) {
             isPullRefreshing = false
         }
     }

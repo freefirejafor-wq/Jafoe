@@ -5,17 +5,21 @@ import android.content.SharedPreferences
 import android.os.SystemClock
 import android.util.Log
 import com.example.data.model.StreamOption
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
@@ -348,7 +352,7 @@ object ServerHealthScorer {
         winner?.stream
     }
 
-    private fun probeSingleStream(stream: StreamOption, rankIndex: Int = 0): ProbeOutcome {
+    private suspend fun probeSingleStream(stream: StreamOption, rankIndex: Int = 0): ProbeOutcome {
         val start = SystemClock.elapsedRealtime()
         val url = stream.url.trim()
         val lowerUrl = url.lowercase()
@@ -361,7 +365,7 @@ object ServerHealthScorer {
         val isHakuna = url.contains(".hakunaymatata.com", ignoreCase = true) ||
             url.contains(".aoneroom.com", ignoreCase = true)
 
-        return try {
+        val request = try {
             val reqBuilder = Request.Builder()
                 .url(url)
                 .header("User-Agent", stream.headers["User-Agent"] ?: MovieBoxDirectClient.CHROME_USER_AGENT)
@@ -390,39 +394,85 @@ object ServerHealthScorer {
                     reqBuilder.header(k, v)
                 }
             }
-
-            probeClient.newCall(reqBuilder.get().build()).execute().use { res ->
-                val code = res.code
-                val contentType = res.header("Content-Type")
-                var ok = code in 200..299
-                var bandwidthBps = 0L
-                if (ok && isAdaptive) {
-                    // Validate the real manifest so HTTP 200 HTML error pages / empty playlists are skipped.
-                    val body = runCatching { res.peekBody(MANIFEST_PEEK_BYTES).string() }.getOrDefault("")
-                    val check = validateManifest(isHls, body, contentType)
-                    ok = check.first
-                    bandwidthBps = check.second
-                } else if (ok) {
-                    if (contentType?.contains("text/html", ignoreCase = true) == true) {
-                        ok = false
-                    }
-                }
-                val elapsed = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
-                if (ok) {
-                    recordSuccess(url, elapsed)
-                } else {
-                    recordFailure(url, code)
-                    FastLoadCache.forgetUrl(url)
-                }
-                ProbeOutcome(stream, ok, code, elapsed, rankIndex, bandwidthBps)
-            }
-        } catch (ce: CancellationException) {
-            throw ce
+            reqBuilder.get().build()
         } catch (_: Exception) {
             val elapsed = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
             recordFailure(url, null)
             FastLoadCache.forgetUrl(url)
-            ProbeOutcome(stream, ok = false, httpCode = 0, latencyMs = elapsed, rankIndex = rankIndex)
+            return ProbeOutcome(stream, ok = false, httpCode = 0, latencyMs = elapsed, rankIndex = rankIndex)
+        }
+
+        return suspendCancellableCoroutine { cont ->
+            val call = probeClient.newCall(request)
+            // Real cancellation: abort the in-flight socket as soon as a winner is chosen or the
+            // coroutine is cancelled, so losing probes stop immediately and never poison health
+            // stats / forget a verified winner URL after the race has already ended.
+            cont.invokeOnCancellation {
+                runCatching { call.cancel() }
+            }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (call.isCanceled() || !cont.isActive) return
+                    val elapsed = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+                    recordFailure(url, null)
+                    FastLoadCache.forgetUrl(url)
+                    if (cont.isActive) {
+                        val token = cont.tryResume(
+                            ProbeOutcome(
+                                stream = stream,
+                                ok = false,
+                                httpCode = 0,
+                                latencyMs = elapsed,
+                                rankIndex = rankIndex
+                            )
+                        )
+                        if (token != null) cont.completeResume(token)
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val outcome = try {
+                        response.use { res ->
+                            val code = res.code
+                            val contentType = res.header("Content-Type")
+                            var ok = code in 200..299
+                            var bandwidthBps = 0L
+                            if (ok && isAdaptive) {
+                                // Validate the real manifest so HTTP 200 HTML error pages / empty playlists are skipped.
+                                val body = runCatching { res.peekBody(MANIFEST_PEEK_BYTES).string() }.getOrDefault("")
+                                val check = validateManifest(isHls, body, contentType)
+                                ok = check.first
+                                bandwidthBps = check.second
+                            } else if (ok) {
+                                if (contentType?.contains("text/html", ignoreCase = true) == true) {
+                                    ok = false
+                                }
+                            }
+                            val elapsed = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+                            if (cont.isActive) {
+                                if (ok) {
+                                    recordSuccess(url, elapsed)
+                                } else {
+                                    recordFailure(url, code)
+                                    FastLoadCache.forgetUrl(url)
+                                }
+                            }
+                            ProbeOutcome(stream, ok, code, elapsed, rankIndex, bandwidthBps)
+                        }
+                    } catch (_: Exception) {
+                        val elapsed = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+                        if (cont.isActive) {
+                            recordFailure(url, null)
+                            FastLoadCache.forgetUrl(url)
+                        }
+                        ProbeOutcome(stream, ok = false, httpCode = 0, latencyMs = elapsed, rankIndex = rankIndex)
+                    }
+                    if (cont.isActive) {
+                        val token = cont.tryResume(outcome)
+                        if (token != null) cont.completeResume(token)
+                    }
+                }
+            })
         }
     }
 

@@ -200,7 +200,10 @@ fun ExploreScreen(
         }
     }
     var hintIndex by remember { mutableIntStateOf(0) }
-    LaunchedEffect(hintPool) {
+    LaunchedEffect(hintPool, isShowingResults, state.query) {
+        if (isShowingResults || state.query.isNotBlank() || hintPool.size <= 1) {
+            return@LaunchedEffect
+        }
         while (true) {
             delay(3600)
             hintIndex = (hintIndex + 1) % hintPool.size

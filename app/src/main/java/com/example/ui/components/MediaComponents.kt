@@ -129,14 +129,14 @@ fun CinedorPosterImage(
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
     val effWidthPx = remember(targetWidthPx, isTvDevice) {
         if (isTvDevice) {
-            if (targetWidthPx <= 600) minOf(targetWidthPx, 260) else minOf(targetWidthPx, 960)
+            if (targetWidthPx <= 600) minOf(targetWidthPx, 300) else minOf(targetWidthPx, 960)
         } else {
             if (targetWidthPx <= 600) minOf(targetWidthPx, 320) else minOf(targetWidthPx, 1080)
         }
     }
     val effHeightPx = remember(targetHeightPx, isTvDevice) {
         if (isTvDevice) {
-            if (targetHeightPx <= 800) minOf(targetHeightPx, 390) else minOf(targetHeightPx, 540)
+            if (targetHeightPx <= 800) minOf(targetHeightPx, 450) else minOf(targetHeightPx, 540)
         } else {
             if (targetHeightPx <= 800) minOf(targetHeightPx, 480) else minOf(targetHeightPx, 640)
         }
@@ -156,7 +156,9 @@ fun CinedorPosterImage(
             val request = remember(activeUrl, effWidthPx, effHeightPx) {
                 ImageRequest.Builder(context)
                     .data(activeUrl)
-                    .memoryCacheKey(activeUrl)
+                    // Include the decoded size in the memory key so a small grid thumbnail can
+                    // never be reused for a large hero/detail request (blurry upscaled posters).
+                    .memoryCacheKey("$activeUrl@${effWidthPx}x${effHeightPx}")
                     .diskCacheKey(activeUrl)
                     .size(effWidthPx, effHeightPx)
                     .precision(Precision.AUTOMATIC)

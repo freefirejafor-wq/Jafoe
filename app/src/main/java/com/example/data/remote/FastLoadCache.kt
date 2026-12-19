@@ -79,16 +79,20 @@ object FastLoadCache {
     fun remember(key: String, stream: StreamOption, verified: Boolean = true, pinned: Boolean = false) {
         if (key.isBlank() || stream.url.isBlank()) return
         val now = System.currentTimeMillis()
+        val streamUrl = stream.url.trim()
         val old = entries[key]
+        val sameUrl = old != null && old.streamUrl.equals(streamUrl, ignoreCase = true)
         entries[key] = Entry(
-            streamUrl = stream.url.trim(),
+            streamUrl = streamUrl,
             streamLabel = stream.label,
             quality = stream.quality,
             format = stream.format,
-            verifiedAtMs = if (verified) now else (old?.verifiedAtMs ?: 0L),
+            // Never carry a previous URL's verification timestamp onto a different URL, otherwise
+            // an unverified fallback URL could bypass the FastLoad probe as if it were fresh.
+            verifiedAtMs = if (verified) now else if (sameUrl) (old?.verifiedAtMs ?: 0L) else 0L,
             savedAtMs = now,
             useCount = (old?.useCount ?: 0) + 1,
-            pinned = pinned
+            pinned = pinned || (sameUrl && old?.pinned == true)
         )
         if (entries.size > MAX_ENTRIES) {
             val staleKeys = entries.entries

@@ -17,6 +17,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Rational
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -25,12 +27,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -88,6 +88,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -140,6 +141,7 @@ import com.example.ui.viewmodel.CinePulseViewModel
 import com.example.ui.viewmodel.UiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -395,12 +397,13 @@ class MainActivity : ComponentActivity() {
         val loader = getOrCreateImageLoader(applicationContext)
         Coil.setImageLoader(loader)
 
-        // Initialize crash-safe Firebase Analytics (Realtime online & install tracking)
-        CineNovaAnalytics.initialize(applicationContext)
-
-        // Schedule periodic New Hit Movie / New Bangla Natok / Broadcast notifications
-        ContentAlertScheduler.ensureNotificationChannel(applicationContext)
-        ContentAlertScheduler.schedule(applicationContext)
+        // Keep Firebase init, FCM topic subscribe and JobScheduler setup off the main thread so
+        // the first frame / Home hero is not delayed by startup bookkeeping.
+        lifecycleScope.launch(Dispatchers.IO) {
+            CineNovaAnalytics.initialize(applicationContext)
+            ContentAlertScheduler.ensureNotificationChannel(applicationContext)
+            ContentAlertScheduler.schedule(applicationContext)
+        }
 
         pendingTvDeepLink = TvHomeChannelManager.parseWatchDeepLink(intent)
 
@@ -526,6 +529,9 @@ fun CinedorMainShell(
     var currentTab by rememberSaveable { mutableStateOf(CinedorTab.HOME) }
     LaunchedEffect(currentTab) {
         CineNovaAnalytics.logTabView(currentTab.name)
+        if (currentTab == CinedorTab.EXPLORE) {
+            viewModel.ensureExploreLoaded()
+        }
     }
     val shellContext = LocalContext.current
     val isTvDevice = remember(shellContext) { shellContext.isAndroidTvDevice() }
@@ -578,22 +584,30 @@ fun CinedorMainShell(
     var wasOffline by remember { mutableStateOf(false) }
     DisposableEffect(shellContext) {
         val cm = shellContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val mainHandler = Handler(Looper.getMainLooper())
+        var disposed = false
         fun checkOnlineNow(): Boolean {
             if (cm == null) return true
             val net = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(net) ?: return false
             return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         }
+        fun postOnline(value: Boolean) {
+            // NetworkCallback runs on a binder thread; Compose state must only be written on main.
+            mainHandler.post {
+                if (!disposed) isOnline = value
+            }
+        }
         isOnline = checkOnlineNow()
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                isOnline = true
+                postOnline(true)
             }
             override fun onLost(network: Network) {
-                isOnline = checkOnlineNow()
+                postOnline(checkOnlineNow())
             }
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                isOnline = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                postOnline(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
             }
         }
         val registered = runCatching {
@@ -601,6 +615,8 @@ fun CinedorMainShell(
             cm != null
         }.getOrDefault(false)
         onDispose {
+            disposed = true
+            mainHandler.removeCallbacksAndMessages(null)
             if (registered) {
                 runCatching { cm?.unregisterNetworkCallback(cb) }
             }
@@ -806,15 +822,9 @@ fun CinedorMainShell(
                     }
 
                     Box(modifier = Modifier.weight(1f)) {
-                        AnimatedContent(
-                            targetState = currentTab,
-                            transitionSpec = {
-                                fadeIn(animationSpec = tween(180))
-                                    .togetherWith(fadeOut(animationSpec = tween(120)))
-                            },
-                            label = "MainTabTransition"
-                        ) { activeTab ->
-                            when (activeTab) {
+                        // Direct switch: avoids composing two heavy tabs at once during a fade,
+                        // which caused visible jank on low-RAM phones and Android TV boxes.
+                        when (currentTab) {
                                 CinedorTab.HOME -> HomeScreen(
                                 homeState = homeState,
                                 preferences = preferences,
@@ -944,7 +954,6 @@ fun CinedorMainShell(
                                 onCheckForUpdates = { viewModel.checkForAppUpdates() },
                                 onOpenSecretControl = { showSecretControl = true }
                             )
-                            }
                         }
                     }
                 }

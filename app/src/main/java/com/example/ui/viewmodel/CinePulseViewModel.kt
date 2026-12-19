@@ -158,6 +158,8 @@ class CinePulseViewModel(
     private var lastSavedProgressMs: Long = -1L
     private var activeDetailSeq: Long = 0L
     private var lastHomeAutoSyncMs: Long = 0L
+    private var exploreMetaLoadedKey: String? = null
+    private var exploreMetaJobKey: String? = null
     private val prewarmedTimestamps = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     init {
@@ -170,11 +172,8 @@ class CinePulseViewModel(
                     initialized = true
                     refreshRemoteConfig(showToast = false, prefsOverride = prefs)
                     loadHome(forceRefresh = false, prefsOverride = prefs)
-                    launch {
-                        // Let Home hero & first visible posters warm up before fetching Explore charts
-                        delay(1100)
-                        loadExploreMetadata(prefsOverride = prefs)
-                    }
+                    // Explore metadata/charts are loaded lazily on first Explore open so they
+                    // never compete with the Home hero & poster requests during startup.
                 }
             }
         }
@@ -215,6 +214,7 @@ class CinePulseViewModel(
                     val updated = prefs.copy(source = targetSource, hasLocalSourceOverride = false)
                     loadHome(forceRefresh = true, prefsOverride = updated)
                     loadFilteredCatalog(reset = true, prefsOverride = updated)
+                    refreshExploreMetadataIfLoaded(updated)
                 }
             }
             if (showToast) {
@@ -254,6 +254,7 @@ class CinePulseViewModel(
                 val updated = preferences.value.copy(source = target, hasLocalSourceOverride = false)
                 loadHome(forceRefresh = true, prefsOverride = updated)
                 loadFilteredCatalog(reset = true, prefsOverride = updated)
+                refreshExploreMetadataIfLoaded(updated)
             }
             emitToast("Following remote default source")
         }
@@ -309,7 +310,7 @@ class CinePulseViewModel(
                 if (active) "Cloud + Multi-Server Direct active" else "Multi-Server Direct active"
             )
             loadHome(forceRefresh = true, prefsOverride = updated)
-            loadExploreMetadata(prefsOverride = updated)
+            refreshExploreMetadataIfLoaded(updated)
             loadFilteredCatalog(reset = true, prefsOverride = updated)
             checkApiStatus()
         }
@@ -328,7 +329,7 @@ class CinePulseViewModel(
                 }
             )
             loadHome(forceRefresh = true, prefsOverride = updated)
-            loadExploreMetadata(prefsOverride = updated)
+            refreshExploreMetadataIfLoaded(updated)
             val curTab = _homeState.value.selectedTab
             if (curTab in setOf("Movies", "Series", "Anime", "Dramas", "18+")) {
                 selectHomeTab(curTab, prefsOverride = updated)
@@ -342,7 +343,7 @@ class CinePulseViewModel(
             val updated = preferences.value.copy(language = language)
             emitToast("Content language: ${language.label}")
             loadHome(forceRefresh = true, prefsOverride = updated)
-            loadExploreMetadata(prefsOverride = updated)
+            refreshExploreMetadataIfLoaded(updated)
             val curTab = _homeState.value.selectedTab
             if (curTab in setOf("Movies", "Series", "Anime", "Dramas", "18+")) {
                 selectHomeTab(curTab, prefsOverride = updated)
@@ -370,7 +371,7 @@ class CinePulseViewModel(
                 if (enabled) "18+ hidden • Kids-Safe Mode ON" else "18+ category enabled"
             )
             loadHome(forceRefresh = true, prefsOverride = updated)
-            loadExploreMetadata(prefsOverride = updated)
+            refreshExploreMetadataIfLoaded(updated)
             loadFilteredCatalog(reset = true, prefsOverride = updated)
         }
     }
@@ -451,18 +452,32 @@ class CinePulseViewModel(
             } else {
                 null
             }
+            val currentFeed = (_homeState.value.feedState as? UiState.Success)?.data
+            val keepExistingFeed = cachedFeed != null || currentFeed != null
             if (cachedFeed != null) {
                 _homeState.update {
                     it.copy(
                         feedState = UiState.Success(cachedFeed),
+                        isRefreshingHome = false,
+                        subTabMovies = emptyList(),
+                        subTabSeries = emptyList()
+                    )
+                }
+            } else if (currentFeed == null) {
+                _homeState.update {
+                    it.copy(
+                        feedState = UiState.Loading,
+                        isRefreshingHome = false,
                         subTabMovies = emptyList(),
                         subTabSeries = emptyList()
                     )
                 }
             } else {
+                // Pull-to-refresh / source refresh: keep the current Home posters, hero and scroll
+                // position on screen instead of flashing the skeleton for the whole refresh.
                 _homeState.update {
                     it.copy(
-                        feedState = UiState.Loading,
+                        isRefreshingHome = forceRefresh,
                         subTabMovies = emptyList(),
                         subTabSeries = emptyList()
                     )
@@ -480,6 +495,7 @@ class CinePulseViewModel(
                     _homeState.update {
                         it.copy(
                             feedState = UiState.Success(feed),
+                            isRefreshingHome = false,
                             discoverMoreItems = emptyList(),
                             discoverMorePage = 1,
                             canLoadMoreDiscover = true,
@@ -541,15 +557,27 @@ class CinePulseViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: CinePulseApiException) {
-                if (cachedFeed == null) {
+                if (keepExistingFeed) {
+                    _homeState.update { it.copy(isRefreshingHome = false) }
+                    if (forceRefresh) emitToast("Couldn't refresh Home • showing current feed")
+                } else {
                     _homeState.update {
-                        it.copy(feedState = UiState.Error(e.message ?: "API error", e.isAuthMissing))
+                        it.copy(
+                            feedState = UiState.Error(e.message ?: "API error", e.isAuthMissing),
+                            isRefreshingHome = false
+                        )
                     }
                 }
             } catch (e: Exception) {
-                if (cachedFeed == null) {
+                if (keepExistingFeed) {
+                    _homeState.update { it.copy(isRefreshingHome = false) }
+                    if (forceRefresh) emitToast("Couldn't refresh Home • showing current feed")
+                } else {
                     _homeState.update {
-                        it.copy(feedState = UiState.Error(e.localizedMessage ?: "Failed to load home feed"))
+                        it.copy(
+                            feedState = UiState.Error(e.localizedMessage ?: "Failed to load home feed"),
+                            isRefreshingHome = false
+                        )
                     }
                 }
             }
@@ -832,11 +860,42 @@ class CinePulseViewModel(
         }
     }
 
+    private fun explorePrefsKey(prefs: UserPreferences): String =
+        "${prefs.source.apiValue}|${prefs.language.code}|${prefs.safeMode}"
+
+    /**
+     * Called when the Explore tab becomes visible. Charts/categories are expensive (7 parallel
+     * network calls) and must never start at app launch where they compete with Home posters.
+     */
+    fun ensureExploreLoaded() {
+        val prefs = preferences.value
+        val key = explorePrefsKey(prefs)
+        if (exploreMetaLoadedKey == key) return
+        if (exploreMetaJob?.isActive == true && exploreMetaJobKey == key) return
+        loadExploreMetadata(prefsOverride = prefs)
+    }
+
+    /** Refresh Explore only when the user has already opened it at least once this session. */
+    private fun refreshExploreMetadataIfLoaded(prefs: UserPreferences) {
+        if (exploreMetaLoadedKey != null || exploreMetaJob?.isActive == true) {
+            loadExploreMetadata(prefsOverride = prefs)
+        }
+    }
+
     fun loadExploreMetadata(prefsOverride: UserPreferences? = null) {
         exploreMetaJob?.cancel()
+        val prefs = prefsOverride ?: preferences.value
+        val prefsKey = explorePrefsKey(prefs)
+        exploreMetaJobKey = prefsKey
         exploreMetaJob = viewModelScope.launch {
-            val prefs = prefsOverride ?: preferences.value
-            _exploreState.update { it.copy(isChartsLoading = true) }
+            val previousKey = exploreMetaLoadedKey
+            _exploreState.update {
+                it.copy(
+                    isChartsLoading = true,
+                    // Source/language/safe-mode change: old charts belong to another catalog.
+                    rankedCharts = if (previousKey != null && previousKey != prefsKey) emptyMap() else it.rankedCharts
+                )
+            }
             supervisorScope {
                 launch {
                     val hot = runCatching { apiClient.getHotSearch(prefs.safeMode, prefs.language.code) }.getOrDefault(emptyList())
@@ -884,6 +943,7 @@ class CinePulseViewModel(
                 chartJobs.forEach { it.join() }
                 _exploreState.update { it.copy(isChartsLoading = false) }
             }
+            exploreMetaLoadedKey = prefsKey
         }
     }
 
