@@ -842,15 +842,27 @@ fun CategoryBannerChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val chipShape = RoundedCornerShape(10.dp)
+    val chipShape = RoundedCornerShape(13.dp)
+    val gradColors = if (accentColors.size >= 2) {
+        accentColors
+    } else {
+        listOf(Color(0xFF1A2A4F), Color(0xFF0F1830))
+    }
     Box(
         modifier = modifier
             .height(48.dp)
-            .width(122.dp)
+            .width(128.dp)
             .tvFocusableCard(chipShape)
             .cinemaClickable(shape = chipShape, pressedScale = 0.95f, onClick = onClick)
-            .background(ObsidianCard, chipShape)
-            .border(0.65.dp, GlassSoftRim, chipShape)
+            .clip(chipShape)
+            .background(Brush.linearGradient(gradColors), chipShape)
+            .border(
+                width = 0.85.dp,
+                brush = Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.06f))
+                ),
+                shape = chipShape
+            )
     ) {
         if (!previewImageUrl.isNullOrBlank()) {
             CinedorPosterImage(
@@ -866,9 +878,9 @@ fun CategoryBannerChip(
                     .fillMaxSize()
                     .background(
                         Brush.horizontalGradient(
-                            0.0f to ObsidianCard.copy(alpha = 0.90f),
-                            0.55f to ObsidianCard.copy(alpha = 0.72f),
-                            1.0f to ObsidianCard.copy(alpha = 0.45f)
+                            0.0f to gradColors.first().copy(alpha = 0.88f),
+                            0.55f to gradColors.last().copy(alpha = 0.72f),
+                            1.0f to gradColors.last().copy(alpha = 0.56f)
                         )
                     )
             )
@@ -876,8 +888,9 @@ fun CategoryBannerChip(
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge.copy(
+                fontFamily = SoraFontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 13.sp
+                fontSize = 12.5.sp
             ),
             color = PureWhite,
             maxLines = 1,

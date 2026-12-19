@@ -73,6 +73,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
+import com.example.data.local.AdultPinLock
 import com.example.data.local.UpcomingReminder
 import com.example.data.local.UserPreferences
 import com.example.data.local.WatchHistoryItem
@@ -91,6 +92,7 @@ import com.example.data.model.deduplicateByCanonicalTitle
 import com.example.data.model.isUnreleasedOrUpcoming
 import com.example.data.model.releaseDateSortKey
 import com.example.data.remote.RemoteAppConfig
+import com.example.ui.components.AdultPinUnlockDialog
 import com.example.ui.components.ApiErrorOrKeyCard
 import com.example.ui.components.CategoryBannerChip
 import com.example.ui.components.CineNovaBrandMark
@@ -149,8 +151,8 @@ private val BaseHomeTopTabs = listOf(
     "Upcoming" to R.string.home_tab_upcoming
 )
 
-private fun buildVisibleHomeTopTabs(safeMode: Boolean): List<Pair<String, Int>> {
-    if (safeMode) return BaseHomeTopTabs
+private fun buildVisibleHomeTopTabs(@Suppress("UNUSED_PARAMETER") safeMode: Boolean): List<Pair<String, Int>> {
+    // Always keep the 18+ tab visible next to Dramas; users can lock it with a 4-digit PIN in Settings.
     return listOf(
         "All" to R.string.home_tab_all,
         "Movies" to R.string.home_tab_movies,
@@ -246,6 +248,14 @@ fun HomeScreen(
     val categoryBarFocusRequester = remember { FocusRequester() }
     val firstContentFocusRequester = remember { FocusRequester() }
     var showAllContinueSheet by remember { mutableStateOf(false) }
+    var showAdultPinUnlockDialog by remember { mutableStateOf(false) }
+    val handleSelectTab: (String) -> Unit = { tab ->
+        if (tab == "18+" && AdultPinLock.isPinSet(context) && !AdultPinLock.isUnlockedThisSession()) {
+            showAdultPinUnlockDialog = true
+        } else {
+            onSelectTab(tab)
+        }
+    }
     val selectedMovieSubTab = homeState.selectedMovieSubTab
     val selectedSeriesSubTab = homeState.selectedSeriesSubTab
 
@@ -403,8 +413,49 @@ fun HomeScreen(
         }
     }
 
-    val genrePreviews = remember(heroPool) {
-        heroPool.mapNotNull { it.posterUrl.ifBlank { null } }
+    val genrePreviewsMap = remember(heroPool) {
+        fun MediaItem.haystack(): String =
+            "$title ${genres.joinToString(" ")} $languageBadge $country".lowercase()
+
+        fun matchUrl(predicate: (MediaItem, String) -> Boolean): String? =
+            heroPool.firstOrNull { it.posterUrl.isNotBlank() && predicate(it, it.haystack()) }?.posterUrl
+
+        mapOf(
+            "natok" to matchUrl { _, h ->
+                h.contains("natok") || h.contains("telefilm") || (h.contains("bangla") && h.contains("drama"))
+            },
+            "music" to matchUrl { _, h ->
+                h.contains("music video") || h.contains("official song") || h.contains("audio song") || h.contains("soundtrack")
+            },
+            "bengali" to matchUrl { item, h ->
+                item.mediaType == MediaCategoryType.MOVIE &&
+                    (h.contains("bengali") || h.contains("bangla") || h.contains("kolkata") || h.contains("bangladesh"))
+            },
+            "bollywood" to matchUrl { item, h ->
+                item.mediaType == MediaCategoryType.MOVIE && (h.contains("bollywood") || h.contains("hindi"))
+            },
+            "action" to matchUrl { _, h ->
+                h.contains("action") || h.contains("sci-fi") || h.contains("scifi") || h.contains("science fiction")
+            },
+            "horror" to matchUrl { _, h ->
+                h.contains("horror") || h.contains("supernatural") || h.contains("ghost")
+            },
+            "thriller" to matchUrl { _, h ->
+                h.contains("thriller") || h.contains("crime") || h.contains("mystery")
+            },
+            "romance" to matchUrl { _, h ->
+                h.contains("romance") || h.contains("romantic")
+            },
+            "kdrama" to matchUrl { _, h ->
+                h.contains("korean") || h.contains("k-drama") || h.contains("kdrama") || h.contains("korea")
+            },
+            "anime" to matchUrl { item, h ->
+                item.mediaType == MediaCategoryType.ANIME || h.contains("anime")
+            },
+            "series" to matchUrl { item, _ ->
+                item.mediaType == MediaCategoryType.SERIES
+            }
+        )
     }
 
     val trendingMovies = remember(successFeed, heroPool, selectedMovieSubTab, homeState.subTabMovies) {
@@ -594,11 +645,6 @@ fun HomeScreen(
     }
     val visibleTopTabs = remember(preferences.safeMode) {
         buildVisibleHomeTopTabs(preferences.safeMode)
-    }
-    LaunchedEffect(preferences.safeMode, homeState.selectedTab) {
-        if (preferences.safeMode && homeState.selectedTab == "18+") {
-            onSelectTab("All")
-        }
     }
     val canJumpDownToContent = isTvDevice && successFeed != null && isAtTopOfList && when (homeState.selectedTab) {
         "Live Sports" -> leagueTabs.size > 1 || filteredMatches.isNotEmpty()
@@ -1359,96 +1405,97 @@ fun HomeScreen(
                                             item {
                                                 CategoryBannerChip(
                                                     label = "Bangla Natok",
-                                                    previewImageUrl = genrePreviews.getOrNull(0),
-                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    previewImageUrl = genrePreviewsMap["natok"],
+                                                    accentColors = listOf(Color(0xFF104B49), Color(0xFF0A2431)),
                                                     onClick = { onSelectTab("Natok") }
                                                 )
                                             }
                                             item {
                                                 CategoryBannerChip(
                                                     label = "Songs & Music",
-                                                    previewImageUrl = genrePreviews.getOrNull(1),
-                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    previewImageUrl = genrePreviewsMap["music"],
+                                                    accentColors = listOf(Color(0xFF3E2672), Color(0xFF131D42)),
                                                     onClick = { onSelectTab("Music") }
                                                 )
                                             }
                                             item {
                                                 CategoryBannerChip(
                                                     label = "Bengali Cinema",
-                                                    previewImageUrl = genrePreviews.getOrNull(2),
-                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    previewImageUrl = genrePreviewsMap["bengali"],
+                                                    accentColors = listOf(Color(0xFF174393), Color(0xFF0C1D3E)),
                                                     onClick = { onOpenSection("Bengali & Kolkata Cinema", "genre:bengali", emptyList()) }
                                                 )
                                             }
                                             item {
                                                 CategoryBannerChip(
                                                     label = "Bollywood",
-                                                    previewImageUrl = genrePreviews.getOrNull(3),
-                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    previewImageUrl = genrePreviewsMap["bollywood"],
+                                                    accentColors = listOf(Color(0xFF5D3422), Color(0xFF1E1A32)),
                                                     onClick = { onOpenSection("Bollywood Blockbusters", "genre:bollywood", emptyList()) }
                                                 )
                                             }
                                             item {
                                                 CategoryBannerChip(
                                                     label = "Action & Sci-Fi",
-                                                    previewImageUrl = genrePreviews.getOrNull(4),
-                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    previewImageUrl = genrePreviewsMap["action"],
+                                                    accentColors = listOf(Color(0xFF12466F), Color(0xFF0D1D3B)),
                                                     onClick = { onOpenSection("Action & Sci-Fi", "genre:action", emptyList()) }
                                                 )
                                             }
                                             item {
                                                 CategoryBannerChip(
                                                     label = "Horror",
-                                                    previewImageUrl = genrePreviews.getOrNull(5),
-                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    previewImageUrl = genrePreviewsMap["horror"],
+                                                    accentColors = listOf(Color(0xFF3B1B3A), Color(0xFF131325)),
                                                     onClick = { onOpenSection("Horror & Supernatural", "genre:horror", emptyList()) }
                                                 )
                                             }
                                             item {
                                                 CategoryBannerChip(
                                                     label = "Thriller",
-                                                    previewImageUrl = genrePreviews.getOrNull(6),
-                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    previewImageUrl = genrePreviewsMap["thriller"],
+                                                    accentColors = listOf(Color(0xFF1C365C), Color(0xFF0D1528)),
                                                     onClick = { onOpenSection("Thriller & Crime", "genre:thriller", emptyList()) }
                                                 )
                                             }
                                             item {
                                                 CategoryBannerChip(
                                                     label = "Romance",
-                                                    previewImageUrl = genrePreviews.getOrNull(7),
-                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    previewImageUrl = genrePreviewsMap["romance"],
+                                                    accentColors = listOf(Color(0xFF4F2359), Color(0xFF1A1835)),
                                                     onClick = { onOpenSection("Romance & Comedy", "genre:romance", emptyList()) }
                                                 )
                                             }
                                             item {
                                                 CategoryBannerChip(
                                                     label = "K-Drama",
-                                                    previewImageUrl = genrePreviews.getOrNull(8),
-                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    previewImageUrl = genrePreviewsMap["kdrama"],
+                                                    accentColors = listOf(Color(0xFF233978), Color(0xFF101A36)),
                                                     onClick = { onSelectTab("Dramas") }
                                                 )
                                             }
                                             item {
                                                 CategoryBannerChip(
                                                     label = "Top Anime",
-                                                    previewImageUrl = genrePreviews.getOrNull(9),
-                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    previewImageUrl = animeShowcaseItems.firstOrNull { it.posterUrl.isNotBlank() }?.posterUrl
+                                                        ?: genrePreviewsMap["anime"],
+                                                    accentColors = listOf(Color(0xFF1B5279), Color(0xFF0F203B)),
                                                     onClick = { onSelectTab("Anime") }
                                                 )
                                             }
                                             item {
                                                 CategoryBannerChip(
                                                     label = "Binge Series",
-                                                    previewImageUrl = genrePreviews.getOrNull(10),
-                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    previewImageUrl = genrePreviewsMap["series"],
+                                                    accentColors = listOf(Color(0xFF20386B), Color(0xFF0E1832)),
                                                     onClick = { onSelectTab("Series") }
                                                 )
                                             }
                                             item {
                                                 CategoryBannerChip(
                                                     label = "Explore All",
-                                                    previewImageUrl = genrePreviews.getOrNull(11),
-                                                    accentColors = listOf(ObsidianCard, ObsidianCard),
+                                                    previewImageUrl = null,
+                                                    accentColors = listOf(Color(0xFF2A6DF4), Color(0xFF12306E)),
                                                     onClick = onOpenSearch
                                                 )
                                             }
@@ -1760,7 +1807,7 @@ fun HomeScreen(
             canJumpDownToContent = canJumpDownToContent,
             onCycleSource = onCycleSource,
             onOpenSearch = onOpenSearch,
-            onSelectTab = onSelectTab,
+            onSelectTab = handleSelectTab,
             modifier = Modifier.align(Alignment.TopCenter)
         )
 
@@ -1769,6 +1816,16 @@ fun HomeScreen(
                 ?: "https://t.me/nullsec_bd",
             isTvDevice = isTvDevice,
             modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
+
+    if (showAdultPinUnlockDialog) {
+        AdultPinUnlockDialog(
+            onUnlocked = {
+                showAdultPinUnlockDialog = false
+                onSelectTab("18+")
+            },
+            onDismiss = { showAdultPinUnlockDialog = false }
         )
     }
 

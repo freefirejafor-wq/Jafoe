@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,6 +56,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -86,6 +88,7 @@ import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.ui.components.tvFocusHighlight
 import com.example.R
+import com.example.data.local.AdultPinLock
 import com.example.data.local.ContentAlertScheduler
 import com.example.data.local.DownloadStatus
 import com.example.data.local.DownloadedMediaItem
@@ -96,6 +99,7 @@ import com.example.data.local.WatchlistItem
 import com.example.data.model.ContentLanguage
 import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaItem
+import com.example.ui.components.AdultPinManageDialog
 import com.example.ui.components.CineNovaBrandMark
 import com.example.ui.components.CinedorPosterImage
 import com.example.ui.components.EmptyLibraryCard
@@ -1222,13 +1226,83 @@ fun LibraryProfileScreen(
                         SettingsToggleRow(
                             title = stringResource(R.string.me_adult_category),
                             subtitle = if (!preferences.safeMode) {
-                                "18+ tab is visible next to Dramas. Turn OFF to hide from kids."
+                                "18+ tab is visible next to Dramas. Mature items also show in feeds."
                             } else {
-                                "18+ tab & mature titles are completely hidden (Kids-Safe Mode)."
+                                "18+ tab stays visible; mature items are hidden from main feeds."
                             },
                             checked = !preferences.safeMode,
                             onCheckedChange = { allowAdult -> onUpdateSafeMode(!allowAdult) }
                         )
+
+                        HorizontalDivider(color = GlassSoftRim)
+
+                        // Optional 4-digit PIN lock for the 18+ tab
+                        LaunchedEffect(Unit) { AdultPinLock.isPinSet(context) }
+                        val isAdultPinSet by AdultPinLock.isPinEnabledFlow.collectAsState()
+                        var showAdultPinManageDialog by remember { mutableStateOf(false) }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF14223D))
+                                .border(
+                                    0.8.dp,
+                                    if (isAdultPinSet) Color(0xFF52B8F2).copy(alpha = 0.48f) else GlassSoftRim,
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .clickable { showAdultPinManageDialog = true }
+                                .padding(horizontal = 12.dp, vertical = 11.dp)
+                                .testTag("settings_adult_pin_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isAdultPinSet) CinemaRed else Color.White.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = "18+ PIN Lock",
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "18+ PIN Lock",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.5.sp
+                                    ),
+                                    color = PureWhite
+                                )
+                                Text(
+                                    text = if (isAdultPinSet) {
+                                        "Active — PIN required to open 18+ tab"
+                                    } else {
+                                        "Tap to set a 4-digit PIN for 18+"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                                    color = TextSecondary
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = PureWhite.copy(alpha = 0.8f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        if (showAdultPinManageDialog) {
+                            AdultPinManageDialog(
+                                onDismiss = { showAdultPinManageDialog = false }
+                            )
+                        }
 
                         HorizontalDivider(color = GlassSoftRim)
 
