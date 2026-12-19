@@ -40,11 +40,15 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -480,7 +484,8 @@ fun CinedorMainShell(
                     libraryRepository = libraryRepo,
                     preferencesRepository = UserPreferencesRepository(app),
                     downloadManager = VideoDownloadManager(app, libraryRepo),
-                    remoteConfigRepository = RemoteConfigRepository()
+                    remoteConfigRepository = RemoteConfigRepository(),
+                    isTvDevice = app.isAndroidTvDevice()
                 )
             }
         }
@@ -793,7 +798,10 @@ fun CinedorMainShell(
                     } else if (useNavRail) {
                         NavigationRail(
                             containerColor = ObsidianBackground,
-                            contentColor = TextPrimary
+                            contentColor = TextPrimary,
+                            modifier = Modifier.windowInsetsPadding(
+                                WindowInsets.systemBars.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)
+                            )
                         ) {
                             CinedorTab.entries.forEach { tab ->
                                 val selected = currentTab == tab

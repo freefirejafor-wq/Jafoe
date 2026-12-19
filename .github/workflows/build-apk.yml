@@ -276,14 +276,18 @@ jobs:
               with urllib.request.urlopen(req, timeout=15) as r:
                   meta = json.loads(r.read().decode("utf-8"))
               cfg = json.loads(base64.b64decode(meta["content"]).decode("utf-8"))
+              release_tag = os.environ.get("RELEASE_TAG", f"v{ver_name}")
+              base_dl = f"https://github.com/{repo}/releases/download/{release_tag}"
               if built_mobile:
                   cfg["latestVersionCode"] = ver_code
                   cfg["latestVersionName"] = ver_name
                   cfg["mobileLatestVersionCode"] = ver_code
                   cfg["mobileLatestVersionName"] = ver_name
+                  cfg["mobileUpdateUrl"] = f"{base_dl}/CineNova-Mobile-release.apk"
               if built_tv:
                   cfg["tvLatestVersionCode"] = ver_code
                   cfg["tvLatestVersionName"] = ver_name
+                  cfg["tvUpdateUrl"] = f"{base_dl}/CineNova-TV-release.apk"
               updated = json.dumps(cfg, indent=2) + "\n"
               payload = json.dumps({
                   "message": f"Update release metadata to v{ver_name}",

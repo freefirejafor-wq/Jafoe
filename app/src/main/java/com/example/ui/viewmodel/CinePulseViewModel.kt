@@ -68,7 +68,8 @@ class CinePulseViewModel(
     private val libraryRepository: LocalLibraryRepository,
     private val preferencesRepository: UserPreferencesRepository,
     private val downloadManager: VideoDownloadManager,
-    private val remoteConfigRepository: RemoteConfigRepository = RemoteConfigRepository()
+    private val remoteConfigRepository: RemoteConfigRepository = RemoteConfigRepository(),
+    private val isTvDevice: Boolean = BuildConfig.APP_PLATFORM.equals("TV", ignoreCase = true)
 ) : ViewModel() {
 
     private val _isDualSiteActive = MutableStateFlow(true)
@@ -160,6 +161,8 @@ class CinePulseViewModel(
     private var lastHomeAutoSyncMs: Long = 0L
     private var exploreMetaLoadedKey: String? = null
     private var exploreMetaJobKey: String? = null
+    private var homeTabMoreJob: Job? = null
+    private var homeDiscoverMoreJob: Job? = null
     private val prewarmedTimestamps = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     init {
@@ -193,7 +196,7 @@ class CinePulseViewModel(
         remoteConfigJob = viewModelScope.launch {
             val prefs = prefsOverride ?: preferences.value
             _remoteConfigState.update { it.copy(isLoading = true) }
-            val result = remoteConfigRepository.fetchConfig(prefs.remoteConfigUrl)
+            val result = remoteConfigRepository.fetchConfig(prefs.remoteConfigUrl, isTvDevice = isTvDevice)
             _remoteConfigState.update { prev ->
                 val noticeChanged = prev.config.noticeMessage != result.config.noticeMessage ||
                     prev.config.noticeTitle != result.config.noticeTitle
@@ -272,7 +275,7 @@ class CinePulseViewModel(
         remoteConfigJob?.cancel()
         remoteConfigJob = viewModelScope.launch {
             _remoteConfigState.update { it.copy(isLoading = true) }
-            val result = remoteConfigRepository.fetchConfig(preferences.value.remoteConfigUrl)
+            val result = remoteConfigRepository.fetchConfig(preferences.value.remoteConfigUrl, isTvDevice = isTvDevice)
             _remoteConfigState.update { prev ->
                 val nextConfig = if (result.isLiveSuccess) result.config else prev.config
                 val noticeChanged = prev.config.noticeMessage != result.config.noticeMessage ||
@@ -734,7 +737,8 @@ class CinePulseViewModel(
             "Music" -> "music"
             else -> "movies"
         }
-        viewModelScope.launch {
+        homeTabMoreJob?.cancel()
+        homeTabMoreJob = viewModelScope.launch {
             _homeState.update { it.copy(isLoadingMoreHomeTab = true) }
             val prefs = preferences.value
             val fetched = runCatching {
@@ -769,7 +773,9 @@ class CinePulseViewModel(
         val current = _homeState.value
         if (current.isLoadingDiscoverMore || !current.canLoadMoreDiscover) return
         val nextPage = current.discoverMorePage + 1
-        viewModelScope.launch {
+        val discoverToken = (_homeState.value.feedState as? UiState.Success)?.data?.banners?.firstOrNull()?.id.orEmpty()
+        homeDiscoverMoreJob?.cancel()
+        homeDiscoverMoreJob = viewModelScope.launch {
             _homeState.update { it.copy(isLoadingDiscoverMore = true) }
             val prefs = preferences.value
             val fetched = supervisorScope {
@@ -792,6 +798,10 @@ class CinePulseViewModel(
                         if (i < s.size) add(s[i])
                     }
                 }
+            }
+            val currentToken = (_homeState.value.feedState as? UiState.Success)?.data?.banners?.firstOrNull()?.id.orEmpty()
+            if (currentToken != discoverToken || _homeState.value.discoverMorePage != nextPage - 1) {
+                return@launch
             }
             val previous = _homeState.value.discoverMoreItems
             val merged = (previous + fetched)
@@ -1789,13 +1799,13 @@ class CinePulseViewModel(
         val rankedPrimary = HardwareCodecCapabilities.rankStreamsForDevice(
             streams = primaryPool,
             preferredQuality = preferred,
-            isTvDevice = BuildConfig.APP_PLATFORM == "TV"
+            isTvDevice = isTvDevice
         )
         if (audioMatched.isEmpty() || audioMatched.size == streams.size) return rankedPrimary
         val remainder = HardwareCodecCapabilities.rankStreamsForDevice(
             streams = streams.filter { it !in audioMatched },
             preferredQuality = preferred,
-            isTvDevice = BuildConfig.APP_PLATFORM == "TV"
+            isTvDevice = isTvDevice
         )
         return rankedPrimary + remainder
     }
@@ -1984,7 +1994,7 @@ class CinePulseViewModel(
 
         val speculativeSe = if (initialIsMovie) 0 else startSeason
         val speculativeEp = if (initialIsMovie) 0 else startEpisode
-        val speculativeStarted = item.id.isNotBlank() && item.id.all(Char::isDigit)
+        val speculativeStarted = item.id.isNotBlank() && (item.id.all(Char::isDigit) || item.detailPath.isNotBlank() || item.source.equals("movielinkbd", ignoreCase = true))
         if (speculativeStarted) {
             loadStreamForEpisode(
                 item = item,
@@ -2093,6 +2103,7 @@ class CinePulseViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: CinePulseApiException) {
+                if (activeDetailSeq != reqSeq) return@launch
                 _detailState.update {
                     it.copy(
                         detailState = UiState.Error(e.message ?: "Failed to load details", e.isAuthMissing),
@@ -2100,6 +2111,7 @@ class CinePulseViewModel(
                     )
                 }
             } catch (e: Exception) {
+                if (activeDetailSeq != reqSeq) return@launch
                 _detailState.update {
                     it.copy(
                         detailState = UiState.Error(e.localizedMessage ?: "Failed to load details"),
@@ -2267,9 +2279,9 @@ class CinePulseViewModel(
                             ServerHealthScorer.probeBestStream(
                                 candidates = probeCandidates,
                                 preferredUrl = rememberedEntry?.streamUrl?.takeIf { rankedStreams.firstOrNull()?.url == it },
-                                maxProbes = 5,
-                                timeoutMs = 2_300L,
-                                qualityHoldMs = 650L
+                                maxProbes = 4,
+                                timeoutMs = 1_400L,
+                                qualityHoldMs = 350L
                             ) ?: rankedStreams.firstOrNull()
                         } else {
                             probeCandidates.firstOrNull()?.also { top ->

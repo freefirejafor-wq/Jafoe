@@ -12,8 +12,10 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import com.example.ui.components.chromeTls12Spec
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -69,9 +71,10 @@ object ServerHealthScorer {
         OkHttpClient.Builder()
             .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
             .dns(CineNovaNetworkEngine.dohDns)
+            .connectionSpecs(listOf(chromeTls12Spec, ConnectionSpec.MODERN_TLS, ConnectionSpec.CLEARTEXT))
             .protocols(listOf(Protocol.HTTP_1_1))
-            .connectTimeout(1600, TimeUnit.MILLISECONDS)
-            .readTimeout(2200, TimeUnit.MILLISECONDS)
+            .connectTimeout(1200, TimeUnit.MILLISECONDS)
+            .readTimeout(1500, TimeUnit.MILLISECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(false)
@@ -372,6 +375,11 @@ object ServerHealthScorer {
                 .header("User-Agent", stream.headers["User-Agent"] ?: MovieBoxDirectClient.CHROME_USER_AGENT)
                 .header("Accept-Encoding", "identity;q=1, *;q=0")
 
+            if (isHakuna) {
+                MovieBoxDirectClient.CHROME_VIDEO_HEADERS.forEach { (k, v) ->
+                    reqBuilder.header(k, v)
+                }
+            }
             if (!isAdaptive) {
                 // Tiny 1-byte Range probe confirms CDN accepts our headers/TLS without wasting data
                 reqBuilder.header("Range", "bytes=0-1")
@@ -399,7 +407,6 @@ object ServerHealthScorer {
         } catch (_: Exception) {
             val elapsed = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
             recordFailure(url, null)
-            FastLoadCache.forgetUrl(url)
             return ProbeOutcome(stream, ok = false, httpCode = 0, latencyMs = elapsed, rankIndex = rankIndex)
         }
 
@@ -416,7 +423,6 @@ object ServerHealthScorer {
                     if (call.isCanceled() || !cont.isActive) return
                     val elapsed = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
                     recordFailure(url, null)
-                    FastLoadCache.forgetUrl(url)
                     if (cont.isActive) {
                         cont.resume(
                             ProbeOutcome(
@@ -454,7 +460,10 @@ object ServerHealthScorer {
                                     recordSuccess(url, elapsed)
                                 } else {
                                     recordFailure(url, code)
-                                    FastLoadCache.forgetUrl(url)
+                                    // Only evict from FastLoadCache on definitive dead/expired/blocked status codes
+                                    if (code in setOf(401, 403, 404, 410, 426, 428, 429)) {
+                                        FastLoadCache.forgetUrl(url)
+                                    }
                                 }
                             }
                             ProbeOutcome(stream, ok, code, elapsed, rankIndex, bandwidthBps)
@@ -463,7 +472,6 @@ object ServerHealthScorer {
                         val elapsed = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
                         if (cont.isActive) {
                             recordFailure(url, null)
-                            FastLoadCache.forgetUrl(url)
                         }
                         ProbeOutcome(stream, ok = false, httpCode = 0, latencyMs = elapsed, rankIndex = rankIndex)
                     }

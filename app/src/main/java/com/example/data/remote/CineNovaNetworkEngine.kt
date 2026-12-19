@@ -11,6 +11,8 @@ import java.net.InetAddress
 import java.net.URLEncoder
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /**
@@ -32,6 +34,7 @@ object CineNovaNetworkEngine {
 
     private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
     private val ipv4LiteralRegex = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
+    private val dohRaceExecutor = Executors.newCachedThreadPool()
 
     /** Shared warm HTTP/2 + HTTP/1.1 connection pool reused across clients to minimize TCP/TLS handshakes. */
     val sharedConnectionPool: ConnectionPool by lazy {
@@ -57,9 +60,9 @@ object CineNovaNetworkEngine {
             .connectionPool(ConnectionPool(4, 5, TimeUnit.MINUTES))
             .dns(directBootstrapDns)
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .connectTimeout(1600, TimeUnit.MILLISECONDS)
-            .readTimeout(1800, TimeUnit.MILLISECONDS)
-            .retryOnConnectionFailure(true)
+            .connectTimeout(1100, TimeUnit.MILLISECONDS)
+            .readTimeout(1200, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(false)
             .build()
     }
 
@@ -134,45 +137,61 @@ object CineNovaNetworkEngine {
             "https://dns.google/resolve?name=$encoded&type=A"
         )
         val now = System.currentTimeMillis()
-        for (endpoint in endpoints) {
-            val resolved = runCatching {
-                val req = Request.Builder()
-                    .url(endpoint)
-                    .header("Accept", "application/dns-json")
-                    .get()
-                    .build()
-                dohBootstrapClient.newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) return@use null
-                    val body = res.body?.string().orEmpty()
-                    if (body.isBlank()) return@use null
-                    val json = JSONObject(body)
-                    if (json.optInt("Status", -1) != 0) return@use null
-                    val answers = json.optJSONArray("Answer") ?: return@use null
-                    val addrs = ArrayList<InetAddress>(answers.length())
-                    var minTtlSec = 300L
-                    for (i in 0 until answers.length()) {
-                        val ans = answers.optJSONObject(i) ?: continue
-                        val type = ans.optInt("type", 0)
-                        val data = ans.optString("data").trim()
-                        if ((type == 1 || type == 28) && data.isNotBlank()) {
-                            runCatching { InetAddress.getByName(data) }.getOrNull()?.let { addr ->
-                                addrs.add(addr)
-                            }
-                            val ttl = ans.optLong("TTL", 300L)
-                            if (ttl in 30L..minTtlSec) minTtlSec = ttl
-                        }
-                    }
-                    if (addrs.isEmpty()) null else (addrs to minTtlSec)
-                }
-            }.getOrNull()
+        val resultsQueue = LinkedBlockingQueue<Pair<List<InetAddress>, Long>>(endpoints.size)
+        val calls = java.util.concurrent.CopyOnWriteArrayList<okhttp3.Call>()
+        val completed = java.util.concurrent.atomic.AtomicInteger(0)
 
-            if (resolved != null && resolved.first.isNotEmpty()) {
-                val ttlMs = (resolved.second * 1000L).coerceIn(MIN_TTL_MS, MAX_TTL_MS)
-                putCache(hostname, resolved.first, now + ttlMs)
-                return resolved.first
+        for (endpoint in endpoints) {
+            dohRaceExecutor.execute {
+                val resolved = runCatching {
+                    val req = Request.Builder()
+                        .url(endpoint)
+                        .header("Accept", "application/dns-json")
+                        .get()
+                        .build()
+                    val call = dohBootstrapClient.newCall(req)
+                    calls.add(call)
+                    call.execute().use { res ->
+                        if (!res.isSuccessful) return@use null
+                        val body = res.body?.string().orEmpty()
+                        if (body.isBlank()) return@use null
+                        val json = JSONObject(body)
+                        if (json.optInt("Status", -1) != 0) return@use null
+                        val answers = json.optJSONArray("Answer") ?: return@use null
+                        val addrs = ArrayList<InetAddress>(answers.length())
+                        var minTtlSec = 300L
+                        for (i in 0 until answers.length()) {
+                            val ans = answers.optJSONObject(i) ?: continue
+                            val type = ans.optInt("type", 0)
+                            val data = ans.optString("data").trim()
+                            if (type == 1 && data.isNotBlank()) {
+                                runCatching { InetAddress.getByName(data) }.getOrNull()?.let { addr ->
+                                    addrs.add(addr)
+                                }
+                                val ttl = ans.optLong("TTL", 300L)
+                                if (ttl in 30L..minTtlSec) minTtlSec = ttl
+                            }
+                        }
+                        if (addrs.isEmpty()) null else (addrs to minTtlSec)
+                    }
+                }.getOrNull()
+
+                if (resolved != null && resolved.first.isNotEmpty()) {
+                    resultsQueue.offer(resolved)
+                } else if (completed.incrementAndGet() >= endpoints.size) {
+                    resultsQueue.offer(emptyList<InetAddress>() to 0L)
+                }
             }
         }
-        Log.d(TAG, "DoH lookup fell back to system DNS for $hostname")
+
+        val winner = runCatching { resultsQueue.poll(1_350L, TimeUnit.MILLISECONDS) }.getOrNull()
+        calls.forEach { call -> runCatching { call.cancel() } }
+        if (winner != null && winner.first.isNotEmpty()) {
+            val ttlMs = (winner.second * 1000L).coerceIn(MIN_TTL_MS, MAX_TTL_MS)
+            putCache(hostname, winner.first, now + ttlMs)
+            return winner.first
+        }
+        Log.d(TAG, "DoH race fell back to system DNS for $hostname")
         return null
     }
 

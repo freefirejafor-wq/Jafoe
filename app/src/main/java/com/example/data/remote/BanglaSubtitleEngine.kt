@@ -169,11 +169,15 @@ object BanglaSubtitleEngine {
 
         val subDir = File(cacheDir, "subs_bn").apply { mkdirs() }
 
-        // Check if an upstream/custom track claiming to be Bengali is ACTUALLY in Bengali script (>= 65% cues)
+        val prefetchedSubText = mutableMapOf<String, String>()
+        // Check if an upstream/custom track claiming to be Bengali is ACTUALLY in Bengali script (>= 80% cues)
         if (!forceTranslate) {
             val claimedBangla = ordered.firstOrNull { isBengaliTrack(it) }
             if (claimedBangla != null) {
                 val rawClaimed = runCatching { downloadText(claimedBangla.url) }.getOrNull().orEmpty()
+                if (rawClaimed.isNotBlank()) {
+                    prefetchedSubText[claimedBangla.url] = rawClaimed
+                }
                 val claimedCues = if (rawClaimed.isNotBlank()) parseSubtitleCues(rawClaimed) else emptyList()
                 if (isActuallyBengaliSubtitle(claimedCues)) {
                     // Normalize all native Bangla tracks (.srt/.ass/.vtt) to clean local UTF-8 WebVTT for crisp Media3 rendering
@@ -241,7 +245,8 @@ object BanglaSubtitleEngine {
             }
         }
 
-        val rawSubtitle = runCatching { downloadText(sourceTrack.url) }.getOrNull().orEmpty()
+        val rawSubtitle = prefetchedSubText[sourceTrack.url]
+            ?: runCatching { downloadText(sourceTrack.url) }.getOrNull().orEmpty()
         if (rawSubtitle.isBlank()) {
             return@withContext BanglaSubtitleResult(
                 captions = ordered,

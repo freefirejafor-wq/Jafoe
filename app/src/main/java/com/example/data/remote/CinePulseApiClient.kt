@@ -509,7 +509,7 @@ class CinePulseApiClient(
             upcomingItems = mergedUpcoming,
             trendingItems = mergedTrending
         )
-        val cacheKey = "${source.apiValue}:${language.code}:$safeMode"
+        val cacheKey = "${source.apiValue}:${language.code}:true"
         homeCache[cacheKey] = TimedCacheEntry(enriched, System.currentTimeMillis() + CACHE_TTL_MS)
         saveHomeToDiskCache(cacheKey, enriched)
         enriched
@@ -520,7 +520,7 @@ class CinePulseApiClient(
         language: ContentLanguage,
         safeMode: Boolean
     ): HomeFeed? = withContext(Dispatchers.IO) {
-        val cacheKey = "${source.apiValue}:${language.code}:$safeMode"
+        val cacheKey = "${source.apiValue}:${language.code}:true"
         homeCache.getFresh(cacheKey)?.let { return@withContext it }
         val file = homeCacheFile(cacheKey) ?: return@withContext null
         if (!file.exists()) return@withContext null

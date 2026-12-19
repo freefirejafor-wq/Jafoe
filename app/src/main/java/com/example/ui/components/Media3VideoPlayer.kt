@@ -738,7 +738,7 @@ fun CinePulseVideoPlayer(
 
     val profiles = remember(stream.url, stream.headers) { buildPlaybackProfiles(stream) }
 
-    var profileIndex by remember(stream.url) { mutableIntStateOf(0) }
+    var profileIndex by remember(stream.url, stream.headers) { mutableIntStateOf(0) }
     var captionBypassed by remember(stream.url, caption?.url) { mutableStateOf(false) }
     var retryNonce by remember(stream.url) { mutableIntStateOf(0) }
     var isBuffering by remember(stream.url, profileIndex, retryNonce) { mutableStateOf(true) }
@@ -824,7 +824,9 @@ fun CinePulseVideoPlayer(
     var softwareBrightnessLevel by remember { mutableFloatStateOf(1.0f) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
     var sleepRemainingSec by remember { mutableIntStateOf(0) }
-    var preservedPositionMs by remember(title) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
+    var preservedPositionMs by remember(stream.id.ifBlank { title }) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
+    val playbackAttemptStartMs = remember(stream.url, profileIndex, retryNonce) { android.os.SystemClock.elapsedRealtime() }
+    var recordedTtffForAttempt by remember(stream.url, profileIndex, retryNonce) { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var ytWebViewRef by remember { mutableStateOf<WebView?>(null) }
     var ytHasPlayedOnce by remember(stream.url) { mutableStateOf(false) }
@@ -975,7 +977,7 @@ fun CinePulseVideoPlayer(
             // adaptive HLS (4.93 Mbps 1080p) and MovieBox HEVC DASH start sharp immediately instead of 480p.
             val hwProfile = HardwareCodecCapabilities.profile
             val highQualityBandwidthMeter = DefaultBandwidthMeter.Builder(context)
-                .setInitialBitrateEstimate(8_000_000L)
+                .setInitialBitrateEstimate(if (isTvDevice) 4_500_000L else 2_000_000L)
                 .build()
             val trackSelector = DefaultTrackSelector(context).apply {
                 setParameters(
@@ -1029,11 +1031,11 @@ fun CinePulseVideoPlayer(
         }
     }
 
-    // Zero-frame startup watchdog: if a CDN POP stalls at 00:00 for >3.6s, immediately jump to next mirror/transport
+    // Zero-frame startup watchdog: if a CDN POP stalls at 00:00 for >2.4s, immediately jump to next mirror/transport
     LaunchedEffect(exoPlayer, profileIndex, retryNonce, isBuffering, playbackError) {
         if (exoPlayer == null || !isBuffering || playbackError != null) return@LaunchedEffect
         if (currentPositionMs > 500L || profileIndex >= profiles.lastIndex) return@LaunchedEffect
-        delay(3_600L)
+        delay(2_400L)
         if (exoPlayer.currentPosition <= 500L && exoPlayer.playbackState == Player.STATE_BUFFERING && playbackError == null) {
             Log.w(PLAYER_TAG, "Startup stall watchdog triggered on ${activeProfile.name}; switching transport (${profileIndex + 1}/${profiles.size})")
             profileIndex += 1
@@ -1105,7 +1107,11 @@ fun CinePulseVideoPlayer(
                 isEnded = state == Player.STATE_ENDED
                 if (state == Player.STATE_READY) {
                     playbackError = null
-                    ServerHealthScorer.recordSuccess(activeProfile.url, 260L)
+                    if (!recordedTtffForAttempt) {
+                        recordedTtffForAttempt = true
+                        val actualTtffMs = (android.os.SystemClock.elapsedRealtime() - playbackAttemptStartMs).coerceIn(50L, 15_000L)
+                        ServerHealthScorer.recordSuccess(activeProfile.url, actualTtffMs)
+                    }
                     val isHakuna = activeProfile.url.contains(".hakunaymatata.com", ignoreCase = true) ||
                         activeProfile.url.contains(".aoneroom.com", ignoreCase = true)
                     if (isHakuna && activeProfile.engine != TransportEngine.CHROMIUM_WEBVIEW) {
@@ -2129,7 +2135,7 @@ fun CinePulseVideoPlayer(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(6.dp)
-                    .size(44.dp)
+                    .size(48.dp)
                     .tvFocusHighlight(CircleShape)
             ) {
                 Icon(
@@ -2361,6 +2367,7 @@ private fun ChromiumFallbackVideoView(
               setTimeout(function(){
                 if (!started && v.readyState < 2 && window.CinedorBridge) {
                   CinedorBridge.onBuffering(false);
+                  CinedorBridge.onError('timeout');
                 }
               }, 12000);
             })();

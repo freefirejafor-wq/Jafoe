@@ -22,6 +22,7 @@ import com.example.R
 import com.example.data.remote.MovieBoxDirectClient
 import com.example.data.remote.RemoteConfigRepository
 import com.example.data.remote.YouTubeFeedClient
+import com.example.ui.components.isAndroidTvDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -165,7 +166,9 @@ object ContentAlertScheduler {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
         // 1. Check Admin Broadcast Notice from CineNova-Releases config.json (fires immediately once)
-        val remoteRes = runCatching { RemoteConfigRepository().fetchConfig("") }.getOrNull()
+        val remoteRes = runCatching {
+            RemoteConfigRepository().fetchConfig("", isTvDevice = context.isAndroidTvDevice())
+        }.getOrNull()
         val cfg = remoteRes?.config
         if (cfg != null && cfg.hasActiveNotice) {
             val noticeSig = "${cfg.noticeTitle}|${cfg.noticeMessage}".hashCode().toString()

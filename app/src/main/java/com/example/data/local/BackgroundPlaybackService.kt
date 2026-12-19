@@ -91,9 +91,12 @@ class BackgroundPlaybackService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE_PLAY -> {
-                PipPlaybackBridge.onTogglePlayPause?.invoke()
-                currentIsPlaying = !currentIsPlaying
-                updateSessionAndNotification()
+                val bridge = PipPlaybackBridge.onTogglePlayPause
+                if (bridge != null) {
+                    bridge.invoke()
+                    currentIsPlaying = !currentIsPlaying
+                    updateSessionAndNotification()
+                }
                 return START_NOT_STICKY
             }
             ACTION_REWIND -> {
@@ -168,16 +171,18 @@ class BackgroundPlaybackService : Service() {
             val session = MediaSession(this, "CineNovaBackgroundAudio")
             session.setCallback(object : MediaSession.Callback() {
                 override fun onPlay() {
-                    if (!currentIsPlaying) {
-                        PipPlaybackBridge.onTogglePlayPause?.invoke()
+                    val bridge = PipPlaybackBridge.onTogglePlayPause
+                    if (!currentIsPlaying && bridge != null) {
+                        bridge.invoke()
                         currentIsPlaying = true
                         updateSessionAndNotification()
                     }
                 }
 
                 override fun onPause() {
-                    if (currentIsPlaying) {
-                        PipPlaybackBridge.onTogglePlayPause?.invoke()
+                    val bridge = PipPlaybackBridge.onTogglePlayPause
+                    if (currentIsPlaying && bridge != null) {
+                        bridge.invoke()
                         currentIsPlaying = false
                         updateSessionAndNotification()
                     }
@@ -226,7 +231,8 @@ class BackgroundPlaybackService : Service() {
                 val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 5000
                     readTimeout = 6000
-                    setRequestProperty("User-Agent", "Mozilla/5.0")
+                    setRequestProperty("User-Agent", com.example.data.remote.MovieBoxDirectClient.CHROME_USER_AGENT)
+                    setRequestProperty("Referer", com.example.data.remote.MovieBoxDirectClient.DEFAULT_REFERER)
                     doInput = true
                 }
                 conn.inputStream.use { stream ->

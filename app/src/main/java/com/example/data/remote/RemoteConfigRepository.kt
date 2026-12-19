@@ -104,12 +104,15 @@ class RemoteConfigRepository {
         val releaseNotes: String
     )
 
-    suspend fun fetchConfig(customUrl: String): RemoteConfigFetchResult = withContext(Dispatchers.IO) {
+    suspend fun fetchConfig(
+        customUrl: String,
+        isTvDevice: Boolean = BuildConfig.APP_PLATFORM.equals("TV", ignoreCase = true)
+    ): RemoteConfigFetchResult = withContext(Dispatchers.IO) {
         val baseUrl = sanitizeHttpsUrl(customUrl).ifBlank { DEFAULT_CONFIG_URL }
         val candidates = buildCandidateUrls(baseUrl)
 
         coroutineScope {
-            val releaseDeferred = async { fetchLatestGitHubRelease() }
+            val releaseDeferred = async { fetchLatestGitHubRelease(isTvDevice) }
             val firebaseRcDeferred = async {
                 withTimeoutOrNull(3_500L) { fetchFirebaseRemoteConfig() }
             }
@@ -139,7 +142,7 @@ class RemoteConfigRepository {
                             lastError = "Invalid JSON response"
                             return@use
                         }
-                        parsedConfig = parseConfig(body)
+                        parsedConfig = parseConfig(body, isTvDevice)
                         resolvedUrl = candidate
                     }
                     if (parsedConfig != null) break
@@ -162,14 +165,15 @@ class RemoteConfigRepository {
                 )
             } else if (ghRelease != null &&
                 ghRelease.versionCode == baseConfig.latestVersionCode &&
-                !baseConfig.updateUrl.lowercase().endsWith(".apk")
+                (!baseConfig.updateUrl.lowercase().endsWith(".apk") ||
+                    (isTvDevice && !baseConfig.updateUrl.contains("-TV", ignoreCase = true)))
             ) {
                 baseConfig.copy(updateUrl = ghRelease.apkUrl)
             } else {
                 baseConfig
             }
             val mergedConfig = if (firebaseRc != null) {
-                overlayFirebaseRemoteConfig(mergedRelease, firebaseRc)
+                overlayFirebaseRemoteConfig(mergedRelease, firebaseRc, isTvDevice)
             } else {
                 mergedRelease
             }
@@ -185,7 +189,7 @@ class RemoteConfigRepository {
         }
     }
 
-    private fun fetchLatestGitHubRelease(): GitHubReleaseUpdate? {
+    private fun fetchLatestGitHubRelease(isTvDevice: Boolean): GitHubReleaseUpdate? {
         val fromApi = runCatching {
             val request = Request.Builder()
                 .url(DEFAULT_GITHUB_RELEASES_API)
@@ -203,7 +207,7 @@ class RemoteConfigRepository {
                 val body = obj.optString("body").trim()
                 val assets = obj.optJSONArray("assets")
 
-                val isTvBuild = BuildConfig.APP_PLATFORM.equals("TV", ignoreCase = true)
+                val isTvBuild = isTvDevice
                 var apkUrl = ""
                 var fallbackApkUrl = ""
                 if (assets != null) {
@@ -219,9 +223,7 @@ class RemoteConfigRepository {
                                 apkUrl = dl
                                 break
                             }
-                            if (fallbackApkUrl.isBlank() && name.contains("CineNova", ignoreCase = true)) {
-                                fallbackApkUrl = dl
-                            }
+                            // Never fall back to a Mobile/arm64-only APK on Android TV devices
                         } else {
                             if (isTvAsset) continue
                             if (isMobileAsset) {
@@ -304,12 +306,15 @@ class RemoteConfigRepository {
                     .find(tag)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { it + 10 }
                     ?: return@use null
                 val versionName = tag.removePrefix("v").removePrefix("V").ifBlank { derivedCode.toString() }
-                val apkFileName = if (BuildConfig.APP_PLATFORM.equals("TV", ignoreCase = true)) {
+                val apkFileName = if (isTvDevice) {
                     "CineNova-TV-release.apk"
                 } else {
                     "CineNova-release.apk"
                 }
                 val directApkUrl = "https://github.com/adriyanmimu-tech/CineNova-Releases/releases/download/$tag/$apkFileName"
+                if (!verifyRemoteApkExists(directApkUrl)) {
+                    return@use null
+                }
                 GitHubReleaseUpdate(
                     versionCode = derivedCode,
                     versionName = versionName,
@@ -337,27 +342,53 @@ class RemoteConfigRepository {
         return "${url}${separator}ts=${System.currentTimeMillis() / 1000L}"
     }
 
-    private fun parseConfig(rawJson: String): RemoteAppConfig {
+    private fun verifyRemoteApkExists(apkUrl: String): Boolean {
+        return runCatching {
+            val req = Request.Builder()
+                .url(apkUrl)
+                .header("User-Agent", "CineNova-Android/${BuildConfig.VERSION_NAME}")
+                .head()
+                .build()
+            httpClient.newCall(req).execute().use { res ->
+                res.isSuccessful
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun parseConfig(rawJson: String, isTvDevice: Boolean): RemoteAppConfig {
         val obj = JSONObject(rawJson)
         val rawSource = obj.optString("defaultSource", "").trim().lowercase()
         val validSource = when (rawSource) {
             "all", "moviebox", "movielinkbd" -> rawSource
             else -> ""
         }
-        val isTvBuild = BuildConfig.APP_PLATFORM.equals("TV", ignoreCase = true)
+        val isTvBuild = isTvDevice
         val platformCodeKey = if (isTvBuild) "tvLatestVersionCode" else "mobileLatestVersionCode"
         val platformNameKey = if (isTvBuild) "tvLatestVersionName" else "mobileLatestVersionName"
         val platformUrlKey = if (isTvBuild) "tvUpdateUrl" else "mobileUpdateUrl"
         val resolvedVersionCode = if (obj.has(platformCodeKey)) {
             obj.optInt(platformCodeKey, BuildConfig.VERSION_CODE)
+        } else if (isTvBuild) {
+            BuildConfig.VERSION_CODE
         } else {
             obj.optInt("latestVersionCode", BuildConfig.VERSION_CODE)
         }
         val resolvedVersionName = obj.optString(platformNameKey, "").trim()
             .ifBlank { obj.optString("latestVersionName", BuildConfig.VERSION_NAME).trim() }
             .ifBlank { BuildConfig.VERSION_NAME }
-        val resolvedUpdateUrl = sanitizeHttpsUrl(obj.optString(platformUrlKey, ""))
-            .ifBlank { sanitizeHttpsUrl(obj.optString("updateUrl", "")) }
+        val rawPlatformUrl = sanitizeHttpsUrl(obj.optString(platformUrlKey, ""))
+        val genericUrl = sanitizeHttpsUrl(obj.optString("updateUrl", ""))
+        val resolvedUpdateUrl = if (isTvBuild) {
+            // Only use generic updateUrl on TV if it isn't a Mobile APK
+            rawPlatformUrl.ifBlank {
+                genericUrl.takeUnless {
+                    it.contains("-Mobile", ignoreCase = true) ||
+                        it.contains("CineNova-release.apk", ignoreCase = true)
+                }.orEmpty()
+            }
+        } else {
+            rawPlatformUrl.ifBlank { genericUrl }
+        }
         return RemoteAppConfig(
             appName = obj.optString("appName", "CineNova").trim().ifBlank { "CineNova" },
             latestVersionCode = resolvedVersionCode,
@@ -472,7 +503,11 @@ class RemoteConfigRepository {
         }.getOrNull()
     }
 
-    private fun overlayFirebaseRemoteConfig(base: RemoteAppConfig, rc: FirebaseRemoteConfig): RemoteAppConfig {
+    private fun overlayFirebaseRemoteConfig(
+        base: RemoteAppConfig,
+        rc: FirebaseRemoteConfig,
+        isTvDevice: Boolean
+    ): RemoteAppConfig {
         fun remoteString(key: String): String? {
             val v = rc.getValue(key)
             return if (v.source == FirebaseRemoteConfig.VALUE_SOURCE_REMOTE) {
@@ -499,20 +534,36 @@ class RemoteConfigRepository {
         val remoteSource = remoteString("default_source")?.lowercase()?.takeIf {
             it in setOf("all", "moviebox", "movielinkbd")
         }
-        val remoteLatestCode = remoteInt("latest_version_code") ?: base.latestVersionCode
+        val platformCodeKey = if (isTvDevice) "tv_latest_version_code" else "mobile_latest_version_code"
+        val platformNameKey = if (isTvDevice) "tv_latest_version_name" else "mobile_latest_version_name"
+        val platformUrlKey = if (isTvDevice) "tv_update_url" else "mobile_update_url"
+
+        val remoteLatestCode = remoteInt(platformCodeKey)
+            ?: if (isTvDevice) base.latestVersionCode else (remoteInt("latest_version_code") ?: base.latestVersionCode)
+        val remoteLatestName = remoteString(platformNameKey)
+            ?: if (isTvDevice) base.latestVersionName else (remoteString("latest_version_name") ?: base.latestVersionName)
+        val remoteUpdateUrl = remoteString(platformUrlKey)?.let(::sanitizeHttpsUrl)?.ifBlank { null }
+            ?: remoteString("update_url")?.let(::sanitizeHttpsUrl)?.ifBlank { null }?.takeUnless { candidate ->
+                // Never allow a generic Mobile update_url from Firebase RC to overwrite a TV APK URL
+                isTvDevice && (
+                    candidate.contains("-Mobile", ignoreCase = true) ||
+                        candidate.contains("CineNova-release.apk", ignoreCase = true) ||
+                        (base.updateUrl.contains("-TV", ignoreCase = true) && !candidate.contains("-TV", ignoreCase = true))
+                    )
+            }
 
         return base.copy(
             appName = remoteString("app_name") ?: base.appName,
             latestVersionCode = maxOf(base.latestVersionCode, remoteLatestCode),
             latestVersionName = if (remoteLatestCode > base.latestVersionCode) {
-                remoteString("latest_version_name") ?: base.latestVersionName
+                remoteLatestName
             } else {
                 base.latestVersionName
             },
             forceUpdate = remoteBool("force_update") ?: base.forceUpdate,
             updateTitle = remoteString("update_title") ?: base.updateTitle,
             updateMessage = remoteString("update_message") ?: base.updateMessage,
-            updateUrl = remoteString("update_url")?.let(::sanitizeHttpsUrl)?.ifBlank { null } ?: base.updateUrl,
+            updateUrl = remoteUpdateUrl ?: base.updateUrl,
             maintenanceMode = remoteBool("maintenance_mode") ?: base.maintenanceMode,
             maintenanceTitle = remoteString("maintenance_title") ?: base.maintenanceTitle,
             maintenanceMessage = remoteString("maintenance_message") ?: base.maintenanceMessage,

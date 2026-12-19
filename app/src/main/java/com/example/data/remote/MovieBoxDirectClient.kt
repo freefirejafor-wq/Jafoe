@@ -1327,12 +1327,26 @@ class MovieBoxDirectClient {
         val finalDubs = if (withSeasons.dubs.size > 1) {
             withSeasons.dubs
         } else {
-            dubsDeferred.await().ifEmpty { withSeasons.dubs }
+            val fastDubs = withTimeoutOrNull(950L) { dubsDeferred.await() }.orEmpty()
+            if (fastDubs.isEmpty()) dubsDeferred.cancel()
+            fastDubs.ifEmpty { withSeasons.dubs }
         }
-        val (commentsList, commentsTotal) = commentsDeferred.await()
+        val (commentsList, commentsTotal) = withTimeoutOrNull(1_100L) { commentsDeferred.await() }
+            ?: run {
+                commentsDeferred.cancel()
+                emptyList<CommentItem>() to 0
+            }
+        val finalRelated = if (withSeasons.related.isNotEmpty()) {
+            relatedDeferred.cancel()
+            withSeasons.related
+        } else {
+            val fastRel = withTimeoutOrNull(900L) { relatedDeferred.await() }.orEmpty()
+            if (fastRel.isEmpty()) relatedDeferred.cancel()
+            fastRel
+        }
         withSeasons.copy(
             dubs = finalDubs,
-            related = if (withSeasons.related.isNotEmpty()) withSeasons.related else relatedDeferred.await(),
+            related = finalRelated,
             comments = commentsList,
             totalCommentsCount = maxOf(withSeasons.totalCommentsCount, commentsTotal, commentsList.size)
         )

@@ -486,6 +486,10 @@ class VideoDownloadManager(
                                     return@withPermit
                                 }
 
+                                if (totalBytes > 0L && downloaded < totalBytes) {
+                                    throw IllegalStateException("Incomplete download (${downloaded / 1024} / ${totalBytes / 1024} KB)")
+                                }
+
                                 if (finalFile.exists()) finalFile.delete()
                                 val renamed = partFile.renameTo(finalFile)
                                 if (!renamed) {
@@ -520,10 +524,11 @@ class VideoDownloadManager(
 
                 if (!succeeded && isActive && !pausedIds.contains(record.id)) {
                     val partialBytes = if (partFile.exists()) partFile.length() else existingPartBytes
+                    val safeTotal = maxOf(record.totalBytes, partialBytes)
                     repository.updateDownloadProgress(
                         id = record.id,
                         downloadedBytes = partialBytes,
-                        totalBytes = record.totalBytes,
+                        totalBytes = safeTotal,
                         status = DownloadStatus.FAILED,
                         errorMessage = lastError.take(140)
                     )

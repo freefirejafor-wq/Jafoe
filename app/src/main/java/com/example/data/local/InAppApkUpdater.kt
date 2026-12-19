@@ -7,13 +7,21 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipFile
 
 enum class InstallLaunchResult {
     LAUNCHED,
@@ -21,7 +29,23 @@ enum class InstallLaunchResult {
     FAILED
 }
 
+data class ApkDownloadUiState(
+    val isDownloading: Boolean = false,
+    val apkUrl: String = "",
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = -1L,
+    val progressFraction: Float = 0f,
+    val downloadedFile: File? = null,
+    val errorMessage: String? = null
+)
+
 object InAppApkUpdater {
+
+    private val updaterScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var activeDownloadJob: Job? = null
+
+    private val _downloadState = MutableStateFlow(ApkDownloadUiState())
+    val downloadState: StateFlow<ApkDownloadUiState> = _downloadState.asStateFlow()
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -40,6 +64,51 @@ object InAppApkUpdater {
     fun getDownloadedApkFile(context: Context): File {
         val dir = File(context.cacheDir, "updates").apply { if (!exists()) mkdirs() }
         return File(dir, "CineNova-update.apk")
+    }
+
+    fun startBackgroundDownload(
+        context: Context,
+        apkUrl: String,
+        onCompleted: (Result<File>) -> Unit = {}
+    ) {
+        if (_downloadState.value.isDownloading && _downloadState.value.apkUrl == apkUrl) return
+        activeDownloadJob?.cancel()
+        val appCtx = context.applicationContext
+        _downloadState.value = ApkDownloadUiState(
+            isDownloading = true,
+            apkUrl = apkUrl
+        )
+        activeDownloadJob = updaterScope.launch {
+            val result = downloadApk(
+                context = appCtx,
+                apkUrl = apkUrl,
+                onProgress = { dl, tot ->
+                    val frac = if (tot > 0L) (dl.toFloat() / tot.toFloat()).coerceIn(0f, 1f) else 0f
+                    _downloadState.value = _downloadState.value.copy(
+                        isDownloading = true,
+                        downloadedBytes = dl,
+                        totalBytes = tot,
+                        progressFraction = frac
+                    )
+                }
+            )
+            result.onSuccess { file ->
+                _downloadState.value = _downloadState.value.copy(
+                    isDownloading = false,
+                    progressFraction = 1f,
+                    downloadedFile = file,
+                    errorMessage = null
+                )
+            }.onFailure { err ->
+                _downloadState.value = _downloadState.value.copy(
+                    isDownloading = false,
+                    errorMessage = err.message ?: "Download failed. Please retry."
+                )
+            }
+            withContext(Dispatchers.Main) {
+                onCompleted(result)
+            }
+        }
     }
 
     suspend fun downloadApk(
@@ -85,7 +154,7 @@ object InAppApkUpdater {
                         output.flush()
                     }
                 }
-                if (downloaded < 500_000L) {
+                if (downloaded < 500_000L || (total > 0L && downloaded < total)) {
                     tempFile.delete()
                     throw IllegalStateException("Downloaded file looks incomplete (${downloaded / 1024} KB)")
                 }
@@ -97,6 +166,19 @@ object InAppApkUpdater {
                 tempFile.delete()
             }
 
+            // Guard against corrupted/wrong package APKs
+            val apkPackageName = readApkPackageName(context, finalFile)
+            if (!apkPackageName.isNullOrBlank() && apkPackageName != context.packageName) {
+                finalFile.delete()
+                throw IllegalStateException("Incompatible update package ($apkPackageName).")
+            }
+
+            // Guard against ABI mismatch (e.g. arm64-only Mobile APK on 32-bit armeabi-v7a Android TV)
+            if (!isApkAbiCompatible(finalFile)) {
+                finalFile.delete()
+                throw IllegalStateException("This APK does not support your device CPU (${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}). Please install the TV/Universal build.")
+            }
+
             // Guard against server metadata mismatch: never reinstall the same or older APK in a loop
             val apkVersionCode = readApkVersionCode(context, finalFile)
             if (apkVersionCode != null && apkVersionCode <= BuildConfig.VERSION_CODE.toLong()) {
@@ -106,6 +188,31 @@ object InAppApkUpdater {
 
             finalFile
         }
+    }
+
+    private fun readApkPackageName(context: Context, apkFile: File): String? {
+        return runCatching {
+            context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)?.packageName
+        }.getOrNull()
+    }
+
+    private fun isApkAbiCompatible(apkFile: File): Boolean {
+        val supportedAbis = Build.SUPPORTED_ABIS?.toSet().orEmpty()
+        if (supportedAbis.isEmpty()) return true
+        return runCatching {
+            ZipFile(apkFile).use { zip ->
+                val apkAbis = mutableSetOf<String>()
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val name = entries.nextElement().name
+                    if (name.startsWith("lib/") && name.endsWith(".so")) {
+                        val abi = name.removePrefix("lib/").substringBefore('/')
+                        if (abi.isNotBlank()) apkAbis.add(abi)
+                    }
+                }
+                apkAbis.isEmpty() || apkAbis.any { it in supportedAbis }
+            }
+        }.getOrDefault(true)
     }
 
     @Suppress("DEPRECATION")

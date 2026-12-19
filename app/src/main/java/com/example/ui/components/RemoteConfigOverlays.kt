@@ -51,13 +51,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,7 +82,6 @@ import com.example.data.local.InAppApkUpdater
 import com.example.data.local.InstallLaunchResult
 import com.example.data.local.UserPreferences
 import com.example.data.model.ApiStatusInfo
-import kotlinx.coroutines.launch
 import java.io.File
 import com.example.data.model.ContentSource
 import com.example.data.remote.RemoteAppConfig
@@ -308,24 +306,25 @@ fun RemoteUpdateDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var isDownloading by remember { mutableStateOf(false) }
-    var progressFraction by remember { mutableFloatStateOf(0f) }
-    var downloadedBytes by remember { mutableLongStateOf(0L) }
-    var totalBytes by remember { mutableLongStateOf(-1L) }
-    var downloadedFile by remember { mutableStateOf<File?>(null) }
+    val dlState by InAppApkUpdater.downloadState.collectAsState()
+    val isDownloading = dlState.isDownloading && dlState.apkUrl == config.updateUrl
+    val progressFraction = if (dlState.apkUrl == config.updateUrl) dlState.progressFraction else 0f
+    val downloadedBytes = if (dlState.apkUrl == config.updateUrl) dlState.downloadedBytes else 0L
+    val totalBytes = if (dlState.apkUrl == config.updateUrl) dlState.totalBytes else -1L
+    val downloadedFile = dlState.downloadedFile?.takeIf { dlState.apkUrl == config.updateUrl }
     var needsInstallPermission by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var localErrorMessage by remember { mutableStateOf<String?>(null) }
+    val errorMessage = localErrorMessage ?: dlState.errorMessage.takeIf { dlState.apkUrl == config.updateUrl }
 
     fun triggerInstall(file: File) {
         when (InAppApkUpdater.launchApkInstall(context, file)) {
             InstallLaunchResult.LAUNCHED -> {
                 needsInstallPermission = false
-                errorMessage = null
+                localErrorMessage = null
             }
             InstallLaunchResult.NEEDS_PERMISSION -> {
                 needsInstallPermission = true
-                errorMessage = null
+                localErrorMessage = null
                 Toast.makeText(
                     context,
                     "Allow 'Install unknown apps' for CineNova, then tap Install Now",
@@ -334,7 +333,7 @@ fun RemoteUpdateDialog(
                 InAppApkUpdater.openUnknownSourcesSettings(context)
             }
             InstallLaunchResult.FAILED -> {
-                errorMessage = "Could not launch installer. Tap Open in Browser below."
+                localErrorMessage = "Could not launch installer. Tap Open in Browser below."
             }
         }
     }
@@ -482,32 +481,19 @@ fun RemoteUpdateDialog(
                             openExternalHttpsUrl(context, config.updateUrl)
                             return@Button
                         }
-                        isDownloading = true
-                        errorMessage = null
+                        localErrorMessage = null
                         needsInstallPermission = false
-                        progressFraction = 0f
-                        downloadedBytes = 0L
-                        totalBytes = -1L
-                        scope.launch {
-                            val result = InAppApkUpdater.downloadApk(
-                                context = context,
-                                apkUrl = config.updateUrl,
-                                onProgress = { dl, tot ->
-                                    downloadedBytes = dl
-                                    totalBytes = tot
-                                    if (tot > 0L) {
-                                        progressFraction = (dl.toFloat() / tot.toFloat()).coerceIn(0f, 1f)
-                                    }
+                        InAppApkUpdater.startBackgroundDownload(
+                            context = context,
+                            apkUrl = config.updateUrl,
+                            onCompleted = { result ->
+                                result.onSuccess { file ->
+                                    triggerInstall(file)
+                                }.onFailure { err ->
+                                    localErrorMessage = err.message ?: "Download failed. Please retry."
                                 }
-                            )
-                            isDownloading = false
-                            result.onSuccess { file ->
-                                downloadedFile = file
-                                triggerInstall(file)
-                            }.onFailure { err ->
-                                errorMessage = err.message ?: "Download failed. Please retry."
                             }
-                        }
+                        )
                     },
                     enabled = !isDownloading,
                     shape = RoundedCornerShape(10.dp),
@@ -517,7 +503,7 @@ fun RemoteUpdateDialog(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp)
+                        .height(48.dp)
                         .testTag("update_now_button")
                 ) {
                     if (isDownloading) {
