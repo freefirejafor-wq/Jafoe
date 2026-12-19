@@ -953,27 +953,27 @@ fun CinePulseVideoPlayer(
             // Tuned playback buffer (FastLoad): quick first frame + safe memory caps on low-RAM Android TVs.
             val fastLoadControl = if (isLowRamDevice) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(12_000, 24_000, 1_000, 2_200)
+                    .setBufferDurationsMs(12_000, 24_000, 700, 2_200)
                     .setBackBuffer(5_000, false)
                     .setTargetBufferBytes(16 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(false)
                     .build()
             } else if (isTvDevice) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(18_000, 36_000, 1_100, 2_600)
+                    .setBufferDurationsMs(18_000, 36_000, 750, 2_600)
                     .setBackBuffer(10_000, true)
                     .setTargetBufferBytes(32 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(false)
                     .build()
             } else if (!isProgressiveRemote) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15_000, 45_000, 900, 2_500)
+                    .setBufferDurationsMs(15_000, 45_000, 500, 2_400)
                     .setBackBuffer(12_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(20_000, 45_000, 900, 2_500)
+                    .setBufferDurationsMs(20_000, 45_000, 600, 2_400)
                     .setBackBuffer(15_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
@@ -1013,7 +1013,7 @@ fun CinePulseVideoPlayer(
             // adaptive HLS (4.93 Mbps 1080p) and MovieBox HEVC DASH start sharp immediately instead of 480p.
             val hwProfile = HardwareCodecCapabilities.profile
             val highQualityBandwidthMeter = DefaultBandwidthMeter.Builder(context)
-                .setInitialBitrateEstimate(if (isTvDevice) 4_500_000L else 2_000_000L)
+                .setInitialBitrateEstimate(if (isTvDevice) 10_000_000L else 6_000_000L)
                 .build()
             val trackSelector = DefaultTrackSelector(context).apply {
                 setParameters(

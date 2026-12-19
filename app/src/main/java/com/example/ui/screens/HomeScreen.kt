@@ -29,15 +29,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -102,15 +106,18 @@ import com.example.ui.components.RemoteSponsorPromoCard
 import com.example.ui.components.SectionHeaderRow
 import com.example.ui.components.ShimmerPosterRow
 import com.example.ui.components.SportsMatchCard
+import com.example.ui.components.TelegramWelcomePopup
 import com.example.ui.components.UpcomingReleaseCard
 import com.example.ui.components.cinemaClickable
 import com.example.ui.components.formatPlayerTime
 import com.example.ui.components.isAndroidTvDevice
+import com.example.ui.components.openExternalHttpsUrl
 import com.example.ui.components.rememberPosterGridColumns
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinemaTintedSurface
 import com.example.ui.theme.CinedorIcons
+import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassPillSurface
 import com.example.ui.theme.GlassSoftRim
@@ -123,6 +130,7 @@ import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurfaceVariant
 import com.example.ui.theme.OnPureWhite
 import com.example.ui.theme.PureWhite
+import com.example.ui.theme.SoraFontFamily
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -237,6 +245,7 @@ fun HomeScreen(
     val listState = rememberLazyListState()
     val categoryBarFocusRequester = remember { FocusRequester() }
     val firstContentFocusRequester = remember { FocusRequester() }
+    var showAllContinueSheet by remember { mutableStateOf(false) }
     val selectedMovieSubTab = homeState.selectedMovieSubTab
     val selectedSeriesSubTab = homeState.selectedSeriesSubTab
 
@@ -1009,30 +1018,16 @@ fun HomeScreen(
                                 }
                             }
 
-                            // Continue Watching Shelf (Resume Movies & Series on BOTH Mobile and Android TV)
+                            // Continue Watching Floating Glass Dock (Mini Resume Bar on Mobile, Compact Horizontal Row on TV)
                             if (history.isNotEmpty()) {
                                 item(key = "home_continue_watching_shelf", contentType = "continue_watching") {
-                                    SectionHeaderRow(
-                                        title = "Continue Watching",
-                                        subtitle = "Resume movies & series right where you left off"
+                                    ContinueWatchingDock(
+                                        history = history,
+                                        isTvDevice = isTvDevice,
+                                        onResume = onResumeHistory,
+                                        onOpenAll = { showAllContinueSheet = true }
                                     )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        itemsIndexed(
-                                            history.take(15),
-                                            key = { idx, entry -> "cw_${entry.id}_$idx" },
-                                            contentType = { _, _ -> "continue_card" }
-                                        ) { _, entry ->
-                                            ContinueWatchingHomeCard(
-                                                entry = entry,
-                                                onClick = { onResumeHistory(entry) }
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(22.dp))
+                                    Spacer(modifier = Modifier.height(20.dp))
                                 }
                             }
 
@@ -1641,6 +1636,110 @@ fun HomeScreen(
                                     }
                                 }
                             }
+
+                            // Tasteful Glassmorphism Telegram Channel Join Card at bottom of Home feed
+                            item(key = "home_telegram_community_card") {
+                                val telegramUrl = remoteConfig?.supportUrl?.takeIf { it.isNotBlank() }
+                                    ?: "https://t.me/nullsec_bd"
+                                val telegramBlue = Color(0xFF2AABEE)
+                                val tgShape = RoundedCornerShape(18.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                                        .shadow(
+                                            elevation = 6.dp,
+                                            shape = tgShape,
+                                            ambientColor = Color.Black,
+                                            spotColor = Color(0xFF0A1636)
+                                        )
+                                        .clip(tgShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(
+                                                    Color(0xFF172748),
+                                                    Color(0xFF0F182D)
+                                                )
+                                            )
+                                        )
+                                        .border(
+                                            width = 0.85.dp,
+                                            brush = Brush.linearGradient(
+                                                listOf(
+                                                    telegramBlue.copy(alpha = 0.52f),
+                                                    Color.White.copy(alpha = 0.14f)
+                                                )
+                                            ),
+                                            shape = tgShape
+                                        )
+                                        .tvFocusHighlight(tgShape, PureWhite)
+                                        .cinemaClickable(shape = tgShape, pressedScale = 0.97f) {
+                                            openExternalHttpsUrl(context, telegramUrl)
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                                        .testTag("home_telegram_join_card")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    Brush.linearGradient(
+                                                        listOf(Color(0xFF39C0FF), Color(0xFF1E88C9))
+                                                    )
+                                                )
+                                                .border(0.8.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                                contentDescription = "Telegram",
+                                                tint = PureWhite,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Join Our Telegram",
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.sp
+                                                ),
+                                                color = PureWhite,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "Updates & new releases • @nullsec_bd",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                                                color = TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(telegramBlue)
+                                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                                        ) {
+                                            Text(
+                                                text = "Join",
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    fontSize = 12.sp
+                                                ),
+                                                color = PureWhite
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1663,6 +1762,24 @@ fun HomeScreen(
             onOpenSearch = onOpenSearch,
             onSelectTab = onSelectTab,
             modifier = Modifier.align(Alignment.TopCenter)
+        )
+
+        TelegramWelcomePopup(
+            telegramUrl = remoteConfig?.supportUrl?.takeIf { it.isNotBlank() }
+                ?: "https://t.me/nullsec_bd",
+            isTvDevice = isTvDevice,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
+
+    if (showAllContinueSheet && history.isNotEmpty()) {
+        ContinueWatchingAllSheet(
+            history = history,
+            onDismiss = { showAllContinueSheet = false },
+            onResume = { entry ->
+                showAllContinueSheet = false
+                onResumeHistory(entry)
+            }
         )
     }
 }
@@ -2003,66 +2120,208 @@ private fun MediaItem.releaseYearRank(): Int {
     return YEAR_EXTRACT_REGEX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
 }
 
+private fun WatchHistoryItem.isSeriesEntry(): Boolean =
+    mediaType != MediaCategoryType.MOVIE.wireValue || season > 1 || episode > 1
+
+private fun formatRemainingTimeLabel(entry: WatchHistoryItem): String {
+    val duration = entry.durationMs
+    val position = entry.positionMs.coerceAtLeast(0L)
+    if (duration > 30_000L && position > 0L) {
+        val remainingMs = (duration - position).coerceAtLeast(0L)
+        if (remainingMs < 60_000L) return "Almost done"
+        val totalMinutes = ((remainingMs + 30_000L) / 60_000L).toInt().coerceAtLeast(1)
+        val hours = totalMinutes / 60
+        val minutes = totalMinutes % 60
+        return when {
+            hours > 0 && minutes > 0 -> "${hours}h ${minutes}m left"
+            hours > 0 -> "${hours}h left"
+            else -> "${minutes}m left"
+        }
+    }
+    return if (position > 5_000L) {
+        "At ${formatPlayerTime(position)}"
+    } else {
+        "Start watching"
+    }
+}
+
+private fun formatContinueMetaLine(entry: WatchHistoryItem): String {
+    val remaining = formatRemainingTimeLabel(entry)
+    return if (entry.isSeriesEntry()) {
+        "S${entry.season.coerceAtLeast(1)} E${entry.episode.coerceAtLeast(1)} • $remaining"
+    } else {
+        remaining
+    }
+}
+
 @Composable
-private fun ContinueWatchingHomeCard(
+private fun ContinueWatchingDock(
+    history: List<WatchHistoryItem>,
+    isTvDevice: Boolean,
+    onResume: (WatchHistoryItem) -> Unit,
+    onOpenAll: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val latest = history.firstOrNull() ?: return
+    val dockShape = RoundedCornerShape(18.dp)
+    val dockBg = remember {
+        Brush.verticalGradient(
+            listOf(
+                Color(0xFF172340),
+                Color(0xFF0E162A)
+            )
+        )
+    }
+    val dockBorder = remember {
+        Brush.linearGradient(
+            listOf(
+                CinemaRed.copy(alpha = 0.55f),
+                Color.White.copy(alpha = 0.16f),
+                ElectricCyan.copy(alpha = 0.30f)
+            )
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .shadow(
+                elevation = 8.dp,
+                shape = dockShape,
+                ambientColor = Color.Black,
+                spotColor = Color(0xFF0F2557)
+            )
+            .clip(dockShape)
+            .background(dockBg, dockShape)
+            .border(0.9.dp, dockBorder, dockShape)
+            .padding(top = 10.dp, bottom = 12.dp)
+            .testTag("continue_watching_dock")
+    ) {
+        // Distinct dock micro-header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(
+                        Brush.verticalGradient(listOf(ElectricCyan, CinemaRed))
+                    )
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Continue Watching",
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontFamily = SoraFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    letterSpacing = 0.2.sp
+                ),
+                color = PureWhite,
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            if (!isTvDevice && history.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .clickable(onClick = onOpenAll)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("continue_watching_all_button"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "All (${history.size})",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp
+                        ),
+                        color = ElectricCyan
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "View all continue watching",
+                        tint = ElectricCyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        if (isTvDevice) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                itemsIndexed(
+                    history.take(15),
+                    key = { idx, entry -> "cw_${entry.id}_$idx" },
+                    contentType = { _, _ -> "continue_card" }
+                ) { _, entry ->
+                    ContinueWatchingCompactCard(
+                        entry = entry,
+                        onClick = { onResume(entry) },
+                        modifier = Modifier.width(256.dp)
+                    )
+                }
+            }
+        } else {
+            // Sleek single-line Resume Mini-Bar for the most recently watched title
+            ContinueWatchingMiniBarRow(
+                entry = latest,
+                onClick = { onResume(latest) },
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContinueWatchingMiniBarRow(
     entry: WatchHistoryItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val progress = entry.progressFraction.coerceIn(0f, 1f)
-    val isSeries = entry.mediaType != MediaCategoryType.MOVIE.wireValue ||
-        entry.season > 1 || entry.episode > 1
-    val timeStamp = remember(entry.positionMs) { formatPlayerTime(entry.positionMs) }
-    val resumeLabel = buildString {
-        if (isSeries) {
-            append("S${entry.season.coerceAtLeast(1)} E${entry.episode.coerceAtLeast(1)} • ")
-        }
-        append(timeStamp)
+    val metaLine = remember(entry.positionMs, entry.durationMs, entry.season, entry.episode, entry.mediaType) {
+        formatContinueMetaLine(entry)
     }
+    val rowShape = RoundedCornerShape(14.dp)
 
-    val cwCardShape = RoundedCornerShape(14.dp)
-    val cwBorderBrush = Brush.verticalGradient(
-        listOf(
-            Color.White.copy(alpha = 0.24f),
-            Color.White.copy(alpha = 0.05f)
-        )
-    )
-    Column(
+    Row(
         modifier = modifier
-            .width(164.dp)
-            .shadow(
-                elevation = 5.dp,
-                shape = cwCardShape,
-                ambientColor = Color.Black,
-                spotColor = Color(0xFF0B1530)
-            )
-            .tvFocusHighlight(cwCardShape, PureWhite)
-            .cinemaClickable(shape = cwCardShape, pressedScale = 0.96f, onClick = onClick)
-            .clip(cwCardShape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color(0xFF1A2540),
-                        Color(0xFF121A2E)
-                    )
-                ),
-                cwCardShape
-            )
-            .border(0.75.dp, cwBorderBrush, cwCardShape)
-            .testTag("continue_watching_card_${entry.id}")
+            .fillMaxWidth()
+            .tvFocusHighlight(rowShape, PureWhite)
+            .cinemaClickable(shape = rowShape, pressedScale = 0.98f, onClick = onClick)
+            .clip(rowShape)
+            .background(Color(0xFF0A1122).copy(alpha = 0.58f), rowShape)
+            .border(0.6.dp, Color.White.copy(alpha = 0.10f), rowShape)
+            .padding(start = 7.dp, top = 7.dp, bottom = 7.dp, end = 6.dp)
+            .testTag("continue_watching_card_${entry.id}"),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(92.dp)
+                .width(92.dp)
+                .height(54.dp)
+                .clip(RoundedCornerShape(10.dp))
                 .background(ObsidianSurfaceVariant)
+                .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
         ) {
             CinedorPosterImage(
                 primaryUrl = entry.posterUrl,
                 fallbackUrl = entry.posterUrl,
                 title = entry.title,
-                targetWidthPx = 380,
-                targetHeightPx = 214,
+                targetWidthPx = 280,
+                targetHeightPx = 164,
                 modifier = Modifier.fillMaxSize()
             )
             Box(
@@ -2070,92 +2329,270 @@ private fun ContinueWatchingHomeCard(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            listOf(
-                                Color.Black.copy(alpha = 0.06f),
-                                Color.Black.copy(alpha = 0.60f)
-                            )
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.42f))
                         )
                     )
             )
-            // Compact frosted dark glass play pill so faces remain visible
+            // Micro progress strip on thumbnail bottom
             Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(28.dp)
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .background(Color.White.copy(alpha = 0.22f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress.coerceAtLeast(0.06f))
+                        .height(2.5.dp)
+                        .background(Brush.horizontalGradient(listOf(CinemaRed, ElectricCyan)))
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = entry.title,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontFamily = SoraFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.5.sp,
+                    lineHeight = 16.5.sp
+                ),
+                color = PureWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = metaLine,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.5.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = ElectricCyan,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.5.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(Color.White.copy(alpha = 0.14f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress.coerceAtLeast(0.06f))
+                        .height(3.5.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(Brush.horizontalGradient(listOf(CinemaRed, ElectricCyan)))
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(6.dp))
+
+        // 48dp touch target around 38dp glowing circular Play button
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .shadow(4.dp, CircleShape, spotColor = CinemaRed)
                     .clip(CircleShape)
-                    .background(Color(0x9E0B1224))
-                    .border(0.8.dp, Color.White.copy(alpha = 0.42f), CircleShape),
+                    .background(Brush.linearGradient(listOf(ElectricCyan, CinemaRed)))
+                    .border(0.9.dp, Color.White.copy(alpha = 0.45f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = "Resume ${entry.title}",
                     tint = PureWhite,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            // Tiny bottom-right resume timestamp pill
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 6.dp, bottom = 6.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(Color(0xC2090F1E))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(5.dp))
-                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
-            ) {
-                Text(
-                    text = resumeLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 9.sp,
-                        lineHeight = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = PureWhite.copy(alpha = 0.94f),
-                    maxLines = 1
-                )
-            }
-            // Slim Electric Sapphire progress track
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(2.5.dp)
-                    .background(Color.White.copy(alpha = 0.18f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress.coerceAtLeast(0.06f))
-                        .height(2.5.dp)
-                        .background(CinemaRed)
+                    modifier = Modifier.size(21.dp)
                 )
             }
         }
-        Column(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+    }
+}
+
+@Composable
+private fun ContinueWatchingCompactCard(
+    entry: WatchHistoryItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val progress = entry.progressFraction.coerceIn(0f, 1f)
+    val metaLine = remember(entry.positionMs, entry.durationMs, entry.season, entry.episode, entry.mediaType) {
+        formatContinueMetaLine(entry)
+    }
+    val cardShape = RoundedCornerShape(14.dp)
+
+    Row(
+        modifier = modifier
+            .tvFocusHighlight(cardShape, PureWhite)
+            .cinemaClickable(shape = cardShape, pressedScale = 0.97f, onClick = onClick)
+            .clip(cardShape)
+            .background(Color(0xFF0A1122).copy(alpha = 0.72f), cardShape)
+            .border(0.75.dp, Color.White.copy(alpha = 0.14f), cardShape)
+            .padding(7.dp)
+            .testTag("continue_watching_card_${entry.id}"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(86.dp)
+                .height(52.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(ObsidianSurfaceVariant)
         ) {
+            CinedorPosterImage(
+                primaryUrl = entry.posterUrl,
+                fallbackUrl = entry.posterUrl,
+                title = entry.title,
+                targetWidthPx = 260,
+                targetHeightPx = 156,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xAA0A1020))
+                    .border(0.7.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Resume ${entry.title}",
+                    tint = PureWhite,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(10.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = entry.title,
                 style = MaterialTheme.typography.labelLarge.copy(
+                    fontFamily = SoraFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.5.sp,
                     lineHeight = 15.sp
                 ),
-                color = TextPrimary,
+                color = PureWhite,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(1.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = if (entry.positionMs > 5_000L) "Resume • $timeStamp" else "Watch again",
+                text = metaLine,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.5.sp,
-                    lineHeight = 13.sp
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp,
+                    fontFeatureSettings = "tnum"
                 ),
-                color = TextMuted,
-                maxLines = 1
+                color = ElectricCyan,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
+            Spacer(modifier = Modifier.height(5.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(Color.White.copy(alpha = 0.14f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress.coerceAtLeast(0.06f))
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(Brush.horizontalGradient(listOf(CinemaRed, ElectricCyan)))
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ContinueWatchingAllSheet(
+    history: List<WatchHistoryItem>,
+    onDismiss: () -> Unit,
+    onResume: (WatchHistoryItem) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF0E1629),
+        contentColor = PureWhite,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Brush.verticalGradient(listOf(ElectricCyan, CinemaRed)))
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Continue Watching",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = SoraFontFamily,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = PureWhite
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "${history.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ElectricCyan
+                )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(((history.size.coerceAtMost(6) * 76) + 12).dp)
+            ) {
+                itemsIndexed(
+                    history.take(20),
+                    key = { idx, entry -> "cw_sheet_${entry.id}_$idx" }
+                ) { _, entry ->
+                    ContinueWatchingMiniBarRow(
+                        entry = entry,
+                        onClick = { onResume(entry) }
+                    )
+                }
+            }
         }
     }
 }

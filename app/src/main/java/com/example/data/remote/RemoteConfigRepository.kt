@@ -39,8 +39,8 @@ data class RemoteAppConfig(
     val noticeActionLabel: String = "",
     val noticeActionUrl: String = "",
     val defaultSource: String = "",
-    val supportUrl: String = "",
-    val supportLabel: String = "Join Community",
+    val supportUrl: String = RemoteConfigRepository.DEFAULT_TELEGRAM_URL,
+    val supportLabel: String = "Join Telegram Channel",
     val sponsorEnabled: Boolean = false,
     val sponsorBadge: String = "SPONSORED",
     val sponsorTitle: String = "",
@@ -429,9 +429,9 @@ class RemoteConfigRepository {
             noticeActionLabel = obj.optString("noticeActionLabel", "").trim(),
             noticeActionUrl = sanitizeHttpsUrl(obj.optString("noticeActionUrl", "")),
             defaultSource = validSource,
-            supportUrl = sanitizeHttpsUrl(obj.optString("supportUrl", "")),
-            supportLabel = obj.optString("supportLabel", "Join Community").trim()
-                .ifBlank { "Join Community" },
+            supportUrl = sanitizeHttpsUrl(obj.optString("supportUrl", "")).ifBlank { DEFAULT_TELEGRAM_URL },
+            supportLabel = obj.optString("supportLabel", "Join Telegram Channel").trim()
+                .ifBlank { "Join Telegram Channel" },
             sponsorEnabled = obj.optBoolean("sponsorEnabled", false),
             sponsorBadge = obj.optString("sponsorBadge", "SPONSORED").trim().ifBlank { "SPONSORED" },
             sponsorTitle = obj.optString("sponsorTitle", "").trim(),
@@ -616,6 +616,7 @@ class RemoteConfigRepository {
 
     companion object {
         private const val TAG = "RemoteConfigRepo"
+        const val DEFAULT_TELEGRAM_URL = "https://t.me/nullsec_bd"
         const val DEFAULT_CONFIG_URL =
             "https://raw.githubusercontent.com/adriyanmimu-tech/CineNova-Releases/main/config.json"
         const val DEFAULT_GITHUB_RELEASES_API =

@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -415,24 +416,91 @@ fun LibraryProfileScreen(
             }
         }
 
-        // GROUP CARD 2: Community / Support (only when configured)
-        if (supportUrl.isNotBlank()) {
-            item(key = "me_group_community") {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = ObsidianCard,
+        // GROUP CARD 2: Official Telegram Channel (@nullsec_bd)
+        item(key = "me_group_community") {
+            val telegramUrl = supportUrl.ifBlank { "https://t.me/nullsec_bd" }
+            val telegramBlue = Color(0xFF2AABEE)
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xFF142038),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .border(
+                        width = 0.85.dp,
+                        brush = Brush.linearGradient(
+                            listOf(
+                                telegramBlue.copy(alpha = 0.55f),
+                                Color.White.copy(alpha = 0.14f)
+                            )
+                        ),
+                        shape = RoundedCornerShape(20.dp)
+                    )
+                    .tvFocusHighlight(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { openExternalHttpsUrl(context, telegramUrl) }
+                    .testTag("me_support_row")
+            ) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .border(0.8.dp, GlassSoftRim, RoundedCornerShape(20.dp))
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    CleanMeRow(
-                        icon = CinedorIcons.Public,
-                        title = supportLabel.ifBlank { "Community" },
-                        trailingText = null,
-                        onClick = { openExternalHttpsUrl(context, supportUrl) },
-                        testTag = "me_support_row"
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF39C0FF), Color(0xFF1E88C9))
+                                )
+                            )
+                            .border(0.8.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = "Join Telegram",
+                            tint = PureWhite,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = supportLabel.ifBlank { "Join Telegram Channel" },
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp
+                            ),
+                            color = PureWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Updates, new movies & @nullsec_bd",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(telegramBlue)
+                            .padding(horizontal = 13.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Join",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            ),
+                            color = PureWhite
+                        )
+                    }
                 }
             }
         }
@@ -1161,6 +1229,60 @@ fun LibraryProfileScreen(
                             checked = !preferences.safeMode,
                             onCheckedChange = { allowAdult -> onUpdateSafeMode(!allowAdult) }
                         )
+
+                        HorizontalDivider(color = GlassSoftRim)
+
+                        // Join Official Telegram Channel button inside Settings sheet
+                        val settingsTelegramUrl = supportUrl.ifBlank { "https://t.me/nullsec_bd" }
+                        val settingsTelegramBlue = Color(0xFF2AABEE)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF14223D))
+                                .border(0.8.dp, settingsTelegramBlue.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                .clickable { openExternalHttpsUrl(context, settingsTelegramUrl) }
+                                .padding(horizontal = 12.dp, vertical = 11.dp)
+                                .testTag("settings_telegram_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(settingsTelegramBlue),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = "Join Telegram",
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Join Telegram Channel",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.5.sp
+                                    ),
+                                    color = PureWhite
+                                )
+                                Text(
+                                    text = "t.me/nullsec_bd",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                                    color = TextSecondary
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = PureWhite.copy(alpha = 0.8f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
 

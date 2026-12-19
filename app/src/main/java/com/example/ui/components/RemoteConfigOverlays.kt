@@ -62,8 +62,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -92,6 +94,7 @@ import com.example.data.remote.RemoteConfigRepository
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
+import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassSoftRim
@@ -103,6 +106,7 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceVariant
 import com.example.ui.theme.OnPureWhite
 import com.example.ui.theme.PureWhite
+import com.example.ui.theme.SoraFontFamily
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -362,55 +366,150 @@ fun RemoteUpdateDialog(
             dismissOnClickOutside = !config.forceUpdate && !isDownloading
         )
     ) {
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = ObsidianSurface,
+        val cardShape = RoundedCornerShape(26.dp)
+        val ctaShape = RoundedCornerShape(16.dp)
+        val cardBg = remember {
+            Brush.verticalGradient(
+                listOf(
+                    Color(0xFF18284B),
+                    Color(0xFF0E172E),
+                    Color(0xFF0A1121)
+                )
+            )
+        }
+        val cardBorder = remember {
+            Brush.linearGradient(
+                listOf(
+                    ElectricCyan.copy(alpha = 0.58f),
+                    Color.White.copy(alpha = 0.16f),
+                    CinemaRed.copy(alpha = 0.48f)
+                )
+            )
+        }
+
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(0.8.dp, GlassHairline, RoundedCornerShape(18.dp))
+                .shadow(
+                    elevation = 22.dp,
+                    shape = cardShape,
+                    ambientColor = Color.Black,
+                    spotColor = CinemaRed.copy(alpha = 0.55f)
+                )
+                .clip(cardShape)
+                .background(cardBg, cardShape)
+                .border(1.dp, cardBorder, cardShape)
                 .testTag("remote_update_dialog")
         ) {
+            // Subtle top ambient Sapphire glow inside the glass card
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(110.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                ElectricCyan.copy(alpha = 0.16f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+
             Column(
-                modifier = Modifier.padding(22.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // Glowing ambient halo + sculpted icon squircle
                 Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(ObsidianCard)
-                        .border(0.75.dp, GlassHairline, RoundedCornerShape(14.dp)),
+                    modifier = Modifier.size(76.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = CinedorIcons.SystemUpdate,
-                        contentDescription = null,
-                        tint = PureWhite,
-                        modifier = Modifier.size(28.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(76.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(
+                                        ElectricCyan.copy(alpha = 0.34f),
+                                        CinemaRed.copy(alpha = 0.12f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .shadow(10.dp, RoundedCornerShape(18.dp), spotColor = ElectricCyan)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF399BFF), CinemaRed, Color(0xFF143880))
+                                )
+                            )
+                            .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(18.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = CinedorIcons.SystemUpdate,
+                            contentDescription = null,
+                            tint = PureWhite,
+                            modifier = Modifier.size(29.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Sleek glass version transition pill
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xFF0A1224).copy(alpha = 0.72f))
+                        .border(0.75.dp, ElectricCyan.copy(alpha = 0.38f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Medium,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = Color(0xFF9EB0CC)
+                    )
+                    Text(
+                        text = "→",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = ElectricCyan
+                    )
+                    Text(
+                        text = "v${config.latestVersionName}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = SoraFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = ElectricCyan
                     )
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(ObsidianCard)
-                        .border(0.75.dp, GlassSoftRim, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "v${BuildConfig.VERSION_NAME} → v${config.latestVersionName}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = PureWhite
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
                 Text(
                     text = config.updateTitle,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontFamily = SoraFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.5.sp,
+                        lineHeight = 23.sp
+                    ),
                     color = PureWhite,
                     textAlign = TextAlign.Center
                 )
@@ -419,34 +518,40 @@ fun RemoteUpdateDialog(
 
                 Text(
                     text = config.updateMessage,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
+                    ),
+                    color = Color(0xFFB8C6DE),
                     textAlign = TextAlign.Center
                 )
 
                 if (isDownloading) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    if (totalBytes > 0L) {
-                        LinearProgressIndicator(
-                            progress = { progressFraction.coerceIn(0f, 1f) },
-                            color = CinemaRed,
-                            trackColor = ObsidianCard,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(CircleShape)
-                        )
-                    } else {
-                        LinearProgressIndicator(
-                            color = CinemaRed,
-                            trackColor = ObsidianCard,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(CircleShape)
-                        )
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                    ) {
+                        if (totalBytes > 0L) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(progressFraction.coerceIn(0.04f, 1f))
+                                    .height(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.horizontalGradient(listOf(CinemaRed, ElectricCyan)))
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                color = ElectricCyan,
+                                trackColor = Color.Transparent,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     val pctText = if (totalBytes > 0L) "${(progressFraction * 100f).toInt()}%" else ""
                     val dlMb = downloadedBytes / (1024.0 * 1024.0)
                     val totMb = if (totalBytes > 0L) totalBytes / (1024.0 * 1024.0) else 0.0
@@ -457,8 +562,11 @@ fun RemoteUpdateDialog(
                     }
                     Text(
                         text = statusLine,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = ElectricCyan
                     )
                 }
 
@@ -482,69 +590,100 @@ fun RemoteUpdateDialog(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(22.dp))
 
                 val readyApk = downloadedFile?.takeIf { it.exists() && it.length() > 500_000L }
-                Button(
-                    onClick = {
-                        if (isDownloading) return@Button
-                        if (readyApk != null) {
-                            triggerInstall(readyApk)
-                            return@Button
-                        }
-                        if (!InAppApkUpdater.isDirectApkUrl(config.updateUrl)) {
-                            openExternalHttpsUrl(context, config.updateUrl)
-                            return@Button
-                        }
-                        localErrorMessage = null
-                        needsInstallPermission = false
-                        InAppApkUpdater.startBackgroundDownload(
-                            context = context,
-                            apkUrl = config.updateUrl,
-                            onCompleted = { result ->
-                                result.onSuccess { file ->
-                                    triggerInstall(file)
-                                }.onFailure { err ->
-                                    localErrorMessage = err.message ?: "Download failed. Please retry."
-                                }
-                            }
-                        )
-                    },
-                    enabled = !isDownloading,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PureWhite,
-                        contentColor = OnPureWhite
-                    ),
+                val primaryEnabled = !isDownloading
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .height(50.dp)
+                        .shadow(
+                            elevation = if (primaryEnabled) 10.dp else 0.dp,
+                            shape = ctaShape,
+                            spotColor = ElectricCyan.copy(alpha = 0.7f)
+                        )
+                        .clip(ctaShape)
+                        .background(
+                            if (primaryEnabled) {
+                                Brush.horizontalGradient(listOf(CinemaRed, ElectricCyan))
+                            } else {
+                                Brush.horizontalGradient(
+                                    listOf(Color(0xFF283A5E), Color(0xFF283A5E))
+                                )
+                            }
+                        )
+                        .border(
+                            0.85.dp,
+                            Color.White.copy(alpha = if (primaryEnabled) 0.42f else 0.14f),
+                            ctaShape
+                        )
                         .focusRequester(primaryActionFocus)
-                        .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
-                        .testTag("update_now_button")
+                        .tvFocusHighlight(ctaShape, PureWhite)
+                        .clickable(enabled = primaryEnabled) {
+                            if (readyApk != null) {
+                                triggerInstall(readyApk)
+                                return@clickable
+                            }
+                            if (!InAppApkUpdater.isDirectApkUrl(config.updateUrl)) {
+                                openExternalHttpsUrl(context, config.updateUrl)
+                                return@clickable
+                            }
+                            localErrorMessage = null
+                            needsInstallPermission = false
+                            InAppApkUpdater.startBackgroundDownload(
+                                context = context,
+                                apkUrl = config.updateUrl,
+                                onCompleted = { result ->
+                                    result.onSuccess { file ->
+                                        triggerInstall(file)
+                                    }.onFailure { err ->
+                                        localErrorMessage = err.message ?: "Download failed. Please retry."
+                                    }
+                                }
+                            )
+                        }
+                        .testTag("update_now_button"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    if (isDownloading) {
-                        CircularProgressIndicator(
-                            color = OnPureWhite,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Downloading…",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = CinedorIcons.SystemUpdate,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (readyApk != null) "Install Now" else stringResource(R.string.update_now),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        if (isDownloading) {
+                            CircularProgressIndicator(
+                                color = PureWhite,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Downloading…",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFamily = SoraFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                ),
+                                color = PureWhite
+                            )
+                        } else {
+                            Icon(
+                                imageVector = CinedorIcons.SystemUpdate,
+                                contentDescription = null,
+                                tint = PureWhite,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (readyApk != null) "Install Now" else stringResource(R.string.update_now),
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFamily = SoraFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                ),
+                                color = PureWhite
+                            )
+                        }
                     }
                 }
 
@@ -552,11 +691,13 @@ fun RemoteUpdateDialog(
                     Spacer(modifier = Modifier.height(6.dp))
                     TextButton(
                         onClick = { openExternalHttpsUrl(context, config.updateUrl) },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
                     ) {
                         Text(
                             text = "Download in Browser",
-                            color = PureWhite,
+                            color = ElectricCyan,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -566,16 +707,20 @@ fun RemoteUpdateDialog(
                     Spacer(modifier = Modifier.height(6.dp))
                     TextButton(
                         onClick = onDismiss,
+                        shape = ctaShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
-                            .tvFocusHighlight(RoundedCornerShape(10.dp), PureWhite)
+                            .tvFocusHighlight(ctaShape, PureWhite)
                             .testTag("update_later_button")
                     ) {
                         Text(
                             text = stringResource(R.string.update_later),
-                            color = TextSecondary,
-                            fontWeight = FontWeight.SemiBold
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp
+                            ),
+                            color = Color(0xFFAAB8D0)
                         )
                     }
                 }

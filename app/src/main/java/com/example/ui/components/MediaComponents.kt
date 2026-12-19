@@ -72,6 +72,7 @@ import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinemaRedDark
 import com.example.ui.theme.CinemaTintedSurface
 import com.example.ui.theme.CinedorIcons
+import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassSoftRim
 import com.example.ui.theme.ObsidianBackground
@@ -80,6 +81,7 @@ import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceVariant
 import com.example.ui.theme.OnPureWhite
+import com.example.ui.theme.SoraFontFamily
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RankBronze
 import com.example.ui.theme.RankGold
@@ -115,6 +117,32 @@ fun formatShortPosterBadge(rawBadge: String): String {
         upper.contains("1080") -> "FHD"
         upper.contains("720") -> "HD"
         else -> cleaned.take(7)
+    }
+}
+
+private val POSTER_YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
+
+private fun formatCompactFooterCode(rawBadge: String): String {
+    val cleaned = rawBadge.trim()
+    if (cleaned.isBlank()) return ""
+    val upper = cleaned.uppercase(Locale.US)
+    val isDub = upper.contains("DUB")
+    return when {
+        upper.contains("4K") || upper.contains("UHD") || upper.contains("2160") -> "4K"
+        upper.contains("BENGALI") || upper.contains("BANGLA") || upper == "BN" -> if (isDub) "BN DUB" else "BN"
+        upper.contains("HINDI") || upper == "HI" -> if (isDub) "HI DUB" else "HI"
+        upper.contains("ENGLISH") || upper == "EN" -> if (isDub) "EN DUB" else "EN"
+        upper.contains("KOREAN") || upper == "KO" -> "KO"
+        upper.contains("JAPANESE") || upper == "JA" -> "JA"
+        upper.contains("CHINESE") || upper.contains("MANDARIN") -> "ZH"
+        upper.contains("TAMIL") -> "TA"
+        upper.contains("TELUGU") -> "TE"
+        upper.contains("MALAYALAM") -> "ML"
+        isDub -> "DUB"
+        upper.contains("SUB") -> "SUB"
+        upper.contains("1080") -> "FHD"
+        upper.contains("720") -> "HD"
+        else -> cleaned.take(6).uppercase(Locale.US)
     }
 }
 
@@ -241,27 +269,34 @@ fun CinedorPosterImage(
     }
 }
 
-private val PosterCardShape = RoundedCornerShape(14.dp)
+private val PosterCardShape = RoundedCornerShape(16.dp)
 private val PosterBadgeShape = RoundedCornerShape(7.dp)
+private val PosterCardSurfaceBrush = Brush.verticalGradient(
+    colors = listOf(
+        Color(0xFF17213B),
+        Color(0xFF0E1426),
+        Color(0xFF0B101E)
+    )
+)
 private val PosterGlassRimBrush = Brush.linearGradient(
     colors = listOf(
-        Color.White.copy(alpha = 0.44f),
-        Color(0x528EB8FF),
-        Color.White.copy(alpha = 0.12f)
+        Color.White.copy(alpha = 0.36f),
+        Color(0x478EB8FF),
+        Color.White.copy(alpha = 0.10f)
     )
 )
 private val PosterGlassSheenBrush = Brush.linearGradient(
     colorStops = arrayOf(
-        0.0f to Color.White.copy(alpha = 0.16f),
-        0.28f to Color.White.copy(alpha = 0.05f),
-        0.55f to Color.Transparent
+        0.0f to Color.White.copy(alpha = 0.13f),
+        0.24f to Color.White.copy(alpha = 0.04f),
+        0.52f to Color.Transparent
     )
 )
-private val PosterGlassBadgeBg = Color(0xB80E1830)
+private val PosterGlassBadgeBg = Color(0xBD0D162C)
 private val PosterGlassBadgeRimBrush = Brush.verticalGradient(
     listOf(
         Color.White.copy(alpha = 0.34f),
-        Color.White.copy(alpha = 0.08f)
+        Color.White.copy(alpha = 0.10f)
     )
 )
 private val PosterBottomVignetteBrush = Brush.verticalGradient(
@@ -315,261 +350,297 @@ fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     rankNumber: Int? = null,
-    cardWidth: Dp? = 112.dp,
+    cardWidth: Dp? = 118.dp,
     showNewBadge: Boolean = false,
     highlightRating: Boolean = false,
     onFocused: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
-    val showExtendedMeta = cardWidth == null || isTvDevice
-    val effectiveCardWidth = if (isTvDevice && cardWidth != null) maxOf(cardWidth, 130.dp) else cardWidth
-    val badgeText = remember(item.languageBadge, item.qualityBadge) {
-        formatShortPosterBadge(item.languageBadge.ifBlank { item.qualityBadge })
+    val isWideCard = cardWidth == null || isTvDevice
+    val effectiveCardWidth = if (isTvDevice && cardWidth != null) maxOf(cardWidth, 134.dp) else cardWidth
+    val footerCode = remember(item.languageBadge, item.qualityBadge) {
+        val lang = formatCompactFooterCode(item.languageBadge)
+        val qual = formatCompactFooterCode(item.qualityBadge)
+        if (qual == "4K") "4K" else lang.ifBlank { qual }
     }
+    val displayYear = remember(item.year, item.title) {
+        item.year.trim().takeIf { it.isNotBlank() && it != "0" }
+            ?: POSTER_YEAR_REGEX.find(item.title)?.groupValues?.getOrNull(1)
+            ?: ""
+    }
+    val isUltraHd = footerCode == "4K"
     val sizeMod = if (effectiveCardWidth != null) modifier.width(effectiveCardWidth) else modifier
 
-    Column(
+    Box(
         modifier = sizeMod
+            .then(
+                if (!isTvDevice) {
+                    Modifier.shadow(
+                        elevation = 7.dp,
+                        shape = PosterCardShape,
+                        ambientColor = Color.Black,
+                        spotColor = Color(0xFF0A1636)
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .tvFocusableCard(PosterCardShape, onFocused = onFocused)
             .cinemaClickable(shape = PosterCardShape, pressedScale = 0.96f, onClick = onClick)
+            .clip(PosterCardShape)
+            .background(PosterCardSurfaceBrush)
+            .border(
+                width = if (isTvDevice) 0.85.dp else 1.dp,
+                brush = PosterGlassRimBrush,
+                shape = PosterCardShape
+            )
             .testTag("poster_card_${item.id}")
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(0.68f)
-                .then(
-                    if (!isTvDevice) {
-                        Modifier.shadow(
-                            elevation = 6.dp,
-                            shape = PosterCardShape,
-                            ambientColor = Color.Black,
-                            spotColor = Color(0xFF0A1636)
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
-                .clip(PosterCardShape)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color(0xFF202C4A),
-                            ObsidianCard
-                        )
-                    )
-                )
-        ) {
-            CinedorPosterImage(
-                primaryUrl = item.posterUrl,
-                fallbackUrl = item.backdropUrl,
-                title = item.title,
-                targetWidthPx = if (isTvDevice) 260 else 320,
-                targetHeightPx = if (isTvDevice) 390 else 480,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // Lightweight GPU-friendly diagonal crystal glass reflection sheen (zero RenderEffect lag)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Top unobstructed poster artwork area
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(PosterGlassSheenBrush)
-            )
+                    .fillMaxWidth()
+                    .aspectRatio(0.68f)
+                    .background(Color(0xFF141D33))
+            ) {
+                CinedorPosterImage(
+                    primaryUrl = item.posterUrl,
+                    fallbackUrl = item.backdropUrl,
+                    title = item.title,
+                    targetWidthPx = if (isTvDevice) 260 else 340,
+                    targetHeightPx = if (isTvDevice) 390 else 500,
+                    modifier = Modifier.fillMaxSize()
+                )
 
-            // Bottom subtle vignette when rank watermark or highlighted rating pill is present
-            if (rankNumber != null || (highlightRating && item.rating.isNotBlank())) {
+                // Lightweight GPU-friendly diagonal crystal glass reflection sheen (zero RenderEffect lag)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(PosterGlassSheenBrush)
+                )
+
+                // Soft blend into dark glass card footer so artwork melts seamlessly
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(64.dp)
+                        .height(34.dp)
                         .align(Alignment.BottomCenter)
-                        .background(PosterBottomVignetteBrush)
-                )
-            }
-
-            // Crisp Glassmorphism specular bevel rim over poster edge
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .border(
-                        width = if (isTvDevice) 0.85.dp else 1.dp,
-                        brush = PosterGlassRimBrush,
-                        shape = PosterCardShape
-                    )
-            )
-
-            // Frosted Midnight Sapphire glass NEW pill top-start on fresh releases
-            if (showNewBadge) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
-                        .clip(PosterBadgeShape)
-                        .background(PosterGlassBadgeBg)
-                        .border(0.65.dp, PosterGlassBadgeRimBrush, PosterBadgeShape)
-                        .padding(horizontal = 6.dp, vertical = 2.5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.5.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(CinemaRed)
-                    )
-                    Text(
-                        text = "NEW",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 8.sp,
-                            letterSpacing = 0.5.sp
-                        ),
-                        color = PureWhite,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            // Frosted glass top-right language/quality pill (Hindi / Bangla / English / 4K)
-            if (badgeText.isNotBlank()) {
-                val isUltraHd = badgeText.equals("4K", ignoreCase = true) || badgeText.contains("2160", ignoreCase = true)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(5.5.dp)
-                        .clip(PosterBadgeShape)
-                        .background(if (isUltraHd) Color(0xCC1E190C) else PosterGlassBadgeBg)
-                        .border(
-                            width = if (isUltraHd) 0.8.dp else 0.65.dp,
-                            brush = if (isUltraHd) {
-                                Brush.verticalGradient(
-                                    listOf(
-                                        CinemaGold.copy(alpha = 0.85f),
-                                        CinemaGold.copy(alpha = 0.30f)
-                                    )
-                                )
-                            } else {
-                                PosterGlassBadgeRimBrush
-                            },
-                            shape = PosterBadgeShape
-                        )
-                        .padding(horizontal = 6.dp, vertical = 2.5.dp)
-                ) {
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = if (isUltraHd) FontWeight.ExtraBold else FontWeight.SemiBold,
-                            fontSize = 9.sp,
-                            letterSpacing = if (isUltraHd) 0.4.sp else 0.1.sp
-                        ),
-                        color = if (isUltraHd) CinemaGold else PureWhite.copy(alpha = 0.96f),
-                        maxLines = 1
-                    )
-                }
-            }
-
-            // Giant Cinema Chart Translucent Rank Watermark bottom-end (1, 2, 3...)
-            if (rankNumber != null) {
-                Text(
-                    text = rankNumber.toString(),
-                    style = MaterialTheme.typography.displaySmall.copy(
-                        fontWeight = FontWeight.Black,
-                        fontSize = 46.sp,
-                        lineHeight = 46.sp,
-                        letterSpacing = (-2).sp,
-                        shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.65f),
-                            offset = Offset(0f, 2f),
-                            blurRadius = 8f
-                        )
-                    ),
-                    color = PureWhite.copy(alpha = 0.86f),
-                    maxLines = 1,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 6.dp, bottom = 0.dp)
-                )
-            } else if (highlightRating && item.rating.isNotBlank()) {
-                // Frosted Glass Gold IMDb rating pill bottom-end for Top Rated showcase
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(6.dp)
-                        .clip(PosterBadgeShape)
-                        .background(Color(0xC20E172D))
-                        .border(
-                            0.65.dp,
+                        .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    CinemaGold.copy(alpha = 0.72f),
-                                    CinemaGold.copy(alpha = 0.25f)
+                                    Color.Transparent,
+                                    Color(0xFF121A30).copy(alpha = 0.88f)
                                 )
-                            ),
-                            PosterBadgeShape
+                            )
                         )
-                        .padding(horizontal = 5.5.dp, vertical = 2.5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Star,
-                        contentDescription = null,
-                        tint = CinemaGold,
-                        modifier = Modifier.size(10.dp)
-                    )
+                )
+
+                // Frosted Midnight Sapphire glass NEW pill top-start on fresh releases
+                if (showNewBadge) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(7.dp)
+                            .clip(CircleShape)
+                            .background(PosterGlassBadgeBg)
+                            .border(0.65.dp, PosterGlassBadgeRimBrush, CircleShape)
+                            .padding(horizontal = 7.dp, vertical = 2.5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(CinemaRed)
+                        )
+                        Text(
+                            text = "NEW",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = SoraFontFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 8.sp,
+                                letterSpacing = 0.6.sp
+                            ),
+                            color = PureWhite,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                // Giant Cinema Chart Translucent Rank Watermark bottom-end (1, 2, 3...)
+                if (rankNumber != null) {
                     Text(
-                        text = item.rating,
-                        style = MaterialTheme.typography.labelSmall.copy(
+                        text = rankNumber.toString(),
+                        style = MaterialTheme.typography.displaySmall.copy(
+                            fontFamily = SoraFontFamily,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 44.sp,
+                            lineHeight = 44.sp,
+                            letterSpacing = (-2).sp,
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.72f),
+                                offset = Offset(0f, 2f),
+                                blurRadius = 8f
+                            )
+                        ),
+                        color = PureWhite.copy(alpha = 0.88f),
+                        maxLines = 1,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 6.dp, bottom = 0.dp)
+                    )
+                } else if (highlightRating && item.rating.isNotBlank()) {
+                    // Frosted Glass Gold IMDb rating pill bottom-end for Top Rated showcase
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xC80D162C))
+                            .border(
+                                0.65.dp,
+                                Brush.verticalGradient(
+                                    listOf(
+                                        CinemaGold.copy(alpha = 0.78f),
+                                        CinemaGold.copy(alpha = 0.28f)
+                                    )
+                                ),
+                                CircleShape
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = CinemaGold,
+                            modifier = Modifier.size(10.dp)
+                        )
+                        Text(
+                            text = item.rating,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = SoraFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.5.sp
+                            ),
+                            color = PureWhite,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // Unified Dark Glass Editorial Footer (Centered Outfit Title + Cyan Year + Outlined Language/4K Pill)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = if (isWideCard) 9.dp else 6.dp,
+                        vertical = if (isWideCard) 9.dp else 7.dp
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (isWideCard) 36.dp else 31.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontFamily = SoraFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 9.5.sp
+                            fontSize = if (isWideCard) 13.5.sp else 11.8.sp,
+                            lineHeight = if (isWideCard) 17.sp else 14.5.sp,
+                            letterSpacing = (-0.15).sp,
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.45f),
+                                offset = Offset(0f, 1f),
+                                blurRadius = 4f
+                            )
                         ),
                         color = PureWhite,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-
-        // Clean 1-line title caption aligned flush-left with poster card
-        Column(
-            modifier = if (isTvDevice) {
-                Modifier.padding(start = 2.dp, end = 2.dp, top = 7.dp, bottom = 4.dp)
-            } else {
-                Modifier.padding(start = 1.dp, end = 1.dp, top = 7.dp, bottom = 2.dp)
-            }
-        ) {
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 12.5.sp,
-                    lineHeight = 16.sp,
-                    letterSpacing = (-0.1).sp
-                ),
-                color = TextPrimary.copy(alpha = 0.94f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            if (showExtendedMeta) {
-                val meta = remember(item.rating, item.year, item.viewCountText, item.mediaType) {
-                    buildList {
-                        if (item.rating.isNotBlank()) add("★ ${item.rating}")
-                        if (item.viewCountText.isNotBlank()) add(item.viewCountText)
-                        if (item.year.isNotBlank()) add(item.year)
-                        if (isEmpty()) add(item.mediaType.label)
-                    }.joinToString(" • ")
-                }
-                if (meta.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = meta,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = TextSecondary,
-                        maxLines = 1,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                val hasYear = displayYear.isNotBlank()
+                val hasBadge = footerCode.isNotBlank()
+                if (hasYear || hasBadge || item.rating.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(if (isWideCard) 5.dp else 4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+                    ) {
+                        if (hasYear) {
+                            Text(
+                                text = displayYear,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = SoraFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = if (isWideCard) 11.5.sp else 10.sp,
+                                    letterSpacing = 0.2.sp
+                                ),
+                                color = ElectricCyan,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        } else if (item.rating.isNotBlank()) {
+                            Text(
+                                text = "★ ${item.rating}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = SoraFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = if (isWideCard) 11.sp else 9.8.sp
+                                ),
+                                color = CinemaGold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        if (hasBadge) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (isUltraHd) Color(0xFF282010) else Color(0xFF152038))
+                                    .border(
+                                        width = 0.8.dp,
+                                        color = if (isUltraHd) {
+                                            CinemaGold.copy(alpha = 0.72f)
+                                        } else {
+                                            Color.White.copy(alpha = 0.26f)
+                                        },
+                                        shape = CircleShape
+                                    )
+                                    .padding(
+                                        horizontal = if (isWideCard) 7.5.dp else 5.5.dp,
+                                        vertical = 1.5.dp
+                                    )
+                            ) {
+                                Text(
+                                    text = footerCode,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = SoraFontFamily,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = if (isWideCard) 9.sp else 8.sp,
+                                        lineHeight = if (isWideCard) 11.sp else 10.sp,
+                                        letterSpacing = 0.4.sp
+                                    ),
+                                    color = if (isUltraHd) CinemaGold else PureWhite.copy(alpha = 0.92f),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

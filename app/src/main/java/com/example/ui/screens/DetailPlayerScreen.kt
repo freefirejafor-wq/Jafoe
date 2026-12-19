@@ -426,69 +426,6 @@ fun DetailPlayerScreen(
                     onEnterPip = onEnterPip,
                     modifier = Modifier.fillMaxSize()
                 )
-                if (showInPlayerResumeBanner && state.resumePositionMs >= 10_000L && !isSportsStream && !isInPipMode) {
-                    val resumedText = if (!state.isMovie) {
-                        "Resumed S${state.selectedSeason.coerceAtLeast(1)} E${state.selectedEpisode.coerceAtLeast(1)} • ${formatPlayerTime(state.resumePositionMs)}"
-                    } else {
-                        "Resumed • ${formatPlayerTime(state.resumePositionMs)}"
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = ObsidianCard.copy(alpha = 0.92f),
-                        border = BorderStroke(1.dp, ObsidianBorder),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = if (isFullscreen) 18.dp else 10.dp, end = 14.dp)
-                            .testTag("player_resumed_banner")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = resumedText,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.sp
-                                ),
-                                color = PureWhite
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = CinemaRed,
-                                onClick = {
-                                    PipPlaybackBridge.onSeekTo?.invoke(0L)
-                                    showInPlayerResumeBanner = false
-                                },
-                                modifier = Modifier
-                                    .tvFocusHighlight(RoundedCornerShape(8.dp), PureWhite)
-                                    .testTag("player_start_over_pill")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = "Start over",
-                                        tint = PureWhite,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = "Start Over",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp
-                                        ),
-                                        color = PureWhite
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             } else {
                 CinedorPosterImage(
                     primaryUrl = item.backdropUrl.ifBlank { item.posterUrl },
