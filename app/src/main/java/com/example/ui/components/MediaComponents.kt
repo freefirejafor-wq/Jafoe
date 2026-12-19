@@ -255,10 +255,7 @@ internal fun Modifier.tvFocusableCard(shape: Shape): Modifier {
     var isFocused by remember { mutableStateOf(false) }
     val scale by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (isFocused) 1.045f else 1f,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = 0.72f,
-            stiffness = 520f
-        ),
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 110),
         label = "tv_card_focus_scale"
     )
     return this

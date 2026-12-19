@@ -189,6 +189,40 @@ fun HomeScreen(
     remoteConfig: RemoteAppConfig? = null,
     modifier: Modifier = Modifier
 ) {
+    // Separate Android TV experience: dedicated cinematic 10-foot Home, never composed with the mobile UI.
+    val tvBranchContext = LocalContext.current
+    if (remember(tvBranchContext) { tvBranchContext.isAndroidTvDevice() }) {
+        TvHomeScreen(
+            homeState = homeState,
+            preferences = preferences,
+            watchlist = watchlist,
+            history = history,
+            reminders = reminders,
+            onSelectTab = onSelectTab,
+            onCycleSource = onCycleSource,
+            onOpenSearch = onOpenSearch,
+            onOpenMedia = onOpenMedia,
+            onResumeHistory = onResumeHistory,
+            onToggleWatchlist = onToggleWatchlist,
+            onToggleReminder = onToggleReminder,
+            onSportsClick = onSportsClick,
+            onRetry = onRetry,
+            onSelectSportsLeague = onSelectSportsLeague,
+            onSelectMovieSubTab = onSelectMovieSubTab,
+            onSelectSeriesSubTab = onSelectSeriesSubTab,
+            onOpenSection = onOpenSection,
+            onLoadMoreHomeTab = onLoadMoreHomeTab,
+            onLoadMoreHomeDiscover = onLoadMoreHomeDiscover,
+            onPrewarmMedia = onPrewarmMedia,
+            activeNoticeConfig = activeNoticeConfig,
+            onDismissNotice = onDismissNotice,
+            activeSponsorConfig = activeSponsorConfig,
+            remoteConfig = remoteConfig,
+            modifier = modifier
+        )
+        return
+    }
+
     val watchlistIds = remember(watchlist) {
         watchlist.map { it.contentId }.toSet() + watchlist.map { it.id }.toSet()
     }

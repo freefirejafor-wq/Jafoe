@@ -115,6 +115,8 @@ import com.example.ui.components.MaintenanceOverlayScreen
 import com.example.ui.components.PipPlaybackBridge
 import com.example.ui.components.RemoteUpdateDialog
 import com.example.ui.components.SecretControlBottomSheet
+import com.example.ui.components.TvNavRail
+import com.example.ui.components.TvRailItem
 import com.example.ui.components.isAndroidTvDevice
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.screens.DetailPlayerScreen
@@ -781,7 +783,25 @@ fun CinedorMainShell(
                     .padding(innerPadding)
             ) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    if (useNavRail) {
+                    if (isTvDevice) {
+                        TvNavRail(
+                            items = CinedorTab.entries.map { tab ->
+                                TvRailItem(
+                                    label = stringResource(tab.labelRes),
+                                    selectedIcon = tab.selectedIcon,
+                                    unselectedIcon = tab.unselectedIcon,
+                                    selected = currentTab == tab,
+                                    tag = "tv_${tab.tag}",
+                                    onClick = { currentTab = tab },
+                                    modifier = if (tab == CinedorTab.HOME) {
+                                        Modifier.focusRequester(initialTvNavFocusRequester)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                            }
+                        )
+                    } else if (useNavRail) {
                         NavigationRail(
                             containerColor = ObsidianBackground,
                             contentColor = TextPrimary
