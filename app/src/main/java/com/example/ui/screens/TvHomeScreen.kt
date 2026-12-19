@@ -1615,9 +1615,9 @@ private fun TvHeaderBlock(
 private fun TvActionChip(
     label: String,
     selected: Boolean,
-    onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    showIndicator: Boolean = false
+    showIndicator: Boolean = false,
+    onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(9.dp)
     var focused by remember { mutableStateOf(false) }
