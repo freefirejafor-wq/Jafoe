@@ -4,49 +4,82 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CineNova Desktop</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Sora:wght@600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
   <script src="hls.min.js" defer></script>
 </head>
 <body>
-  <!-- Netflix-style Intro Splash -->
+  <!-- Midnight Sapphire Glass Splash -->
   <div id="splash" class="splash">
     <div class="splash-inner">
-      <svg class="splash-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-        <rect x="6" y="6" width="52" height="52" rx="14" fill="#141417" stroke="#27272A" stroke-width="2"/>
-        <path d="M25 20L46 32L25 44V20Z" fill="#E50914"/>
-      </svg>
-      <div class="splash-wordmark" aria-label="CINENOVA">
-        <span>C</span><span>I</span><span>N</span><span>E</span><span>N</span><span>O</span><span>V</span><span>A</span>
+      <div class="splash-ring">
+        <div class="splash-plate">
+          <svg viewBox="0 0 108 108" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="spPillar" x1="36" y1="30" x2="48" y2="78" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#2B5FD1" />
+                <stop offset="1" stop-color="#153278" />
+              </linearGradient>
+              <linearGradient id="spDiag" x1="36" y1="30" x2="72" y2="78" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#82B6FF" />
+                <stop offset="0.52" stop-color="#4F8EFF" />
+                <stop offset="1" stop-color="#2B5FD1" />
+              </linearGradient>
+            </defs>
+            <path d="M36 75V33H47.5V75H36Z" fill="url(#spPillar)" />
+            <path d="M60.5 33H72V75H60.5V33Z" fill="url(#spPillar)" />
+            <path d="M36 33H46.5L72 75H61.5L36 33Z" fill="url(#spDiag)" />
+            <path d="M52.8 51L58.4 54L52.8 57V51Z" fill="#F6F8FF" />
+          </svg>
+        </div>
       </div>
+      <div class="splash-wordmark" aria-label="CINENOVA">
+        <span class="c-blue">C</span><span>I</span><span>N</span><span>E</span><span class="c-blue">N</span><span>O</span><span>V</span><span>A</span>
+      </div>
+      <div class="splash-line"></div>
+      <div class="splash-tag">STREAM BEYOND LIMITS</div>
     </div>
   </div>
 
-  <!-- Top Navigation Header -->
+  <!-- Top Glass Navigation Header -->
   <header class="topbar" id="topbar">
     <div class="topbar-left">
-      <button class="brand-btn" id="brandBtn" title="CineNova Home">
-        <svg class="brand-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-          <rect x="4" y="4" width="56" height="56" rx="14" fill="#16161A" stroke="#2A2A30" stroke-width="2"/>
-          <path d="M25 19L47 32L25 45V19Z" fill="#E50914"/>
-        </svg>
-        <span class="brand-name">CineNova</span>
+      <button class="brand-btn" id="brandBtn" title="CineNova Home" type="button">
+        <span class="brand-icon-wrap" aria-hidden="true">
+          <svg viewBox="0 0 108 108" fill="none">
+            <defs>
+              <linearGradient id="navN" x1="26" y1="24" x2="82" y2="84" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#7AB8FF" />
+                <stop offset="0.55" stop-color="#2A6DF4" />
+                <stop offset="1" stop-color="#1A45B5" />
+              </linearGradient>
+            </defs>
+            <path d="M26 84V24H42L66 62V24H82V84H66L42 46V84H26Z" fill="url(#navN)" />
+            <path d="M51 49L59 54L51 59V49Z" fill="#F6F8FF" />
+          </svg>
+        </span>
+        <span class="brand-name">Cine<span>Nova</span></span>
       </button>
 
       <nav class="nav-tabs" id="navTabs">
-        <button class="nav-tab active" data-tab="home">Home</button>
-        <button class="nav-tab" data-tab="movie">Movies</button>
-        <button class="nav-tab" data-tab="series">Series</button>
-        <button class="nav-tab" data-tab="anime">Anime</button>
-        <button class="nav-tab" data-tab="natok">Natok &amp; Music</button>
-        <button class="nav-tab" data-tab="mylist">My List</button>
+        <button class="nav-tab active" data-tab="home" type="button">Home</button>
+        <button class="nav-tab" data-tab="movie" type="button">Movies</button>
+        <button class="nav-tab" data-tab="series" type="button">Series</button>
+        <button class="nav-tab" data-tab="anime" type="button">Anime</button>
+        <button class="nav-tab" data-tab="drama" type="button">Dramas</button>
+        <button class="nav-tab nav-tab--adult" data-tab="adult18" type="button">18+</button>
+        <button class="nav-tab" data-tab="natok" type="button">Natok</button>
+        <button class="nav-tab" data-tab="mylist" type="button">My List</button>
       </nav>
     </div>
 
     <div class="topbar-right">
       <div class="server-pills" id="serverPills" title="Content Source">
-        <button class="server-pill active" data-source="all">All</button>
-        <button class="server-pill" data-source="moviebox">MovieBox</button>
-        <button class="server-pill" data-source="movielinkbd">MovieLinkBD</button>
+        <button class="server-pill active" data-source="all" type="button">All</button>
+        <button class="server-pill" data-source="moviebox" type="button">Box</button>
+        <button class="server-pill" data-source="movielinkbd" type="button">LinkBD</button>
       </div>
 
       <div class="search-box">
@@ -54,9 +87,22 @@
           <circle cx="11" cy="11" r="7"></circle>
           <path d="M21 21l-4.35-4.35"></path>
         </svg>
-        <input id="searchInput" type="search" placeholder="Search movies, series, anime... (Ctrl+K)" autocomplete="off" />
-        <button id="clearSearchBtn" class="clear-search hidden" title="Clear">&times;</button>
+        <input id="searchInput" type="search" placeholder="Search... (Ctrl+K)" autocomplete="off" />
+        <button id="clearSearchBtn" class="clear-search hidden" title="Clear" type="button">&times;</button>
       </div>
+
+      <a class="hdr-icon-btn hdr-tg-btn" href="https://t.me/nullsec_bd" target="_blank" rel="noopener" title="Join Telegram @nullsec_bd">
+        <svg viewBox="0 0 24 24" fill="currentColor" width="17" height="17" aria-hidden="true">
+          <path d="M21.6 3.4L2.0 11.2c-.8.3-.8 1.4 0 1.7l4.9 1.6 11.2-7.8c.4-.3.8.2.5.5l-8.8 8.6 6.2 4.3c.7.5 1.7.1 1.9-.7l3.7-14.6c.2-.9-.7-1.6-1.6-1.4z"/>
+        </svg>
+      </a>
+
+      <button id="settingsBtn" class="hdr-icon-btn" title="Settings &amp; 18+ PIN Lock" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="17" height="17" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
     </div>
   </header>
 
@@ -67,18 +113,41 @@
       <div class="hero" id="heroContainer">
         <div class="hero-skeleton skeleton"></div>
       </div>
+
+      <!-- Compact Continue Watching Glass Dock -->
+      <div id="cwDock" class="cw-dock hidden"></div>
+
       <div id="homeShelves" class="shelves-container"></div>
+
+      <!-- Telegram Community Glass Card -->
+      <div class="home-tg-wrap">
+        <div class="home-tg-card">
+          <div class="home-tg-left">
+            <span class="tg-circle-ico" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="#fff" width="22" height="22">
+                <path d="M21.6 3.4L2.0 11.2c-.8.3-.8 1.4 0 1.7l4.9 1.6 11.2-7.8c.4-.3.8.2.5.5l-8.8 8.6 6.2 4.3c.7.5 1.7.1 1.9-.7l3.7-14.6c.2-.9-.7-1.6-1.6-1.4z"/>
+              </svg>
+            </span>
+            <div>
+              <div class="home-tg-title">Join Official Telegram Channel</div>
+              <div class="home-tg-sub">Latest releases, movie requests &amp; instant update alerts · @nullsec_bd</div>
+            </div>
+          </div>
+          <a class="tg-join-btn" href="https://t.me/nullsec_bd" target="_blank" rel="noopener">Join Telegram</a>
+        </div>
+      </div>
     </section>
 
-    <!-- Catalog View (Movies / Series / Anime) -->
+    <!-- Catalog View (Movies / Series / Anime / Dramas / 18+) -->
     <section id="catalogView" class="view">
       <div class="view-header">
         <h1 id="catalogTitle">Movies</h1>
+        <p id="catalogSub" class="view-sub hidden"></p>
         <div class="genre-bar" id="genreBar"></div>
       </div>
       <div id="catalogGrid" class="poster-grid"></div>
       <div class="load-more-wrap">
-        <button id="loadMoreBtn" class="btn-secondary hidden">Load More</button>
+        <button id="loadMoreBtn" class="btn-secondary hidden" type="button">Load More</button>
       </div>
     </section>
 
@@ -95,6 +164,7 @@
     <section id="mylistView" class="view">
       <div class="view-header">
         <h1>My List &amp; History</h1>
+        <p class="view-sub">Saved watchlist, playback progress &amp; recent titles</p>
       </div>
       <div class="subsection-title">Saved Watchlist</div>
       <div id="watchlistGrid" class="poster-grid"></div>
@@ -115,7 +185,7 @@
   <div id="detailModal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" id="detailBackdrop"></div>
     <div class="modal-card">
-      <button id="closeDetailBtn" class="modal-close" title="Close (Esc)">&times;</button>
+      <button id="closeDetailBtn" class="modal-close" title="Close (Esc)" type="button">&times;</button>
       <div class="detail-hero">
         <img id="detailBackdropImg" class="detail-bg" alt="" />
         <div class="detail-scrim"></div>
@@ -124,12 +194,12 @@
           <h2 id="detailTitle">Loading...</h2>
           <p id="detailMeta" class="detail-meta"></p>
           <div class="detail-actions">
-            <button id="detailPlayBtn" class="btn-primary">
+            <button id="detailPlayBtn" class="btn-primary" type="button">
               <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M8 5v14l11-7z"/></svg>
               Play Now
             </button>
-            <button id="detailListBtn" class="btn-glass">+ My List</button>
-            <button id="detailDownloadBtn" class="btn-glass">Download</button>
+            <button id="detailListBtn" class="btn-glass" type="button">+ My List</button>
+            <button id="detailDownloadBtn" class="btn-glass" type="button">Download</button>
           </div>
         </div>
       </div>
@@ -159,15 +229,120 @@
     </div>
   </div>
 
-  <!-- Fullscreen Video Player Overlay -->
+  <!-- Continue Watching "All" Modal -->
+  <div id="cwModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="cwBackdrop"></div>
+    <div class="glass-dialog glass-dialog--wide">
+      <div class="dialog-head">
+        <h3>Continue Watching</h3>
+        <button id="cwCloseBtn" class="modal-close-inline" type="button">&times;</button>
+      </div>
+      <div id="cwModalList" class="cw-modal-list"></div>
+    </div>
+  </div>
+
+  <!-- Settings & 18+ PIN Modal -->
+  <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="settingsBackdrop"></div>
+    <div class="glass-dialog">
+      <div class="dialog-head">
+        <h3>Settings</h3>
+        <button id="settingsCloseBtn" class="modal-close-inline" type="button">&times;</button>
+      </div>
+      <div class="settings-list">
+        <div class="settings-row">
+          <div>
+            <div class="settings-label">18+ PIN Lock</div>
+            <div id="pinStatusSub" class="settings-sub">Off · Anyone can open 18+ tab</div>
+          </div>
+          <button id="managePinBtn" class="btn-glass btn-sm" type="button">Set PIN</button>
+        </div>
+        <div class="settings-row">
+          <div>
+            <div class="settings-label">Check for Updates</div>
+            <div id="appVersionSub" class="settings-sub">CineNova Desktop · v1.130.0</div>
+          </div>
+          <button id="checkUpdateBtn" class="btn-glass btn-sm" type="button">Check</button>
+        </div>
+        <div class="settings-row">
+          <div>
+            <div class="settings-label">Join Telegram Channel</div>
+            <div class="settings-sub">Updates, requests &amp; support · @nullsec_bd</div>
+          </div>
+          <a class="tg-join-btn btn-sm" href="https://t.me/nullsec_bd" target="_blank" rel="noopener">Open</a>
+        </div>
+        <div class="settings-row">
+          <div>
+            <div class="settings-label">Clear Continue Watching</div>
+            <div class="settings-sub">Remove saved resume progress locally</div>
+          </div>
+          <button id="clearHistoryBtn" class="btn-glass btn-sm" type="button">Clear</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 18+ PIN Unlock / Set Dialog -->
+  <div id="pinModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="pinBackdrop"></div>
+    <div class="glass-dialog glass-dialog--center">
+      <div class="halo-badge halo-badge--cyan">
+        <svg viewBox="0 0 24 24" fill="currentColor" width="26" height="26"><path d="M18 8h-1V6a5 5 0 0 0-10 0v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2zm-6 9a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm3.1-9H8.9V6a3.1 3.1 0 0 1 6.2 0v2z"/></svg>
+      </div>
+      <h3 id="pinDialogTitle" class="popup-title">18+ PIN Lock</h3>
+      <p id="pinDialogDesc" class="popup-desc">Enter your 4-digit PIN to continue.</p>
+      <input id="pinInput" class="pin-input" type="password" inputmode="numeric" maxlength="4" placeholder="••••" autocomplete="off" />
+      <div id="pinError" class="pin-error hidden"></div>
+      <div class="popup-actions">
+        <button id="pinPrimaryBtn" class="btn-primary btn-full" type="button">Unlock</button>
+        <button id="pinRemoveBtn" class="btn-glass btn-full hidden" type="button">Remove PIN</button>
+        <button id="pinCancelBtn" class="btn-text" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3-Second Telegram Welcome Popup (Once per fresh launch) -->
+  <div id="tgPopup" class="popup-overlay hidden" role="dialog" aria-modal="true">
+    <div class="popup-card">
+      <div class="halo-badge halo-badge--tg">
+        <svg viewBox="0 0 24 24" fill="#FFFFFF" width="30" height="30">
+          <path d="M21.6 3.4L2.0 11.2c-.8.3-.8 1.4 0 1.7l4.9 1.6 11.2-7.8c.4-.3.8.2.5.5l-8.8 8.6 6.2 4.3c.7.5 1.7.1 1.9-.7l3.7-14.6c.2-.9-.7-1.6-1.6-1.4z"/>
+        </svg>
+      </div>
+      <h3 class="popup-title">Join Our Telegram</h3>
+      <span class="popup-pill">@nullsec_bd</span>
+      <p class="popup-desc">Get instant new releases, movie alerts &amp; direct support.</p>
+      <a id="tgPopupJoinBtn" class="btn-tg-glow btn-full" href="https://t.me/nullsec_bd" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M21.6 3.4L2.0 11.2c-.8.3-.8 1.4 0 1.7l4.9 1.6 11.2-7.8c.4-.3.8.2.5.5l-8.8 8.6 6.2 4.3c.7.5 1.7.1 1.9-.7l3.7-14.6c.2-.9-.7-1.6-1.6-1.4z"/></svg>
+        Join Telegram
+      </a>
+      <button id="tgPopupLaterBtn" class="btn-text" type="button">Maybe Later</button>
+      <div class="popup-timer-track"><div id="tgPopupTimer" class="popup-timer-fill"></div></div>
+    </div>
+  </div>
+
+  <!-- Update Available Glass Popup -->
+  <div id="updatePopup" class="popup-overlay hidden" role="dialog" aria-modal="true">
+    <div class="popup-card">
+      <div class="halo-badge halo-badge--cyan">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" width="28" height="28">
+          <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16"/>
+        </svg>
+      </div>
+      <h3 class="popup-title">Update Available</h3>
+      <span id="updateVerPill" class="popup-pill">v1.130.0 → Latest</span>
+      <p id="updateDesc" class="popup-desc">A newer CineNova Windows installer is ready to download.</p>
+      <a id="updateDownloadBtn" class="btn-primary btn-full" href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-Windows-Setup.msi" target="_blank" rel="noopener">Update Now</a>
+      <button id="updateLaterBtn" class="btn-text" type="button">Later</button>
+    </div>
+  </div>
+
+  <!-- Fullscreen Video Player Overlay (clean view: no floating title pill or Skip Intro) -->
   <div id="playerOverlay" class="player-overlay hidden">
     <div class="player-stage" id="playerStage">
       <video id="videoEl" playsinline crossorigin="anonymous"></video>
       <div id="ytContainer" class="yt-container hidden"></div>
       <div id="subtitleDisplay" class="subtitle-display"></div>
-
-      <!-- Skip Intro Button (Series/Anime only, 0..5s) -->
-      <button id="skipIntroBtn" class="skip-intro hidden">Skip Intro +85s</button>
 
       <!-- MovieLinkBD Intro Muted Notice -->
       <div id="introMutePill" class="intro-mute-pill hidden">Intro Tag Muted (auto-unmutes)</div>
@@ -181,18 +356,15 @@
       <!-- Cinema Top & Bottom Controls -->
       <div class="player-chrome" id="playerChrome">
         <div class="player-top">
-          <button id="playerBackBtn" class="icon-btn" title="Back (Esc)">
+          <button id="playerBackBtn" class="icon-btn" title="Back (Esc)" type="button">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="22" height="22">
               <path d="M15 18l-6-6 6-6"/>
             </svg>
           </button>
-          <div class="player-title-wrap">
-            <div id="playerTitle" class="player-title">CineNova</div>
-            <div id="playerSubTitle" class="player-subtitle"></div>
-          </div>
+          <div style="flex:1;"></div>
           <div class="player-top-actions">
-            <button id="playerDownloadBtn" class="chip-btn" title="Download MP4">Download</button>
-            <button id="playerNextEpBtn" class="chip-btn hidden" title="Next Episode">Next Ep &rsaquo;</button>
+            <button id="playerDownloadBtn" class="chip-btn" title="Download MP4" type="button">Download</button>
+            <button id="playerNextEpBtn" class="chip-btn hidden" title="Next Episode" type="button">Next Ep &rsaquo;</button>
           </div>
         </div>
 
@@ -205,21 +377,21 @@
 
           <div class="controls-row">
             <div class="controls-left">
-              <button id="playPauseBtn" class="icon-btn" title="Play / Pause (Space)">
+              <button id="playPauseBtn" class="icon-btn" title="Play / Pause (Space)" type="button">
                 <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor" width="24" height="24"><path d="M8 5v14l11-7z"/></svg>
                 <svg id="pauseIcon" viewBox="0 0 24 24" fill="currentColor" width="24" height="24" class="hidden"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
               </button>
-              <button id="rewBtn" class="icon-btn" title="Back 10s (Left Arrow)">-10s</button>
-              <button id="fwdBtn" class="icon-btn" title="Forward 10s (Right Arrow)">+10s</button>
+              <button id="rewBtn" class="icon-btn" title="Back 10s (Left Arrow)" type="button">-10s</button>
+              <button id="fwdBtn" class="icon-btn" title="Forward 10s (Right Arrow)" type="button">+10s</button>
               <div class="volume-wrap">
-                <button id="muteBtn" class="icon-btn" title="Mute (M)">Vol</button>
+                <button id="muteBtn" class="icon-btn" title="Mute (M)" type="button">Vol</button>
                 <input id="volumeSlider" type="range" min="0" max="2" step="0.05" value="1" class="vol-slider" />
                 <span id="volumeLabel" class="time-label" style="min-width:38px;">100%</span>
               </div>
             </div>
 
             <div class="controls-right">
-              <button id="dolbyToggleBtn" class="chip-btn" title="Toggle Dolby Audio ON / OFF">Dolby: ON</button>
+              <button id="dolbyToggleBtn" class="chip-btn" title="Toggle Dolby Audio ON / OFF" type="button">Dolby: ON</button>
               <div class="control-menu-wrap" id="dolbyModeWrap">
                 <select id="dolbySelect" class="ctrl-select" title="Dolby Sound Mode">
                   <option value="cinema" selected>Dolby Cinema</option>
@@ -238,7 +410,7 @@
                   <option value="-1">Off</option>
                 </select>
               </div>
-              <button id="fullscreenBtn" class="icon-btn" title="Fullscreen (F)">[ ]</button>
+              <button id="fullscreenBtn" class="icon-btn" title="Fullscreen (F)" type="button">[ ]</button>
             </div>
           </div>
         </div>

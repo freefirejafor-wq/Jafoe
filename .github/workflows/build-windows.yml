@@ -17,7 +17,7 @@ on:
       publish_release:
         description: "Publish Windows MSI to live users (GitHub Releases)"
         required: false
-        default: false
+        default: true
         type: boolean
 
 concurrency:
@@ -77,7 +77,7 @@ jobs:
           path: CineNova-Windows-Setup.msi
 
       - name: Publish CineNova-Windows-Setup.msi to CineNova-Releases
-        if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) }}
+        if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || github.token }}
@@ -85,11 +85,11 @@ jobs:
         run: |
           LATEST_TAG=$(gh release view -R "$RELEASE_REPO" --json tagName -q .tagName 2>/dev/null || true)
           if [ -z "$LATEST_TAG" ]; then
-            LATEST_TAG="v1.0.0-pc"
+            LATEST_TAG="v1.130.0-pc"
             gh release create "$LATEST_TAG" CineNova-Windows-Setup.msi \
               -R "$RELEASE_REPO" \
               --target main \
-              --title "CineNova Desktop v1.0.0 (Windows)" \
+              --title "CineNova Desktop v1.130.0 (Windows)" \
               --notes "CineNova Windows PC Desktop App (.msi)" \
               --latest
           else
@@ -97,3 +97,37 @@ jobs:
             gh release delete-asset "$LATEST_TAG" CineNova-Windows-Setup.exe -R "$RELEASE_REPO" -y 2>/dev/null || true
           fi
           echo "Uploaded CineNova-Windows-Setup.msi to release $LATEST_TAG"
+
+          # Sync Windows release info into public config.json (non-fatal)
+          python3 - << 'PY'
+          import base64, json, os, urllib.request
+          token = os.environ["GH_TOKEN"]
+          repo = os.environ["RELEASE_REPO"]
+          tag = os.popen(f'gh release view -R "{repo}" --json tagName -q .tagName').read().strip()
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "CineNova-Win-CI",
+              "Content-Type": "application/json",
+          }
+          url = f"https://api.github.com/repos/{repo}/contents/config.json"
+          try:
+              req = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(req, timeout=15) as r:
+                  meta = json.loads(r.read().decode("utf-8"))
+              cfg = json.loads(base64.b64decode(meta["content"]).decode("utf-8"))
+              cfg["winLatestVersionName"] = tag.lstrip("v") or "1.130.0"
+              cfg["winUpdateUrl"] = f"https://github.com/{repo}/releases/download/{tag}/CineNova-Windows-Setup.msi"
+              updated = json.dumps(cfg, indent=2) + "\n"
+              payload = json.dumps({
+                  "message": f"Sync Windows MSI metadata ({tag})",
+                  "content": base64.b64encode(updated.encode("utf-8")).decode("ascii"),
+                  "sha": meta["sha"],
+                  "branch": "main",
+              }).encode("utf-8")
+              put_req = urllib.request.Request(url, data=payload, headers=headers, method="PUT")
+              with urllib.request.urlopen(put_req, timeout=15) as r:
+                  print(f"Synced Windows metadata in config.json (HTTP {r.status})")
+          except Exception as exc:
+              print(f"Non-fatal config.json sync warning: {exc}")
+          PY

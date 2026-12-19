@@ -802,6 +802,93 @@
       line-height: 1.56;
     }
 
+    /* Live Download Stats Bar */
+    .dl-stats {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    @media (min-width: 720px) { .dl-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+    .dl-stat-card {
+      padding: 15px 16px;
+      border-radius: var(--radius-lg);
+      background: linear-gradient(155deg, rgba(20, 34, 64, 0.78), rgba(10, 18, 36, 0.86));
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      transition: border-color 0.18s ease, transform 0.18s ease;
+    }
+
+    .dl-stat-card:hover { border-color: var(--border-hi); transform: translateY(-2px); }
+
+    .dl-stat-card--total {
+      background: linear-gradient(145deg, rgba(42, 109, 244, 0.28), rgba(14, 24, 48, 0.90));
+      border-color: var(--border-hi);
+      box-shadow: 0 14px 30px -18px rgba(42, 109, 244, 0.65);
+    }
+
+    .dl-stat-num {
+      font-family: "Sora", "Noto Sans Bengali", sans-serif;
+      font-size: clamp(1.3rem, 3.2vw, 1.7rem);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: #fff;
+      line-height: 1.15;
+    }
+
+    .dl-stat-card--total .dl-stat-num {
+      background: linear-gradient(90deg, #fff, var(--cyan));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .dl-stat-label {
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 8px var(--emerald);
+      display: inline-block;
+    }
+
+    .hero-dl-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(52, 211, 153, 0.13);
+      border: 1px solid rgba(52, 211, 153, 0.36);
+      color: #6ee7b7;
+      font-weight: 700;
+      font-size: 0.76rem;
+    }
+
+    .dl-card-count {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-left: 6px;
+      color: #6ee7b7;
+      font-weight: 700;
+    }
+
     /* Platform Download Grid */
     .dl-grid {
       display: grid;
@@ -1269,6 +1356,10 @@
             <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3zm-1.2 14L7 12.2l1.4-1.4 2.4 2.4 5.2-5.2L17.4 9l-6.6 7z"/></svg>
             <span data-i18n="trust_safe">সাইনড ও নিরাপদ</span>
           </span>
+          <span id="heroDlPill" class="hero-dl-pill" style="display:none;">
+            <span class="live-dot"></span>
+            <span id="heroDlCount">0</span> <span data-i18n="downloads_short">ডাউনলোড</span>
+          </span>
           <span id="trustSizeText">Android 7.0+ · Low MB</span>
           <a href="#guide" class="trust-link" data-i18n="trust_guide">ইনস্টল গাইড দেখুন →</a>
         </div>
@@ -1388,6 +1479,25 @@
         <p class="section-sub" data-i18n="dl_sub">সব ফাইল সরাসরি GitHub Releases থেকে সাইনড অবস্থায় ডাউনলোড হয়।</p>
       </div>
 
+      <div class="dl-stats" aria-live="polite">
+        <div class="dl-stat-card dl-stat-card--total">
+          <div id="statTotalDl" class="dl-stat-num">—</div>
+          <div class="dl-stat-label"><span class="live-dot"></span><span data-i18n="stat_total">মোট ডাউনলোড</span></div>
+        </div>
+        <div class="dl-stat-card">
+          <div id="statMobileDl" class="dl-stat-num">—</div>
+          <div class="dl-stat-label" data-i18n="stat_mobile">Android মোবাইল</div>
+        </div>
+        <div class="dl-stat-card">
+          <div id="statTvDl" class="dl-stat-num">—</div>
+          <div class="dl-stat-label" data-i18n="stat_tv">Android TV</div>
+        </div>
+        <div class="dl-stat-card">
+          <div id="statWinDl" class="dl-stat-num">—</div>
+          <div class="dl-stat-label" data-i18n="stat_win">Windows PC</div>
+        </div>
+      </div>
+
       <div class="dl-grid">
         <article id="cardMobile" class="dl-card">
           <span class="rec-pill" data-i18n="rec_badge">আপনার ডিভাইসের জন্য সেরা</span>
@@ -1395,7 +1505,7 @@
             <div class="dl-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M17.6 9.48l1.84-3.18c.16-.31.04-.69-.26-.85-.29-.15-.65-.06-.83.22l-1.88 3.24A11.46 11.46 0 0 0 12 8c-1.57 0-3.07.33-4.47.91L5.65 5.67c-.18-.28-.54-.37-.83-.22-.3.16-.42.54-.26.85L6.4 9.48A10.78 10.78 0 0 0 1 18h22a10.78 10.78 0 0 0-5.4-8.52z"/></svg></div>
             <div>
               <div class="dl-name" data-i18n="cta_mobile">Android মোবাইল</div>
-              <div class="dl-meta"><span id="mobileVersion">v1.130 · APK</span> · <span id="mobileSize">Latest</span></div>
+              <div class="dl-meta"><span id="mobileVersion">v1.130 · APK</span> · <span id="mobileSize">Latest</span><span id="mobileDlCount" class="dl-card-count"></span></div>
             </div>
           </div>
           <ul class="dl-list">
@@ -1412,7 +1522,7 @@
             <div class="dl-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
             <div>
               <div class="dl-name">Android TV</div>
-              <div class="dl-meta"><span id="tvVersion">v1.130 · TV</span> · <span id="tvSize">Latest</span></div>
+              <div class="dl-meta"><span id="tvVersion">v1.130 · TV</span> · <span id="tvSize">Latest</span><span id="tvDlCount" class="dl-card-count"></span></div>
             </div>
           </div>
           <ul class="dl-list">
@@ -1430,7 +1540,7 @@
             <div class="dl-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5L10.5 4.4v7.1H3V5.5zm8.6-1.2L21 3v8.5h-9.4V4.3zM3 12.5h7.5v7.1L3 18.5v-6zm8.6 0H21V21l-9.4-1.3v-7.2z"/></svg></div>
             <div>
               <div class="dl-name">Windows PC</div>
-              <div class="dl-meta"><span id="winVersion">v1.130 · MSI</span> · <span id="winSize">Latest</span></div>
+              <div class="dl-meta"><span id="winVersion">v1.130 · MSI</span> · <span id="winSize">Latest</span><span id="winDlCount" class="dl-card-count"></span></div>
             </div>
           </div>
           <ul class="dl-list">
@@ -1597,6 +1707,8 @@
           f6_t: "১-ক্লিক অটো আপডেট", f6_d: "নতুন ভার্সন এলেই অ্যাপের ভেতরে নোটিফিকেশন পাবেন—যেকোনো পুরোনো ভার্সন থেকে সহজেই আপডেট।",
           dl_kicker: "অফিশিয়াল ডাউনলোড", dl_title: "আপনার ডিভাইসের জন্য বেছে নিন",
           dl_sub: "সব ফাইল সরাসরি GitHub Releases থেকে সাইনড অবস্থায় ডাউনলোড হয়।",
+          downloads_short: "ডাউনলোড",
+          stat_total: "মোট ডাউনলোড", stat_mobile: "Android মোবাইল", stat_tv: "Android TV", stat_win: "Windows PC",
           rec_badge: "আপনার ডিভাইসের জন্য সেরা",
           m_1: "Android 7.0 থেকে Android 15+ সব ফোনে সাপোর্ট", m_2: "হালকা সাইজ ও স্মুথ স্ক্রলিং", m_3: "ইন-অ্যাপ ১-ক্লিক আপডেট",
           t_1: "Android TV, Google TV ও Fire Stick রেডি", t_2: "রিমোট D-pad নেভিগেশন ও 4K ডিকোডিং", t_3: "ল্যাগ-ফ্রি কম র‍্যাম টিভি অপটিমাইজেশন",
@@ -1649,6 +1761,8 @@
           f6_t: "1-Click Auto Updates", f6_d: "Upgrade right inside the app from any older version without losing your library.",
           dl_kicker: "Official Downloads", dl_title: "Choose Your Platform",
           dl_sub: "Every build is signed and served straight from GitHub Releases.",
+          downloads_short: "downloads",
+          stat_total: "Total Downloads", stat_mobile: "Android Mobile", stat_tv: "Android TV", stat_win: "Windows PC",
           rec_badge: "Recommended for your device",
           m_1: "Supports Android 7.0 through Android 15+", m_2: "Compact APK size & smooth scrolling", m_3: "In-app 1-click updates",
           t_1: "Ready for Android TV, Google TV & Fire Stick", t_2: "D-pad remote UX & hardware 4K decoding", t_3: "Low-RAM TV performance tuning",
@@ -1803,64 +1917,144 @@
         return mb >= 1 ? mb.toFixed(1) + " MB" : Math.round(bytes / 1024) + " KB";
       }
 
-      // Live GitHub Releases sync
-      fetch(API_URL, { headers: { Accept: "application/vnd.github+json" } })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (rel) {
-          if (!rel) return;
-          if (rel.tag_name) {
-            liveVersionTag = rel.tag_name;
-            updateStatusText();
-            document.getElementById("mobileVersion").textContent = liveVersionTag + " · APK";
-            document.getElementById("tvVersion").textContent = liveVersionTag + " · TV";
-            document.getElementById("winVersion").textContent = liveVersionTag + " · MSI";
-          }
-          const assets = Array.isArray(rel.assets) ? rel.assets : [];
-          const mobileAsset =
-            assets.find(function (a) { return /cinenova-mobile-release\.apk$/i.test(a.name); }) ||
-            assets.find(function (a) { return /cinenova-release\.apk$/i.test(a.name); }) ||
-            assets.find(function (a) { return /\.apk$/i.test(a.name) && !/-tv-/i.test(a.name); });
-          const tvAsset =
-            assets.find(function (a) { return /cinenova-tv-release\.apk$/i.test(a.name); }) ||
-            assets.find(function (a) { return /-tv-.*\.apk$/i.test(a.name); });
-          const winAsset =
-            assets.find(function (a) { return /\.msi$/i.test(a.name); }) ||
-            assets.find(function (a) { return /\.exe$/i.test(a.name); });
+      function formatCount(n) {
+        if (!Number.isFinite(n) || n < 0) return "0";
+        return n.toLocaleString("en-US");
+      }
 
-          if (mobileAsset && mobileAsset.browser_download_url) {
-            document.getElementById("heroMobileBtn").href = mobileAsset.browser_download_url;
-            document.getElementById("btnMobileDownload").href = mobileAsset.browser_download_url;
-            if (!isTv && !isWindows) stickyDlBtn.href = mobileAsset.browser_download_url;
-            if (mobileAsset.size) {
-              const sz = formatBytes(mobileAsset.size);
-              document.getElementById("heroMobileSize").textContent = sz;
-              document.getElementById("trustSizeText").textContent = sz + " · Android 7.0+";
-              document.getElementById("mobileSize").textContent = sz;
-            }
+      function animateCounter(el, target) {
+        if (!el || !Number.isFinite(target)) return;
+        const start = performance.now();
+        const duration = 680;
+        function step(now) {
+          const p = Math.min(1, (now - start) / duration);
+          const eased = 1 - Math.pow(1 - p, 3);
+          el.textContent = formatCount(Math.round(target * eased));
+          if (p < 1) requestAnimationFrame(step);
+        }
+        requestAnimationFrame(step);
+      }
+
+      function applyReleaseData(releases) {
+        if (!Array.isArray(releases) || !releases.length) return;
+        const rel = releases.find(function (r) { return !r.draft && !r.prerelease; }) || releases[0];
+        if (!rel) return;
+
+        // 1. Update latest release metadata & download URLs
+        if (rel.tag_name) {
+          liveVersionTag = rel.tag_name;
+          updateStatusText();
+          document.getElementById("mobileVersion").textContent = liveVersionTag + " · APK";
+          document.getElementById("tvVersion").textContent = liveVersionTag + " · TV";
+          document.getElementById("winVersion").textContent = liveVersionTag + " · MSI";
+        }
+        const assets = Array.isArray(rel.assets) ? rel.assets : [];
+        const mobileAsset =
+          assets.find(function (a) { return /cinenova-mobile-release\.apk$/i.test(a.name); }) ||
+          assets.find(function (a) { return /cinenova-release\.apk$/i.test(a.name); }) ||
+          assets.find(function (a) { return /\.apk$/i.test(a.name) && !/-tv-/i.test(a.name); });
+        const tvAsset =
+          assets.find(function (a) { return /cinenova-tv-release\.apk$/i.test(a.name); }) ||
+          assets.find(function (a) { return /-tv-.*\.apk$/i.test(a.name); });
+        const winAsset =
+          assets.find(function (a) { return /\.msi$/i.test(a.name); }) ||
+          assets.find(function (a) { return /\.exe$/i.test(a.name); });
+
+        if (mobileAsset && mobileAsset.browser_download_url) {
+          document.getElementById("heroMobileBtn").href = mobileAsset.browser_download_url;
+          document.getElementById("btnMobileDownload").href = mobileAsset.browser_download_url;
+          if (!isTv && !isWindows) stickyDlBtn.href = mobileAsset.browser_download_url;
+          if (mobileAsset.size) {
+            const sz = formatBytes(mobileAsset.size);
+            document.getElementById("heroMobileSize").textContent = sz;
+            document.getElementById("trustSizeText").textContent = sz + " · Android 7.0+";
+            document.getElementById("mobileSize").textContent = sz;
           }
-          if (tvAsset && tvAsset.browser_download_url) {
-            currentTvUrl = tvAsset.browser_download_url;
-            document.getElementById("heroTvBtn").href = currentTvUrl;
-            document.getElementById("btnTvDownload").href = currentTvUrl;
-            if (isTv) stickyDlBtn.href = currentTvUrl;
-            if (tvAsset.size) {
-              const sz = formatBytes(tvAsset.size);
-              document.getElementById("heroTvSize").textContent = sz;
-              document.getElementById("tvSize").textContent = sz;
-            }
+        }
+        if (tvAsset && tvAsset.browser_download_url) {
+          currentTvUrl = tvAsset.browser_download_url;
+          document.getElementById("heroTvBtn").href = currentTvUrl;
+          document.getElementById("btnTvDownload").href = currentTvUrl;
+          if (isTv) stickyDlBtn.href = currentTvUrl;
+          if (tvAsset.size) {
+            const sz = formatBytes(tvAsset.size);
+            document.getElementById("heroTvSize").textContent = sz;
+            document.getElementById("tvSize").textContent = sz;
           }
-          if (winAsset && winAsset.browser_download_url) {
-            document.getElementById("heroWinBtn").href = winAsset.browser_download_url;
-            document.getElementById("btnWinDownload").href = winAsset.browser_download_url;
-            if (isWindows) stickyDlBtn.href = winAsset.browser_download_url;
-            if (winAsset.size) {
-              const sz = formatBytes(winAsset.size);
-              document.getElementById("heroWinSize").textContent = sz;
-              document.getElementById("winSize").textContent = sz;
-            }
+        }
+        if (winAsset && winAsset.browser_download_url) {
+          document.getElementById("heroWinBtn").href = winAsset.browser_download_url;
+          document.getElementById("btnWinDownload").href = winAsset.browser_download_url;
+          if (isWindows) stickyDlBtn.href = winAsset.browser_download_url;
+          if (winAsset.size) {
+            const sz = formatBytes(winAsset.size);
+            document.getElementById("heroWinSize").textContent = sz;
+            document.getElementById("winSize").textContent = sz;
           }
-        })
-        .catch(function () {});
+        }
+
+        // 2. Sum real lifetime download_count across all fetched releases
+        let totalDl = 0;
+        let mobileDl = 0;
+        let tvDl = 0;
+        let winDl = 0;
+        releases.forEach(function (r) {
+          if (!r || !Array.isArray(r.assets)) return;
+          r.assets.forEach(function (a) {
+            const cnt = Number(a.download_count || 0);
+            if (!Number.isFinite(cnt) || cnt <= 0) return;
+            const name = String(a.name || "").toLowerCase();
+            totalDl += cnt;
+            if (name.endsWith(".msi") || name.endsWith(".exe")) {
+              winDl += cnt;
+            } else if (name.endsWith(".apk") && name.indexOf("-tv-") !== -1) {
+              tvDl += cnt;
+            } else if (name.endsWith(".apk")) {
+              mobileDl += cnt;
+            }
+          });
+        });
+
+        animateCounter(document.getElementById("statTotalDl"), totalDl);
+        animateCounter(document.getElementById("statMobileDl"), mobileDl);
+        animateCounter(document.getElementById("statTvDl"), tvDl);
+        animateCounter(document.getElementById("statWinDl"), winDl);
+
+        if (totalDl > 0) {
+          document.getElementById("heroDlPill").style.display = "inline-flex";
+          animateCounter(document.getElementById("heroDlCount"), totalDl);
+        }
+        if (mobileDl > 0) document.getElementById("mobileDlCount").textContent = "· " + formatCount(mobileDl) + " DL";
+        if (tvDl > 0) document.getElementById("tvDlCount").textContent = "· " + formatCount(tvDl) + " DL";
+        if (winDl > 0) document.getElementById("winDlCount").textContent = "· " + formatCount(winDl) + " DL";
+      }
+
+      // Live GitHub Releases sync (single list call gives latest release + real lifetime download counts)
+      const ALL_RELEASES_URL = "https://api.github.com/repos/" + REPO + "/releases?per_page=100";
+      function fetchAllReleases(page, acc) {
+        return fetch(ALL_RELEASES_URL + "&page=" + page, { headers: { Accept: "application/vnd.github+json" } })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (batch) {
+            if (!Array.isArray(batch)) return acc;
+            const merged = acc.concat(batch);
+            if (batch.length === 100 && page < 3) {
+              return fetchAllReleases(page + 1, merged);
+            }
+            return merged;
+          })
+          .catch(function () { return acc; });
+      }
+
+      fetchAllReleases(1, []).then(function (all) {
+        if (all && all.length) {
+          applyReleaseData(all);
+        } else {
+          fetch(API_URL, { headers: { Accept: "application/vnd.github+json" } })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (latest) { if (latest) applyReleaseData([latest]); })
+            .catch(function () {});
+        }
+      });
     })();
   </script>
 </body>

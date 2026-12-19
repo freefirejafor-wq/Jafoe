@@ -1,11 +1,18 @@
 const invoke = (cmd, args = {}) => window.__TAURI__.core.invoke(cmd, args);
 
-function safeLoadStorage(key) {
+const CURRENT_VERSION = "1.130.0";
+const RELEASES_API = "https://api.github.com/repos/adriyanmimu-tech/CineNova-Releases/releases/latest";
+const DEFAULT_MSI_URL = "https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-Windows-Setup.msi";
+const ADULT_PIN_KEY = "cn_adult_pin_hash";
+const ADULT_SALT = "cinenova_win_18plus_v1:";
+
+function safeLoadStorage(key, fallback = []) {
   try {
-    const parsed = JSON.parse(localStorage.getItem(key) || "[]");
-    return Array.isArray(parsed) ? parsed : [];
+    const parsed = JSON.parse(localStorage.getItem(key) || "null");
+    if (Array.isArray(fallback)) return Array.isArray(parsed) ? parsed : fallback;
+    return parsed && typeof parsed === "object" ? parsed : fallback;
   } catch {
-    return [];
+    return fallback;
   }
 }
 
@@ -23,13 +30,68 @@ function safeDownloadFilename(title, quality) {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 80);
-  const base = cleaned || "CineNova_Video";
-  return `${base}_${quality || "HD"}.mp4`;
+  return `${cleaned || "CineNova_Video"}_${quality || "HD"}.mp4`;
 }
 
 function isEpisodicItem(item) {
   const t = String(item?.mediaType || "").toUpperCase();
   return t === "TV_SERIES" || t === "SERIES" || t === "ANIME" || t === "DRAMA";
+}
+
+function progressKey(item) {
+  return `${item.source || "mb"}:${item.id}`;
+}
+
+function formatRemaining(posSec, durSec) {
+  if (!isFinite(durSec) || durSec <= 0) return "";
+  const rem = Math.max(0, Math.floor(durSec - posSec));
+  if (rem < 90) return "Almost done";
+  const h = Math.floor(rem / 3600);
+  const m = Math.floor((rem % 3600) / 60);
+  if (h > 0) return `${h}h ${m}m left`;
+  return `${m}m left`;
+}
+
+function formatTime(secs) {
+  if (!isFinite(secs) || secs < 0) return "00:00";
+  const s = Math.floor(secs);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+async function hashPin(pin) {
+  const text = ADULT_SALT + String(pin || "");
+  if (window.crypto?.subtle) {
+    const data = new TextEncoder().encode(text);
+    const buf = await window.crypto.subtle.digest("SHA-256", data);
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16);
+}
+
+function isPinEnabled() {
+  try {
+    return Boolean(localStorage.getItem(ADULT_PIN_KEY));
+  } catch {
+    return false;
+  }
+}
+
+function compareVersions(a, b) {
+  const pa = String(a || "").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || "").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  }
+  return 0;
 }
 
 const state = {
@@ -43,7 +105,6 @@ const state = {
   catalogCategory: "movie",
   catalogGenre: "",
   catalogPage: 1,
-  catalogItems: [],
   detailItem: null,
   detailData: null,
   detailReqId: 0,
@@ -65,13 +126,17 @@ const state = {
   limiterNode: null,
   dolbyEnabled: true,
   chromeTimer: null,
-  subtitleTrackEl: null,
-  watchlist: safeLoadStorage("cn_watchlist"),
-  history: safeLoadStorage("cn_history"),
+  lastProgressSaveAt: 0,
+  hasShownTgWelcome: false,
+  adultUnlockedThisSession: false,
+  pinModalMode: "unlock", // "unlock" | "manage"
+  pendingAdultSwitch: false,
+  watchlist: safeLoadStorage("cn_watchlist", []),
+  history: safeLoadStorage("cn_history", []),
+  progressMap: safeLoadStorage("cn_progress", {}),
 };
 
 const GENRES = ["All", "Action", "Comedy", "Drama", "Horror", "Thriller", "Romance", "Sci-Fi", "Animation"];
-
 const el = (id) => document.getElementById(id);
 
 function showToast(msg, ms = 3200) {
@@ -111,16 +176,7 @@ function proxySubtitleUrl(url, referer = "") {
   return `http://127.0.0.1:${state.proxyPort}/subtitle?${p.toString()}`;
 }
 
-function formatTime(secs) {
-  if (!isFinite(secs) || secs < 0) return "00:00";
-  const s = Math.floor(secs);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const r = s % 60;
-  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
-  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
-}
-
+/* ---------- Init & Startup Popups ---------- */
 async function init() {
   try {
     state.proxyPort = await invoke("get_proxy_port");
@@ -129,15 +185,68 @@ async function init() {
   }
 
   bindEvents();
+  updatePinStatusUI();
+  renderContinueWatchingDock();
   await loadHome();
 
   setTimeout(() => {
     const sp = el("splash");
-    sp.classList.add("fade-out");
-    setTimeout(() => sp.remove(), 450);
+    if (sp) {
+      sp.classList.add("fade-out");
+      setTimeout(() => sp.remove(), 450);
+    }
+    showTelegramWelcomeOnce();
+    checkForUpdates(true);
   }, 850);
 }
 
+function showTelegramWelcomeOnce() {
+  if (state.hasShownTgWelcome) return;
+  state.hasShownTgWelcome = true;
+  const popup = el("tgPopup");
+  const fill = el("tgPopupTimer");
+  if (!popup) return;
+  popup.classList.remove("hidden");
+  if (fill) {
+    fill.style.transition = "none";
+    fill.style.transform = "scaleX(1)";
+    requestAnimationFrame(() => {
+      fill.style.transition = "transform 3s linear";
+      fill.style.transform = "scaleX(0)";
+    });
+  }
+  clearTimeout(showTelegramWelcomeOnce._t);
+  showTelegramWelcomeOnce._t = setTimeout(closeTelegramWelcome, 3000);
+}
+
+function closeTelegramWelcome() {
+  clearTimeout(showTelegramWelcomeOnce._t);
+  el("tgPopup")?.classList.add("hidden");
+}
+
+async function checkForUpdates(silent = false) {
+  try {
+    const resp = await fetch(RELEASES_API, { headers: { Accept: "application/vnd.github+json" } });
+    if (!resp.ok) {
+      if (!silent) showToast("Could not check updates right now.");
+      return;
+    }
+    const rel = await resp.json();
+    const remoteTag = String(rel.tag_name || "").trim();
+    const msiAsset = (rel.assets || []).find((a) => /cinenova-windows-setup\.msi$/i.test(a.name) || /\.msi$/i.test(a.name));
+    if (remoteTag && compareVersions(remoteTag, CURRENT_VERSION) > 0 && msiAsset?.browser_download_url) {
+      el("updateVerPill").textContent = `v${CURRENT_VERSION} → ${remoteTag}`;
+      el("updateDownloadBtn").href = msiAsset.browser_download_url;
+      el("updatePopup").classList.remove("hidden");
+    } else if (!silent) {
+      showToast(`You are on the latest version (v${CURRENT_VERSION}).`);
+    }
+  } catch {
+    if (!silent) showToast("Update check failed. Check your connection.");
+  }
+}
+
+/* ---------- Events ---------- */
 function bindEvents() {
   window.addEventListener("scroll", () => {
     el("topbar").classList.toggle("scrolled", window.scrollY > 24);
@@ -146,7 +255,15 @@ function bindEvents() {
   el("brandBtn").addEventListener("click", () => switchTab("home"));
 
   document.querySelectorAll(".nav-tab").forEach((btn) => {
-    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.tab;
+      if (target === "adult18" && isPinEnabled() && !state.adultUnlockedThisSession) {
+        state.pendingAdultSwitch = true;
+        openPinDialog("unlock");
+        return;
+      }
+      switchTab(target);
+    });
   });
 
   document.querySelectorAll(".server-pill").forEach((btn) => {
@@ -154,11 +271,8 @@ function bindEvents() {
       document.querySelectorAll(".server-pill").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       state.source = btn.dataset.source;
-      if (state.activeTab === "home") {
-        await loadHome(true);
-      } else if (state.activeTab === "search") {
-        await performSearch(el("searchInput").value);
-      }
+      if (state.activeTab === "home") await loadHome(true);
+      else if (state.activeTab === "search") await performSearch(el("searchInput").value);
     });
   });
 
@@ -185,18 +299,71 @@ function bindEvents() {
     loadCatalog(true);
   });
 
+  // Modals
   el("detailBackdrop").addEventListener("click", closeDetail);
   el("closeDetailBtn").addEventListener("click", closeDetail);
+  el("cwBackdrop").addEventListener("click", () => el("cwModal").classList.add("hidden"));
+  el("cwCloseBtn").addEventListener("click", () => el("cwModal").classList.add("hidden"));
 
+  el("settingsBtn").addEventListener("click", () => {
+    updatePinStatusUI();
+    el("settingsModal").classList.remove("hidden");
+  });
+  el("settingsBackdrop").addEventListener("click", () => el("settingsModal").classList.add("hidden"));
+  el("settingsCloseBtn").addEventListener("click", () => el("settingsModal").classList.add("hidden"));
+  el("managePinBtn").addEventListener("click", () => {
+    el("settingsModal").classList.add("hidden");
+    openPinDialog("manage");
+  });
+  el("checkUpdateBtn").addEventListener("click", () => checkForUpdates(false));
+  el("clearHistoryBtn").addEventListener("click", () => {
+    state.progressMap = {};
+    state.history = [];
+    safeSaveStorage("cn_progress", {});
+    safeSaveStorage("cn_history", []);
+    renderContinueWatchingDock();
+    if (state.activeTab === "mylist") renderMyList();
+    showToast("Continue Watching cleared.");
+  });
+
+  // PIN Dialog
+  el("pinBackdrop").addEventListener("click", closePinDialog);
+  el("pinCancelBtn").addEventListener("click", closePinDialog);
+  el("pinPrimaryBtn").addEventListener("click", submitPinDialog);
+  el("pinInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") submitPinDialog();
+  });
+  el("pinRemoveBtn").addEventListener("click", () => {
+    try { localStorage.removeItem(ADULT_PIN_KEY); } catch {}
+    state.adultUnlockedThisSession = false;
+    updatePinStatusUI();
+    closePinDialog();
+    showToast("18+ PIN lock removed.");
+  });
+
+  // Telegram & Update Popups
+  el("tgPopupLaterBtn").addEventListener("click", closeTelegramWelcome);
+  el("tgPopupJoinBtn").addEventListener("click", closeTelegramWelcome);
+  el("tgPopup").addEventListener("click", (e) => {
+    if (e.target === el("tgPopup")) closeTelegramWelcome();
+  });
+  el("updateLaterBtn").addEventListener("click", () => el("updatePopup").classList.add("hidden"));
+  el("updateDownloadBtn").addEventListener("click", () => el("updatePopup").classList.add("hidden"));
+  el("updatePopup").addEventListener("click", (e) => {
+    if (e.target === el("updatePopup")) el("updatePopup").classList.add("hidden");
+  });
+
+  // Detail Actions
   el("detailPlayBtn").addEventListener("click", () => {
     if (!state.detailItem) return;
     const item = state.detailItem;
+    const saved = state.progressMap[progressKey(item)];
     const seasons = state.detailData?.seasons || [];
     const episodic = seasons.length > 0 || isEpisodicItem(item);
-    const firstSe = seasons[0]?.seasonNumber || (episodic ? 1 : 0);
-    const firstEp = seasons[0]?.episodes?.[0]?.episode || (episodic ? 1 : 0);
+    const firstSe = saved?.season ?? (seasons[0]?.seasonNumber || (episodic ? 1 : 0));
+    const firstEp = saved?.episode ?? (seasons[0]?.episodes?.[0]?.episode || (episodic ? 1 : 0));
     closeDetail();
-    openPlayer(item, firstSe, firstEp);
+    openPlayer(item, firstSe, firstEp, saved?.positionSec || 0);
   });
 
   el("detailListBtn").addEventListener("click", () => {
@@ -208,9 +375,7 @@ function bindEvents() {
   el("detailDownloadBtn").addEventListener("click", async () => {
     if (!state.detailItem) return;
     const item = state.detailItem;
-    if (item.source === "youtube") {
-      return showToast("YouTube streams cannot be downloaded directly.");
-    }
+    if (item.source === "youtube") return showToast("YouTube streams cannot be downloaded directly.");
     const seasons = state.detailData?.seasons || [];
     const episodic = seasons.length > 0 || isEpisodicItem(item);
     const dlSe = seasons[0]?.seasonNumber || (episodic ? 1 : 0);
@@ -219,12 +384,10 @@ function bindEvents() {
     try {
       const res = await invoke("get_streams", { item, se: dlSe, ep: dlEp });
       const streams = res.streams || [];
-      const best =
-        streams.find((s) => String(s.format || "").toUpperCase() !== "HLS" && !String(s.url || "").includes(".m3u8")) ||
-        streams[0];
+      const best = streams.find((s) => String(s.format || "").toUpperCase() !== "HLS" && !String(s.url || "").includes(".m3u8")) || streams[0];
       if (!best) return showToast("No downloadable stream found.");
       if (String(best.format || "").toUpperCase() === "HLS" || String(best.url || "").includes(".m3u8")) {
-        return showToast("This server only offers live HLS playlists; try MovieBox server for MP4 download.");
+        return showToast("This server only offers live HLS; try Box server for MP4 download.");
       }
       const safeName = safeDownloadFilename(item.title, best.quality);
       showToast(`Downloading to Downloads/CineNova/${safeName}...`, 4000);
@@ -248,14 +411,82 @@ function bindEvents() {
       el("searchInput").focus();
       return;
     }
-    if (!el("playerOverlay").classList.contains("hidden")) {
-      handlePlayerKey(e);
-    } else if (e.key === "Escape" && !el("detailModal").classList.contains("hidden")) {
+    if (!el("playerOverlay").classList.contains("hidden")) handlePlayerKey(e);
+    else if (e.key === "Escape") {
       closeDetail();
+      el("cwModal").classList.add("hidden");
+      el("settingsModal").classList.add("hidden");
+      closePinDialog();
+      closeTelegramWelcome();
     }
   });
 }
 
+/* ---------- 18+ PIN Lock ---------- */
+function updatePinStatusUI() {
+  const enabled = isPinEnabled();
+  el("pinStatusSub").textContent = enabled
+    ? "Protected · 4-digit PIN required for 18+ tab"
+    : "Off · Anyone can open 18+ tab";
+  el("managePinBtn").textContent = enabled ? "Change PIN" : "Set PIN";
+}
+
+function openPinDialog(mode) {
+  state.pinModalMode = mode;
+  const enabled = isPinEnabled();
+  el("pinInput").value = "";
+  el("pinError").classList.add("hidden");
+  if (mode === "unlock") {
+    el("pinDialogTitle").textContent = "Enter 18+ PIN";
+    el("pinDialogDesc").textContent = "Enter your 4-digit PIN to access the 18+ category.";
+    el("pinPrimaryBtn").textContent = "Unlock";
+    el("pinRemoveBtn").classList.add("hidden");
+  } else {
+    el("pinDialogTitle").textContent = enabled ? "Change 18+ PIN" : "Set 18+ PIN";
+    el("pinDialogDesc").textContent = "Choose a 4-digit PIN to lock the 18+ tab in CineNova.";
+    el("pinPrimaryBtn").textContent = "Save PIN";
+    el("pinRemoveBtn").classList.toggle("hidden", !enabled);
+  }
+  el("pinModal").classList.remove("hidden");
+  setTimeout(() => el("pinInput").focus(), 60);
+}
+
+function closePinDialog() {
+  state.pendingAdultSwitch = false;
+  el("pinModal").classList.add("hidden");
+}
+
+async function submitPinDialog() {
+  const pin = el("pinInput").value.trim();
+  const errEl = el("pinError");
+  if (!/^\d{4}$/.test(pin)) {
+    errEl.textContent = "Please enter exactly 4 digits.";
+    errEl.classList.remove("hidden");
+    return;
+  }
+  const hashed = await hashPin(pin);
+  if (state.pinModalMode === "unlock") {
+    const stored = localStorage.getItem(ADULT_PIN_KEY);
+    if (hashed !== stored) {
+      errEl.textContent = "Incorrect PIN. Try again.";
+      errEl.classList.remove("hidden");
+      el("pinInput").value = "";
+      return;
+    }
+    state.adultUnlockedThisSession = true;
+    const goAdult = state.pendingAdultSwitch;
+    closePinDialog();
+    if (goAdult) switchTab("adult18");
+  } else {
+    try { localStorage.setItem(ADULT_PIN_KEY, hashed); } catch {}
+    state.adultUnlockedThisSession = true;
+    updatePinStatusUI();
+    closePinDialog();
+    showToast("18+ PIN saved.");
+  }
+}
+
+/* ---------- Navigation ---------- */
 async function switchTab(tab) {
   state.activeTab = tab;
   document.querySelectorAll(".nav-tab").forEach((b) => {
@@ -265,15 +496,28 @@ async function switchTab(tab) {
 
   if (tab === "home") {
     el("homeView").classList.add("active");
+    renderContinueWatchingDock();
     await loadHome();
-  } else if (tab === "movie" || tab === "series" || tab === "anime") {
+  } else if (tab === "movie" || tab === "series" || tab === "anime" || tab === "drama") {
     el("catalogView").classList.add("active");
     state.catalogCategory = tab;
     state.catalogGenre = "";
     state.catalogPage = 1;
-    el("catalogTitle").textContent = tab === "movie" ? "Movies" : tab === "series" ? "TV Series" : "Anime";
+    el("catalogTitle").textContent =
+      tab === "movie" ? "Movies" : tab === "series" ? "TV Series" : tab === "anime" ? "Anime" : "Dramas";
+    el("catalogSub").classList.add("hidden");
+    el("genreBar").classList.remove("hidden");
     renderGenreBar();
     await loadCatalog(false);
+  } else if (tab === "adult18") {
+    el("catalogView").classList.add("active");
+    state.catalogCategory = "adult18";
+    state.catalogPage = 1;
+    el("catalogTitle").textContent = "18+ Mature";
+    el("catalogSub").textContent = "Adults-only collection · Optional PIN protection available in Settings";
+    el("catalogSub").classList.remove("hidden");
+    el("genreBar").classList.add("hidden");
+    await loadAdultCatalog();
   } else if (tab === "natok") {
     el("natokView").classList.add("active");
     await loadNatokMusic();
@@ -285,6 +529,34 @@ async function switchTab(tab) {
   }
 }
 
+async function loadAdultCatalog() {
+  const grid = el("catalogGrid");
+  grid.innerHTML = `<p style="color:#9EB0CE;padding:12px 0;">Loading 18+ collection...</p>`;
+  el("loadMoreBtn").classList.add("hidden");
+  try {
+    const [r1, r2] = await Promise.all([
+      invoke("search_media", { query: "18+", source: "all", page: 1 }),
+      invoke("search_media", { query: "adult web series", source: "all", page: 1 }),
+    ]);
+    const seen = new Set();
+    const merged = [...(r1 || []), ...(r2 || [])].filter((it) => {
+      const k = progressKey(it);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    grid.innerHTML = "";
+    if (!merged.length) {
+      grid.innerHTML = `<p style="color:#9EB0CE;padding:12px 0;">No mature titles found right now. Try Search.</p>`;
+      return;
+    }
+    merged.forEach((it) => grid.appendChild(createPosterCard(it)));
+  } catch (err) {
+    grid.innerHTML = `<p style="color:#F87171;">Failed loading 18+: ${escapeHtml(err)}</p>`;
+  }
+}
+
+/* ---------- Home & Split Glass Hero ---------- */
 async function loadHome(force = false) {
   const key = state.source;
   if (!force && state.homeCache[key]) {
@@ -298,7 +570,7 @@ async function loadHome(force = false) {
     state.homeCache[key] = feed;
     renderHome(feed);
   } catch (err) {
-    el("homeShelves").innerHTML = `<p style="padding:24px;color:#A1A1AA;">Failed loading catalog: ${escapeHtml(err)}</p>`;
+    el("homeShelves").innerHTML = `<p style="padding:24px;color:#9EB0CE;">Failed loading catalog: ${escapeHtml(err)}</p>`;
   }
 }
 
@@ -331,35 +603,46 @@ function renderHero() {
     return;
   }
   const bg = item.backdropUrl || item.posterUrl;
+  const poster = item.posterUrl || item.backdropUrl;
+  const saved = state.watchlist.some((w) => w.id === item.id && w.source === item.source);
   heroEl.innerHTML = `
-    <img class="hero-bg" src="${escapeHtml(bg)}" alt="${escapeHtml(item.title)}" />
+    <img class="hero-bg" src="${escapeHtml(bg)}" alt="" />
     <div class="hero-scrim"></div>
-    <div class="hero-content">
-      <div class="hero-badges">
-        <span class="badge badge-red">${escapeHtml(item.qualityBadge || "HD")}</span>
-        ${item.rating ? `<span class="badge">&#9733; ${escapeHtml(item.rating)}</span>` : ""}
-        ${item.year ? `<span class="badge">${escapeHtml(item.year)}</span>` : ""}
+    <div class="hero-split">
+      <div class="hero-poster-frame">
+        <img src="${escapeHtml(poster)}" alt="${escapeHtml(item.title)}" />
       </div>
-      <h1 class="hero-title">${escapeHtml(item.title)}</h1>
-      <p class="hero-desc">${escapeHtml(item.description || genresText(item) || "Watch free HD streams on CineNova Desktop.")}</p>
-      <div class="hero-actions">
-        <button class="btn-primary" id="heroPlayBtn">
-          <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M8 5v14l11-7z"/></svg>
-          Play
-        </button>
-        <button class="btn-glass" id="heroInfoBtn">More Info</button>
+      <div class="hero-info">
+        <div class="hero-badges">
+          <span class="badge badge-sapphire">FEATURED</span>
+          ${item.rating ? `<span class="badge badge-gold">&#9733; ${escapeHtml(item.rating)}</span>` : ""}
+          ${item.year ? `<span class="badge">${escapeHtml(item.year)}</span>` : ""}
+          <span class="badge">${escapeHtml(item.qualityBadge || "HD")}</span>
+        </div>
+        <h1 class="hero-title">${escapeHtml(item.title)}</h1>
+        <p class="hero-desc">${escapeHtml(item.description || genresText(item) || "Stream sharp 4K/HD movies & series on CineNova Desktop.")}</p>
+        <div class="hero-actions">
+          <button class="btn-primary" id="heroPlayBtn" type="button">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M8 5v14l11-7z"/></svg>
+            Watch
+          </button>
+          <button class="btn-glass ${saved ? "active" : ""}" id="heroListBtn" type="button">${saved ? "✓ Saved" : "+ My List"}</button>
+          <button class="btn-glass" id="heroInfoBtn" type="button">Info</button>
+        </div>
       </div>
     </div>
     <div class="hero-dots">
-      ${state.heroItems
-        .map((_, idx) => `<button class="hero-dot ${idx === state.heroIndex ? "active" : ""}" data-idx="${idx}"></button>`)
-        .join("")}
+      ${state.heroItems.map((_, idx) => `<button class="hero-dot ${idx === state.heroIndex ? "active" : ""}" data-idx="${idx}" type="button"></button>`).join("")}
     </div>
   `;
 
   el("heroPlayBtn").addEventListener("click", () => {
-    const episodic = isEpisodicItem(item);
-    openPlayer(item, episodic ? 1 : 0, episodic ? 1 : 0);
+    const ep = isEpisodicItem(item);
+    openPlayer(item, ep ? 1 : 0, ep ? 1 : 0);
+  });
+  el("heroListBtn").addEventListener("click", () => {
+    toggleWatchlist(item);
+    renderHero();
   });
   el("heroInfoBtn").addEventListener("click", () => openDetail(item));
   heroEl.querySelectorAll(".hero-dot").forEach((dot) => {
@@ -370,6 +653,93 @@ function renderHero() {
   });
 }
 
+/* ---------- Continue Watching Glass Dock ---------- */
+function getContinueWatchingItems() {
+  return Object.values(state.progressMap || {})
+    .filter((entry) => entry && entry.item && entry.positionSec >= 10 && (!entry.durationSec || entry.positionSec < entry.durationSec * 0.96))
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
+
+function renderContinueWatchingDock() {
+  const dock = el("cwDock");
+  if (!dock) return;
+  const items = getContinueWatchingItems();
+  if (!items.length) {
+    dock.classList.add("hidden");
+    dock.innerHTML = "";
+    return;
+  }
+  const top = items[0];
+  const pct = top.durationSec > 0 ? Math.min(100, Math.round((top.positionSec / top.durationSec) * 100)) : 20;
+  const rem = formatRemaining(top.positionSec, top.durationSec);
+  const subLabel = top.episode > 0 ? `S${Math.max(1, top.season)} E${top.episode} • ${rem || "Resume"}` : rem || "Resume watching";
+
+  dock.classList.remove("hidden");
+  dock.innerHTML = `
+    <div class="cw-dock-inner">
+      <img class="cw-thumb" src="${escapeHtml(top.item.backdropUrl || top.item.posterUrl)}" alt="" />
+      <div class="cw-meta">
+        <div class="cw-eyebrow">Continue Watching</div>
+        <div class="cw-title">${escapeHtml(top.item.title)}</div>
+        <div class="cw-bar"><div class="cw-bar-fill" style="width:${pct}%"></div></div>
+      </div>
+      <span class="cw-time-left">${escapeHtml(subLabel)}</span>
+      <button class="btn-primary btn-sm" id="cwResumeBtn" type="button">Resume</button>
+      ${items.length > 1 ? `<button class="cw-all-btn" id="cwAllBtn" type="button">All (${items.length}) &rsaquo;</button>` : ""}
+    </div>
+  `;
+
+  el("cwResumeBtn").addEventListener("click", () => openPlayer(top.item, top.season || 0, top.episode || 0, top.positionSec || 0));
+  el("cwAllBtn")?.addEventListener("click", () => openContinueWatchingModal(items));
+}
+
+function openContinueWatchingModal(items) {
+  const list = el("cwModalList");
+  list.innerHTML = "";
+  items.forEach((entry) => {
+    const pct = entry.durationSec > 0 ? Math.min(100, Math.round((entry.positionSec / entry.durationSec) * 100)) : 20;
+    const rem = formatRemaining(entry.positionSec, entry.durationSec);
+    const row = document.createElement("div");
+    row.className = "cw-list-item";
+    row.innerHTML = `
+      <img class="cw-thumb" src="${escapeHtml(entry.item.backdropUrl || entry.item.posterUrl)}" alt="" />
+      <div class="cw-meta">
+        <div class="cw-title">${escapeHtml(entry.item.title)}</div>
+        <div class="cw-bar"><div class="cw-bar-fill" style="width:${pct}%"></div></div>
+      </div>
+      <span class="cw-time-left">${escapeHtml(entry.episode > 0 ? `S${Math.max(1, entry.season)} E${entry.episode} • ${rem}` : rem || "Resume")}</span>
+    `;
+    row.addEventListener("click", () => {
+      el("cwModal").classList.add("hidden");
+      openPlayer(entry.item, entry.season || 0, entry.episode || 0, entry.positionSec || 0);
+    });
+    list.appendChild(row);
+  });
+  el("cwModal").classList.remove("hidden");
+}
+
+function savePlaybackProgress(item, se, ep, posSec, durSec) {
+  if (!item || !isFinite(posSec) || posSec < 5) return;
+  const k = progressKey(item);
+  state.progressMap[k] = {
+    item,
+    season: se || 0,
+    episode: ep || 0,
+    positionSec: posSec,
+    durationSec: isFinite(durSec) ? durSec : 0,
+    updatedAt: Date.now(),
+  };
+  const keys = Object.keys(state.progressMap);
+  if (keys.length > 35) {
+    keys
+      .sort((a, b) => (state.progressMap[a].updatedAt || 0) - (state.progressMap[b].updatedAt || 0))
+      .slice(0, keys.length - 35)
+      .forEach((old) => delete state.progressMap[old]);
+  }
+  safeSaveStorage("cn_progress", state.progressMap);
+}
+
+/* ---------- Shelves & Cards ---------- */
 function createShelfNode(title, items) {
   const wrap = document.createElement("div");
   const isYt = items[0]?.source === "youtube";
@@ -377,20 +747,16 @@ function createShelfNode(title, items) {
     <div class="shelf-header">
       <h2 class="shelf-title">${escapeHtml(title)}</h2>
       <div class="shelf-controls">
-        <button class="shelf-arrow prev" title="Scroll Left">&lsaquo;</button>
-        <button class="shelf-arrow next" title="Scroll Right">&rsaquo;</button>
+        <button class="shelf-arrow prev" title="Scroll Left" type="button">&lsaquo;</button>
+        <button class="shelf-arrow next" title="Scroll Right" type="button">&rsaquo;</button>
       </div>
     </div>
     <div class="shelf-row"></div>
   `;
   const row = wrap.querySelector(".shelf-row");
   items.forEach((it) => row.appendChild(createPosterCard(it, isYt)));
-  wrap.querySelector(".prev").addEventListener("click", () => {
-    row.scrollBy({ left: -560, behavior: "smooth" });
-  });
-  wrap.querySelector(".next").addEventListener("click", () => {
-    row.scrollBy({ left: 560, behavior: "smooth" });
-  });
+  wrap.querySelector(".prev").addEventListener("click", () => row.scrollBy({ left: -560, behavior: "smooth" }));
+  wrap.querySelector(".next").addEventListener("click", () => row.scrollBy({ left: 560, behavior: "smooth" }));
   return wrap;
 }
 
@@ -400,20 +766,15 @@ function createPosterCard(item, landscape = false) {
   card.innerHTML = `
     <div class="poster-img-wrap">
       <img class="poster-img" loading="lazy" src="${escapeHtml(item.posterUrl)}" alt="${escapeHtml(item.title)}" />
-      <div class="poster-hover-overlay">
-        <span class="poster-rating">${item.rating ? `&#9733; ${escapeHtml(item.rating)}` : ""}</span>
-        <span class="badge">${escapeHtml(item.qualityBadge || "HD")}</span>
-      </div>
+      <span class="poster-badge-top">${escapeHtml(item.qualityBadge || "HD")}</span>
+      ${item.rating ? `<span class="poster-rating-pill">&#9733; ${escapeHtml(item.rating)}</span>` : ""}
     </div>
     <div class="poster-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
-    <div class="poster-sub">${escapeHtml([item.year, genresText(item)].filter(Boolean).join(" • ") || item.source)}</div>
+    <div class="poster-sub">${escapeHtml([item.year, item.languageBadge || genresText(item)].filter(Boolean).join(" • ") || item.source)}</div>
   `;
   card.addEventListener("click", () => {
-    if (item.source === "youtube") {
-      openPlayer(item, 0, 0);
-    } else {
-      openDetail(item);
-    }
+    if (item.source === "youtube") openPlayer(item, 0, 0);
+    else openDetail(item);
   });
   return card;
 }
@@ -421,7 +782,7 @@ function createPosterCard(item, landscape = false) {
 function renderGenreBar() {
   const bar = el("genreBar");
   bar.innerHTML = GENRES.map(
-    (g) => `<button class="genre-chip ${(g === "All" && !state.catalogGenre) || g === state.catalogGenre ? "active" : ""}" data-g="${g === "All" ? "" : g}">${g}</button>`
+    (g) => `<button class="genre-chip ${(g === "All" && !state.catalogGenre) || g === state.catalogGenre ? "active" : ""}" data-g="${g === "All" ? "" : g}" type="button">${g}</button>`
   ).join("");
   bar.querySelectorAll(".genre-chip").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -452,19 +813,19 @@ async function loadCatalog(append = false) {
 
 async function loadNatokMusic() {
   const container = el("natokShelves");
-  container.innerHTML = `<p style="padding:12px 0;color:#A1A1AA;">Loading Bangla Natok &amp; Songs...</p>`;
+  container.innerHTML = `<p style="padding:12px 0;color:#9EB0CE;">Loading Bangla Natok &amp; Songs...</p>`;
   try {
     const feed = state.homeCache["all"] || (await invoke("get_home", { source: "all" }));
     state.homeCache["all"] = feed;
     container.innerHTML = "";
     const matched = (feed.sections || []).filter((s) => /natok|song|drama|music/i.test(s.title) && s.items?.length);
     if (!matched.length) {
-      container.innerHTML = `<p style="padding:12px 0;color:#A1A1AA;">No Natok or Music items available right now. Try refreshing.</p>`;
+      container.innerHTML = `<p style="padding:12px 0;color:#9EB0CE;">No Natok or Music items available right now.</p>`;
       return;
     }
     matched.forEach((s) => container.appendChild(createShelfNode(s.title, s.items)));
   } catch (err) {
-    container.innerHTML = `<p style="padding:12px 0;color:#EF4444;">Failed loading Natok &amp; Music: ${escapeHtml(err)}</p>`;
+    container.innerHTML = `<p style="padding:12px 0;color:#F87171;">Failed loading Natok &amp; Music: ${escapeHtml(err)}</p>`;
   }
 }
 
@@ -472,17 +833,17 @@ async function performSearch(query) {
   switchTab("search");
   el("searchTitle").textContent = `Results for "${query.trim()}"`;
   const grid = el("searchGrid");
-  grid.innerHTML = `<p style="color:#A1A1AA;">Searching servers...</p>`;
+  grid.innerHTML = `<p style="color:#9EB0CE;">Searching servers...</p>`;
   try {
     const items = await invoke("search_media", { query: query.trim(), source: state.source, page: 1 });
     grid.innerHTML = "";
     if (!items.length) {
-      grid.innerHTML = `<p style="color:#A1A1AA;">No matches found. Try another keyword or switch server.</p>`;
+      grid.innerHTML = `<p style="color:#9EB0CE;">No matches found. Try another keyword or switch server.</p>`;
       return;
     }
     items.forEach((it) => grid.appendChild(createPosterCard(it)));
   } catch (err) {
-    grid.innerHTML = `<p style="color:#EF4444;">Search error: ${escapeHtml(err)}</p>`;
+    grid.innerHTML = `<p style="color:#F87171;">Search error: ${escapeHtml(err)}</p>`;
   }
 }
 
@@ -507,12 +868,13 @@ function addToHistory(item) {
 function renderMyList() {
   const wl = el("watchlistGrid");
   const hg = el("historyGrid");
-  wl.innerHTML = state.watchlist.length ? "" : `<p style="color:#A1A1AA;">Your watchlist is empty.</p>`;
+  wl.innerHTML = state.watchlist.length ? "" : `<p style="color:#9EB0CE;">Your watchlist is empty.</p>`;
   state.watchlist.forEach((it) => wl.appendChild(createPosterCard(it)));
-  hg.innerHTML = state.history.length ? "" : `<p style="color:#A1A1AA;">No watch history yet.</p>`;
+  hg.innerHTML = state.history.length ? "" : `<p style="color:#9EB0CE;">No watch history yet.</p>`;
   state.history.forEach((it) => hg.appendChild(createPosterCard(it)));
 }
 
+/* ---------- Detail Modal ---------- */
 async function openDetail(item) {
   const reqId = ++state.detailReqId;
   state.detailItem = item;
@@ -527,7 +889,7 @@ async function openDetail(item) {
   };
   el("detailMeta").innerHTML = renderMetaHtml(item);
   el("detailDesc").textContent = item.description || "Fetching details...";
-  el("detailBadges").innerHTML = `<span class="badge badge-red">${escapeHtml(item.qualityBadge || "HD")}</span><span class="badge">${escapeHtml(item.source)}</span>`;
+  el("detailBadges").innerHTML = `<span class="badge badge-sapphire">${escapeHtml(item.qualityBadge || "HD")}</span><span class="badge">${escapeHtml(item.source)}</span>`;
   el("castSection").classList.add("hidden");
   el("episodeSection").classList.add("hidden");
   el("commentsSection").classList.add("hidden");
@@ -553,28 +915,21 @@ async function openDetail(item) {
           const photo = m.avatarUrl
             ? `<img class="cast-photo" src="${escapeHtml(m.avatarUrl)}" alt="${escapeHtml(m.name)}" loading="lazy" onerror="this.remove()" />`
             : initials;
-          const role = escapeHtml(m.role || "Cast");
-          return `<div class="cast-card"><div class="cast-photo-wrap">${photo}</div><div class="cast-name">${escapeHtml(m.name)}</div><div class="cast-role">${role}</div></div>`;
+          return `<div class="cast-card"><div class="cast-photo-wrap">${photo}</div><div class="cast-name">${escapeHtml(m.name)}</div><div class="cast-role">${escapeHtml(m.role || "Cast")}</div></div>`;
         })
         .join("");
     }
-    if (detail.seasons && detail.seasons.length) {
-      renderSeasons(detail.seasons);
-    }
+    if (detail.seasons && detail.seasons.length) renderSeasons(detail.seasons);
     if (detail.comments && detail.comments.length) {
       el("commentsSection").classList.remove("hidden");
       el("commentsList").innerHTML = detail.comments
         .slice(0, 6)
-        .map(
-          (c) => `<div class="comment-card"><div class="comment-author">${escapeHtml(c.author)}</div><div class="comment-text">${escapeHtml(c.text)}</div></div>`
-        )
+        .map((c) => `<div class="comment-card"><div class="comment-author">${escapeHtml(c.author)}</div><div class="comment-text">${escapeHtml(c.text)}</div></div>`)
         .join("");
     }
   } catch (err) {
     console.warn("Detail fetch failed:", err);
-    if (reqId === state.detailReqId) {
-      el("detailDesc").textContent = item.description || "Ready to stream in HD.";
-    }
+    if (reqId === state.detailReqId) el("detailDesc").textContent = item.description || "Ready to stream in HD.";
   }
 }
 
@@ -582,7 +937,7 @@ function updateDetailListBtn() {
   if (!state.detailItem) return;
   const saved = state.watchlist.some((w) => w.id === state.detailItem.id && w.source === state.detailItem.source);
   const btn = el("detailListBtn");
-  btn.textContent = saved ? "✓ Saved" : "Wishlist";
+  btn.textContent = saved ? "✓ Saved" : "+ My List";
   btn.classList.toggle("active", saved);
 }
 
@@ -597,6 +952,7 @@ function renderSeasons(seasons) {
     (s.episodes || []).forEach((ep, epIdx) => {
       const b = document.createElement("button");
       b.className = epIdx === 0 ? "ep-btn active" : "ep-btn";
+      b.type = "button";
       b.textContent = String(ep.episode).padStart(2, "0");
       b.title = ep.title || `Episode ${ep.episode}`;
       b.addEventListener("click", () => {
@@ -615,7 +971,7 @@ function closeDetail() {
   el("detailModal").classList.add("hidden");
 }
 
-/* ---------- Custom Video Player + Dolby EQ + Audio Boost ---------- */
+/* ---------- Instant-Start 4K Video Player + Dolby EQ ---------- */
 function bindPlayerEvents() {
   const v = el("videoEl");
   el("playerBackBtn").addEventListener("click", closePlayer);
@@ -635,9 +991,7 @@ function bindPlayerEvents() {
     applyAudioProfile();
   });
   el("seekSlider").addEventListener("input", (e) => {
-    if (isFinite(v.duration)) {
-      v.currentTime = (Number(e.target.value) / 100) * v.duration;
-    }
+    if (isFinite(v.duration)) v.currentTime = (Number(e.target.value) / 100) * v.duration;
   });
   el("fullscreenBtn").addEventListener("click", toggleFullscreen);
 
@@ -652,20 +1006,10 @@ function bindPlayerEvents() {
   el("qualitySelect").addEventListener("change", (e) => {
     const idx = Number(e.target.value);
     const chosen = state.streamsResult?.streams?.[idx];
-    if (chosen) {
-      const t = v.currentTime || 0;
-      startVideoStream(chosen, t, idx);
-    }
+    if (chosen) startVideoStream(chosen, v.currentTime || 0, idx);
   });
 
-  el("subtitleSelect").addEventListener("change", (e) => {
-    applySubtitleIndex(Number(e.target.value));
-  });
-
-  el("skipIntroBtn").addEventListener("click", () => {
-    v.currentTime = Math.min(v.duration || 99999, (v.currentTime || 0) + 85);
-    el("skipIntroBtn").classList.add("hidden");
-  });
+  el("subtitleSelect").addEventListener("change", (e) => applySubtitleIndex(Number(e.target.value)));
 
   el("playerNextEpBtn").addEventListener("click", () => {
     if (!state.playerItem) return;
@@ -675,36 +1019,20 @@ function bindPlayerEvents() {
   el("playerDownloadBtn").addEventListener("click", async () => {
     const idx = Number(el("qualitySelect").value || 0);
     const streams = state.streamsResult?.streams || [];
-    const chosen =
-      streams[idx] ||
-      streams.find((s) => String(s.format || "").toUpperCase() !== "HLS" && !String(s.url || "").includes(".m3u8"));
+    const chosen = streams[idx] || streams.find((s) => String(s.format || "").toUpperCase() !== "HLS" && !String(s.url || "").includes(".m3u8"));
     if (!chosen || !state.playerItem) return showToast("Stream not ready yet.");
-    if (String(chosen.format || "").toUpperCase() === "HLS" || String(chosen.url || "").includes(".m3u8")) {
-      const mp4Alt = streams.find((s) => String(s.format || "").toUpperCase() !== "HLS" && !String(s.url || "").includes(".m3u8"));
-      if (!mp4Alt) return showToast("Current server only provides HLS playlist; direct MP4 download unavailable.");
-      const safeName = safeDownloadFilename(state.playerItem.title, mp4Alt.quality);
-      showToast(`Downloading ${safeName} to Downloads/CineNova...`);
-      try {
-        const saved = await invoke("download_media", {
-          url: mp4Alt.url,
-          filename: safeName,
-          referer: mp4Alt.headers?.Referer || null,
-          userAgent: mp4Alt.headers?.["User-Agent"] || null,
-        });
-        showToast(`Saved: ${saved}`, 5000);
-      } catch (err) {
-        showToast(`Download error: ${err}`);
-      }
-      return;
-    }
-    const safeName = safeDownloadFilename(state.playerItem.title, chosen.quality);
+    const target = (String(chosen.format || "").toUpperCase() === "HLS" || String(chosen.url || "").includes(".m3u8"))
+      ? streams.find((s) => String(s.format || "").toUpperCase() !== "HLS" && !String(s.url || "").includes(".m3u8"))
+      : chosen;
+    if (!target) return showToast("Current server only provides HLS playlist; direct MP4 unavailable.");
+    const safeName = safeDownloadFilename(state.playerItem.title, target.quality);
     showToast(`Downloading ${safeName} to Downloads/CineNova...`);
     try {
       const saved = await invoke("download_media", {
-        url: chosen.url,
+        url: target.url,
         filename: safeName,
-        referer: chosen.headers?.Referer || null,
-        userAgent: chosen.headers?.["User-Agent"] || null,
+        referer: target.headers?.Referer || null,
+        userAgent: target.headers?.["User-Agent"] || null,
       });
       showToast(`Saved: ${saved}`, 5000);
     } catch (err) {
@@ -718,10 +1046,11 @@ function bindPlayerEvents() {
       el("timeCurrent").textContent = formatTime(v.currentTime);
       el("timeTotal").textContent = formatTime(v.duration);
     }
-    const isSeries = state.playerSeason > 0 || state.playerEpisode > 0;
-    const showSkip = isSeries && v.currentTime >= 0.5 && v.currentTime <= 5.5;
-    el("skipIntroBtn").classList.toggle("hidden", !showSkip);
-
+    const now = Date.now();
+    if (state.playerItem && now - state.lastProgressSaveAt > 5000) {
+      state.lastProgressSaveAt = now;
+      savePlaybackProgress(state.playerItem, state.playerSeason, state.playerEpisode, v.currentTime, v.duration);
+    }
     if (state.playerItem?.source === "movielinkbd") {
       if (v.currentTime < 6.8) {
         if (!v.dataset.introMuted) {
@@ -759,7 +1088,7 @@ function bindPlayerEvents() {
     clearTimeout(state.chromeTimer);
     state.chromeTimer = setTimeout(() => {
       if (!v.paused) el("playerChrome").classList.add("idle");
-    }, 3200);
+    }, 3000);
   };
   stage.addEventListener("mousemove", wakeChrome);
   stage.addEventListener("click", (e) => {
@@ -772,10 +1101,7 @@ function handlePlayerKey(e) {
   const tag = (document.activeElement?.tagName || "").toUpperCase();
   if (e.key === "Escape") return closePlayer();
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-  if (e.key === " ") {
-    e.preventDefault();
-    return togglePlayPause();
-  }
+  if (e.key === " ") { e.preventDefault(); return togglePlayPause(); }
   if (e.key === "ArrowLeft") return seekBy(-10);
   if (e.key === "ArrowRight") return seekBy(10);
   if (e.key.toLowerCase() === "f") return toggleFullscreen();
@@ -817,68 +1143,18 @@ function ensureAudioGraph() {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     const ctx = new AudioCtx();
     const src = ctx.createMediaElementSource(el("videoEl"));
-
-    const low = ctx.createBiquadFilter();
-    low.type = "lowshelf";
-    low.frequency.value = 65;
-
-    const warm = ctx.createBiquadFilter();
-    warm.type = "peaking";
-    warm.frequency.value = 220;
-    warm.Q.value = 0.9;
-
-    const mid = ctx.createBiquadFilter();
-    mid.type = "peaking";
-    mid.frequency.value = 1800;
-    mid.Q.value = 1.0;
-
-    const presence = ctx.createBiquadFilter();
-    presence.type = "peaking";
-    presence.frequency.value = 4800;
-    presence.Q.value = 1.1;
-
-    const high = ctx.createBiquadFilter();
-    high.type = "highshelf";
-    high.frequency.value = 11500;
-
-    // Studio cinema dynamic compressor for crisp whispers + punchy explosions
+    const low = ctx.createBiquadFilter(); low.type = "lowshelf"; low.frequency.value = 65;
+    const warm = ctx.createBiquadFilter(); warm.type = "peaking"; warm.frequency.value = 220; warm.Q.value = 0.9;
+    const mid = ctx.createBiquadFilter(); mid.type = "peaking"; mid.frequency.value = 1800; mid.Q.value = 1.0;
+    const presence = ctx.createBiquadFilter(); presence.type = "peaking"; presence.frequency.value = 4800; presence.Q.value = 1.1;
+    const high = ctx.createBiquadFilter(); high.type = "highshelf"; high.frequency.value = 11500;
     const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -20;
-    comp.knee.value = 18;
-    comp.ratio.value = 2.8;
-    comp.attack.value = 0.008;
-    comp.release.value = 0.16;
-
+    comp.threshold.value = -20; comp.knee.value = 18; comp.ratio.value = 2.8; comp.attack.value = 0.008; comp.release.value = 0.16;
     const gain = ctx.createGain();
-
-    // Soft brickwall limiter prevents speaker clipping even at +150% boost
     const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -1.2;
-    limiter.knee.value = 2;
-    limiter.ratio.value = 14;
-    limiter.attack.value = 0.002;
-    limiter.release.value = 0.08;
-
-    src
-      .connect(low)
-      .connect(warm)
-      .connect(mid)
-      .connect(presence)
-      .connect(high)
-      .connect(comp)
-      .connect(gain)
-      .connect(limiter)
-      .connect(ctx.destination);
-
-    state.audioCtx = ctx;
-    state.eqLow = low;
-    state.eqWarm = warm;
-    state.eqMid = mid;
-    state.eqPresence = presence;
-    state.eqHigh = high;
-    state.compNode = comp;
-    state.gainNode = gain;
-    state.limiterNode = limiter;
+    limiter.threshold.value = -1.2; limiter.knee.value = 2; limiter.ratio.value = 14; limiter.attack.value = 0.002; limiter.release.value = 0.08;
+    src.connect(low).connect(warm).connect(mid).connect(presence).connect(high).connect(comp).connect(gain).connect(limiter).connect(ctx.destination);
+    state.audioCtx = ctx; state.eqLow = low; state.eqWarm = warm; state.eqMid = mid; state.eqPresence = presence; state.eqHigh = high; state.compNode = comp; state.gainNode = gain; state.limiterNode = limiter;
     applyAudioProfile();
   } catch (err) {
     console.warn("WebAudio EQ fallback:", err);
@@ -891,51 +1167,19 @@ function applyAudioProfile() {
   const volVal = Number(el("volumeSlider")?.value || 1);
   const boost = volVal > 1 ? volVal : 1;
   state.gainNode.gain.value = profile === "standard" ? boost : boost * 1.15;
-
-  if (profile === "cinema") {
-    state.eqLow.gain.value = 6.2;
-    state.eqWarm.gain.value = 1.2;
-    state.eqMid.gain.value = 2.6;
-    state.eqPresence.gain.value = 4.8;
-    state.eqHigh.gain.value = 5.6;
-    state.compNode.ratio.value = 3.0;
-    state.compNode.threshold.value = -22;
-  } else if (profile === "atmos") {
-    state.eqLow.gain.value = 6.8;
-    state.eqWarm.gain.value = -0.5;
-    state.eqMid.gain.value = 3.0;
-    state.eqPresence.gain.value = 6.2;
-    state.eqHigh.gain.value = 7.4;
-    state.compNode.ratio.value = 3.4;
-    state.compNode.threshold.value = -24;
-  } else if (profile === "voice") {
-    state.eqLow.gain.value = -3.0;
-    state.eqWarm.gain.value = -1.5;
-    state.eqMid.gain.value = 6.8;
-    state.eqPresence.gain.value = 5.5;
-    state.eqHigh.gain.value = 2.5;
-    state.compNode.ratio.value = 3.2;
-    state.compNode.threshold.value = -24;
-  } else if (profile === "bass") {
-    state.eqLow.gain.value = 9.5;
-    state.eqWarm.gain.value = 3.5;
-    state.eqMid.gain.value = 0.5;
-    state.eqPresence.gain.value = 2.5;
-    state.eqHigh.gain.value = 3.2;
-    state.compNode.ratio.value = 2.8;
-    state.compNode.threshold.value = -19;
-  } else {
-    state.eqLow.gain.value = 0;
-    state.eqWarm.gain.value = 0;
-    state.eqMid.gain.value = 0;
-    state.eqPresence.gain.value = 0;
-    state.eqHigh.gain.value = 0;
-    state.compNode.ratio.value = 1.0;
-    state.compNode.threshold.value = 0;
-  }
+  const presets = {
+    cinema: [6.2, 1.2, 2.6, 4.8, 5.6, 3.0, -22],
+    atmos: [6.8, -0.5, 3.0, 6.2, 7.4, 3.4, -24],
+    voice: [-3.0, -1.5, 6.8, 5.5, 2.5, 3.2, -24],
+    bass: [9.5, 3.5, 0.5, 2.5, 3.2, 2.8, -19],
+    standard: [0, 0, 0, 0, 0, 1.0, 0],
+  };
+  const [l, w, m, p, h, r, t] = presets[profile] || presets.cinema;
+  state.eqLow.gain.value = l; state.eqWarm.gain.value = w; state.eqMid.gain.value = m; state.eqPresence.gain.value = p; state.eqHigh.gain.value = h;
+  state.compNode.ratio.value = r; state.compNode.threshold.value = t;
 }
 
-async function openPlayer(item, se = 0, ep = 0) {
+async function openPlayer(item, se = 0, ep = 0, resumeTime = 0) {
   const reqId = ++state.playerReqId;
   addToHistory(item);
   state.playerItem = item;
@@ -944,10 +1188,7 @@ async function openPlayer(item, se = 0, ep = 0) {
   state.currentStreamIdx = 0;
 
   el("playerOverlay").classList.remove("hidden");
-  el("playerTitle").textContent = item.title;
-  el("playerSubTitle").textContent = ep > 0 ? `Season ${Math.max(1, se)} • Episode ${ep}` : genresText(item) || "HD Stream";
   el("playerNextEpBtn").classList.toggle("hidden", ep <= 0);
-  el("skipIntroBtn").classList.add("hidden");
   el("introMutePill").classList.add("hidden");
   el("subtitleDisplay").textContent = "";
 
@@ -958,9 +1199,7 @@ async function openPlayer(item, se = 0, ep = 0) {
   el("muteBtn").textContent = "Vol";
 
   if (item.source === "youtube") {
-    v.pause();
-    v.removeAttribute("src");
-    v.classList.add("hidden");
+    v.pause(); v.removeAttribute("src"); v.classList.add("hidden");
     yt.classList.remove("hidden");
     el("playerSpinner").classList.add("hidden");
     el("qualityWrap").classList.add("hidden");
@@ -971,13 +1210,12 @@ async function openPlayer(item, se = 0, ep = 0) {
     return;
   }
 
-  yt.innerHTML = "";
-  yt.classList.add("hidden");
+  yt.innerHTML = ""; yt.classList.add("hidden");
   v.classList.remove("hidden");
   el("qualityWrap").classList.remove("hidden");
   el("subtitleWrap").classList.remove("hidden");
   el("playerDownloadBtn").classList.remove("hidden");
-  el("playerStatusText").textContent = "Resolving fastest stream...";
+  el("playerStatusText").textContent = "Starting stream...";
   el("playerSpinner").classList.remove("hidden");
 
   try {
@@ -988,21 +1226,15 @@ async function openPlayer(item, se = 0, ep = 0) {
       el("playerStatusText").textContent = res.errorMessage || "No playable streams found.";
       return;
     }
-
     el("qualitySelect").innerHTML = res.streams
       .map((s, idx) => `<option value="${idx}">${escapeHtml(s.label || s.quality || `Server ${idx + 1}`)}</option>`)
       .join("");
-
-    // Subtitles default OFF as requested
     el("subtitleSelect").innerHTML = `<option value="-1" selected>Off</option>${(res.captions || [])
       .map((c, idx) => `<option value="${idx}">${escapeHtml(c.label || c.language || `Sub ${idx + 1}`)}</option>`)
       .join("")}`;
-
-    startVideoStream(res.streams[0], 0, 0);
+    startVideoStream(res.streams[0], resumeTime, 0);
   } catch (err) {
-    if (reqId === state.playerReqId) {
-      el("playerStatusText").textContent = `Error: ${err}`;
-    }
+    if (reqId === state.playerReqId) el("playerStatusText").textContent = `Error: ${err}`;
   }
 }
 
@@ -1031,28 +1263,32 @@ function startVideoStream(stream, resumeTime = 0, streamIdx = 0) {
   }
 
   const proxiedUrl = proxyMediaUrl(stream.url, stream.headers?.Referer || "", stream.headers?.["User-Agent"] || "");
-  el("playerStatusText").textContent = `Buffering ${stream.quality || "HD"}...`;
+  el("playerStatusText").textContent = `Loading ${stream.quality || "4K/HD"}...`;
   el("playerSpinner").classList.remove("hidden");
 
-  const isHls =
-    String(stream.format || "").toUpperCase() === "HLS" ||
-    String(stream.url || "").toLowerCase().includes(".m3u8");
-
+  const isHls = String(stream.format || "").toUpperCase() === "HLS" || String(stream.url || "").toLowerCase().includes(".m3u8");
   if (isHls && window.Hls && window.Hls.isSupported()) {
-    const hls = new window.Hls({ maxBufferLength: 30, enableWorker: true });
+    // Instant-start + 10 Mbps initial estimate so adaptive streams start sharp (1080p/4K) immediately
+    const hls = new window.Hls({
+      enableWorker: true,
+      maxBufferLength: 24,
+      maxMaxBufferLength: 60,
+      maxBufferHole: 0.3,
+      startLevel: -1,
+      abrEwmaDefaultEstimate: 10000000,
+    });
     state.hlsInstance = hls;
     hls.loadSource(proxiedUrl);
     hls.attachMedia(v);
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
       if (reqId !== state.playerReqId) return;
-      if (resumeTime > 0) v.currentTime = resumeTime;
+      if (resumeTime > 5) v.currentTime = resumeTime;
       v.play().catch(() => {});
     });
     hls.on(window.Hls.Events.ERROR, (_, data) => {
       if (reqId !== state.playerReqId || !data?.fatal) return;
-      if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
-        hls.recoverMediaError();
-      } else {
+      if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+      else {
         hls.destroy();
         state.hlsInstance = null;
         tryNextFallbackStream(streamIdx, resumeTime);
@@ -1062,7 +1298,7 @@ function startVideoStream(stream, resumeTime = 0, streamIdx = 0) {
     v.src = proxiedUrl;
     v.onloadedmetadata = () => {
       if (reqId !== state.playerReqId) return;
-      if (resumeTime > 0) v.currentTime = resumeTime;
+      if (resumeTime > 5) v.currentTime = resumeTime;
       v.play().catch(() => {});
     };
     v.onerror = () => {
@@ -1077,10 +1313,8 @@ function applySubtitleIndex(idx) {
   Array.from(v.querySelectorAll("track")).forEach((t) => t.remove());
   el("subtitleDisplay").textContent = "";
   if (idx < 0) return;
-
   const cap = state.streamsResult?.captions?.[idx];
   if (!cap) return;
-
   const activeStream = state.streamsResult?.streams?.[state.currentStreamIdx];
   const ref = activeStream?.headers?.Referer || "";
   const track = document.createElement("track");
@@ -1098,8 +1332,11 @@ function applySubtitleIndex(idx) {
 }
 
 function closePlayer() {
-  state.playerReqId += 1;
   const v = el("videoEl");
+  if (state.playerItem && isFinite(v.currentTime) && v.currentTime >= 5) {
+    savePlaybackProgress(state.playerItem, state.playerSeason, state.playerEpisode, v.currentTime, v.duration);
+  }
+  state.playerReqId += 1;
   v.onloadedmetadata = null;
   v.onerror = null;
   v.pause();
@@ -1111,6 +1348,7 @@ function closePlayer() {
   }
   el("ytContainer").innerHTML = "";
   el("playerOverlay").classList.add("hidden");
+  renderContinueWatchingDock();
   window.__TAURI__?.window?.getCurrentWindow()?.setFullscreen(false).catch(() => {});
 }
 
