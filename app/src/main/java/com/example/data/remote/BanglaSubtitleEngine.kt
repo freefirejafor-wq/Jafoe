@@ -30,6 +30,22 @@ data class BanglaSubtitleResult(
     val errorMessage: String? = null
 )
 
+enum class SubtitleTargetLanguage(
+    val code: String,
+    val displayLabel: String,
+    val shortLabel: String
+) {
+    BENGALI("bn", "বাংলা", "বাংলা"),
+    ENGLISH("en", "English", "EN"),
+    ARABIC("ar", "العربية", "AR"),
+    HINDI("hi", "हिन्दी", "HI"),
+    URDU("ur", "اردو", "UR"),
+    TURKISH("tr", "Türkçe", "TR"),
+    SPANISH("es", "Español", "ES"),
+    FRENCH("fr", "Français", "FR"),
+    INDONESIAN("id", "Bahasa", "ID")
+}
+
 /**
  * Resolves, validates, and auto-generates Bengali (বাংলা) WebVTT subtitle tracks
  * from any source language (English, Turkish, Hindi, Korean, Japanese, Arabic, etc.)
@@ -463,6 +479,100 @@ object BanglaSubtitleEngine {
         }
     }
 
+    /**
+     * Translates any remote or local subtitle track into the user's chosen language
+     * (English, Arabic, Hindi, Urdu, Turkish, Spanish, French, Indonesian, Bengali, etc.)
+     * and caches the normalized WebVTT track locally.
+     */
+    suspend fun translateTrackToLanguage(
+        cacheDir: File,
+        sourceTrack: CaptionTrack,
+        targetLang: SubtitleTargetLanguage,
+        mediaTitle: String,
+        season: Int,
+        episode: Int
+    ): BanglaSubtitleResult = withContext(Dispatchers.IO) {
+        if (targetLang == SubtitleTargetLanguage.BENGALI) {
+            return@withContext ensureBanglaSubtitleDetailed(
+                cacheDir = cacheDir,
+                captions = listOf(sourceTrack),
+                mediaTitle = mediaTitle,
+                season = season,
+                episode = episode,
+                forceTranslate = true
+            )
+        }
+
+        val subDir = File(cacheDir, "subs_multi").apply { mkdirs() }
+        val key = sha256Short("${CACHE_VERSION}_${targetLang.code}_${sourceTrack.url}|$mediaTitle|$season|$episode")
+        val cachedVtt = File(subDir, "${targetLang.code}_$key.vtt")
+        val trackId = "auto_${targetLang.code}_$key"
+        val label = "${targetLang.displayLabel} (Auto)"
+
+        if (cachedVtt.exists() && cachedVtt.length() > 32L) {
+            val cachedRaw = runCatching { cachedVtt.readText(Charsets.UTF_8) }.getOrNull().orEmpty()
+            val cachedCues = parseSubtitleCues(cachedRaw)
+            if (cachedCues.isNotEmpty()) {
+                val track = CaptionTrack(
+                    id = trackId,
+                    language = targetLang.code,
+                    label = label,
+                    url = Uri.fromFile(cachedVtt).toString()
+                )
+                return@withContext BanglaSubtitleResult(
+                    captions = listOf(track),
+                    banglaTrack = track,
+                    translatedSuccess = true,
+                    translatedCueCount = cachedCues.size,
+                    totalCueCount = cachedCues.size
+                )
+            }
+        }
+
+        val rawSubtitle = runCatching { downloadText(sourceTrack.url) }.getOrNull().orEmpty()
+        if (rawSubtitle.isBlank()) {
+            return@withContext BanglaSubtitleResult(
+                captions = emptyList(),
+                banglaTrack = null,
+                translatedSuccess = false,
+                errorMessage = "Could not download subtitle file"
+            )
+        }
+        val cues = parseSubtitleCues(rawSubtitle)
+        if (cues.isEmpty()) {
+            return@withContext BanglaSubtitleResult(
+                captions = emptyList(),
+                banglaTrack = null,
+                translatedSuccess = false,
+                errorMessage = "No subtitle dialogue cues found"
+            )
+        }
+
+        val translatedCues = runCatching { translateCuesToLanguage(cues, targetLang.code) }.getOrDefault(cues)
+        val vttContent = buildWebVtt(translatedCues)
+        if (!writeVttAtomic(cachedVtt, vttContent)) {
+            return@withContext BanglaSubtitleResult(
+                captions = emptyList(),
+                banglaTrack = null,
+                translatedSuccess = false,
+                errorMessage = "Could not save translated subtitle file"
+            )
+        }
+        val track = CaptionTrack(
+            id = trackId,
+            language = targetLang.code,
+            label = label,
+            url = Uri.fromFile(cachedVtt).toString()
+        )
+        BanglaSubtitleResult(
+            captions = listOf(track),
+            banglaTrack = track,
+            translatedSuccess = true,
+            translatedCueCount = translatedCues.size,
+            totalCueCount = cues.size
+        )
+    }
+
     private fun writeVttAtomic(target: File, content: String): Boolean {
         return runCatching {
             val tmp = File(target.parentFile, "${target.name}.tmp")
@@ -742,30 +852,75 @@ object BanglaSubtitleEngine {
         return sb.toString()
     }
 
-    private suspend fun callGoogleTranslateWithRetry(text: String): String {
+    private suspend fun translateCuesToLanguage(cues: List<SubtitleCue>, targetLangCode: String): List<SubtitleCue> = coroutineScope {
+        val resultTexts = MutableList(cues.size) { cues[it].text }
+        val pendingIndices = cues.indices.filter { idx ->
+            latinOrForeignLetterRegex.containsMatchIn(cues[idx].text)
+        }
+        if (pendingIndices.isEmpty()) return@coroutineScope cues
+
+        val batches = mutableListOf<List<IndexedValue<SubtitleCue>>>()
+        var current = mutableListOf<IndexedValue<SubtitleCue>>()
+        var charBudget = 0
+        for (idx in pendingIndices) {
+            val cue = cues[idx]
+            val itemCost = cue.text.length + 14
+            if (current.isNotEmpty() && (current.size >= 10 || charBudget + itemCost > 850)) {
+                batches.add(current)
+                current = mutableListOf()
+                charBudget = 0
+            }
+            current.add(IndexedValue(idx, cue))
+            charBudget += itemCost
+        }
+        if (current.isNotEmpty()) batches.add(current)
+
+        val semaphore = Semaphore(2)
+        batches.map { batch ->
+            async(Dispatchers.IO) {
+                semaphore.withPermit {
+                    val joined = batch.joinToString("\n") { "@@${it.index}@@ ${it.value.text.replace('\n', ' ')}" }
+                    val translated = callGoogleTranslateWithRetry(joined, targetLangCode)
+                    val parsed = if (translated.isNotBlank()) parseMarkedBatch(translated) else emptyMap()
+                    parsed.forEach { (idx, txt) ->
+                        if (txt.isNotBlank()) resultTexts[idx] = txt
+                    }
+                    // Retry any dropped marker lines individually
+                    batch.filter { parsed[it.index].isNullOrBlank() }.forEach { missed ->
+                        val single = callGoogleTranslateWithRetry(missed.value.text.replace('\n', ' '), targetLangCode)
+                        if (single.isNotBlank()) resultTexts[missed.index] = single
+                    }
+                }
+            }
+        }.awaitAll()
+
+        cues.mapIndexed { idx, cue -> cue.copy(text = resultTexts[idx]) }
+    }
+
+    private suspend fun callGoogleTranslateWithRetry(text: String, targetLangCode: String = "bn"): String {
         var lastResult = ""
         for (attempt in 0..3) {
             if (attempt > 0) {
                 delay(300L * attempt)
             }
             lastResult = when (attempt) {
-                0 -> runCatching { callGoogleTranslate(text, usePost = true) }.getOrDefault("")
-                1 -> runCatching { callGoogleTranslate(text, usePost = false) }.getOrDefault("")
-                2 -> runCatching { callGoogleTranslateClient5(text) }.getOrDefault("")
-                else -> runCatching { callGoogleTranslate(text, usePost = true) }.getOrDefault("")
+                0 -> runCatching { callGoogleTranslate(text, usePost = true, targetLangCode = targetLangCode) }.getOrDefault("")
+                1 -> runCatching { callGoogleTranslate(text, usePost = false, targetLangCode = targetLangCode) }.getOrDefault("")
+                2 -> runCatching { callGoogleTranslateClient5(text, targetLangCode = targetLangCode) }.getOrDefault("")
+                else -> runCatching { callGoogleTranslate(text, usePost = true, targetLangCode = targetLangCode) }.getOrDefault("")
             }
             if (lastResult.isNotBlank()) return lastResult
         }
         return lastResult
     }
 
-    private fun callGoogleTranslateClient5(text: String): String {
+    private fun callGoogleTranslateClient5(text: String, targetLangCode: String = "bn"): String {
         val url = "https://clients5.google.com/translate_a/t"
             .toHttpUrl()
             .newBuilder()
             .addQueryParameter("client", "dict-chrome-ex")
             .addQueryParameter("sl", "auto")
-            .addQueryParameter("tl", "bn")
+            .addQueryParameter("tl", targetLangCode)
             .build()
         val body = FormBody.Builder()
             .add("q", text)
@@ -788,14 +943,14 @@ object BanglaSubtitleEngine {
         }
     }
 
-    private fun callGoogleTranslate(text: String, usePost: Boolean = true): String {
+    private fun callGoogleTranslate(text: String, usePost: Boolean = true, targetLangCode: String = "bn"): String {
         val req = if (usePost) {
             val url = "https://translate.googleapis.com/translate_a/single"
                 .toHttpUrl()
                 .newBuilder()
                 .addQueryParameter("client", "gtx")
                 .addQueryParameter("sl", "auto")
-                .addQueryParameter("tl", "bn")
+                .addQueryParameter("tl", targetLangCode)
                 .addQueryParameter("dt", "t")
                 .build()
             val body = FormBody.Builder()
@@ -812,7 +967,7 @@ object BanglaSubtitleEngine {
                 .newBuilder()
                 .addQueryParameter("client", "gtx")
                 .addQueryParameter("sl", "auto")
-                .addQueryParameter("tl", "bn")
+                .addQueryParameter("tl", targetLangCode)
                 .addQueryParameter("dt", "t")
                 .addQueryParameter("q", text)
                 .build()

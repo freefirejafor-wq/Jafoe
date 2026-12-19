@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -86,10 +87,20 @@ import com.example.ui.components.cinemaClickable
 import com.example.ui.components.formatPlayerTime
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.components.tvFocusableCard
+import coil.Coil
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassSoftRim
+import com.example.ui.theme.MidnightCanvasDeep
+import com.example.ui.theme.MidnightGlowCrimson
+import com.example.ui.theme.MidnightGlowTop
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurfaceVariant
@@ -340,11 +351,102 @@ fun TvHomeScreen(
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 120 }
     }
 
+    val context = LocalContext.current
+    var focusedBackdropUrl by remember { mutableStateOf("") }
+    val onPreviewBackdrop: (String) -> Unit = remember {
+        { rawUrl ->
+            val next = rawUrl.trim()
+            if (next.isNotBlank() && next != focusedBackdropUrl) {
+                focusedBackdropUrl = next
+            }
+        }
+    }
+
+    // Lightweight TV poster prewarm using the exact same memoryCacheKey format as CinedorPosterImage
+    LaunchedEffect(successFeed) {
+        val feed = successFeed ?: return@LaunchedEffect
+        delay(350L)
+        val loader = Coil.imageLoader(context)
+        val firstPosters = (newReleases + trendingMovies + feed.trendingItems)
+            .distinctBy { it.posterUrl }
+            .take(8)
+        firstPosters.forEach { item ->
+            val url = item.posterUrl.ifBlank { item.backdropUrl }.trim()
+            if (url.isNotBlank()) {
+                loader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        .memoryCacheKey("$url@260x390")
+                        .diskCacheKey(url)
+                        .size(260, 390)
+                        .precision(Precision.INEXACT)
+                        .allowRgb565(true)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .build()
+                )
+            }
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianBackground)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to MidnightGlowTop,
+                    0.35f to ObsidianBackground,
+                    1.0f to MidnightCanvasDeep
+                )
+            )
     ) {
+        // Subtle crimson ambient top-left glow (rich atmosphere without pure flat black)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.0f to MidnightGlowCrimson.copy(alpha = 0.65f),
+                            0.55f to Color.Transparent
+                        ),
+                        radius = 1100f
+                    )
+                )
+        )
+
+        // Dynamic ambient movie backdrop when user focuses a movie on TV Home (zero blur shader overhead)
+        if (focusedBackdropUrl.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(460.dp)
+                    .align(Alignment.TopCenter)
+            ) {
+                CinedorPosterImage(
+                    primaryUrl = focusedBackdropUrl,
+                    title = "",
+                    showTitleOnError = false,
+                    targetWidthPx = 720,
+                    targetHeightPx = 405,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = 0.28f }
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to ObsidianBackground.copy(alpha = 0.35f),
+                                0.55f to ObsidianBackground.copy(alpha = 0.72f),
+                                1.0f to ObsidianBackground
+                            )
+                        )
+                )
+            }
+        }
+
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -570,7 +672,10 @@ fun TvHomeScreen(
                                         TvPosterGridRow(
                                             items = rowItems,
                                             columns = TvGridColumns,
-                                            onOpenMedia = onOpenMedia
+                                            onOpenMedia = onOpenMedia,
+                                            onItemFocused = { item ->
+                                                onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl })
+                                            }
                                         )
                                     }
                                     if (homeState.canLoadMoreHomeTab) {
@@ -606,7 +711,8 @@ fun TvHomeScreen(
                                 item(key = "tv_continue_watching", contentType = "tv_continue_watching") {
                                     TvContinueWatchingRow(
                                         history = history,
-                                        onResumeHistory = onResumeHistory
+                                        onResumeHistory = onResumeHistory,
+                                        onItemFocused = { entry -> onPreviewBackdrop(entry.posterUrl) }
                                     )
                                 }
                             }
@@ -618,7 +724,8 @@ fun TvHomeScreen(
                                         subtitle = "${watchlist.size} saved ${if (watchlist.size == 1) "title" else "titles"}",
                                         keyPrefix = "tv_wl",
                                         items = watchlist.take(18).map { it.toMediaItem() },
-                                        onOpenMedia = onOpenMedia
+                                        onOpenMedia = onOpenMedia,
+                                        onItemFocused = { item -> onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl }) }
                                     )
                                 }
                             }
@@ -631,11 +738,21 @@ fun TvHomeScreen(
                                         keyPrefix = "tv_new",
                                         items = newReleases,
                                         onOpenMedia = onOpenMedia,
+                                        onItemFocused = { item -> onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl }) },
                                         onSeeAll = {
                                             onOpenSection("New Releases 2026", "genre:new2026", newReleases)
                                         }
                                     )
                                 }
+                            }
+
+                            // Moved up right after New Releases 2026 for faster genre browsing on TV
+                            item(key = "tv_genres") {
+                                TvGenreChips(
+                                    onSelectTab = onSelectTab,
+                                    onOpenSection = onOpenSection,
+                                    onOpenSearch = onOpenSearch
+                                )
                             }
 
                             if (trendingMovies.isNotEmpty()) {
@@ -646,6 +763,7 @@ fun TvHomeScreen(
                                         keyPrefix = "tv_movies",
                                         items = trendingMovies,
                                         onOpenMedia = onOpenMedia,
+                                        onItemFocused = { item -> onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl }) },
                                         ranked = true,
                                         onSeeAll = { onSelectTab("Movies") }
                                     )
@@ -660,6 +778,7 @@ fun TvHomeScreen(
                                         keyPrefix = "tv_rec",
                                         items = recommended,
                                         onOpenMedia = onOpenMedia,
+                                        onItemFocused = { item -> onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl }) },
                                         onSeeAll = {
                                             onOpenSection("Recommended For You", "", recommended)
                                         }
@@ -675,6 +794,7 @@ fun TvHomeScreen(
                                         keyPrefix = "tv_top_rated",
                                         items = topRated,
                                         onOpenMedia = onOpenMedia,
+                                        onItemFocused = { item -> onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl }) },
                                         onSeeAll = {
                                             onOpenSection("Top Rated Masterpieces", "", topRated)
                                         }
@@ -690,6 +810,7 @@ fun TvHomeScreen(
                                         keyPrefix = "tv_series",
                                         items = trendingSeries,
                                         onOpenMedia = onOpenMedia,
+                                        onItemFocused = { item -> onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl }) },
                                         ranked = true,
                                         onSeeAll = { onSelectTab("Series") }
                                     )
@@ -704,6 +825,7 @@ fun TvHomeScreen(
                                         keyPrefix = "tv_anime",
                                         items = animeItems,
                                         onOpenMedia = onOpenMedia,
+                                        onItemFocused = { item -> onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl }) },
                                         onSeeAll = { onSelectTab("Anime") }
                                     )
                                 }
@@ -727,6 +849,7 @@ fun TvHomeScreen(
                                         keyPrefix = "tv_curated_${section.id}",
                                         items = section.items.take(18),
                                         onOpenMedia = onOpenMedia,
+                                        onItemFocused = { item -> onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl }) },
                                         ranked = section.isRanked,
                                         onSeeAll = {
                                             onOpenSection(section.title, section.categoryPath, section.items)
@@ -745,14 +868,6 @@ fun TvHomeScreen(
                                         onSeeAll = { onSelectTab("Upcoming") }
                                     )
                                 }
-                            }
-
-                            item(key = "tv_genres") {
-                                TvGenreChips(
-                                    onSelectTab = onSelectTab,
-                                    onOpenSection = onOpenSection,
-                                    onOpenSearch = onOpenSearch
-                                )
                             }
 
                             if (discoverItems.isNotEmpty()) {
@@ -777,7 +892,10 @@ fun TvHomeScreen(
                                     TvPosterGridRow(
                                         items = rowItems,
                                         columns = TvGridColumns,
-                                        onOpenMedia = onOpenMedia
+                                        onOpenMedia = onOpenMedia,
+                                        onItemFocused = { item ->
+                                            onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl })
+                                        }
                                     )
                                 }
                             }
@@ -1121,7 +1239,7 @@ private fun TvHeroButton(
     val contentColor = if (primary) OnPureWhite else PureWhite
     Row(
         modifier = modifier
-            .tvFocusHighlight(shape, focusBorderColor = if (primary) CinemaRed else PureWhite)
+            .tvFocusHighlight(shape, focusBorderColor = PureWhite)
             .cinemaClickable(shape = shape, pressedScale = 0.96f, onClick = onClick)
             .background(bg, shape)
             .then(
@@ -1177,7 +1295,8 @@ private fun TvCircleButton(
 @Composable
 private fun TvContinueWatchingRow(
     history: List<WatchHistoryItem>,
-    onResumeHistory: (WatchHistoryItem) -> Unit
+    onResumeHistory: (WatchHistoryItem) -> Unit,
+    onItemFocused: ((WatchHistoryItem) -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
@@ -1200,7 +1319,8 @@ private fun TvContinueWatchingRow(
             ) { _, entry ->
                 TvContinueWatchingCard(
                     entry = entry,
-                    onClick = { onResumeHistory(entry) }
+                    onClick = { onResumeHistory(entry) },
+                    onFocused = { onItemFocused?.invoke(entry) }
                 )
             }
         }
@@ -1211,7 +1331,8 @@ private fun TvContinueWatchingRow(
 private fun TvContinueWatchingCard(
     entry: WatchHistoryItem,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onFocused: (() -> Unit)? = null
 ) {
     val progress = entry.progressFraction.coerceIn(0f, 1f)
     val isSeries = entry.mediaType != MediaCategoryType.MOVIE.wireValue ||
@@ -1232,7 +1353,7 @@ private fun TvContinueWatchingCard(
     Column(
         modifier = modifier
             .width(272.dp)
-            .tvFocusableCard(cardShape)
+            .tvFocusableCard(cardShape, onFocused = onFocused)
             .cinemaClickable(shape = cardShape, pressedScale = 0.96f, onClick = onClick)
             .background(ObsidianCard, cardShape)
             .border(0.75.dp, GlassSoftRim, cardShape)
@@ -1345,7 +1466,8 @@ private fun TvPosterShelf(
     onOpenMedia: (MediaItem) -> Unit,
     ranked: Boolean = false,
     onSeeAll: (() -> Unit)? = null,
-    cardWidth: Dp = 148.dp
+    cardWidth: Dp = 148.dp,
+    onItemFocused: ((MediaItem) -> Unit)? = null
 ) {
     if (items.isEmpty()) return
     Column(
@@ -1374,7 +1496,8 @@ private fun TvPosterShelf(
                     onClick = { onOpenMedia(item) },
                     cardWidth = cardWidth,
                     rankNumber = if (ranked && idx < 10) idx + 1 else null,
-                    highlightRating = false
+                    highlightRating = false,
+                    onFocused = { onItemFocused?.invoke(item) }
                 )
             }
         }
@@ -1523,7 +1646,8 @@ private fun TvSubTabRow(
 private fun TvPosterGridRow(
     items: List<MediaItem>,
     columns: Int,
-    onOpenMedia: (MediaItem) -> Unit
+    onOpenMedia: (MediaItem) -> Unit,
+    onItemFocused: ((MediaItem) -> Unit)? = null
 ) {
     Row(
         modifier = Modifier
@@ -1536,6 +1660,7 @@ private fun TvPosterGridRow(
                 item = media,
                 onClick = { onOpenMedia(media) },
                 cardWidth = null,
+                onFocused = { onItemFocused?.invoke(media) },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -1666,17 +1791,25 @@ private fun TvActionChip(
             .clip(shape)
             .background(
                 when {
-                    focused -> Color.White.copy(alpha = 0.20f)
-                    selected -> Color.White.copy(alpha = 0.12f)
-                    else -> Color.White.copy(alpha = 0.04f)
+                    focused -> Color(0xFFFFFFFF)
+                    selected -> Color(0xFF334775)
+                    else -> Color(0xFF202D4C)
                 }
             )
-            .then(
-                when {
-                    focused -> Modifier.border(1.5.dp, PureWhite, shape)
-                    selected -> Modifier.border(0.8.dp, Color.White.copy(alpha = 0.24f), shape)
-                    else -> Modifier.border(0.6.dp, GlassHairline, shape)
-                }
+            .border(
+                width = when {
+                    focused -> 1.5.dp
+                    selected -> 1.dp
+                    else -> 0.75.dp
+                },
+                brush = Brush.verticalGradient(
+                    when {
+                        focused -> listOf(Color.White, Color(0xFFC2D4FA))
+                        selected -> listOf(Color.White.copy(alpha = 0.48f), Color.White.copy(alpha = 0.10f))
+                        else -> listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.04f))
+                    }
+                ),
+                shape = shape
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 15.dp, vertical = 9.dp),
@@ -1686,11 +1819,11 @@ private fun TvActionChip(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                    fontWeight = if (selected || focused) FontWeight.ExtraBold else FontWeight.Medium,
                     fontSize = 13.sp,
                     letterSpacing = 0.1.sp
                 ),
-                color = if (selected) PureWhite else PureWhite.copy(alpha = 0.72f),
+                color = if (focused) Color(0xFF0A1122) else if (selected) PureWhite else PureWhite.copy(alpha = 0.80f),
                 maxLines = 1
             )
             if (showIndicator) {

@@ -57,10 +57,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -315,6 +318,14 @@ fun RemoteUpdateDialog(
     var needsInstallPermission by remember { mutableStateOf(false) }
     var localErrorMessage by remember { mutableStateOf<String?>(null) }
     val errorMessage = localErrorMessage ?: dlState.errorMessage.takeIf { dlState.apkUrl == config.updateUrl }
+    val primaryActionFocus = remember { FocusRequester() }
+    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
+
+    LaunchedEffect(isTvDevice) {
+        if (isTvDevice) {
+            runCatching { primaryActionFocus.requestFocus() }
+        }
+    }
 
     fun triggerInstall(file: File) {
         when (InAppApkUpdater.launchApkInstall(context, file)) {
@@ -325,15 +336,19 @@ fun RemoteUpdateDialog(
             InstallLaunchResult.NEEDS_PERMISSION -> {
                 needsInstallPermission = true
                 localErrorMessage = null
-                Toast.makeText(
-                    context,
-                    "Allow 'Install unknown apps' for CineNova, then tap Install Now",
-                    Toast.LENGTH_LONG
-                ).show()
-                InAppApkUpdater.openUnknownSourcesSettings(context)
+                val opened = InAppApkUpdater.openUnknownSourcesSettings(context)
+                if (opened) {
+                    Toast.makeText(
+                        context,
+                        "Allow 'Install unknown apps' for CineNova, then tap Install Now",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    localErrorMessage = "Enable 'Install unknown apps' in TV Settings → Security for CineNova, then tap Install Now."
+                }
             }
             InstallLaunchResult.FAILED -> {
-                localErrorMessage = "Could not launch installer. Tap Open in Browser below."
+                localErrorMessage = "Could not launch installer on this device. Tap Download in Browser below."
             }
         }
     }
@@ -504,6 +519,8 @@ fun RemoteUpdateDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
+                        .focusRequester(primaryActionFocus)
+                        .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
                         .testTag("update_now_button")
                 ) {
                     if (isDownloading) {
@@ -551,7 +568,8 @@ fun RemoteUpdateDialog(
                         onClick = onDismiss,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp)
+                            .height(48.dp)
+                            .tvFocusHighlight(RoundedCornerShape(10.dp), PureWhite)
                             .testTag("update_later_button")
                     ) {
                         Text(

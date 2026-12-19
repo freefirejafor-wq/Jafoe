@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import android.os.Build
 import android.util.Log
 import com.example.BuildConfig
 import com.example.data.model.MediaCategoryType
@@ -66,13 +67,13 @@ data class RemoteAppConfig(
             "featured",
             "sports",
             "new2026",
+            "genres",
             "trending_movies",
             "recommended",
             "top_rated",
             "trending_series",
             "spotlight",
             "anime",
-            "genres",
             "sponsor",
             "curated",
             "upcoming",
@@ -91,11 +92,19 @@ data class RemoteConfigFetchResult(
 
 class RemoteConfigRepository {
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
+        .dns(CineNovaNetworkEngine.dohDns)
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .writeTimeout(6, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+
+    // 32-bit armeabi-v7a phones must download the dual-ABI build (arm64-v8a + armeabi-v7a) instead of arm64-only Mobile APK.
+    private val needsDualAbiApk: Boolean = runCatching {
+        val abis = Build.SUPPORTED_ABIS.orEmpty()
+        abis.isNotEmpty() && abis.none { it.contains("arm64", ignoreCase = true) }
+    }.getOrDefault(false)
 
     private data class GitHubReleaseUpdate(
         val versionCode: Int,
@@ -155,6 +164,7 @@ class RemoteConfigRepository {
             val ghRelease = releaseDeferred.await()
             val firebaseRc = firebaseRcDeferred.await()
             val baseConfig = parsedConfig ?: RemoteAppConfig()
+            val useDualAbiAsset = isTvDevice || needsDualAbiApk
             val mergedRelease = if (ghRelease != null && ghRelease.versionCode > baseConfig.latestVersionCode) {
                 baseConfig.copy(
                     latestVersionCode = ghRelease.versionCode,
@@ -166,7 +176,7 @@ class RemoteConfigRepository {
             } else if (ghRelease != null &&
                 ghRelease.versionCode == baseConfig.latestVersionCode &&
                 (!baseConfig.updateUrl.lowercase().endsWith(".apk") ||
-                    (isTvDevice && !baseConfig.updateUrl.contains("-TV", ignoreCase = true)))
+                    (useDualAbiAsset && !baseConfig.updateUrl.contains("-TV", ignoreCase = true)))
             ) {
                 baseConfig.copy(updateUrl = ghRelease.apkUrl)
             } else {
@@ -207,7 +217,7 @@ class RemoteConfigRepository {
                 val body = obj.optString("body").trim()
                 val assets = obj.optJSONArray("assets")
 
-                val isTvBuild = isTvDevice
+                val preferDualAbi = isTvDevice || needsDualAbiApk
                 var apkUrl = ""
                 var fallbackApkUrl = ""
                 if (assets != null) {
@@ -218,12 +228,15 @@ class RemoteConfigRepository {
                         if (dl.isBlank() || !name.endsWith(".apk", ignoreCase = true)) continue
                         val isTvAsset = name.contains("-TV", ignoreCase = true) || name.contains("_tv", ignoreCase = true)
                         val isMobileAsset = name.contains("-Mobile", ignoreCase = true) || name.contains("_mobile", ignoreCase = true)
-                        if (isTvBuild) {
+                        if (preferDualAbi) {
                             if (isTvAsset) {
                                 apkUrl = dl
                                 break
                             }
-                            // Never fall back to a Mobile/arm64-only APK on Android TV devices
+                            // Allow universal/auto APKs when no dedicated dual-ABI asset exists, never arm64-only Mobile APK.
+                            if (!isMobileAsset && fallbackApkUrl.isBlank()) {
+                                fallbackApkUrl = dl
+                            }
                         } else {
                             if (isTvAsset) continue
                             if (isMobileAsset) {
@@ -246,15 +259,15 @@ class RemoteConfigRepository {
                     .find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 val mobileMetaCode = Regex("""mobileVersionCode\s*=\s*(\d+)""", RegexOption.IGNORE_CASE)
                     .find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                if (isTvBuild && tvMetaCode == null && mobileMetaCode != null) {
+                if (isTvDevice && tvMetaCode == null && mobileMetaCode != null) {
                     // Mobile-only release — do not prompt Android TV users to reinstall an older TV APK.
                     return@use null
                 }
-                if (!isTvBuild && mobileMetaCode == null && tvMetaCode != null) {
-                    // TV-only release — do not prompt Mobile users to reinstall an older Mobile APK.
+                if (!isTvDevice && !needsDualAbiApk && mobileMetaCode == null && tvMetaCode != null) {
+                    // TV-only release — do not prompt 64-bit Mobile users to reinstall an older Mobile APK.
                     return@use null
                 }
-                val platformMetaCode = if (isTvBuild) tvMetaCode else mobileMetaCode
+                val platformMetaCode = if (isTvDevice || needsDualAbiApk) tvMetaCode else mobileMetaCode
                 val explicitCode = Regex("""versionCode\s*=\s*(\d+)""", RegexOption.IGNORE_CASE)
                     .find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 val derivedFromTag = Regex("""v?\d+\.(\d+)""")
@@ -306,7 +319,7 @@ class RemoteConfigRepository {
                     .find(tag)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { it + 10 }
                     ?: return@use null
                 val versionName = tag.removePrefix("v").removePrefix("V").ifBlank { derivedCode.toString() }
-                val apkFileName = if (isTvDevice) {
+                val apkFileName = if (isTvDevice || needsDualAbiApk) {
                     "CineNova-TV-release.apk"
                 } else {
                     "CineNova-release.apk"
@@ -377,10 +390,11 @@ class RemoteConfigRepository {
             .ifBlank { obj.optString("latestVersionName", BuildConfig.VERSION_NAME).trim() }
             .ifBlank { BuildConfig.VERSION_NAME }
         val rawPlatformUrl = sanitizeHttpsUrl(obj.optString(platformUrlKey, ""))
+        val tvFallbackUrl = sanitizeHttpsUrl(obj.optString("tvUpdateUrl", ""))
         val genericUrl = sanitizeHttpsUrl(obj.optString("updateUrl", ""))
-        val resolvedUpdateUrl = if (isTvBuild) {
-            // Only use generic updateUrl on TV if it isn't a Mobile APK
-            rawPlatformUrl.ifBlank {
+        val resolvedUpdateUrl = if (isTvBuild || needsDualAbiApk) {
+            // Only use dual-ABI compatible APK on TV or 32-bit armeabi-v7a phones
+            tvFallbackUrl.ifBlank {
                 genericUrl.takeUnless {
                     it.contains("-Mobile", ignoreCase = true) ||
                         it.contains("CineNova-release.apk", ignoreCase = true)
@@ -534,18 +548,19 @@ class RemoteConfigRepository {
         val remoteSource = remoteString("default_source")?.lowercase()?.takeIf {
             it in setOf("all", "moviebox", "movielinkbd")
         }
-        val platformCodeKey = if (isTvDevice) "tv_latest_version_code" else "mobile_latest_version_code"
-        val platformNameKey = if (isTvDevice) "tv_latest_version_name" else "mobile_latest_version_name"
-        val platformUrlKey = if (isTvDevice) "tv_update_url" else "mobile_update_url"
+        val preferDualAbi = isTvDevice || needsDualAbiApk
+        val platformCodeKey = if (preferDualAbi) "tv_latest_version_code" else "mobile_latest_version_code"
+        val platformNameKey = if (preferDualAbi) "tv_latest_version_name" else "mobile_latest_version_name"
+        val platformUrlKey = if (preferDualAbi) "tv_update_url" else "mobile_update_url"
 
         val remoteLatestCode = remoteInt(platformCodeKey)
-            ?: if (isTvDevice) base.latestVersionCode else (remoteInt("latest_version_code") ?: base.latestVersionCode)
+            ?: if (preferDualAbi) base.latestVersionCode else (remoteInt("latest_version_code") ?: base.latestVersionCode)
         val remoteLatestName = remoteString(platformNameKey)
-            ?: if (isTvDevice) base.latestVersionName else (remoteString("latest_version_name") ?: base.latestVersionName)
+            ?: if (preferDualAbi) base.latestVersionName else (remoteString("latest_version_name") ?: base.latestVersionName)
         val remoteUpdateUrl = remoteString(platformUrlKey)?.let(::sanitizeHttpsUrl)?.ifBlank { null }
             ?: remoteString("update_url")?.let(::sanitizeHttpsUrl)?.ifBlank { null }?.takeUnless { candidate ->
-                // Never allow a generic Mobile update_url from Firebase RC to overwrite a TV APK URL
-                isTvDevice && (
+                // Never allow an arm64-only Mobile update_url from Firebase RC to overwrite a dual-ABI APK URL
+                preferDualAbi && (
                     candidate.contains("-Mobile", ignoreCase = true) ||
                         candidate.contains("CineNova-release.apk", ignoreCase = true) ||
                         (base.updateUrl.contains("-TV", ignoreCase = true) && !candidate.contains("-TV", ignoreCase = true))

@@ -203,18 +203,22 @@ class MainActivity : ComponentActivity() {
                 sharedImageLoader?.let { return@synchronized it }
                 val appCtx = context.applicationContext
                 val isTv = appCtx.isAndroidTvDevice()
+                val isLowRam = runCatching {
+                    val am = appCtx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+                    am?.isLowRamDevice == true
+                }.getOrDefault(false)
                 val imageOkHttp = OkHttpClient.Builder()
                     .dispatcher(
                         Dispatcher().apply {
-                            maxRequests = if (isTv) 16 else 32
-                            maxRequestsPerHost = if (isTv) 8 else 12
+                            maxRequests = if (isLowRam) 8 else if (isTv) 20 else 32
+                            maxRequestsPerHost = if (isLowRam) 4 else if (isTv) 8 else 12
                         }
                     )
                     .connectionPool(com.example.data.remote.CineNovaNetworkEngine.sharedConnectionPool)
                     .dns(com.example.data.remote.CineNovaNetworkEngine.dohDns)
                     .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-                    .connectTimeout(4, TimeUnit.SECONDS)
-                    .readTimeout(8, TimeUnit.SECONDS)
+                    .connectTimeout(6, TimeUnit.SECONDS)
+                    .readTimeout(10, TimeUnit.SECONDS)
                     .retryOnConnectionFailure(true)
                     .addInterceptor { chain ->
                         val orig = chain.request()
@@ -246,16 +250,16 @@ class MainActivity : ComponentActivity() {
                 ImageLoader.Builder(appCtx)
                     .okHttpClient(imageOkHttp)
                     .allowRgb565(true)
-                    .allowHardware(true)
+                    .allowHardware(!isLowRam)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            .maxSizePercent(if (isTv) 0.20 else 0.26)
+                            .maxSizePercent(if (isLowRam) 0.14 else if (isTv) 0.22 else 0.26)
                             .build()
                     }
                     .diskCache {
                         DiskCache.Builder()
                             .directory(appCtx.cacheDir.resolve("cinedor_image_cache"))
-                            .maxSizeBytes(if (isTv) 140L * 1024L * 1024L else 220L * 1024L * 1024L)
+                            .maxSizeBytes(if (isLowRam) 80L * 1024L * 1024L else if (isTv) 160L * 1024L * 1024L else 220L * 1024L * 1024L)
                             .build()
                     }
                     .respectCacheHeaders(false)
@@ -440,6 +444,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            runCatching {
+                sharedImageLoader?.memoryCache?.clear()
+            }
+        }
+    }
+
     override fun onDestroy() {
         PipPlaybackBridge.onPlaybackStateChanged = null
         if (pipReceiverRegistered) {
@@ -532,10 +545,7 @@ fun CinedorMainShell(
     }
     val shellContext = LocalContext.current
     val isTvDevice = remember(shellContext) { shellContext.isAndroidTvDevice() }
-    var showLaunchSplash by rememberSaveable { mutableStateOf(!isTvDevice) }
-    LaunchedEffect(isTvDevice) {
-        if (isTvDevice) onSplashFinished()
-    }
+    var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
     var showSecretControl by remember { mutableStateOf(false) }
     var bypassMaintenanceForOffline by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -687,11 +697,15 @@ fun CinedorMainShell(
                     onTranslateCaptionToBangla = { track ->
                         viewModel.translateCaptionToBangla(subtitleContext, track)
                     },
+                    onTranslateToLanguage = { lang ->
+                        viewModel.translateCaptionToLanguage(subtitleContext, lang)
+                    },
                     onTranslateMovieToBangla = {
                         viewModel.translateBestAvailableToBangla(subtitleContext)
                     },
                     onSelectDub = { viewModel.switchDubLanguage(it) },
                     onDownloadStream = { viewModel.startOfflineDownload(it) },
+                    onDownloadAllEpisodes = { viewModel.downloadAllSeasonEpisodes() },
                     onPlayOffline = { viewModel.openOfflineDownload(it) },
                     onViewDownloads = {
                         viewModel.closeDetail()
@@ -914,7 +928,8 @@ fun CinedorMainShell(
                                 onDeleteDownload = { viewModel.deleteOfflineDownload(it) },
                                 onClearAllDownloads = { viewModel.clearAllDownloads() },
                                 onExploreClick = { currentTab = CinedorTab.EXPLORE },
-                                onOpenMedia = { viewModel.openMediaDetail(it) }
+                                onOpenMedia = { viewModel.openMediaDetail(it) },
+                                onSaveToGallery = { viewModel.exportDownloadToGallery(it) }
                             )
 
                             CinedorTab.ME -> LibraryProfileScreen(

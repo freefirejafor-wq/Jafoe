@@ -45,20 +45,31 @@ internal object DolbyAudioEngine {
         audioSessionId: Int,
         profile: DolbyAudioProfile,
         boostLevel: AudioBoostLevel,
+        isTvOrLowRam: Boolean = false,
     ): SessionHandle {
-        val loudness = runCatching {
-            LoudnessEnhancer(audioSessionId).apply {
-                if (boostLevel != AudioBoostLevel.OFF) {
-                    setTargetGain(boostLevel.gainMb)
-                    enabled = true
-                } else {
-                    enabled = false
-                }
-            }
-        }.getOrNull()
+        if (profile == DolbyAudioProfile.OFF && boostLevel == AudioBoostLevel.OFF) {
+            return SessionHandle(null, null, null, null, null)
+        }
 
-        val dynamics = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-            (profile != DolbyAudioProfile.OFF || boostLevel != AudioBoostLevel.OFF)
+        val loudness = if (boostLevel != AudioBoostLevel.OFF) {
+            runCatching {
+                val le = LoudnessEnhancer(audioSessionId)
+                try {
+                    le.setTargetGain(boostLevel.gainMb)
+                    le.enabled = true
+                    le
+                } catch (t: Throwable) {
+                    runCatching { le.release() }
+                    null
+                }
+            }.getOrNull()
+        } else {
+            null
+        }
+
+        // DynamicsProcessing frequently mutes audio or crashes AudioFlinger on Android TVs / low-RAM OEMs.
+        val dynamics = if (!isTvOrLowRam && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            profile != DolbyAudioProfile.OFF
         ) {
             runCatching { createDynamicsProcessing(audioSessionId, profile, boostLevel) }.getOrNull()
         } else {
@@ -72,43 +83,60 @@ internal object DolbyAudioEngine {
             null
         }
 
-        val virtualizerStrength: Short = when (profile) {
-            DolbyAudioProfile.OFF -> 0
-            DolbyAudioProfile.DOLBY_CINEMA -> 820
-            DolbyAudioProfile.DOLBY_ATMOS -> 960
-            DolbyAudioProfile.VOICE_CLARITY -> 380
-            DolbyAudioProfile.BASS_BOOST -> 640
+        val virtualizerStrength: Short = if (isTvOrLowRam) {
+            0
+        } else {
+            when (profile) {
+                DolbyAudioProfile.OFF -> 0
+                DolbyAudioProfile.DOLBY_CINEMA -> 720
+                DolbyAudioProfile.DOLBY_ATMOS -> 860
+                DolbyAudioProfile.VOICE_CLARITY -> 340
+                DolbyAudioProfile.BASS_BOOST -> 560
+            }
         }
 
         val virtualizer = if (virtualizerStrength > 0) {
             runCatching {
-                Virtualizer(0, audioSessionId).apply {
-                    if (strengthSupported) {
-                        setStrength(virtualizerStrength)
+                val virt = Virtualizer(0, audioSessionId)
+                try {
+                    if (virt.strengthSupported) {
+                        virt.setStrength(virtualizerStrength)
                     }
-                    runCatching { forceVirtualizationMode(Virtualizer.VIRTUALIZATION_MODE_AUTO) }
-                    enabled = true
+                    virt.enabled = true
+                    virt
+                } catch (t: Throwable) {
+                    runCatching { virt.release() }
+                    null
                 }
             }.getOrNull()
         } else {
             null
         }
 
-        val bassStrength: Short = when (profile) {
-            DolbyAudioProfile.OFF -> 0
-            DolbyAudioProfile.DOLBY_CINEMA -> 460
-            DolbyAudioProfile.DOLBY_ATMOS -> 520
-            DolbyAudioProfile.VOICE_CLARITY -> 0
-            DolbyAudioProfile.BASS_BOOST -> 860
+        val bassStrength: Short = if (isTvOrLowRam) {
+            0
+        } else {
+            when (profile) {
+                DolbyAudioProfile.OFF -> 0
+                DolbyAudioProfile.DOLBY_CINEMA -> 420
+                DolbyAudioProfile.DOLBY_ATMOS -> 480
+                DolbyAudioProfile.VOICE_CLARITY -> 0
+                DolbyAudioProfile.BASS_BOOST -> 780
+            }
         }
 
         val bassBoost = if (bassStrength > 0) {
             runCatching {
-                BassBoost(0, audioSessionId).apply {
-                    if (strengthSupported) {
-                        setStrength(bassStrength)
+                val bb = BassBoost(0, audioSessionId)
+                try {
+                    if (bb.strengthSupported) {
+                        bb.setStrength(bassStrength)
                     }
-                    enabled = true
+                    bb.enabled = true
+                    bb
+                } catch (t: Throwable) {
+                    runCatching { bb.release() }
+                    null
                 }
             }.getOrNull()
         } else {

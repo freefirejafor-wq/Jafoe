@@ -54,7 +54,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -112,6 +114,9 @@ import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassPillSurface
 import com.example.ui.theme.GlassSoftRim
+import com.example.ui.theme.MidnightCanvasDeep
+import com.example.ui.theme.MidnightGlowCrimson
+import com.example.ui.theme.MidnightGlowTop
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianCard
@@ -325,51 +330,62 @@ fun HomeScreen(
     val effectiveSectionOrder = remember(remoteConfig?.homeLayoutOrder, remoteConfig?.hiddenHomeSections) {
         val configured = remoteConfig?.homeLayoutOrder.orEmpty()
         val hidden = remoteConfig?.hiddenHomeSections.orEmpty()
-        val baseOrder = listOf("featured", "new2026") + configured + RemoteAppConfig.DEFAULT_HOME_LAYOUT_ORDER
+        // Always keep Browse Genres right after New Releases 2026 even if remote config sends legacy ordering.
+        val baseOrder = listOf("featured", "new2026", "genres") + configured + RemoteAppConfig.DEFAULT_HOME_LAYOUT_ORDER
         baseOrder
             .distinct()
             .filterNot { it in hidden || it == "sports" }
     }
+    var ambientBackdropUrl by remember { mutableStateOf("") }
+    val openMediaWithBackdrop: (MediaItem) -> Unit = remember(onOpenMedia) {
+        { item ->
+            val bg = item.backdropUrl.ifBlank { item.posterUrl }.trim()
+            if (bg.isNotBlank()) ambientBackdropUrl = bg
+            onOpenMedia(item)
+        }
+    }
     val isFullHomeWithHero = homeState.selectedTab == "All" &&
         (homeState.feedState is UiState.Loading || heroBanners.isNotEmpty())
     LaunchedEffect(successFeed, heroBanners, isTvDevice) {
-        if (isTvDevice) return@LaunchedEffect
         val feed = successFeed ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(250L)
+        kotlinx.coroutines.delay(if (isTvDevice) 350L else 250L)
         val loader = Coil.imageLoader(context)
-        heroBanners.take(1).forEach { banner ->
-            val heroUrl = banner.backdropUrl.ifBlank { banner.posterUrl }.trim()
-            if (heroUrl.isNotBlank()) {
-                loader.enqueue(
-                    ImageRequest.Builder(context)
-                        .data(heroUrl)
-                        .memoryCacheKey(heroUrl)
-                        .diskCacheKey(heroUrl)
-                        .size(1080, 640)
-                        .precision(Precision.AUTOMATIC)
-                        .allowRgb565(true)
-                        .allowHardware(true)
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .build()
-                )
+        if (!isTvDevice) {
+            heroBanners.take(1).forEach { banner ->
+                val heroUrl = banner.backdropUrl.ifBlank { banner.posterUrl }.trim()
+                if (heroUrl.isNotBlank()) {
+                    loader.enqueue(
+                        ImageRequest.Builder(context)
+                            .data(heroUrl)
+                            .memoryCacheKey("$heroUrl@1080x640")
+                            .diskCacheKey(heroUrl)
+                            .size(1080, 640)
+                            .precision(Precision.INEXACT)
+                            .allowRgb565(true)
+                            .allowHardware(true)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.ENABLED)
+                            .build()
+                    )
+                }
             }
         }
+        val pw = if (isTvDevice) 260 else 320
+        val ph = if (isTvDevice) 390 else 480
         val firstVisiblePosters = (feed.trendingItems + feed.sections.flatMap { it.items })
             .distinctBy { it.posterUrl }
-            .take(6)
+            .take(if (isTvDevice) 8 else 6)
         firstVisiblePosters.forEach { posterItem ->
             val url = posterItem.posterUrl.ifBlank { posterItem.backdropUrl }.trim()
             if (url.isNotBlank()) {
                 loader.enqueue(
                     ImageRequest.Builder(context)
                         .data(url)
-                        .memoryCacheKey(url)
+                        .memoryCacheKey("$url@${pw}x${ph}")
                         .diskCacheKey(url)
-                        .size(320, 480)
-                        .precision(Precision.AUTOMATIC)
+                        .size(pw, ph)
+                        .precision(Precision.INEXACT)
                         .allowRgb565(true)
-                        .allowHardware(true)
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .build()
@@ -623,8 +639,64 @@ fun HomeScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianBackground)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to MidnightGlowTop,
+                    0.38f to ObsidianBackground,
+                    1.0f to MidnightCanvasDeep
+                )
+            )
     ) {
+        // Subtle atmospheric cinema glow behind the whole Home screen
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.0f to MidnightGlowCrimson.copy(alpha = 0.55f),
+                            0.60f to Color.Transparent
+                        ),
+                        radius = 960f
+                    )
+                )
+        )
+
+        // Dynamic selected/active movie backdrop behind Home canvas
+        val effectiveAmbientUrl = ambientBackdropUrl.ifBlank {
+            heroBanners.firstOrNull()?.let { it.backdropUrl.ifBlank { it.posterUrl } }.orEmpty()
+        }
+        if (effectiveAmbientUrl.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(440.dp)
+                    .align(Alignment.TopCenter)
+            ) {
+                CinedorPosterImage(
+                    primaryUrl = effectiveAmbientUrl,
+                    title = "",
+                    showTitleOnError = false,
+                    targetWidthPx = 720,
+                    targetHeightPx = 420,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = 0.30f }
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to ObsidianBackground.copy(alpha = 0.25f),
+                                0.58f to ObsidianBackground.copy(alpha = 0.72f),
+                                1.0f to ObsidianBackground
+                            )
+                        )
+                )
+            }
+        }
+
         PullToRefreshBox(
             isRefreshing = isPullRefreshing,
             onRefresh = {
@@ -637,9 +709,9 @@ fun HomeScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (!isFullHomeWithHero) Modifier.statusBarsPadding() else Modifier),
+                .statusBarsPadding(),
             contentPadding = PaddingValues(
-                top = if (isFullHomeWithHero) 0.dp else 104.dp,
+                top = 98.dp,
                 bottom = 108.dp
             )
         ) {
@@ -750,7 +822,7 @@ fun HomeScreen(
                                                 item = item,
                                                 isReminded = reminderIds.contains(item.id) || reminderIds.contains(docId),
                                                 onToggleReminder = { onToggleReminder(item) },
-                                                onClick = { onOpenMedia(item) },
+                                                onClick = { openMediaWithBackdrop(item) },
                                                 cardWidth = null,
                                                 modifier = Modifier
                                                     .weight(1f)
@@ -828,7 +900,7 @@ fun HomeScreen(
                                             PosterCard(
                                                 item = media,
                                                 showNewBadge = media.releaseYearRank() >= 2026,
-                                                onClick = { onOpenMedia(media) },
+                                                onClick = { openMediaWithBackdrop(media) },
                                                 cardWidth = null,
                                                 modifier = Modifier
                                                     .weight(1f)
@@ -907,9 +979,15 @@ fun HomeScreen(
                                     HeroBannerCarousel(
                                         banners = heroBanners,
                                         watchlistIds = watchlistIds,
-                                        onPlayClick = onOpenMedia,
+                                        onPlayClick = { item ->
+                                            ambientBackdropUrl = item.backdropUrl.ifBlank { item.posterUrl }
+                                            openMediaWithBackdrop(item)
+                                        },
                                         onToggleWatchlist = onToggleWatchlist,
-                                        onActiveBannerSettled = onPrewarmMedia,
+                                        onActiveBannerSettled = { item ->
+                                            ambientBackdropUrl = item.backdropUrl.ifBlank { item.posterUrl }
+                                            onPrewarmMedia(item)
+                                        },
                                         playButtonFocusRequester = if (isTvDevice) firstContentFocusRequester else null,
                                         upFocusRequester = if (isTvDevice) categoryBarFocusRequester else null
                                     )
@@ -977,7 +1055,7 @@ fun HomeScreen(
                                             PosterCard(
                                                 item = wl.toMediaItem(),
                                                 highlightRating = wl.rating.isNotBlank(),
-                                                onClick = { onOpenMedia(wl.toMediaItem()) }
+                                                onClick = { openMediaWithBackdrop(wl.toMediaItem()) }
                                             )
                                         }
                                     }
@@ -1014,7 +1092,7 @@ fun HomeScreen(
                                                         PosterCard(
                                                             item = item,
                                                             highlightRating = item.rating.isNotBlank(),
-                                                            onClick = { onOpenMedia(item) }
+                                                            onClick = { openMediaWithBackdrop(item) }
                                                         )
                                                     }
                                                 }
@@ -1067,7 +1145,7 @@ fun HomeScreen(
                                                     PosterCard(
                                                         item = item,
                                                         showNewBadge = item.year == "2026" || homeState.updates24h.any { it.id == item.id },
-                                                        onClick = { onOpenMedia(item) }
+                                                        onClick = { openMediaWithBackdrop(item) }
                                                     )
                                                 }
                                             }
@@ -1111,7 +1189,7 @@ fun HomeScreen(
                                                         PosterCard(
                                                             item = item,
                                                             rankNumber = idx + 1,
-                                                            onClick = { onOpenMedia(item) }
+                                                            onClick = { openMediaWithBackdrop(item) }
                                                         )
                                                     }
                                                 }
@@ -1147,7 +1225,7 @@ fun HomeScreen(
                                                         item = item,
                                                         showNewBadge = item.year == "2026",
                                                         highlightRating = (item.rating.toDoubleOrNull() ?: 0.0) >= 7.0,
-                                                        onClick = { onOpenMedia(item) }
+                                                        onClick = { openMediaWithBackdrop(item) }
                                                     )
                                                 }
                                             }
@@ -1177,7 +1255,7 @@ fun HomeScreen(
                                                     PosterCard(
                                                         item = item,
                                                         highlightRating = true,
-                                                        onClick = { onOpenMedia(item) }
+                                                        onClick = { openMediaWithBackdrop(item) }
                                                     )
                                                 }
                                             }
@@ -1221,7 +1299,7 @@ fun HomeScreen(
                                                         PosterCard(
                                                             item = item,
                                                             rankNumber = idx + 1,
-                                                            onClick = { onOpenMedia(item) }
+                                                            onClick = { openMediaWithBackdrop(item) }
                                                         )
                                                     }
                                                 }
@@ -1237,7 +1315,7 @@ fun HomeScreen(
                                             EditorialSpotlightCard(
                                                 item = editorialSpotlightItem,
                                                 inWatchlist = spotSaved,
-                                                onPlayClick = { onOpenMedia(editorialSpotlightItem) },
+                                                onPlayClick = { openMediaWithBackdrop(editorialSpotlightItem) },
                                                 onToggleWatchlist = { onToggleWatchlist(editorialSpotlightItem) }
                                             )
                                             Spacer(modifier = Modifier.height(26.dp))
@@ -1264,7 +1342,7 @@ fun HomeScreen(
                                                     PosterCard(
                                                         item = item,
                                                         highlightRating = item.rating.isNotBlank(),
-                                                        onClick = { onOpenMedia(item) }
+                                                        onClick = { openMediaWithBackdrop(item) }
                                                     )
                                                 }
                                             }
@@ -1442,7 +1520,7 @@ fun HomeScreen(
                                                     PosterCard(
                                                         item = item,
                                                         rankNumber = if (section.isRanked && idx < 10) idx + 1 else null,
-                                                        onClick = { onOpenMedia(item) }
+                                                        onClick = { openMediaWithBackdrop(item) }
                                                     )
                                                 }
                                             }
@@ -1471,7 +1549,7 @@ fun HomeScreen(
                                                         item = item,
                                                         isReminded = reminderIds.contains(item.id) || reminderIds.contains(docId),
                                                         onToggleReminder = { onToggleReminder(item) },
-                                                        onClick = { onOpenMedia(item) }
+                                                        onClick = { openMediaWithBackdrop(item) }
                                                     )
                                                 }
                                             }
@@ -1503,7 +1581,7 @@ fun HomeScreen(
                                                     rowItems.forEach { media ->
                                                         PosterCard(
                                                             item = media,
-                                                            onClick = { onOpenMedia(media) },
+                                                            onClick = { openMediaWithBackdrop(media) },
                                                             cardWidth = null,
                                                             modifier = Modifier.weight(1f)
                                                         )
@@ -1612,16 +1690,23 @@ private fun FloatingHomeTopBar(
     }
     val showSolidHeader = !isFullHomeWithHero || isScrolled
 
-    val searchPillShape = RoundedCornerShape(22.dp)
+    val searchPillShape = RoundedCornerShape(19.dp)
     val tabChipShape = RoundedCornerShape(50)
     val headerBgModifier = if (showSolidHeader) {
-        Modifier.background(ObsidianBackground.copy(alpha = 0.96f))
+        Modifier.background(
+            Brush.verticalGradient(
+                listOf(
+                    MidnightGlowTop.copy(alpha = 0.97f),
+                    ObsidianBackground.copy(alpha = 0.97f)
+                )
+            )
+        )
     } else {
         Modifier.background(
             Brush.verticalGradient(
                 colorStops = arrayOf(
-                    0.0f to ObsidianBackground.copy(alpha = 0.82f),
-                    0.60f to ObsidianBackground.copy(alpha = 0.42f),
+                    0.0f to MidnightGlowTop.copy(alpha = 0.94f),
+                    0.75f to ObsidianBackground.copy(alpha = 0.86f),
                     1.0f to Color.Transparent
                 )
             )
@@ -1633,7 +1718,7 @@ private fun FloatingHomeTopBar(
             .fillMaxWidth()
             .then(headerBgModifier)
             .statusBarsPadding()
-            .padding(top = 8.dp, bottom = 6.dp)
+            .padding(top = 6.dp, bottom = 8.dp)
     ) {
         Row(
             modifier = Modifier
@@ -1645,46 +1730,51 @@ private fun FloatingHomeTopBar(
             // Minimal Editorial Brand Mark
             Box(
                 modifier = Modifier
-                    .height(42.dp)
+                    .height(38.dp)
                     .testTag("source_switcher_chip"),
                 contentAlignment = Alignment.Center
             ) {
                 CineNovaBrandMark(
-                    size = 36.dp,
+                    size = 34.dp,
                     cornerRadius = 10.dp
                 )
             }
 
-            // Modern frosted glass search pill with localized placeholder + cinema-red Search action
+            // Sleek Midnight Sapphire frosted search pill with compact CinemaRed search orb
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(42.dp)
+                    .height(38.dp)
                     .focusProperties {
                         down = categoryBarFocusRequester
                         if (isTvDevice) {
                             up = FocusRequester.Cancel
                         }
                     }
+                    .shadow(
+                        elevation = 6.dp,
+                        shape = searchPillShape,
+                        ambientColor = Color.Black.copy(alpha = 0.55f),
+                        spotColor = MidnightGlowTop
+                    )
                     .tvFocusHighlight(searchPillShape, PureWhite)
                     .cinemaClickable(shape = searchPillShape, pressedScale = 0.98f, onClick = onOpenSearch)
                     .clip(searchPillShape)
                     .background(
                         brush = Brush.verticalGradient(
-                            colors = if (showSolidHeader) {
-                                listOf(Color(0xFF101010), Color(0xFF090909))
-                            } else {
-                                listOf(Color(0xD90D0D0D), Color(0xB8060606))
-                            }
+                            colors = listOf(
+                                Color(0xFF28365A),
+                                Color(0xFF161F36)
+                            )
                         ),
                         shape = searchPillShape
                     )
                     .border(
-                        width = 0.8.dp,
+                        width = 0.9.dp,
                         brush = Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = if (showSolidHeader) 0.16f else 0.30f),
-                                Color.White.copy(alpha = if (showSolidHeader) 0.05f else 0.08f)
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.28f),
+                                Color.White.copy(alpha = 0.06f)
                             )
                         ),
                         shape = searchPillShape
@@ -1695,20 +1785,13 @@ private fun FloatingHomeTopBar(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 13.dp, end = 6.dp),
+                        .padding(start = 13.dp, end = 5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = stringResource(R.string.search_action),
-                        tint = if (showSolidHeader) TextSecondary else PureWhite.copy(alpha = 0.88f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = stringResource(R.string.search_placeholder),
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                        color = if (showSolidHeader) TextSecondary else PureWhite.copy(alpha = 0.80f),
+                        color = TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -1716,27 +1799,23 @@ private fun FloatingHomeTopBar(
                     Spacer(modifier = Modifier.width(6.dp))
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(CinemaRed)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(CinemaRed),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = stringResource(R.string.search_action),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.5.sp,
-                                letterSpacing = 0.1.sp
-                            ),
-                            color = PureWhite,
-                            maxLines = 1
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = stringResource(R.string.search_action),
+                            tint = PureWhite,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         // Modern frosted pill category rail with crisp white active capsule
         LazyRow(
@@ -1753,13 +1832,18 @@ private fun FloatingHomeTopBar(
                 val isAdultTab = tabKey == "18+"
                 val label = stringResource(labelRes)
                 val isAnchorTab = selected || (tabs.none { it.first == selectedTab } && idx == 0)
-                val chipBg by animateColorAsState(
-                    targetValue = if (selected) PureWhite else Color.White.copy(alpha = 0.07f),
+                val chipTopBg by animateColorAsState(
+                    targetValue = if (selected) Color(0xFFFFFFFF) else Color(0xFF2D3D64),
                     animationSpec = tween(durationMillis = 180),
-                    label = "home_chip_bg_$tabKey"
+                    label = "home_chip_top_$tabKey"
+                )
+                val chipBottomBg by animateColorAsState(
+                    targetValue = if (selected) Color(0xFFD5E1FA) else Color(0xFF162038),
+                    animationSpec = tween(durationMillis = 180),
+                    label = "home_chip_bot_$tabKey"
                 )
                 val chipContent by animateColorAsState(
-                    targetValue = if (selected) Color(0xFF080808) else PureWhite.copy(alpha = 0.80f),
+                    targetValue = if (selected) Color(0xFF0A1122) else PureWhite.copy(alpha = 0.90f),
                     animationSpec = tween(durationMillis = 180),
                     label = "home_chip_fg_$tabKey"
                 )
@@ -1771,20 +1855,39 @@ private fun FloatingHomeTopBar(
                                 down = firstContentFocusRequester
                             }
                         }
+                        .shadow(
+                            elevation = if (selected) 8.dp else 4.dp,
+                            shape = tabChipShape,
+                            ambientColor = if (selected) CinemaRed.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.5f),
+                            spotColor = if (selected) CinemaRed.copy(alpha = 0.45f) else Color.Black.copy(alpha = 0.6f)
+                        )
                         .tvFocusHighlight(tabChipShape, PureWhite)
-                        .cinemaClickable(shape = tabChipShape, pressedScale = 0.94f) {
+                        .cinemaClickable(shape = tabChipShape, pressedScale = 0.91f) {
                             onSelectTab(tabKey)
                         }
                         .clip(tabChipShape)
-                        .background(chipBg, tabChipShape)
-                        .then(
-                            if (selected) {
-                                Modifier
-                            } else {
-                                Modifier.border(0.6.dp, Color.White.copy(alpha = 0.10f), tabChipShape)
-                            }
+                        .background(
+                            brush = Brush.verticalGradient(listOf(chipTopBg, chipBottomBg)),
+                            shape = tabChipShape
                         )
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .border(
+                            width = if (selected) 1.dp else 0.8.dp,
+                            brush = Brush.verticalGradient(
+                                if (selected) {
+                                    listOf(
+                                        Color.White,
+                                        Color(0xFFAEC5F7).copy(alpha = 0.72f)
+                                    )
+                                } else {
+                                    listOf(
+                                        Color.White.copy(alpha = 0.28f),
+                                        Color.White.copy(alpha = 0.04f)
+                                    )
+                                }
+                            ),
+                            shape = tabChipShape
+                        )
+                        .padding(horizontal = 14.dp, vertical = 6.5.dp)
                         .testTag("home_tab_${tabKey.lowercase().replace(" ", "_")}"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1909,38 +2012,57 @@ private fun ContinueWatchingHomeCard(
     val progress = entry.progressFraction.coerceIn(0f, 1f)
     val isSeries = entry.mediaType != MediaCategoryType.MOVIE.wireValue ||
         entry.season > 1 || entry.episode > 1
+    val timeStamp = remember(entry.positionMs) { formatPlayerTime(entry.positionMs) }
     val resumeLabel = buildString {
         if (isSeries) {
             append("S${entry.season.coerceAtLeast(1)} E${entry.episode.coerceAtLeast(1)} • ")
         }
-        append(formatPlayerTime(entry.positionMs))
-        if (entry.durationMs > 0L) {
-            append(" / ${formatPlayerTime(entry.durationMs)}")
-        }
+        append(timeStamp)
     }
 
-    val cwCardShape = RoundedCornerShape(16.dp)
+    val cwCardShape = RoundedCornerShape(14.dp)
+    val cwBorderBrush = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = 0.24f),
+            Color.White.copy(alpha = 0.05f)
+        )
+    )
     Column(
         modifier = modifier
-            .width(218.dp)
+            .width(164.dp)
+            .shadow(
+                elevation = 5.dp,
+                shape = cwCardShape,
+                ambientColor = Color.Black,
+                spotColor = Color(0xFF0B1530)
+            )
             .tvFocusHighlight(cwCardShape, PureWhite)
             .cinemaClickable(shape = cwCardShape, pressedScale = 0.96f, onClick = onClick)
-            .background(ObsidianCard, cwCardShape)
-            .border(0.75.dp, GlassSoftRim, cwCardShape)
+            .clip(cwCardShape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF1A2540),
+                        Color(0xFF121A2E)
+                    )
+                ),
+                cwCardShape
+            )
+            .border(0.75.dp, cwBorderBrush, cwCardShape)
             .testTag("continue_watching_card_${entry.id}")
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
+                .height(92.dp)
                 .background(ObsidianSurfaceVariant)
         ) {
             CinedorPosterImage(
                 primaryUrl = entry.posterUrl,
                 fallbackUrl = entry.posterUrl,
                 title = entry.title,
-                targetWidthPx = 480,
-                targetHeightPx = 270,
+                targetWidthPx = 380,
+                targetHeightPx = 214,
                 modifier = Modifier.fillMaxSize()
             )
             Box(
@@ -1949,82 +2071,88 @@ private fun ContinueWatchingHomeCard(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color.Black.copy(alpha = 0.14f),
-                                Color.Black.copy(alpha = 0.74f)
+                                Color.Black.copy(alpha = 0.06f),
+                                Color.Black.copy(alpha = 0.60f)
                             )
                         )
                     )
             )
-            // Flagship Frosted Pure-White Play Orb
+            // Compact frosted dark glass play pill so faces remain visible
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(40.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
-                    .background(PureWhite.copy(alpha = 0.94f)),
+                    .background(Color(0x9E0B1224))
+                    .border(0.8.dp, Color.White.copy(alpha = 0.42f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = "Resume ${entry.title}",
-                    tint = OnPureWhite,
-                    modifier = Modifier.size(24.dp)
+                    tint = PureWhite,
+                    modifier = Modifier.size(16.dp)
                 )
             }
-            // Saved Resume Time Pill
+            // Tiny bottom-right resume timestamp pill
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 8.dp, bottom = 9.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.Black.copy(alpha = 0.76f))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 7.dp, vertical = 2.5.dp)
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 6.dp, bottom = 6.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color(0xC2090F1E))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(5.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
             ) {
                 Text(
                     text = resumeLabel,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
+                        fontSize = 9.sp,
+                        lineHeight = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         fontFeatureSettings = "tnum"
                     ),
-                    color = PureWhite,
+                    color = PureWhite.copy(alpha = 0.94f),
                     maxLines = 1
                 )
             }
-            // Crisp High-Contrast Progress Track
+            // Slim Electric Sapphire progress track
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(3.5.dp)
-                    .background(Color.White.copy(alpha = 0.22f))
+                    .height(2.5.dp)
+                    .background(Color.White.copy(alpha = 0.18f))
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(progress.coerceAtLeast(0.06f))
-                        .height(3.5.dp)
-                        .background(PureWhite)
+                        .height(2.5.dp)
+                        .background(CinemaRed)
                 )
             }
         }
         Column(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp)
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
         ) {
             Text(
                 text = entry.title,
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
+                    fontSize = 12.5.sp,
+                    lineHeight = 15.sp
                 ),
                 color = TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(1.dp))
             Text(
-                text = if (entry.positionMs > 5_000L) "Resume from ${formatPlayerTime(entry.positionMs)}" else "Watch again",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                text = if (entry.positionMs > 5_000L) "Resume • $timeStamp" else "Watch again",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp
+                ),
                 color = TextMuted,
                 maxLines = 1
             )

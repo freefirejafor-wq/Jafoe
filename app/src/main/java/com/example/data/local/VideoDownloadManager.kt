@@ -3,13 +3,16 @@ package com.example.data.local
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.provider.MediaStore
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -20,6 +23,7 @@ import com.example.data.remote.CinePulseApiClient
 import com.example.data.remote.MovieBoxDirectClient
 import com.example.ui.components.edgePopMediaOkHttpClient
 import com.example.ui.components.h2MediaOkHttpClient
+import com.example.ui.components.isAndroidTvDevice
 import com.example.ui.components.sharedMediaOkHttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -126,7 +130,13 @@ class VideoDownloadManager(
         }
     }
 
-    private fun postDownloadFinishedNotification(downloadId: String, title: String, succeeded: Boolean, detail: String = "") {
+    private fun postDownloadFinishedNotification(
+        downloadId: String,
+        title: String,
+        succeeded: Boolean,
+        detail: String = "",
+        savedToGallery: Boolean = false
+    ) {
         if (!canPostNotifications()) return
         runCatching {
             val builder = NotificationCompat.Builder(appContext, DOWNLOAD_CHANNEL_ID)
@@ -136,8 +146,11 @@ class VideoDownloadManager(
                 )
                 .setContentTitle(title)
                 .setContentText(
-                    if (succeeded) "Saved for offline playback in Vault"
-                    else detail.ifBlank { "Download failed" }
+                    when {
+                        succeeded && savedToGallery -> "Saved to Gallery (Movies/CineNova) & Vault"
+                        succeeded -> "Saved for offline playback in Vault"
+                        else -> detail.ifBlank { "Download failed" }
+                    }
                 )
                 .setAutoCancel(true)
                 .setOngoing(false)
@@ -498,6 +511,18 @@ class VideoDownloadManager(
                                 }
 
                                 val finalSize = finalFile.length().coerceAtLeast(downloaded)
+                                val isTv = runCatching { appContext.isAndroidTvDevice() }.getOrDefault(false)
+                                val savedToGallery = if (!isTv && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    saveFileToGallery(
+                                        sourceFile = finalFile,
+                                        title = record.title,
+                                        season = record.season,
+                                        episode = record.episode,
+                                        quality = record.quality
+                                    ).isSuccess
+                                } else {
+                                    false
+                                }
                                 repository.updateDownloadProgress(
                                     id = record.id,
                                     downloadedBytes = finalSize,
@@ -505,7 +530,12 @@ class VideoDownloadManager(
                                     status = DownloadStatus.COMPLETED,
                                     errorMessage = ""
                                 )
-                                postDownloadFinishedNotification(record.id, record.title, succeeded = true)
+                                postDownloadFinishedNotification(
+                                    downloadId = record.id,
+                                    title = record.title,
+                                    succeeded = true,
+                                    savedToGallery = savedToGallery
+                                )
                                 succeeded = true
                             }
                         } finally {
@@ -539,6 +569,91 @@ class VideoDownloadManager(
         }
 
         activeJobs[record.id] = job
+    }
+
+    /**
+     * Exports a completed offline download directly to the phone's public Gallery (Movies/CineNova)
+     * using zero-permission MediaStore on Android 10+ (Play Policy compliant).
+     */
+    fun exportDownloadToGallery(item: DownloadedMediaItem): Result<String> {
+        val file = File(item.localFilePath)
+        if (!file.exists() || file.length() <= 0L) {
+            return Result.failure(IllegalStateException("Video file not found on device."))
+        }
+        return saveFileToGallery(
+            sourceFile = file,
+            title = item.title,
+            season = item.season,
+            episode = item.episode,
+            quality = item.quality
+        )
+    }
+
+    private fun saveFileToGallery(
+        sourceFile: File,
+        title: String,
+        season: Int,
+        episode: Int,
+        quality: String
+    ): Result<String> {
+        val epSuffix = if (season > 0 && episode > 0) "_S${season}E${episode}" else ""
+        val qSuffix = quality.trim().takeIf { it.isNotBlank() }?.let { "_${it.replace(Regex("[^A-Za-z0-9]"), "")}" }.orEmpty()
+        val safeBase = title.replace(Regex("[^A-Za-z0-9._ -]"), "").trim().replace(Regex("\\s+"), "_").take(50).ifBlank { "CineNova_Video" }
+        val displayName = "${safeBase}${epSuffix}${qSuffix}.mp4"
+
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = appContext.contentResolver
+                val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val relPath = "${Environment.DIRECTORY_MOVIES}/CineNova"
+
+                // Avoid duplicate copies if user re-exports the exact same episode/quality
+                runCatching {
+                    resolver.delete(
+                        collection,
+                        "${MediaStore.Video.Media.DISPLAY_NAME}=? AND ${MediaStore.Video.Media.RELATIVE_PATH}=?",
+                        arrayOf(displayName, "$relPath/")
+                    )
+                }
+
+                val values = ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, relPath)
+                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(collection, values)
+                    ?: throw IllegalStateException("Could not create Gallery entry.")
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        sourceFile.inputStream().use { input ->
+                            input.copyTo(out, bufferSize = 64 * 1024)
+                        }
+                        out.flush()
+                    } ?: throw IllegalStateException("Could not write video to Gallery.")
+                    val publish = ContentValues().apply {
+                        put(MediaStore.Video.Media.IS_PENDING, 0)
+                    }
+                    resolver.update(uri, publish, null, null)
+                } catch (t: Throwable) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw t
+                }
+                "Movies/CineNova/$displayName"
+            } else {
+                val moviesDir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+                    "CineNova"
+                )
+                if (!moviesDir.exists() && !moviesDir.mkdirs()) {
+                    throw IllegalStateException("Gallery folder unavailable on Android 9 or below.")
+                }
+                val dest = File(moviesDir, displayName)
+                sourceFile.copyTo(dest, overwrite = true)
+                MediaScannerConnection.scanFile(appContext, arrayOf(dest.absolutePath), arrayOf("video/mp4"), null)
+                "Movies/CineNova/$displayName"
+            }
+        }
     }
 
     private companion object {

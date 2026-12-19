@@ -74,6 +74,10 @@ android {
     }
   }
   packaging {
+    jniLibs {
+      // Compress FFmpeg native .so libs inside the APK for a much smaller download size (supported on minSdk 24+)
+      useLegacyPackaging = true
+    }
     resources {
       excludes += setOf(
         "/META-INF/{AL2.0,LGPL2.1}",
@@ -82,12 +86,17 @@ android {
         "/META-INF/androidx/*/LICENSE*",
         "/META-INF/NOTICE*",
         "/META-INF/*.version",
+        "/META-INF/*.txt",
+        "/META-INF/*.kotlin_module",
         "/META-INF/CHANGES",
         "/META-INF/README*",
         "/META-INF/proguard/*",
         "/META-INF/maven/**",
         "/META-INF/gradle/**",
+        "/META-INF/com/**",
+        "/META-INF/services/javax.*",
         "/META-INF/INDEX.LIST",
+        "kotlin/**",
         "/*.properties",
         "DebugProbesKt.bin",
         "kotlin-tooling-metadata.json",

@@ -44,10 +44,10 @@ fun CineNovaBrandMark(
                         .clip(shape)
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color(0xFF1A1A1F), ObsidianSurface)
+                                listOf(Color(0xFF1F2D4F), Color(0xFF0E1528))
                             )
                         )
-                        .border(0.75.dp, GlassHairline, shape)
+                        .border(0.8.dp, Color.White.copy(alpha = 0.28f), shape)
                 } else {
                     Modifier
                 }
@@ -64,12 +64,12 @@ fun CineNovaBrandMark(
             val pillarW = innerW * 0.28f
 
             val backBrush = Brush.verticalGradient(
-                colors = listOf(CinemaRedDark, Color(0xFF7A040A)),
+                colors = listOf(CinemaRedDark, Color(0xFF153278)),
                 startY = padY,
                 endY = padY + innerH
             )
             val frontBrush = Brush.linearGradient(
-                colors = listOf(Color(0xFFFF2631), CinemaRed, CinemaRedDark),
+                colors = listOf(Color(0xFF82B6FF), CinemaRed, CinemaRedDark),
                 start = Offset(padX, padY),
                 end = Offset(padX + innerW, padY + innerH)
             )

@@ -76,6 +76,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -110,6 +112,8 @@ import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassPillSurface
 import com.example.ui.theme.GlassSoftRim
+import com.example.ui.theme.MidnightCanvasDeep
+import com.example.ui.theme.MidnightGlowTop
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurface
@@ -163,7 +167,13 @@ fun ReelsScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianBackground)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to MidnightGlowTop,
+                    0.35f to ObsidianBackground,
+                    1.0f to MidnightCanvasDeep
+                )
+            )
             .testTag("shorts_screen")
     ) {
         when (val reelsState = state.reelsState) {
@@ -175,7 +185,13 @@ fun ReelsScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(ObsidianBackground)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to MidnightGlowTop,
+                                0.35f to ObsidianBackground,
+                                1.0f to MidnightCanvasDeep
+                            )
+                        )
                         .statusBarsPadding(),
                     contentAlignment = Alignment.Center
                 ) {
@@ -729,12 +745,19 @@ private fun ReelVideoPage(
                         .setBackBuffer(8_000, true)
                         .setPrioritizeTimeOverSizeThresholds(true)
                         .build()
+                    val audioAttributes = AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_NEVER)
+                        .build()
                     ExoPlayer.Builder(context)
                         .setMediaSourceFactory(mediaSourceFactory)
                         .setLoadControl(fastLoadControl)
+                        .setAudioAttributes(audioAttributes, true)
                         .setHandleAudioBecomingNoisy(true)
                         .build()
                         .apply {
+                            volume = if (isMuted) 0f else 1f
                             setMediaItem(MediaItem.fromUri(Uri.parse(reel.videoUrl)))
                             repeatMode = Player.REPEAT_MODE_ONE
                             playWhenReady = true
@@ -795,7 +818,7 @@ private fun ReelVideoPage(
                         activePlayerRef = null
                         lifecycleOwner.lifecycle.removeObserver(observer)
                         player.removeListener(playerListener)
-                        player.release()
+                        runCatching { player.release() }
                     }
                 }
 

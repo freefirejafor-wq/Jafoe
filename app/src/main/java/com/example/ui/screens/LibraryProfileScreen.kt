@@ -108,6 +108,8 @@ import com.example.ui.theme.GlassSoftRim
 import com.example.ui.theme.HotBadgeRed
 import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.LiveEmeraldContainer
+import com.example.ui.theme.MidnightCanvasDeep
+import com.example.ui.theme.MidnightGlowTop
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianCard
@@ -166,7 +168,13 @@ fun LibraryProfileScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianBackground)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to MidnightGlowTop,
+                    0.35f to ObsidianBackground,
+                    1.0f to MidnightCanvasDeep
+                )
+            )
             .statusBarsPadding()
             .testTag("me_profile_screen"),
         contentPadding = PaddingValues(top = 12.dp, bottom = 108.dp),

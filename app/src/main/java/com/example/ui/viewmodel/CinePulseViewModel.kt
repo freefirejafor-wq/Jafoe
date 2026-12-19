@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.data.local.CineNovaAnalytics
+import com.example.data.local.DownloadStatus
 import com.example.data.local.DownloadedMediaItem
 import com.example.data.local.LocalLibraryRepository
 import com.example.data.local.UpcomingReminder
@@ -15,6 +16,7 @@ import com.example.data.local.UserPreferencesRepository
 import com.example.data.local.VideoDownloadManager
 import com.example.data.local.WatchHistoryItem
 import com.example.data.local.WatchlistItem
+import com.example.data.local.buildDownloadId
 import com.example.data.local.sanitizeLocalDocId
 import com.example.data.model.ApiStatusInfo
 import com.example.data.model.CaptionTrack
@@ -33,6 +35,7 @@ import com.example.data.model.StreamOption
 import com.example.data.model.deduplicateByCanonicalTitle
 import com.example.data.remote.BanglaSubtitleEngine
 import com.example.data.remote.CineNovaNetworkEngine
+import com.example.data.remote.SubtitleTargetLanguage
 import com.example.data.remote.CinePulseApiClient
 import com.example.data.remote.CinePulseApiException
 import com.example.data.remote.FastLoadCache
@@ -2561,6 +2564,65 @@ class CinePulseViewModel(
         }
     }
 
+    fun translateCaptionToLanguage(context: Context, targetLang: SubtitleTargetLanguage) {
+        val current = _detailState.value
+        val item = current.selectedItem ?: return
+        userDisabledCaptionForSession = false
+        val sourceTrack = current.selectedCaption?.takeIf { !it.id.startsWith("auto_${targetLang.code}_") }
+            ?: current.captions.firstOrNull { BanglaSubtitleEngine.isEnglishTrack(it) }
+            ?: current.captions.firstOrNull { !it.id.startsWith("auto_${targetLang.code}_") }
+        if (sourceTrack == null) {
+            if (targetLang == SubtitleTargetLanguage.BENGALI) {
+                translateBestAvailableToBangla(context)
+            } else {
+                emitToast("No subtitle track available yet to translate to ${targetLang.displayLabel}")
+            }
+            return
+        }
+        emitToast("Translating subtitles to ${targetLang.displayLabel}…")
+        viewModelScope.launch {
+            _detailState.update {
+                it.copy(
+                    isTranslatingBangla = true,
+                    subtitleStatusMessage = "Translating to ${targetLang.displayLabel}…"
+                )
+            }
+            val result = runCatching {
+                BanglaSubtitleEngine.translateTrackToLanguage(
+                    cacheDir = apiClient.subtitleCacheDir ?: context.cacheDir,
+                    sourceTrack = sourceTrack,
+                    targetLang = targetLang,
+                    mediaTitle = item.title,
+                    season = current.selectedSeason,
+                    episode = current.selectedEpisode
+                )
+            }.getOrNull()
+            val newTrack = result?.banglaTrack
+            if (result != null && result.translatedSuccess && newTrack != null) {
+                _detailState.update { cur ->
+                    if (cur.selectedItem?.id != item.id) return@update cur
+                    val merged = (listOf(newTrack) + cur.captions).distinctBy { it.url }
+                    cur.copy(
+                        captions = merged,
+                        selectedCaption = newTrack,
+                        isTranslatingBangla = false,
+                        subtitleStatusMessage = null
+                    )
+                }
+                emitToast("${targetLang.displayLabel} subtitle ready!")
+            } else {
+                _detailState.update { cur ->
+                    if (cur.selectedItem?.id != item.id) return@update cur
+                    cur.copy(
+                        isTranslatingBangla = false,
+                        subtitleStatusMessage = result?.errorMessage ?: "Could not translate to ${targetLang.displayLabel}"
+                    )
+                }
+                emitToast(result?.errorMessage ?: "Translation failed")
+            }
+        }
+    }
+
     fun translateBestAvailableToBangla(context: Context) {
         val current = _detailState.value
         val item = current.selectedItem ?: return
@@ -2947,6 +3009,104 @@ class CinePulseViewModel(
             emitToast("Downloading \"${item.title}\"$epTag in ${stream.quality.ifBlank { "HD" }}")
         }.onFailure { err ->
             emitToast(err.localizedMessage ?: "Cannot download this stream")
+        }
+    }
+
+    fun downloadAllSeasonEpisodes() {
+        val current = _detailState.value
+        val item = current.selectedItem ?: return
+        val detail = (current.detailState as? UiState.Success)?.data ?: return
+        val season = detail.seasons.firstOrNull { it.seasonNumber == current.selectedSeason }
+            ?: detail.seasons.firstOrNull()
+            ?: return
+        val episodes = season.episodes
+        if (episodes.isEmpty()) {
+            emitToast("No episodes found to download")
+            return
+        }
+        val preferredQual = preferences.value.preferredQuality
+        val wifiOnly = preferences.value.wifiOnlyDownloads
+        val lang = preferences.value.language.code
+        emitToast("Preparing ${episodes.size} episodes for download…")
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val existingIds = downloadsState.value
+                .filter { it.status == DownloadStatus.COMPLETED || it.isActive }
+                .map { it.id }
+                .toSet()
+
+            var queuedCount = 0
+            var skippedCount = 0
+            var failedCount = 0
+
+            for (ep in episodes) {
+                val dlId = buildDownloadId(item.id, item.title, isMovie = false, season = ep.season, episode = ep.episode)
+                if (existingIds.contains(dlId)) {
+                    skippedCount++
+                    continue
+                }
+                val fetched = runCatching {
+                    apiClient.getStreams(
+                        item = item,
+                        isMovie = false,
+                        season = ep.season,
+                        episode = ep.episode,
+                        lang = lang,
+                        forceRefresh = false
+                    ).first
+                }.getOrDefault(emptyList())
+
+                val downloadable = fetched.filter { s ->
+                    val url = s.url.trim()
+                    (url.startsWith("http://", true) || url.startsWith("https://", true)) &&
+                        !s.format.equals("HLS", true) &&
+                        !s.format.equals("DASH", true) &&
+                        !url.contains(".m3u8", true) &&
+                        !url.contains(".mpd", true)
+                }
+                val bestStream = downloadable.firstOrNull {
+                    preferredQual != "Auto" && it.quality.contains(preferredQual, ignoreCase = true)
+                } ?: downloadable.firstOrNull()
+
+                if (bestStream != null) {
+                    val res = downloadManager.startDownload(
+                        media = item,
+                        stream = bestStream,
+                        isMovie = false,
+                        season = ep.season,
+                        episode = ep.episode,
+                        wifiOnly = wifiOnly
+                    )
+                    if (res.isSuccess) queuedCount++ else failedCount++
+                } else {
+                    failedCount++
+                }
+            }
+
+            val summary = buildString {
+                if (queuedCount > 0) append("Queued $queuedCount episodes")
+                if (skippedCount > 0) {
+                    if (isNotEmpty()) append(" • ")
+                    append("$skippedCount already saved")
+                }
+                if (failedCount > 0 && queuedCount == 0) {
+                    if (isNotEmpty()) append(" • ")
+                    append("$failedCount unavailable as MP4")
+                }
+            }.ifBlank { "No downloadable MP4 episodes found" }
+            emitToast(summary)
+        }
+    }
+
+    fun exportDownloadToGallery(item: DownloadedMediaItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            downloadManager.exportDownloadToGallery(item)
+                .onSuccess { path ->
+                    emitToast("Saved to Gallery: $path")
+                }
+                .onFailure { err ->
+                    emitToast(err.localizedMessage ?: "Could not save to Gallery")
+                }
         }
     }
 

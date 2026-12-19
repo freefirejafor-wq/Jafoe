@@ -81,6 +81,7 @@ import com.example.data.model.MediaItem
 import com.example.data.model.SeasonInfo
 import com.example.data.model.StreamOption
 import com.example.data.remote.BanglaSubtitleEngine
+import com.example.data.remote.SubtitleTargetLanguage
 import com.example.data.remote.YouTubeFeedClient
 import com.example.data.remote.CinePulseJsonParser
 import com.example.ui.components.CinedorPosterImage
@@ -260,93 +261,10 @@ internal fun DetailHeaderMetaSection(
 
         @Suppress("UNUSED_VARIABLE")
         val unusedInfoState = infoExpanded to onOpenStaff
+        @Suppress("UNUSED_VARIABLE")
+        val unusedResumeState = Triple(resumePositionMs, onResumeFromPrevious, onStartOver)
 
-        if (resumePositionMs >= 5_000L && !isSportsLiveItem) {
-            Spacer(modifier = Modifier.height(14.dp))
-            val resumeButtonLabel = if (!isMovie) {
-                "Resume S${selectedSeason.coerceAtLeast(1)} E${selectedEpisode.coerceAtLeast(1)} • ${formatPlayerTime(resumePositionMs)}"
-            } else {
-                "Resume • ${formatPlayerTime(resumePositionMs)}"
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = CinemaRed,
-                    onClick = onResumeFromPrevious,
-                    modifier = Modifier
-                        .weight(1.35f)
-                        .height(48.dp)
-                        .tvFocusHighlight(RoundedCornerShape(14.dp), PureWhite)
-                        .testTag("detail_resume_previous_button")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Resume playback",
-                            tint = PureWhite,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = resumeButtonLabel,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.5.sp
-                            ),
-                            color = PureWhite,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = ObsidianCard,
-                    border = BorderStroke(1.dp, ObsidianBorder),
-                    onClick = onStartOver,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .tvFocusHighlight(RoundedCornerShape(14.dp), CinemaRed)
-                        .testTag("detail_start_over_button")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Start over from beginning",
-                            tint = PureWhite,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Start Over",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.5.sp
-                            ),
-                            color = PureWhite,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         if (isTvDevice) {
             // Android TV: Preserve classic 2-row D-pad action layout (Wishlist/Share/Download + Subtitles/Server/Fullscreen)
@@ -435,11 +353,9 @@ internal fun DetailHeaderMetaSection(
                 )
             }
         } else {
-            // Mobile ONLY: Single sleek swipeable action row (Wishlist, Share, Download, Server) — Subtitles & Fullscreen removed from here
+            // Mobile: Fit all 4 action pills evenly on one row with zero horizontal clipping
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -452,7 +368,8 @@ internal fun DetailHeaderMetaSection(
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         onToggleWatchlist()
                     },
-                    testTag = "detail_watchlist_button"
+                    testTag = "detail_watchlist_button",
+                    modifier = Modifier.weight(1f)
                 )
                 PremiumActionPill(
                     icon = Icons.Rounded.Share,
@@ -460,7 +377,8 @@ internal fun DetailHeaderMetaSection(
                     active = false,
                     compact = true,
                     onClick = onShare,
-                    testTag = "detail_share_button"
+                    testTag = "detail_share_button",
+                    modifier = Modifier.weight(1f)
                 )
                 if (!isSportsLiveItem && !isYouTubeItem) {
                     val dlLabel = when {
@@ -474,7 +392,8 @@ internal fun DetailHeaderMetaSection(
                         active = isDownloadDone || isDownloadActive,
                         compact = true,
                         onClick = if (isDownloadDone) onViewDownloads else onDownloadClick,
-                        testTag = "detail_download_pill"
+                        testTag = "detail_download_pill",
+                        modifier = Modifier.weight(1f)
                     )
                 }
                 if (!isPlayingOfflineNow && !isYouTubeItem) {
@@ -484,7 +403,8 @@ internal fun DetailHeaderMetaSection(
                         active = false,
                         compact = true,
                         onClick = onRetryStream,
-                        testTag = "detail_refresh_stream"
+                        testTag = "detail_refresh_stream",
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -516,9 +436,11 @@ internal fun DetailResourcesSection(
     onSelectStream: (StreamOption) -> Unit,
     onSelectCaption: (CaptionTrack?) -> Unit,
     onTranslateCaptionToBangla: (CaptionTrack) -> Unit = {},
+    onTranslateToLanguage: (SubtitleTargetLanguage) -> Unit = {},
     onToggleStreamDialogueTranslate: () -> Unit = {},
     onTranslateMovieToBangla: () -> Unit = {},
-    onOpenAddSubtitle: () -> Unit = {}
+    onOpenAddSubtitle: () -> Unit = {},
+    onDownloadAllEpisodes: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
@@ -595,6 +517,41 @@ internal fun DetailResourcesSection(
                 )
             }
             Spacer(modifier = Modifier.weight(1f))
+            val isSeriesWithMultiple = currentSeason != null && currentSeason.episodes.size > 1
+            if (isSeriesWithMultiple && !isSportsLiveItem && !item.source.equals("youtube", ignoreCase = true) && !item.id.startsWith("yt_")) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = CinemaRed.copy(alpha = 0.16f),
+                    border = BorderStroke(0.8.dp, CinemaRed.copy(alpha = 0.55f)),
+                    onClick = onDownloadAllEpisodes,
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .tvFocusHighlight(RoundedCornerShape(50), CinemaRed)
+                        .testTag("download_all_episodes_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = CinedorIcons.Download,
+                            contentDescription = "Download all episodes",
+                            tint = PureWhite,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "All Ep",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            ),
+                            color = PureWhite,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
             if (currentSeason != null && currentSeason.episodes.isNotEmpty()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -931,10 +888,47 @@ internal fun DetailResourcesSection(
 
                 if (state.captions.isEmpty() && !state.isTranslatingBangla) {
                     Text(
-                        text = "যেকোনো বিদেশি ভাষা বা এমবেডেড সাবটাইটেল স্বয়ংক্রিয়ভাবে বাংলায় রূপান্তর হয় • চাইলে + Add Subtitle দিন।",
+                        text = "যেকোনো বিদেশি ভাষা বা এমবেডেড সাবটাইটেল বাংলা, ইংরেজি, আরবি, হিন্দিসহ যেকোনো ভাষায় অনুবাদ করুন • চাইলে + Add Subtitle দিন।",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextMuted
                     )
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Translate subtitles to:",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = TextSecondary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    itemsIndexed(
+                        SubtitleTargetLanguage.entries,
+                        key = { _, lang -> "sub_lang_${lang.code}" }
+                    ) { _, lang ->
+                        val isActiveLang = state.selectedCaption?.language?.equals(lang.code, ignoreCase = true) == true
+                        FilterChip(
+                            selected = isActiveLang,
+                            onClick = { onTranslateToLanguage(lang) },
+                            enabled = !state.isTranslatingBangla,
+                            label = {
+                                Text(
+                                    text = lang.displayLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PureWhite,
+                                selectedLabelColor = OnPureWhite,
+                                containerColor = ObsidianCard,
+                                labelColor = TextPrimary
+                            ),
+                            modifier = Modifier.testTag("subtitle_translate_${lang.code}")
+                        )
+                    }
                 }
             }
         }
@@ -1574,25 +1568,24 @@ private fun PremiumActionPill(
     modifier: Modifier = Modifier
 ) {
     val pillRadius = if (compact) RoundedCornerShape(12.dp) else RoundedCornerShape(16.dp)
-    val pillHeight = if (compact) 38.dp else 48.dp
+    val pillHeight = if (compact) 40.dp else 48.dp
     val bgBrush = if (active) {
         Brush.verticalGradient(listOf(PureWhite, PureWhite))
     } else if (compact) {
-        Brush.verticalGradient(listOf(Color(0xFF141414), Color(0xFF0A0A0A)))
+        Brush.verticalGradient(listOf(ObsidianCard, ObsidianSurface))
     } else {
-        Brush.verticalGradient(listOf(ObsidianCard, ObsidianCard))
+        Brush.verticalGradient(listOf(ObsidianCard, ObsidianSurface))
     }
 
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .then(if (compact) Modifier.widthIn(min = 98.dp) else Modifier)
             .height(pillHeight)
             .clip(pillRadius)
             .background(bgBrush)
             .border(
                 width = if (active) 1.2.dp else 0.85.dp,
-                color = if (active) PureWhite else GlassSoftRim,
+                color = if (active) PureWhite else ObsidianBorder,
                 shape = pillRadius
             )
             .tvFocusHighlight(pillRadius, PureWhite)
@@ -1601,7 +1594,7 @@ private fun PremiumActionPill(
         contentAlignment = Alignment.Center
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = if (compact) 14.dp else 8.dp),
+            modifier = Modifier.padding(horizontal = if (compact) 6.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -1609,14 +1602,14 @@ private fun PremiumActionPill(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (active) Color.Black else PureWhite,
-                modifier = Modifier.size(if (compact) 15.5.dp else 17.dp)
+                modifier = Modifier.size(if (compact) 14.5.dp else 17.dp)
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(if (compact) 4.dp else 6.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = if (compact) 12.5.sp else 13.sp
+                    fontSize = if (compact) 11.5.sp else 13.sp
                 ),
                 color = if (active) Color.Black else PureWhite,
                 maxLines = 1,

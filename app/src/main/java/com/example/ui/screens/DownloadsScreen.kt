@@ -80,6 +80,8 @@ import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.GlassSoftRim
 import com.example.ui.theme.LiveEmerald
+import com.example.ui.theme.MidnightCanvasDeep
+import com.example.ui.theme.MidnightGlowTop
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianCard
@@ -104,6 +106,7 @@ fun DownloadsScreen(
     onClearAllDownloads: () -> Unit,
     onExploreClick: () -> Unit,
     onOpenMedia: (MediaItem) -> Unit = {},
+    onSaveToGallery: (DownloadedMediaItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedFilter by remember { mutableIntStateOf(0) } // 0=All, 1=Ready, 2=Active, 3=Paused/Failed
@@ -138,7 +141,13 @@ fun DownloadsScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianBackground)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to MidnightGlowTop,
+                    0.35f to ObsidianBackground,
+                    1.0f to MidnightCanvasDeep
+                )
+            )
             .statusBarsPadding()
             .testTag("downloads_screen"),
         contentPadding = PaddingValues(bottom = 108.dp)
@@ -382,9 +391,12 @@ fun DownloadsScreen(
             }
         } else {
             items(filteredList, key = { it.id }) { item ->
+                val isTv = remember(context) { context.isAndroidTvDevice() }
                 DownloadItemCard(
                     item = item,
+                    showGalleryExport = !isTv,
                     onPlayOffline = { onPlayOffline(item) },
+                    onSaveToGallery = { onSaveToGallery(item) },
                     onPause = { onPauseDownload(item.id) },
                     onRetry = { onRetryDownload(item) },
                     onDelete = { onDeleteDownload(item.id) }
@@ -536,7 +548,9 @@ private fun EmptyVaultBoxIllustration(modifier: Modifier = Modifier) {
 @Composable
 private fun DownloadItemCard(
     item: DownloadedMediaItem,
+    showGalleryExport: Boolean = true,
     onPlayOffline: () -> Unit,
+    onSaveToGallery: () -> Unit = {},
     onPause: () -> Unit,
     onRetry: () -> Unit,
     onDelete: () -> Unit
@@ -766,6 +780,21 @@ private fun DownloadItemCard(
                                 imageVector = CinedorIcons.Pause,
                                 contentDescription = "Pause download",
                                 tint = TextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    isReady && showGalleryExport -> {
+                        IconButton(
+                            onClick = onSaveToGallery,
+                            modifier = Modifier
+                                .tvFocusHighlight(CircleShape)
+                                .testTag("download_save_gallery_${item.id}")
+                        ) {
+                            Icon(
+                                imageVector = CinedorIcons.Download,
+                                contentDescription = "Save to phone Gallery",
+                                tint = LiveEmerald,
                                 modifier = Modifier.size(20.dp)
                             )
                         }

@@ -40,8 +40,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -66,6 +69,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaRed
+import com.example.ui.theme.CinemaRedDark
 import com.example.ui.theme.CinemaTintedSurface
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.GlassHairline
@@ -127,16 +131,22 @@ fun CinedorPosterImage(
 ) {
     val context = LocalContext.current
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
-    val effWidthPx = remember(targetWidthPx, isTvDevice) {
+    val isLowRam = remember(context) {
+        runCatching {
+            val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            am?.isLowRamDevice == true
+        }.getOrDefault(false)
+    }
+    val effWidthPx = remember(targetWidthPx, isTvDevice, isLowRam) {
         if (isTvDevice) {
-            if (targetWidthPx <= 600) minOf(targetWidthPx, 300) else minOf(targetWidthPx, 960)
+            if (targetWidthPx <= 600) minOf(targetWidthPx, if (isLowRam) 220 else 260) else minOf(targetWidthPx, if (isLowRam) 720 else 920)
         } else {
             if (targetWidthPx <= 600) minOf(targetWidthPx, 320) else minOf(targetWidthPx, 1080)
         }
     }
-    val effHeightPx = remember(targetHeightPx, isTvDevice) {
+    val effHeightPx = remember(targetHeightPx, isTvDevice, isLowRam) {
         if (isTvDevice) {
-            if (targetHeightPx <= 800) minOf(targetHeightPx, 450) else minOf(targetHeightPx, 540)
+            if (targetHeightPx <= 800) minOf(targetHeightPx, if (isLowRam) 330 else 390) else minOf(targetHeightPx, if (isLowRam) 405 else 520)
         } else {
             if (targetHeightPx <= 800) minOf(targetHeightPx, 480) else minOf(targetHeightPx, 640)
         }
@@ -153,7 +163,7 @@ fun CinedorPosterImage(
         contentAlignment = Alignment.Center
     ) {
         if (activeUrl != null) {
-            val request = remember(activeUrl, effWidthPx, effHeightPx) {
+            val request = remember(activeUrl, effWidthPx, effHeightPx, isLowRam) {
                 ImageRequest.Builder(context)
                     .data(activeUrl)
                     // Include the decoded size in the memory key so a small grid thumbnail can
@@ -161,9 +171,9 @@ fun CinedorPosterImage(
                     .memoryCacheKey("$activeUrl@${effWidthPx}x${effHeightPx}")
                     .diskCacheKey(activeUrl)
                     .size(effWidthPx, effHeightPx)
-                    .precision(Precision.AUTOMATIC)
+                    .precision(Precision.INEXACT)
                     .allowRgb565(true)
-                    .allowHardware(true)
+                    .allowHardware(!isLowRam)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .crossfade(false)
@@ -174,7 +184,9 @@ fun CinedorPosterImage(
                 contentDescription = title,
                 contentScale = contentScale,
                 onState = { state ->
-                    imageState = state
+                    if (imageState::class != state::class) {
+                        imageState = state
+                    }
                     if (state is AsyncImagePainter.State.Error && candidateIndex + 1 < candidates.size) {
                         candidateIndex += 1
                     }
@@ -229,16 +241,31 @@ fun CinedorPosterImage(
     }
 }
 
-private val PosterCardShape = RoundedCornerShape(10.dp)
-private val PosterBadgeShape = RoundedCornerShape(6.dp)
-private val PosterGlassRimBrush = Brush.verticalGradient(
+private val PosterCardShape = RoundedCornerShape(14.dp)
+private val PosterBadgeShape = RoundedCornerShape(7.dp)
+private val PosterGlassRimBrush = Brush.linearGradient(
+    colors = listOf(
+        Color.White.copy(alpha = 0.44f),
+        Color(0x528EB8FF),
+        Color.White.copy(alpha = 0.12f)
+    )
+)
+private val PosterGlassSheenBrush = Brush.linearGradient(
+    colorStops = arrayOf(
+        0.0f to Color.White.copy(alpha = 0.16f),
+        0.28f to Color.White.copy(alpha = 0.05f),
+        0.55f to Color.Transparent
+    )
+)
+private val PosterGlassBadgeBg = Color(0xB80E1830)
+private val PosterGlassBadgeRimBrush = Brush.verticalGradient(
     listOf(
-        Color.White.copy(alpha = 0.18f),
-        Color.White.copy(alpha = 0.04f)
+        Color.White.copy(alpha = 0.34f),
+        Color.White.copy(alpha = 0.08f)
     )
 )
 private val PosterBottomVignetteBrush = Brush.verticalGradient(
-    listOf(Color.Transparent, ObsidianBackground.copy(alpha = 0.88f))
+    listOf(Color.Transparent, ObsidianBackground.copy(alpha = 0.90f))
 )
 private val TvFocusRimBrush = Brush.verticalGradient(
     listOf(PureWhite, PureWhite.copy(alpha = 0.72f))
@@ -249,24 +276,33 @@ private val SectionAccentBarBrush = Brush.verticalGradient(
 private val SectionSeeAllShape = CircleShape
 
 @Composable
-internal fun Modifier.tvFocusableCard(shape: Shape): Modifier {
+internal fun Modifier.tvFocusableCard(
+    shape: Shape,
+    onFocused: (() -> Unit)? = null
+): Modifier {
     val context = LocalContext.current
     if (!context.isAndroidTvDevice()) return this
     var isFocused by remember { mutableStateOf(false) }
     val scale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (isFocused) 1.045f else 1f,
-        animationSpec = androidx.compose.animation.core.tween(durationMillis = 110),
+        targetValue = if (isFocused) 1.04f else 1f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 90),
         label = "tv_card_focus_scale"
     )
     return this
-        .onFocusChanged { isFocused = it.isFocused }
+        .onFocusChanged { state ->
+            val nowFocused = state.isFocused
+            if (nowFocused && !isFocused) {
+                onFocused?.invoke()
+            }
+            isFocused = nowFocused
+        }
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
         }
         .then(
             if (isFocused) {
-                Modifier.border(2.2.dp, TvFocusRimBrush, shape)
+                Modifier.border(2.2.dp, PureWhite, shape)
             } else {
                 Modifier
             }
@@ -281,7 +317,8 @@ fun PosterCard(
     rankNumber: Int? = null,
     cardWidth: Dp? = 112.dp,
     showNewBadge: Boolean = false,
-    highlightRating: Boolean = false
+    highlightRating: Boolean = false,
+    onFocused: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
@@ -294,7 +331,7 @@ fun PosterCard(
 
     Column(
         modifier = sizeMod
-            .tvFocusableCard(PosterCardShape)
+            .tvFocusableCard(PosterCardShape, onFocused = onFocused)
             .cinemaClickable(shape = PosterCardShape, pressedScale = 0.96f, onClick = onClick)
             .testTag("poster_card_${item.id}")
     ) {
@@ -302,15 +339,42 @@ fun PosterCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(0.68f)
+                .then(
+                    if (!isTvDevice) {
+                        Modifier.shadow(
+                            elevation = 6.dp,
+                            shape = PosterCardShape,
+                            ambientColor = Color.Black,
+                            spotColor = Color(0xFF0A1636)
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
                 .clip(PosterCardShape)
-                .background(ObsidianCard)
-                .border(0.6.dp, PosterGlassRimBrush, PosterCardShape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF202C4A),
+                            ObsidianCard
+                        )
+                    )
+                )
         ) {
             CinedorPosterImage(
                 primaryUrl = item.posterUrl,
                 fallbackUrl = item.backdropUrl,
                 title = item.title,
+                targetWidthPx = if (isTvDevice) 260 else 320,
+                targetHeightPx = if (isTvDevice) 390 else 480,
                 modifier = Modifier.fillMaxSize()
+            )
+
+            // Lightweight GPU-friendly diagonal crystal glass reflection sheen (zero RenderEffect lag)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(PosterGlassSheenBrush)
             )
 
             // Bottom subtle vignette when rank watermark or highlighted rating pill is present
@@ -318,28 +382,39 @@ fun PosterCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(62.dp)
+                        .height(64.dp)
                         .align(Alignment.BottomCenter)
                         .background(PosterBottomVignetteBrush)
                 )
             }
 
-            // Sleek translucent dark glass NEW pill top-start on fresh releases
+            // Crisp Glassmorphism specular bevel rim over poster edge
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(
+                        width = if (isTvDevice) 0.85.dp else 1.dp,
+                        brush = PosterGlassRimBrush,
+                        shape = PosterCardShape
+                    )
+            )
+
+            // Frosted Midnight Sapphire glass NEW pill top-start on fresh releases
             if (showNewBadge) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(6.dp)
                         .clip(PosterBadgeShape)
-                        .background(ScrimDeep)
-                        .border(0.5.dp, GlassHairline, PosterBadgeShape)
-                        .padding(horizontal = 5.5.dp, vertical = 2.dp),
+                        .background(PosterGlassBadgeBg)
+                        .border(0.65.dp, PosterGlassBadgeRimBrush, PosterBadgeShape)
+                        .padding(horizontal = 6.dp, vertical = 2.5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.5.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(4.5.dp)
+                            .size(5.dp)
                             .clip(CircleShape)
                             .background(CinemaRed)
                     )
@@ -356,30 +431,39 @@ fun PosterCard(
                 }
             }
 
-            // Crisp top-right pure obsidian glass language/quality pill (Hindi / Bangla / English / 4K)
+            // Frosted glass top-right language/quality pill (Hindi / Bangla / English / 4K)
             if (badgeText.isNotBlank()) {
                 val isUltraHd = badgeText.equals("4K", ignoreCase = true) || badgeText.contains("2160", ignoreCase = true)
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(5.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(if (isUltraHd) Color(0xE6000000) else Color(0xDC000000))
+                        .padding(5.5.dp)
+                        .clip(PosterBadgeShape)
+                        .background(if (isUltraHd) Color(0xCC1E190C) else PosterGlassBadgeBg)
                         .border(
-                            width = if (isUltraHd) 0.75.dp else 0.5.dp,
-                            color = if (isUltraHd) CinemaGold.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(5.dp)
+                            width = if (isUltraHd) 0.8.dp else 0.65.dp,
+                            brush = if (isUltraHd) {
+                                Brush.verticalGradient(
+                                    listOf(
+                                        CinemaGold.copy(alpha = 0.85f),
+                                        CinemaGold.copy(alpha = 0.30f)
+                                    )
+                                )
+                            } else {
+                                PosterGlassBadgeRimBrush
+                            },
+                            shape = PosterBadgeShape
                         )
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .padding(horizontal = 6.dp, vertical = 2.5.dp)
                 ) {
                     Text(
                         text = badgeText,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = if (isUltraHd) FontWeight.ExtraBold else FontWeight.SemiBold,
-                            fontSize = 9.5.sp,
+                            fontSize = 9.sp,
                             letterSpacing = if (isUltraHd) 0.4.sp else 0.1.sp
                         ),
-                        color = if (isUltraHd) CinemaGold else PureWhite,
+                        color = if (isUltraHd) CinemaGold else PureWhite.copy(alpha = 0.96f),
                         maxLines = 1
                     )
                 }
@@ -393,24 +477,38 @@ fun PosterCard(
                         fontWeight = FontWeight.Black,
                         fontSize = 46.sp,
                         lineHeight = 46.sp,
-                        letterSpacing = (-2).sp
+                        letterSpacing = (-2).sp,
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.65f),
+                            offset = Offset(0f, 2f),
+                            blurRadius = 8f
+                        )
                     ),
-                    color = PureWhite.copy(alpha = 0.78f),
+                    color = PureWhite.copy(alpha = 0.86f),
                     maxLines = 1,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 6.dp, bottom = 0.dp)
                 )
             } else if (highlightRating && item.rating.isNotBlank()) {
-                // Highlighted Gold IMDb rating pill bottom-end for Top Rated showcase
+                // Frosted Glass Gold IMDb rating pill bottom-end for Top Rated showcase
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(ScrimDeep)
-                        .border(0.5.dp, CinemaGold.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 5.5.dp, vertical = 2.dp),
+                        .clip(PosterBadgeShape)
+                        .background(Color(0xC20E172D))
+                        .border(
+                            0.65.dp,
+                            Brush.verticalGradient(
+                                listOf(
+                                    CinemaGold.copy(alpha = 0.72f),
+                                    CinemaGold.copy(alpha = 0.25f)
+                                )
+                            ),
+                            PosterBadgeShape
+                        )
+                        .padding(horizontal = 5.5.dp, vertical = 2.5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
@@ -857,37 +955,68 @@ fun SectionHeaderRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 12.dp)
+                .padding(end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 19.sp,
-                    lineHeight = 23.sp,
-                    letterSpacing = (-0.4).sp
-                ),
-                color = PureWhite,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            // Glowing sculpted 3D Sapphire-to-Platinum vertical accent bar
+            Box(
+                modifier = Modifier
+                    .width(3.5.dp)
+                    .height(if (!subtitle.isNullOrBlank()) 34.dp else 22.dp)
+                    .shadow(
+                        elevation = 6.dp,
+                        shape = CircleShape,
+                        ambientColor = CinemaRed,
+                        spotColor = CinemaRed
+                    )
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                PureWhite.copy(alpha = 0.90f),
+                                CinemaRed,
+                                CinemaRedDark
+                            )
+                        )
+                    )
             )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.width(10.dp))
+            Column {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.5.sp,
-                        lineHeight = 15.sp,
-                        fontWeight = FontWeight.Normal,
-                        letterSpacing = 0.1.sp
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 20.sp,
+                        lineHeight = 24.sp,
+                        letterSpacing = (-0.4).sp,
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.65f),
+                            offset = Offset(0f, 2f),
+                            blurRadius = 6f
+                        )
                     ),
-                    color = TextSecondary.copy(alpha = 0.80f),
+                    color = PureWhite,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(1.5.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.5.sp,
+                            lineHeight = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.1.sp
+                        ),
+                        color = TextSecondary.copy(alpha = 0.86f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
         if (actionLabel != null && onActionClick != null) {
@@ -901,24 +1030,46 @@ fun SectionHeaderRow(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
+                        .shadow(
+                            elevation = 4.dp,
+                            shape = SectionSeeAllShape,
+                            ambientColor = Color.Black,
+                            spotColor = Color(0xFF0A1430)
+                        )
                         .clip(SectionSeeAllShape)
-                        .background(Color(0xFF101010))
-                        .border(0.6.dp, Color.White.copy(alpha = 0.12f), SectionSeeAllShape)
-                        .padding(start = 11.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFF2D3D64),
+                                    Color(0xFF162038)
+                                )
+                            )
+                        )
+                        .border(
+                            width = 0.75.dp,
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.30f),
+                                    Color.White.copy(alpha = 0.06f)
+                                )
+                            ),
+                            shape = SectionSeeAllShape
+                        )
+                        .padding(start = 12.dp, end = 7.dp, top = 5.5.dp, bottom = 5.5.dp)
                 ) {
                     Text(
                         text = if (actionLabel.equals("See all", ignoreCase = true)) "All" else actionLabel,
                         style = MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.1.sp
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.15.sp
                         ),
-                        color = PureWhite.copy(alpha = 0.88f)
+                        color = PureWhite.copy(alpha = 0.95f)
                     )
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                         contentDescription = null,
-                        tint = PureWhite.copy(alpha = 0.72f),
+                        tint = PureWhite.copy(alpha = 0.85f),
                         modifier = Modifier.size(15.dp)
                     )
                 }
@@ -1205,7 +1356,7 @@ fun ApiErrorOrKeyCard(
                 modifier = Modifier
                     .height(44.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
+                    .tvFocusHighlight(RoundedCornerShape(10.dp), PureWhite)
                     .clickable(onClick = onRetry)
                     .testTag("retry_api_button")
             ) {

@@ -38,8 +38,9 @@
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
 -dontwarn kotlinx.coroutines.**
 
-# Repackage obfuscated classes to shrink DEX class/method descriptor strings
+# Repackage obfuscated classes & allow R8 cross-package inlining to shrink DEX size and speed up startup
 -repackageclasses 'o'
+-allowaccessmodification
 
 # Strip Kotlin compile-time-verified nullability parameter strings & checks in release builds
 -assumenosideeffects class kotlin.jvm.internal.Intrinsics {

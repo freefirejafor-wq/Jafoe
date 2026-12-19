@@ -92,6 +92,8 @@ import com.example.ui.components.isAndroidTvDevice
 import com.example.ui.components.rememberPosterGridColumns
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.CinemaRed
+import com.example.ui.theme.MidnightCanvasDeep
+import com.example.ui.theme.MidnightGlowTop
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianCard
@@ -128,9 +130,11 @@ fun DetailPlayerScreen(
     onAddSubtitleUrl: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onAddSubtitleText: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onTranslateCaptionToBangla: (CaptionTrack) -> Unit = {},
+    onTranslateToLanguage: (com.example.data.remote.SubtitleTargetLanguage) -> Unit = {},
     onTranslateMovieToBangla: () -> Unit = {},
     onSelectDub: (DubOption) -> Unit = {},
     onDownloadStream: (StreamOption) -> Unit = {},
+    onDownloadAllEpisodes: () -> Unit = {},
     onPlayOffline: (DownloadedMediaItem) -> Unit = {},
     onViewDownloads: () -> Unit = {},
     onRetryStream: () -> Unit,
@@ -299,7 +303,19 @@ fun DetailPlayerScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (effectivePlayerFull) Color.Black else ObsidianBackground)
+            .then(
+                if (effectivePlayerFull) {
+                    Modifier.background(Color.Black)
+                } else {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            0.0f to MidnightGlowTop,
+                            0.45f to ObsidianBackground,
+                            1.0f to MidnightCanvasDeep
+                        )
+                    )
+                }
+            )
             .then(
                 if (effectivePlayerFull) Modifier
                 else Modifier.statusBarsPadding().navigationBarsPadding()
@@ -663,12 +679,14 @@ fun DetailPlayerScreen(
                         onSelectStream = onSelectStream,
                         onSelectCaption = onSelectCaption,
                         onTranslateCaptionToBangla = onTranslateCaptionToBangla,
+                        onTranslateToLanguage = onTranslateToLanguage,
                         onToggleStreamDialogueTranslate = toggleStreamDialogueTranslate,
                         onTranslateMovieToBangla = {
                             streamDialogueTranslateEnabled = true
                             onTranslateMovieToBangla()
                         },
-                        onOpenAddSubtitle = { addSubtitleDialogVisible = true }
+                        onOpenAddSubtitle = { addSubtitleDialogVisible = true },
+                        onDownloadAllEpisodes = onDownloadAllEpisodes
                     )
                 }
 
@@ -769,19 +787,22 @@ fun DetailPlayerScreen(
                 val floatingIsDownloading = currentDownloadRecord?.isActive == true
                 val floatingIsCompleted = currentDownloadRecord?.status == DownloadStatus.COMPLETED &&
                     currentDownloadRecord.localFilePath.isNotBlank()
-                FloatingDownloadCta(
-                    isPlayingOfflineNow = isPlayingOfflineNow,
-                    currentDownloadRecord = currentDownloadRecord,
-                    onClick = {
-                        when {
-                            isPlayingOfflineNow -> onViewDownloads()
-                            floatingIsCompleted && currentDownloadRecord != null -> onPlayOffline(currentDownloadRecord)
-                            floatingIsDownloading -> onViewDownloads()
-                            else -> downloadSheetVisible = true
-                        }
-                    },
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
+                // Only float when download is active/ready/offline so idle red button never covers More Like This posters.
+                if (floatingIsDownloading || floatingIsCompleted || isPlayingOfflineNow) {
+                    FloatingDownloadCta(
+                        isPlayingOfflineNow = isPlayingOfflineNow,
+                        currentDownloadRecord = currentDownloadRecord,
+                        onClick = {
+                            when {
+                                isPlayingOfflineNow -> onViewDownloads()
+                                floatingIsCompleted && currentDownloadRecord != null -> onPlayOffline(currentDownloadRecord)
+                                floatingIsDownloading -> onViewDownloads()
+                                else -> downloadSheetVisible = true
+                            }
+                        },
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                }
             }
         }
     }

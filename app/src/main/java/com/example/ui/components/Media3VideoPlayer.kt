@@ -785,10 +785,16 @@ fun CinePulseVideoPlayer(
         )
     }
     var dolbyAudioProfile by remember(isTvDevice) {
-        val defaultProfile = if (isTvDevice) DolbyAudioProfile.OFF else DolbyAudioProfile.DOLBY_CINEMA
+        // Default OFF on all devices so unmodified playback never gets muted by OEM AudioFlinger/DSP quirks.
+        val defaultProfile = DolbyAudioProfile.OFF
         val savedProf = playerPrefs.getString("dolby_audio_profile", defaultProfile.name)
+        val userExplicitlyEnabled = playerPrefs.getBoolean("dolby_audio_user_explicit", false)
         mutableStateOf(
-            DolbyAudioProfile.entries.firstOrNull { it.name == savedProf } ?: defaultProfile
+            if (userExplicitlyEnabled) {
+                DolbyAudioProfile.entries.firstOrNull { it.name == savedProf } ?: defaultProfile
+            } else {
+                DolbyAudioProfile.OFF
+            }
         )
     }
     var lastActiveDolbyProfile by remember {
@@ -814,13 +820,26 @@ fun CinePulseVideoPlayer(
             playerPrefs.edit()
                 .putString("dolby_audio_profile", next.name)
                 .putString("last_active_dolby_profile", next.name)
+                .putBoolean("dolby_audio_user_explicit", true)
                 .apply()
         } else {
-            playerPrefs.edit().putString("dolby_audio_profile", DolbyAudioProfile.OFF.name).apply()
+            playerPrefs.edit()
+                .putString("dolby_audio_profile", DolbyAudioProfile.OFF.name)
+                .putBoolean("dolby_audio_user_explicit", false)
+                .apply()
         }
     }
+    val isLowRamDevice = remember(context) {
+        runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            am?.isLowRamDevice == true
+        }.getOrDefault(false)
+    }
+    var preferSoftwareAudioDecoder by remember(stream.url) { mutableStateOf(false) }
     var isTempBoosted by remember(stream.url) { mutableStateOf(false) }
-    var resizeOption by remember { mutableStateOf(VideoResizeOption.FIT) }
+    var resizeOption by remember(isTvDevice) {
+        mutableStateOf(if (isTvDevice) VideoResizeOption.ZOOM else VideoResizeOption.FIT)
+    }
     var softwareBrightnessLevel by remember { mutableFloatStateOf(1.0f) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
     var sleepRemainingSec by remember { mutableIntStateOf(0) }
@@ -843,7 +862,7 @@ fun CinePulseVideoPlayer(
     val liveCueOverlayActive = streamDialogueTranslateEnabled &&
         (effectiveCaption == null || !BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(effectiveCaption))
 
-    val exoPlayer = remember(stream.url, profileIndex, retryNonce, isWebViewMode, isYouTubeMode) {
+    val exoPlayer = remember(stream.url, profileIndex, retryNonce, isWebViewMode, isYouTubeMode, preferSoftwareAudioDecoder) {
         if (isWebViewMode || isYouTubeMode) {
             null
         } else {
@@ -931,45 +950,62 @@ fun CinePulseVideoPlayer(
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
 
-            // Tuned playback buffer (FastLoad): quick 0.9-1.1s first frame + stable 2.5-2.8s rebuffer
-            // cushion while keeping a deep 15-50s forward buffer for smooth 4K/HDR playback.
-            val fastLoadControl = if (isTvDevice) {
+            // Tuned playback buffer (FastLoad): quick first frame + safe memory caps on low-RAM Android TVs.
+            val fastLoadControl = if (isLowRamDevice) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(25_000, 50_000, 1_100, 2_800)
-                    .setBackBuffer(15_000, true)
-                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .setBufferDurationsMs(12_000, 24_000, 1_000, 2_200)
+                    .setBackBuffer(5_000, false)
+                    .setTargetBufferBytes(16 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .build()
+            } else if (isTvDevice) {
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(18_000, 36_000, 1_100, 2_600)
+                    .setBackBuffer(10_000, true)
+                    .setTargetBufferBytes(32 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(false)
                     .build()
             } else if (!isProgressiveRemote) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15_000, 50_000, 900, 2_500)
+                    .setBufferDurationsMs(15_000, 45_000, 900, 2_500)
                     .setBackBuffer(12_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(20_000, 50_000, 900, 2_500)
+                    .setBufferDurationsMs(20_000, 45_000, 900, 2_500)
                     .setBackBuffer(15_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             }
 
-            // Hardware-first video/audio codec selector + FFmpeg extension renderer for Dolby AC-3 / E-AC-3 / DTS / TrueHD
+            // Hardware-first video codec selector + FFmpeg extension renderer for AC-3 / E-AC-3 / DTS / TrueHD audio
             val hwPreferredSelector = MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
                 val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(
                     mimeType,
                     requiresSecureDecoder,
                     requiresTunnelingDecoder
                 )
+                val isAudio = mimeType.startsWith("audio/", ignoreCase = true)
                 codecs.sortedByDescending { codec ->
                     val name = codec.name.lowercase()
                     val isSw = codec.softwareOnly ||
                         name.startsWith("omx.google.") ||
                         name.startsWith("c2.android.")
-                    if (codec.hardwareAccelerated && !isSw) 2 else if (!isSw) 1 else 0
+                    if (isAudio && preferSoftwareAudioDecoder) {
+                        if (isSw) 2 else 1
+                    } else {
+                        if (codec.hardwareAccelerated && !isSw) 2 else if (!isSw) 1 else 0
+                    }
                 }
             }
+            val extensionMode = if (preferSoftwareAudioDecoder) {
+                DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+            } else {
+                DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+            }
             val renderersFactory = DefaultRenderersFactory(context)
-                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+                .setExtensionRendererMode(extensionMode)
                 .setEnableDecoderFallback(true)
                 .setMediaCodecSelector(hwPreferredSelector)
 
@@ -982,6 +1018,7 @@ fun CinePulseVideoPlayer(
             val trackSelector = DefaultTrackSelector(context).apply {
                 setParameters(
                     buildUponParameters()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
                         .setMaxVideoSize(hwProfile.maxHardwareWidth, hwProfile.maxHardwareHeight)
                         .setViewportSize(hwProfile.maxHardwareWidth, hwProfile.maxHardwareHeight, true)
                         .setMaxVideoBitrate(Int.MAX_VALUE)
@@ -991,10 +1028,11 @@ fun CinePulseVideoPlayer(
                 )
             }
 
+            // Use SPATIALIZATION_BEHAVIOR_NEVER to prevent buggy OEM/TV spatializers from muting stereo/HDMI audio.
             val mediaAudioAttributes = AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_AUTO)
+                .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_NEVER)
                 .build()
 
             ExoPlayer.Builder(context, renderersFactory)
@@ -1007,6 +1045,7 @@ fun CinePulseVideoPlayer(
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build()
                 .apply {
+                    volume = 1f
                     applyCaptionTrackSelection(this, effectiveCaption, streamDialogueTranslateEnabled)
                     setMediaItem(buildConfiguredMediaItem(activeProfile, stream, effectiveCaption))
                     val seekTarget = preservedPositionMs
@@ -1077,15 +1116,16 @@ fun CinePulseVideoPlayer(
         mutableIntStateOf(exoPlayer?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET)
     }
 
-    // Hardware Dolby Spatial Audio (DynamicsProcessing 10-band EQ + MBC + Limiter + 3D Virtualizer + BassBoost + LoudnessEnhancer)
-    DisposableEffect(exoPlayer, activeAudioSessionId, audioBoostLevel, dolbyAudioProfile) {
+    // Hardware Dolby Spatial Audio (only attached when user explicitly enables a DSP profile or boost)
+    DisposableEffect(exoPlayer, activeAudioSessionId, audioBoostLevel, dolbyAudioProfile, isTvDevice, isLowRamDevice) {
         if (exoPlayer == null || activeAudioSessionId == 0 || activeAudioSessionId == C.AUDIO_SESSION_ID_UNSET) {
             return@DisposableEffect onDispose { }
         }
         val audioHandle = DolbyAudioEngine.attach(
             audioSessionId = activeAudioSessionId,
             profile = dolbyAudioProfile,
-            boostLevel = audioBoostLevel
+            boostLevel = audioBoostLevel,
+            isTvOrLowRam = isTvDevice || isLowRamDevice
         )
         onDispose {
             audioHandle.release()
@@ -1107,6 +1147,9 @@ fun CinePulseVideoPlayer(
                 isEnded = state == Player.STATE_ENDED
                 if (state == Player.STATE_READY) {
                     playbackError = null
+                    runCatching {
+                        if (exoPlayer.volume < 0.99f) exoPlayer.volume = 1f
+                    }
                     if (!recordedTtffForAttempt) {
                         recordedTtffForAttempt = true
                         val actualTtffMs = (android.os.SystemClock.elapsedRealtime() - playbackAttemptStartMs).coerceIn(50L, 15_000L)
@@ -1124,6 +1167,11 @@ fun CinePulseVideoPlayer(
 
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                if (playing) {
+                    runCatching {
+                        if (exoPlayer.volume < 0.99f) exoPlayer.volume = 1f
+                    }
+                }
                 PipPlaybackBridge.onPlaybackStateChanged?.invoke(playing)
                 BackgroundPlaybackService.updateIfRunning(
                     context = context,
@@ -1131,8 +1179,8 @@ fun CinePulseVideoPlayer(
                     subtitle = latestSubtitle,
                     isPlaying = playing,
                     artworkUrl = latestArtworkUrl,
-                    positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
-                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                    positionMs = runCatching { exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L),
+                    durationMs = runCatching { exoPlayer.duration.coerceAtLeast(0L) }.getOrDefault(0L)
                 )
             }
 
@@ -1200,6 +1248,17 @@ fun CinePulseVideoPlayer(
                     failedUrl.equals(currentCap.url, ignoreCase = true)
                 if (currentCap != null && !captionBypassed && failedOnCaption) {
                     captionBypassed = true
+                    return
+                }
+
+                // Auto-recover from audio/hardware decoder init failures by switching to FFmpeg/software audio decoding
+                val isDecoderOrAudioFailure = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+                if (isDecoderOrAudioFailure && !preferSoftwareAudioDecoder) {
+                    Log.w(PLAYER_TAG, "Audio/decoder failure (${error.errorCode}); retrying with FFmpeg software audio decoder")
+                    preferSoftwareAudioDecoder = true
                     return
                 }
 
@@ -1300,18 +1359,20 @@ fun CinePulseVideoPlayer(
             PipPlaybackBridge.onSeekTo = null
             PipPlaybackBridge.onStopBackgroundPlayback = null
             PipPlaybackBridge.onPlaybackStateChanged?.invoke(false)
-            BackgroundPlaybackService.stop(context)
-            val pos = exoPlayer.currentPosition
-            val dur = exoPlayer.duration
-            if (pos > 0L) {
-                preservedPositionMs = pos
+            runCatching { BackgroundPlaybackService.stop(context) }
+            runCatching {
+                val pos = exoPlayer.currentPosition
+                val dur = exoPlayer.duration
+                if (pos > 0L) {
+                    preservedPositionMs = pos
+                }
+                if (dur > 0L && pos > 0L) {
+                    latestOnProgressUpdate(pos, dur, true)
+                }
             }
-            if (dur > 0L && pos > 0L) {
-                latestOnProgressUpdate(pos, dur, true)
-            }
-            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
+            runCatching { lifecycleOwner.lifecycle.removeObserver(lifecycleObserver) }
+            runCatching { exoPlayer.removeListener(listener) }
+            runCatching { exoPlayer.release() }
         }
     }
 

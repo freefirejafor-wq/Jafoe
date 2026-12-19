@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -7,6 +8,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
+import com.example.data.remote.CineNovaNetworkEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,8 +51,12 @@ object InAppApkUpdater {
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
+            .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
+            .dns(CineNovaNetworkEngine.dohDns)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -61,9 +67,24 @@ object InAppApkUpdater {
         return clean.startsWith("https://") && clean.endsWith(".apk")
     }
 
+    private fun resolveUpdatesDir(context: Context): File {
+        val cacheUpdates = File(context.cacheDir, "updates")
+        val usableCache = runCatching { context.cacheDir.usableSpace }.getOrDefault(0L)
+        val target = if (usableCache >= 80L * 1024L * 1024L) {
+            cacheUpdates
+        } else {
+            File(context.filesDir, "updates")
+        }
+        if (!target.exists()) target.mkdirs()
+        return target
+    }
+
     fun getDownloadedApkFile(context: Context): File {
-        val dir = File(context.cacheDir, "updates").apply { if (!exists()) mkdirs() }
-        return File(dir, "CineNova-update.apk")
+        val cacheFile = File(File(context.cacheDir, "updates"), "CineNova-update.apk")
+        if (cacheFile.exists() && cacheFile.length() >= 500_000L) return cacheFile
+        val filesFile = File(File(context.filesDir, "updates"), "CineNova-update.apk")
+        if (filesFile.exists() && filesFile.length() >= 500_000L) return filesFile
+        return File(resolveUpdatesDir(context), "CineNova-update.apk")
     }
 
     fun startBackgroundDownload(
@@ -117,7 +138,7 @@ object InAppApkUpdater {
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
-            val dir = File(context.cacheDir, "updates").apply { if (!exists()) mkdirs() }
+            val dir = resolveUpdatesDir(context)
             val tempFile = File(dir, "CineNova-update.apk.tmp")
             val finalFile = File(dir, "CineNova-update.apk")
             if (tempFile.exists()) tempFile.delete()
@@ -128,36 +149,55 @@ object InAppApkUpdater {
                 .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
                 .build()
 
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IllegalStateException("Download failed (HTTP ${response.code})")
-                }
-                val body = response.body ?: throw IllegalStateException("Empty APK response")
-                val total = body.contentLength()
-                var downloaded = 0L
-                var lastReportMs = 0L
+            var lastIoError: Throwable? = null
+            var downloadedOk = false
+            for (attempt in 1..2) {
+                if (tempFile.exists()) tempFile.delete()
+                val attemptResult = runCatching {
+                    client.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            throw IllegalStateException("Download failed (HTTP ${response.code})")
+                        }
+                        val body = response.body ?: throw IllegalStateException("Empty APK response")
+                        val total = body.contentLength()
+                        var downloaded = 0L
+                        var lastReportMs = 0L
 
-                body.byteStream().use { input ->
-                    FileOutputStream(tempFile).use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
-                            val now = System.currentTimeMillis()
-                            if (now - lastReportMs >= 80L || (total > 0L && downloaded >= total)) {
-                                lastReportMs = now
-                                onProgress(downloaded, total)
+                        body.byteStream().use { input ->
+                            FileOutputStream(tempFile).use { output ->
+                                val buffer = ByteArray(64 * 1024)
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read <= 0) break
+                                    output.write(buffer, 0, read)
+                                    downloaded += read
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastReportMs >= 100L || (total > 0L && downloaded >= total)) {
+                                        lastReportMs = now
+                                        onProgress(downloaded, total)
+                                    }
+                                }
+                                output.flush()
                             }
                         }
-                        output.flush()
+                        if (downloaded < 500_000L || (total > 0L && downloaded < total)) {
+                            tempFile.delete()
+                            throw IllegalStateException("Downloaded file looks incomplete (${downloaded / 1024} KB)")
+                        }
                     }
                 }
-                if (downloaded < 500_000L || (total > 0L && downloaded < total)) {
-                    tempFile.delete()
-                    throw IllegalStateException("Downloaded file looks incomplete (${downloaded / 1024} KB)")
+                if (attemptResult.isSuccess) {
+                    downloadedOk = true
+                    break
+                } else {
+                    lastIoError = attemptResult.exceptionOrNull()
+                    if (attempt == 1) {
+                        kotlinx.coroutines.delay(600L)
+                    }
                 }
+            }
+            if (!downloadedOk) {
+                throw (lastIoError ?: IllegalStateException("Download failed. Please retry."))
             }
 
             if (finalFile.exists()) finalFile.delete()
@@ -236,38 +276,97 @@ object InAppApkUpdater {
         }
     }
 
-    fun openUnknownSourcesSettings(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            runCatching {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${context.packageName}")
-                ).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
+    fun openUnknownSourcesSettings(context: Context): Boolean {
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                add(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                )
             }
+            add(Intent(Settings.ACTION_SECURITY_SETTINGS))
+            add(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${context.packageName}")
+                )
+            )
         }
+        for (intent in candidates) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val opened = runCatching {
+                if (intent.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(intent)
+                    true
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
+            if (opened) return true
+        }
+        return false
+    }
+
+    private fun hasUnknownSourcesSettingsScreen(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        val intent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}")
+        )
+        return runCatching {
+            intent.resolveActivity(context.packageManager) != null
+        }.getOrDefault(false)
     }
 
     fun launchApkInstall(context: Context, apkFile: File): InstallLaunchResult {
         if (!apkFile.exists() || apkFile.length() < 500_000L) return InstallLaunchResult.FAILED
-        if (!canInstallPackages(context)) {
+        // Some OEM Android TV boxes omit the unknown-sources settings screen; let the system installer attempt it directly.
+        if (!canInstallPackages(context) && hasUnknownSourcesSettingsScreen(context)) {
             return InstallLaunchResult.NEEDS_PERMISSION
         }
-        return runCatching {
-            val contentUri = FileProvider.getUriForFile(
+        val contentUri = runCatching {
+            FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
                 apkFile
             )
-            val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(contentUri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(installIntent)
-            InstallLaunchResult.LAUNCHED
-        }.getOrDefault(InstallLaunchResult.FAILED)
+        }.getOrNull() ?: return InstallLaunchResult.FAILED
+
+        // Try ACTION_VIEW first, then fall back to deprecated ACTION_INSTALL_PACKAGE (better on older OEM phones & Android TV).
+        val apkClip = ClipData.newRawUri("CineNova Update", contentUri)
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(contentUri, "application/vnd.android.package-archive")
+            clipData = apkClip
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val installPackageIntent = @Suppress("DEPRECATION") Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+            data = contentUri
+            clipData = apkClip
+            putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+            putExtra(Intent.EXTRA_RETURN_RESULT, false)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+
+        for (intent in listOf(viewIntent, installPackageIntent)) {
+            val launched = runCatching {
+                val resInfos = context.packageManager.queryIntentActivities(intent, 0)
+                for (info in resInfos) {
+                    val pkg = info.activityInfo?.packageName ?: continue
+                    runCatching {
+                        context.grantUriPermission(pkg, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (launched) return InstallLaunchResult.LAUNCHED
+        }
+        return InstallLaunchResult.FAILED
     }
 }
