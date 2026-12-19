@@ -24,10 +24,14 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-    // Ship only 64-bit ARM native libraries (phones & modern Android TV/boxes).
-    // Drops x86/x86_64 emulator-only and 32-bit armeabi-v7a FFmpeg binaries (~3.9 MB smaller APK).
+    // Mobile stays lean with 64-bit ARM only; Android TV ships both arm64-v8a and 32-bit
+    // armeabi-v7a so older 32-bit TVs/boxes install cleanly (x86 emulator ABIs stay excluded).
     ndk {
-      abiFilters += listOf("arm64-v8a")
+      abiFilters += if (appPlatform == "MOBILE") {
+        listOf("arm64-v8a")
+      } else {
+        listOf("arm64-v8a", "armeabi-v7a")
+      }
     }
   }
 

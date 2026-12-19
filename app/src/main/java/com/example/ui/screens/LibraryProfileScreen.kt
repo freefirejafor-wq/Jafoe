@@ -732,7 +732,7 @@ fun LibraryProfileScreen(
                                 runCatching {
                                     val intent = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, "Watch HD movies, series & shorts on $appName!")
+                                        putExtra(Intent.EXTRA_TEXT, "Watch HD movies, series & shows on $appName!")
                                     }
                                     context.startActivity(Intent.createChooser(intent, "Share $appName"))
                                 }

@@ -124,7 +124,6 @@ import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryProfileScreen
-import com.example.ui.screens.ReelsScreen
 import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinemaTintedSurface
 import com.example.ui.theme.CinePulseTheme
@@ -455,7 +454,6 @@ private enum class CinedorTab(
 ) {
     HOME(R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
     EXPLORE(R.string.nav_explore, CinedorIcons.Explore, CinedorIcons.ExploreOutlined, "nav_explore"),
-    REELS(R.string.nav_reels, CinedorIcons.PlayCircle, CinedorIcons.PlayCircleOutlined, "nav_reels"),
     DOWNLOADS(R.string.nav_downloads, CinedorIcons.DownloadForOffline, CinedorIcons.DownloadForOfflineOutlined, "nav_downloads"),
     ME(R.string.nav_me, Icons.Rounded.Person, Icons.Outlined.Person, "nav_me")
 }
@@ -491,7 +489,6 @@ fun CinedorMainShell(
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val homeState by viewModel.homeState.collectAsStateWithLifecycle()
     val exploreState by viewModel.exploreState.collectAsStateWithLifecycle()
-    val reelsState by viewModel.reelsState.collectAsStateWithLifecycle()
     val detailState by viewModel.detailState.collectAsStateWithLifecycle()
     val watchlistState by viewModel.watchlistState.collectAsStateWithLifecycle()
     val historyState by viewModel.historyState.collectAsStateWithLifecycle()
@@ -521,13 +518,6 @@ fun CinedorMainShell(
         }
     }
 
-    val shortsThumbUrl = remember(reelsState.reelsState, homeState.feedState) {
-        val reelThumb = (reelsState.reelsState as? UiState.Success)?.data?.firstOrNull()?.posterUrl
-        val homeThumb = (homeState.feedState as? UiState.Success)?.data?.banners?.firstOrNull()?.posterUrl
-            ?: (homeState.feedState as? UiState.Success)?.data?.trendingItems?.firstOrNull()?.posterUrl
-        reelThumb?.ifBlank { null } ?: homeThumb
-    }
-
     var currentTab by rememberSaveable { mutableStateOf(CinedorTab.HOME) }
     LaunchedEffect(currentTab) {
         CineNovaAnalytics.logTabView(currentTab.name)
@@ -541,7 +531,6 @@ fun CinedorMainShell(
     LaunchedEffect(isTvDevice) {
         if (isTvDevice) onSplashFinished()
     }
-    var isShortsFullScreen by remember { mutableStateOf(false) }
     var showSecretControl by remember { mutableStateOf(false) }
     var bypassMaintenanceForOffline by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -717,7 +706,7 @@ fun CinedorMainShell(
     }
 
     // Return cleanly to Home tab on system Back when on Explore/Shorts/Vault/Me
-    BackHandler(enabled = currentTab != CinedorTab.HOME && !(currentTab == CinedorTab.REELS && isShortsFullScreen)) {
+    BackHandler(enabled = currentTab != CinedorTab.HOME) {
         currentTab = CinedorTab.HOME
     }
 
@@ -905,18 +894,6 @@ fun CinedorMainShell(
                                 onRetry = { viewModel.loadFilteredCatalog(reset = true) }
                             )
 
-                            CinedorTab.REELS -> ReelsScreen(
-                                state = reelsState,
-                                trendingFallback = liveRecommendations,
-                                watchlistIds = watchlistIds,
-                                onEnsureLoaded = { viewModel.ensureReelsLoaded() },
-                                onLoadMore = { viewModel.loadReels(reset = false) },
-                                onOpenFullMedia = { viewModel.openMediaDetail(it) },
-                                onToggleWatchlist = { viewModel.toggleWatchlist(it) },
-                                onRetry = { viewModel.loadReels(reset = true) },
-                                onFullScreenPlayerChanged = { isShortsFullScreen = it }
-                            )
-
                             CinedorTab.DOWNLOADS -> DownloadsScreen(
                                 downloads = downloads,
                                 availableStorageBytes = remember(downloads.size) {
@@ -1049,24 +1026,21 @@ fun CinedorMainShell(
                     }
                 }
 
-                if (!useNavRail && !(currentTab == CinedorTab.REELS && isShortsFullScreen)) {
+                if (!useNavRail) {
                     val activeDestination = when (currentTab) {
                         CinedorTab.HOME -> CinedorNavDestination.HOME
                         CinedorTab.EXPLORE -> CinedorNavDestination.EXPLORE
-                        CinedorTab.REELS -> CinedorNavDestination.REELS
                         CinedorTab.DOWNLOADS -> CinedorNavDestination.DOWNLOADS
                         CinedorTab.ME -> CinedorNavDestination.ME
                     }
                     CinedorPremium3DNavBar(
                         currentDestination = activeDestination,
-                        shortsThumbUrl = shortsThumbUrl,
                         activeDownloadCount = activeDownloadCount,
                         onSelectDestination = { dest ->
                             shellHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             currentTab = when (dest) {
                                 CinedorNavDestination.HOME -> CinedorTab.HOME
                                 CinedorNavDestination.EXPLORE -> CinedorTab.EXPLORE
-                                CinedorNavDestination.REELS -> CinedorTab.REELS
                                 CinedorNavDestination.DOWNLOADS -> CinedorTab.DOWNLOADS
                                 CinedorNavDestination.ME -> CinedorTab.ME
                             }

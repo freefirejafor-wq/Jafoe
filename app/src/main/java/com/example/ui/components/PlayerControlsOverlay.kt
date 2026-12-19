@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -60,6 +61,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,6 +108,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -197,6 +202,22 @@ internal fun formatPlayerTime(ms: Long): String {
     }
 }
 
+internal fun formatRemainingDuration(ms: Long): String {
+    if (ms <= 0L) return "0m left"
+    // Round up to the next minute so "0m left" never shows while playback still has seconds remaining.
+    val totalMinutes = (ms + 59_999L) / 60_000L
+    val hours = totalMinutes / 60L
+    val minutes = totalMinutes % 60L
+    return when {
+        hours > 0L && minutes > 0L -> "${hours}h ${minutes}m left"
+        hours > 0L -> "${hours}h left"
+        else -> "${minutes}m left"
+    }
+}
+
+internal fun formatClockTimeAmPm(): String =
+    SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+
 @Composable
 internal fun CinedorPlayerControlsOverlay(
     title: String,
@@ -259,6 +280,17 @@ internal fun CinedorPlayerControlsOverlay(
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
+
+    // Android TV top-left live clock for the "Time & Movie Info" HUD.
+    var tvTimeMovieInfoEnabled by rememberSaveable { mutableStateOf(true) }
+    var tvClockText by remember { mutableStateOf(formatClockTimeAmPm()) }
+    LaunchedEffect(isTvDevice) {
+        if (!isTvDevice) return@LaunchedEffect
+        while (true) {
+            tvClockText = formatClockTimeAmPm()
+            delay(15_000L)
+        }
+    }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
@@ -510,6 +542,8 @@ internal fun CinedorPlayerControlsOverlay(
         else -> currentPositionMs
     }
     val safeDuration = durationMs.coerceAtLeast(0L)
+    val hasKnownDuration = safeDuration > 0L
+    val remainingMs = if (hasKnownDuration) (safeDuration - effectivePos).coerceAtLeast(0L) else 0L
     val playerFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
     val seekBarFocusRequester = remember { FocusRequester() }
@@ -1208,7 +1242,56 @@ internal fun CinedorPlayerControlsOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isFullscreen && title.isNotBlank()) {
+                        if (isFullscreen && isTvDevice && tvTimeMovieInfoEnabled) {
+                            // Android TV top-left "Time & Movie Info": live clock + remaining runtime + title
+                            Column(
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier.widthIn(max = 560.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = tvClockText,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = PureWhite,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "•",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = Color.White.copy(alpha = 0.45f)
+                                    )
+                                    Text(
+                                        text = if (hasKnownDuration) formatRemainingDuration(remainingMs) else "LIVE",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = if (hasKnownDuration) CinemaGold else CinemaRed,
+                                        maxLines = 1
+                                    )
+                                }
+                                if (title.isNotBlank()) {
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 15.5.sp
+                                        ),
+                                        color = PureWhite,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        } else if (isFullscreen && title.isNotBlank()) {
                             Text(
                                 text = title,
                                 style = MaterialTheme.typography.titleSmall.copy(
@@ -1629,13 +1712,17 @@ internal fun CinedorPlayerControlsOverlay(
                                     .height(28.dp)
                             )
                             Text(
-                                text = formatPlayerTime(safeDuration),
+                                text = when {
+                                    !hasKnownDuration -> "LIVE"
+                                    isTvDevice -> "-${formatPlayerTime(remainingMs)}"
+                                    else -> formatPlayerTime(safeDuration)
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Medium,
                                     fontFeatureSettings = "tnum"
                                 ),
-                                color = Color.White.copy(alpha = 0.65f)
+                                color = if (!hasKnownDuration) CinemaRed else Color.White.copy(alpha = 0.65f)
                             )
                         }
 
@@ -2246,6 +2333,67 @@ internal fun CinedorPlayerControlsOverlay(
             }
         }
 
+        // Android TV minimal top-left Time & Movie Info chip (visible while controls auto-hide)
+        if (isTvDevice && isFullscreen && tvTimeMovieInfoEnabled && !effectiveControlsVisible && !isLocked && !settingsDrawerOpen) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .displayCutoutPadding()
+                    .padding(start = 32.dp, top = 22.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black.copy(alpha = 0.52f))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                    .testTag("tv_time_movie_info_chip"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = tvClockText,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = PureWhite,
+                    maxLines = 1
+                )
+                Text(
+                    text = "•",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = Color.White.copy(alpha = 0.45f)
+                )
+                Text(
+                    text = if (hasKnownDuration) formatRemainingDuration(remainingMs) else "LIVE",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = if (hasKnownDuration) CinemaGold else CinemaRed,
+                    maxLines = 1
+                )
+                if (title.isNotBlank()) {
+                    Text(
+                        text = "•",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = Color.White.copy(alpha = 0.45f)
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = Color.White.copy(alpha = 0.88f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 360.dp)
+                    )
+                }
+            }
+        }
+
         // In-Player Smart Settings Drawer (Brightness, Sound, Speed, Quality, CC, Style, Fit, Sleep Timer)
         SmartPlayerSettingsDrawer(
             visible = settingsDrawerOpen && !isLocked,
@@ -2316,6 +2464,12 @@ internal fun CinedorPlayerControlsOverlay(
             onToggleBackgroundAudio = { enabled ->
                 onToggleBackgroundAudio(enabled)
                 statusToastText = if (enabled) "Background Audio: ON" else "Background Audio: OFF"
+                statusToastTick++
+            },
+            tvTimeMovieInfoEnabled = tvTimeMovieInfoEnabled,
+            onToggleTvTimeMovieInfo = { enabled ->
+                tvTimeMovieInfoEnabled = enabled
+                statusToastText = if (enabled) "Time & Movie Info: ON" else "Time & Movie Info: OFF"
                 statusToastTick++
             },
             audioBoostLevel = audioBoostLevel,

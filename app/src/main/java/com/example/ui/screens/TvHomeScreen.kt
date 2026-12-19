@@ -258,12 +258,18 @@ fun TvHomeScreen(
         }).deduplicateByCanonicalTitle().take(16)
     }
 
-    val curatedSections = remember(homeState.curatedShelves, successFeed) {
-        (homeState.curatedShelves + successFeed?.sections.orEmpty())
-            .filterNot { it.id == "curated_new_2026" || it.id == "curated_anime" || it.isUpcoming }
-            .filter { it.items.isNotEmpty() }
+    val curatedSections = remember(homeState.curatedShelves) {
+        // TV Home uses only curated cinema shelves (no raw server dumps or YouTube Natok/Songs rows).
+        homeState.curatedShelves
+            .filterNot {
+                it.id == "curated_new_2026" || it.id == "curated_anime" ||
+                    it.id == "curated_music" || it.id == "yt_music_songs" ||
+                    it.id == "yt_bangla_natok" || it.isUpcoming
+            }
+            .filter { it.items.size >= 3 }
             .distinctBy { it.id }
             .distinctBy { it.title.lowercase().trim() }
+            .take(6)
     }
 
     val filteredTabItems = remember(homeState.filteredItems, homeState.selectedTab) {

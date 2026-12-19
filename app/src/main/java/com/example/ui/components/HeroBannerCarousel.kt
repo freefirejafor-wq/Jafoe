@@ -134,6 +134,15 @@ fun HeroBannerCarousel(
 
     val pagerState = rememberPagerState(pageCount = { banners.size })
     val activeItem = banners.getOrNull(pagerState.currentPage) ?: banners.first()
+    val activeMeta = remember(activeItem.year, activeItem.genres, activeItem.mediaType, activeItem.rating) {
+        buildList {
+            if (activeItem.year.isNotBlank()) add(activeItem.year)
+            val firstGenre = activeItem.genres.firstOrNull()?.takeIf { it.isNotBlank() }
+            if (firstGenre != null) add(firstGenre) else add(activeItem.mediaType.label)
+            val rating = activeItem.rating.trim()
+            if (rating.isNotBlank() && rating != "0" && rating != "0.0") add("★ $rating")
+        }.joinToString("  •  ")
+    }
 
     LaunchedEffect(banners.size, pagerState.isScrollInProgress) {
         if (banners.size > 1 && !pagerState.isScrollInProgress) {
@@ -222,6 +231,47 @@ fun HeroBannerCarousel(
                 .fillMaxWidth()
                 .padding(bottom = 12.dp)
         ) {
+            // Editorial featured badge + compact metadata line
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(CinemaRed.copy(alpha = 0.94f))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = "FEATURED",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 9.sp,
+                            letterSpacing = 1.1.sp
+                        ),
+                        color = PureWhite,
+                        maxLines = 1
+                    )
+                }
+                if (activeMeta.isNotBlank()) {
+                    Text(
+                        text = activeMeta,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp,
+                            letterSpacing = 0.2.sp
+                        ),
+                        color = PureWhite.copy(alpha = 0.82f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(7.dp))
+
             // Bold cinematic display title floating right above the glass mini-cards
             Text(
                 text = activeItem.title,

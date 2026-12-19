@@ -318,7 +318,6 @@ class CinePulseApiClient(
             }
             val upcomingDeferred = async { runCatching { getUpcoming(source, homeSafeMode, language.code) }.getOrDefault(emptyList()) }
             val trendingDeferred = async { runCatching { getTrending(source, homeSafeMode, language.code) }.getOrDefault(emptyList()) }
-            val youtubeDeferred = async { runCatching { youTubeFeed.fetchFeeds(forceRefresh) }.getOrNull() }
 
             // Wait for fast MovieBox Direct first, then keep cold wait ultra-snappy (background supplement merges slower sites)
             val directFeed = withTimeoutOrNull(2600L) { directDeferred.await() }
@@ -406,29 +405,10 @@ class CinePulseApiClient(
                         .ifEmpty { withTimeoutOrNull(remainingMs(200L)) { upcomingDeferred.await() }.orEmpty() }
                 }
 
-                val ytFeeds = withTimeoutOrNull(maxOf(remainingMs(1100L), 850L)) { youtubeDeferred.await() }
-                val ytNatokSection = ytFeeds?.first?.takeIf { it.isNotEmpty() }?.let { natoks ->
-                    com.example.data.model.HomeSection(
-                        id = "yt_bangla_natok",
-                        title = "Bangla Natok & Drama",
-                        items = natoks,
-                        categoryPath = "youtube_natok"
-                    )
-                }
-                val ytMusicSection = ytFeeds?.second?.takeIf { it.isNotEmpty() }?.let { songs ->
-                    com.example.data.model.HomeSection(
-                        id = "yt_music_songs",
-                        title = "Bangla & Hindi Songs",
-                        items = songs,
-                        categoryPath = "youtube_music"
-                    )
-                }
-                val finalSections = buildList {
-                    val base = cleanedSections
-                    if (base.isNotEmpty()) add(base.first())
-                    if (ytNatokSection != null) add(ytNatokSection)
-                    if (ytMusicSection != null) add(ytMusicSection)
-                    if (base.size > 1) addAll(base.drop(1))
+                // YouTube Natok & Music live in their own tabs — never inject them into the main Home shelves.
+                val finalSections = cleanedSections.filterNot {
+                    it.id == "yt_bangla_natok" || it.id == "yt_music_songs" ||
+                        it.categoryPath == "youtube_natok" || it.categoryPath == "youtube_music"
                 }
 
                 fun List<MediaItem>.stripHomeAdult(): List<MediaItem> =

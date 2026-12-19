@@ -58,7 +58,6 @@ import com.example.ui.theme.PureWhite
 enum class CinedorNavDestination(val labelRes: Int, val tag: String) {
     HOME(R.string.nav_home, "nav_home"),
     EXPLORE(R.string.nav_explore, "nav_explore"),
-    REELS(R.string.nav_reels, "nav_reels"),
     DOWNLOADS(R.string.nav_downloads, "nav_downloads"),
     ME(R.string.nav_me, "nav_me")
 }
@@ -107,14 +106,10 @@ private val UnselectedNavSilver = Color(0xFF8E8E93)
 @Composable
 fun CinedorPremium3DNavBar(
     currentDestination: CinedorNavDestination,
-    shortsThumbUrl: String?,
     activeDownloadCount: Int = 0,
     onSelectDestination: (CinedorNavDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    @Suppress("UNUSED_VARIABLE")
-    val unusedThumb = shortsThumbUrl
-
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -161,16 +156,6 @@ fun CinedorPremium3DNavBar(
                 selected = currentDestination == CinedorNavDestination.EXPLORE,
                 badgeCount = 0,
                 onClick = { onSelectDestination(CinedorNavDestination.EXPLORE) },
-                modifier = Modifier.weight(1f)
-            )
-
-            ModernFloatingNavItem(
-                destination = CinedorNavDestination.REELS,
-                selectedIcon = CinedorIcons.PlayCircle,
-                unselectedIcon = CinedorIcons.PlayCircleOutlined,
-                selected = currentDestination == CinedorNavDestination.REELS,
-                badgeCount = 0,
-                onClick = { onSelectDestination(CinedorNavDestination.REELS) },
                 modifier = Modifier.weight(1f)
             )
 

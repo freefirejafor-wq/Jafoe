@@ -1,11 +1,7 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,7 +42,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -1396,10 +1391,17 @@ fun HomeScreen(
                                     }
 
                                     "curated" -> {
-                                        val combinedHomeSections = (homeState.curatedShelves + feed.sections)
-                                            .filterNot { it.id == "curated_new_2026" || it.id == "curated_anime" }
+                                        // Keep Home focused: only curated cinema shelves (never raw server dumps or YouTube Natok/Songs rows).
+                                        val combinedHomeSections = homeState.curatedShelves
+                                            .filterNot {
+                                                it.id == "curated_new_2026" || it.id == "curated_anime" ||
+                                                    it.id == "curated_music" || it.id == "yt_music_songs" ||
+                                                    it.id == "yt_bangla_natok" || it.isUpcoming
+                                            }
+                                            .filter { it.items.size >= 3 }
                                             .distinctBy { it.title.lowercase().trim() }
                                             .distinctBy { it.id }
+                                            .take(4)
 
                                         itemsIndexed(
                                             combinedHomeSections,
@@ -1610,31 +1612,16 @@ private fun FloatingHomeTopBar(
     }
     val showSolidHeader = !isFullHomeWithHero || isScrolled
 
-    val tickerTitles = remember(successFeed) {
-        val titles = (successFeed?.trendingItems.orEmpty() + successFeed?.banners.orEmpty())
-            .map { it.title }
-            .distinct()
-            .take(10)
-        titles.ifEmpty { listOf("Solo Leveling", "Squid Game", "Demon Slayer", "Avengers: Infinity War") }
-    }
-    var tickerIndex by remember { mutableIntStateOf(0) }
-    LaunchedEffect(tickerTitles, isTvDevice) {
-        if (isTvDevice) return@LaunchedEffect
-        while (true) {
-            delay(3400)
-            tickerIndex = (tickerIndex + 1) % tickerTitles.size
-        }
-    }
-
-    val searchPillShape = RoundedCornerShape(10.dp)
+    val searchPillShape = RoundedCornerShape(22.dp)
+    val tabChipShape = RoundedCornerShape(50)
     val headerBgModifier = if (showSolidHeader) {
         Modifier.background(ObsidianBackground.copy(alpha = 0.96f))
     } else {
         Modifier.background(
             Brush.verticalGradient(
                 colorStops = arrayOf(
-                    0.0f to ObsidianBackground.copy(alpha = 0.74f),
-                    0.65f to ObsidianBackground.copy(alpha = 0.34f),
+                    0.0f to ObsidianBackground.copy(alpha = 0.82f),
+                    0.60f to ObsidianBackground.copy(alpha = 0.42f),
                     1.0f to Color.Transparent
                 )
             )
@@ -1646,7 +1633,7 @@ private fun FloatingHomeTopBar(
             .fillMaxWidth()
             .then(headerBgModifier)
             .statusBarsPadding()
-            .padding(top = 8.dp, bottom = 4.dp)
+            .padding(top = 8.dp, bottom = 6.dp)
     ) {
         Row(
             modifier = Modifier
@@ -1658,21 +1645,21 @@ private fun FloatingHomeTopBar(
             // Minimal Editorial Brand Mark
             Box(
                 modifier = Modifier
-                    .height(38.dp)
+                    .height(42.dp)
                     .testTag("source_switcher_chip"),
                 contentAlignment = Alignment.Center
             ) {
                 CineNovaBrandMark(
-                    size = 34.dp,
-                    cornerRadius = 9.dp
+                    size = 36.dp,
+                    cornerRadius = 10.dp
                 )
             }
 
-            // Reference-style Translucent Frosted Search Bar with trailing CineNova Search action
+            // Modern frosted glass search pill with localized placeholder + cinema-red Search action
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(40.dp)
+                    .height(42.dp)
                     .focusProperties {
                         down = categoryBarFocusRequester
                         if (isTvDevice) {
@@ -1681,15 +1668,22 @@ private fun FloatingHomeTopBar(
                     }
                     .tvFocusHighlight(searchPillShape, PureWhite)
                     .cinemaClickable(shape = searchPillShape, pressedScale = 0.98f, onClick = onOpenSearch)
+                    .clip(searchPillShape)
                     .background(
-                        color = if (showSolidHeader) ObsidianCard else Color(0xA6000000),
+                        brush = Brush.verticalGradient(
+                            colors = if (showSolidHeader) {
+                                listOf(Color(0xFF101010), Color(0xFF090909))
+                            } else {
+                                listOf(Color(0xD90D0D0D), Color(0xB8060606))
+                            }
+                        ),
                         shape = searchPillShape
                     )
                     .border(
-                        width = 0.75.dp,
+                        width = 0.8.dp,
                         brush = Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = if (showSolidHeader) 0.16f else 0.28f),
+                                Color.White.copy(alpha = if (showSolidHeader) 0.16f else 0.30f),
                                 Color.White.copy(alpha = if (showSolidHeader) 0.05f else 0.08f)
                             )
                         ),
@@ -1701,7 +1695,7 @@ private fun FloatingHomeTopBar(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 12.dp, end = 6.dp),
+                        .padding(start = 13.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -1711,63 +1705,43 @@ private fun FloatingHomeTopBar(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (isTvDevice) {
-                            Text(
-                                text = "Search movies, series, anime…",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                                color = if (showSolidHeader) TextSecondary else PureWhite.copy(alpha = 0.85f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        } else {
-                            AnimatedContent(
-                                targetState = tickerTitles[tickerIndex % tickerTitles.size],
-                                transitionSpec = {
-                                    (slideInVertically { it } + fadeIn()) togetherWith
-                                        (slideOutVertically { -it } + fadeOut())
-                                },
-                                label = "search_ticker"
-                            ) { currentTitle ->
-                                Text(
-                                    text = currentTitle,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                                    color = if (showSolidHeader) TextSecondary else PureWhite.copy(alpha = 0.90f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.search_placeholder),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                        color = if (showSolidHeader) TextSecondary else PureWhite.copy(alpha = 0.80f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .border(0.5.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(7.dp))
-                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(CinemaRed)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Search",
+                            text = stringResource(R.string.search_action),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.5.sp,
-                                letterSpacing = 0.2.sp
+                                letterSpacing = 0.1.sp
                             ),
-                            color = PureWhite
+                            color = PureWhite,
+                            maxLines = 1
                         )
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // Clean Borderless Editorial Text Category Strip with Slim Active Underline (matching video)
+        // Modern frosted pill category rail with crisp white active capsule
         LazyRow(
             contentPadding = PaddingValues(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             itemsIndexed(
@@ -1779,7 +1753,17 @@ private fun FloatingHomeTopBar(
                 val isAdultTab = tabKey == "18+"
                 val label = stringResource(labelRes)
                 val isAnchorTab = selected || (tabs.none { it.first == selectedTab } && idx == 0)
-                Column(
+                val chipBg by animateColorAsState(
+                    targetValue = if (selected) PureWhite else Color.White.copy(alpha = 0.07f),
+                    animationSpec = tween(durationMillis = 180),
+                    label = "home_chip_bg_$tabKey"
+                )
+                val chipContent by animateColorAsState(
+                    targetValue = if (selected) Color(0xFF080808) else PureWhite.copy(alpha = 0.80f),
+                    animationSpec = tween(durationMillis = 180),
+                    label = "home_chip_fg_$tabKey"
+                )
+                Row(
                     modifier = Modifier
                         .then(if (isAnchorTab) Modifier.focusRequester(categoryBarFocusRequester) else Modifier)
                         .focusProperties {
@@ -1787,49 +1771,48 @@ private fun FloatingHomeTopBar(
                                 down = firstContentFocusRequester
                             }
                         }
-                        .tvFocusHighlight(RoundedCornerShape(8.dp), PureWhite)
-                        .cinemaClickable(shape = RoundedCornerShape(8.dp), pressedScale = 0.94f) {
+                        .tvFocusHighlight(tabChipShape, PureWhite)
+                        .cinemaClickable(shape = tabChipShape, pressedScale = 0.94f) {
                             onSelectTab(tabKey)
                         }
-                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                        .clip(tabChipShape)
+                        .background(chipBg, tabChipShape)
+                        .then(
+                            if (selected) {
+                                Modifier
+                            } else {
+                                Modifier.border(0.6.dp, Color.White.copy(alpha = 0.10f), tabChipShape)
+                            }
+                        )
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
                         .testTag("home_tab_${tabKey.lowercase().replace(" ", "_")}"),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (isAdultTab) {
-                            Box(
-                                modifier = Modifier
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(CinemaRed)
-                            )
-                        }
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-                                fontSize = if (selected) 16.5.sp else 14.sp,
-                                letterSpacing = if (selected) (-0.3).sp else 0.sp
-                            ),
-                            color = if (selected) PureWhite else PureWhite.copy(alpha = 0.72f)
+                    if (isAdultTab) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(CinemaRed)
                         )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(if (selected) 22.dp else 0.dp)
-                            .height(2.5.dp)
-                            .clip(CircleShape)
-                            .background(if (selected) PureWhite else Color.Transparent)
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            fontSize = if (selected) 13.5.sp else 13.sp,
+                            letterSpacing = 0.sp
+                        ),
+                        color = chipContent,
+                        maxLines = 1
                     )
                 }
             }
         }
 
         if (showSolidHeader) {
+            Spacer(modifier = Modifier.height(8.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -523,6 +523,8 @@ internal fun SmartPlayerSettingsDrawer(
     onToggleSubtitleBg: (Boolean) -> Unit = {},
     backgroundAudioEnabled: Boolean = false,
     onToggleBackgroundAudio: (Boolean) -> Unit = {},
+    tvTimeMovieInfoEnabled: Boolean = true,
+    onToggleTvTimeMovieInfo: (Boolean) -> Unit = {},
     audioBoostLevel: AudioBoostLevel = AudioBoostLevel.OFF,
     onSelectAudioBoost: (AudioBoostLevel) -> Unit = {},
     dolbyAudioProfile: DolbyAudioProfile = DolbyAudioProfile.OFF,
@@ -1139,6 +1141,23 @@ internal fun SmartPlayerSettingsDrawer(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                        }
+
+                        // 8. Android TV top-left Time & Movie Info overlay (clock + remaining runtime + title)
+                        if (showControlsSection && isTvDevice) {
+                            SettingsSectionHeader(
+                                icon = CinedorIcons.History,
+                                title = "Time & Movie Info",
+                                badge = if (tvTimeMovieInfoEnabled) "ON" else "Off"
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                SmartSettingPill(
+                                    text = if (tvTimeMovieInfoEnabled) "Top-Left Clock & Remaining: ON" else "Top-Left Clock & Remaining: OFF",
+                                    selected = tvTimeMovieInfoEnabled,
+                                    onClick = { onToggleTvTimeMovieInfo(!tvTimeMovieInfoEnabled) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(4.dp))
