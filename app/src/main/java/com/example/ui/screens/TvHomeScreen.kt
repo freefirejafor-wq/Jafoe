@@ -194,11 +194,11 @@ fun TvHomeScreen(
             .toSet()
         val curated = homeState.curatedShelves
             .firstOrNull { it.id == "curated_new_2026" }?.items.orEmpty()
-            .filter { !isUnreleasedOrUpcoming(upcomingKeys, todayIso) && !MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+            .filter { !it.isUnreleasedOrUpcoming(upcomingKeys, todayIso) && !MainstreamRegionFilter.isForeignOrNicheSpam(it) }
         val updates = homeState.updates24h
-            .filter { !isUnreleasedOrUpcoming(upcomingKeys, todayIso) && !MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+            .filter { !it.isUnreleasedOrUpcoming(upcomingKeys, todayIso) && !MainstreamRegionFilter.isForeignOrNicheSpam(it) }
         val pool = heroPool
-            .filter { !isUnreleasedOrUpcoming(upcomingKeys, todayIso) && !MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+            .filter { !it.isUnreleasedOrUpcoming(upcomingKeys, todayIso) && !MainstreamRegionFilter.isForeignOrNicheSpam(it) }
 
         val primary = (updates.filter { it.extractReleaseYear() >= 2026 } +
             curated.filter { it.extractReleaseYear() >= 2026 } +
