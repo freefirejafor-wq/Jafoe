@@ -420,9 +420,9 @@ fun LibraryProfileScreen(
             }
         }
 
-        // GROUP CARD 2: Official Telegram Channel (@nullsec_bd)
+        // GROUP CARD 2: Official Telegram Channel (@cinenovaofficiall)
         item(key = "me_group_community") {
-            val telegramUrl = supportUrl.ifBlank { "https://t.me/nullsec_bd" }
+            val telegramUrl = supportUrl.ifBlank { "https://t.me/cinenovaofficiall" }
             val telegramBlue = Color(0xFF2AABEE)
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -483,7 +483,7 @@ fun LibraryProfileScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Updates, new movies & @nullsec_bd",
+                            text = "Updates, new movies & @cinenovaofficiall",
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
                             color = TextSecondary,
                             maxLines = 1,
@@ -1307,7 +1307,7 @@ fun LibraryProfileScreen(
                         HorizontalDivider(color = GlassSoftRim)
 
                         // Join Official Telegram Channel button inside Settings sheet
-                        val settingsTelegramUrl = supportUrl.ifBlank { "https://t.me/nullsec_bd" }
+                        val settingsTelegramUrl = supportUrl.ifBlank { "https://t.me/cinenovaofficiall" }
                         val settingsTelegramBlue = Color(0xFF2AABEE)
                         Row(
                             modifier = Modifier
@@ -1345,7 +1345,7 @@ fun LibraryProfileScreen(
                                     color = PureWhite
                                 )
                                 Text(
-                                    text = "t.me/nullsec_bd",
+                                    text = "t.me/cinenovaofficiall",
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
                                     color = TextSecondary
                                 )

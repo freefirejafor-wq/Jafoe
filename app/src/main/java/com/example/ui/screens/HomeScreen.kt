@@ -1687,7 +1687,7 @@ fun HomeScreen(
                             // Tasteful Glassmorphism Telegram Channel Join Card at bottom of Home feed
                             item(key = "home_telegram_community_card") {
                                 val telegramUrl = remoteConfig?.supportUrl?.takeIf { it.isNotBlank() }
-                                    ?: "https://t.me/nullsec_bd"
+                                    ?: "https://t.me/cinenovaofficiall"
                                 val telegramBlue = Color(0xFF2AABEE)
                                 val tgShape = RoundedCornerShape(18.dp)
                                 Box(
@@ -1762,7 +1762,7 @@ fun HomeScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "Updates & new releases • @nullsec_bd",
+                                                text = "Updates & new releases • @cinenovaofficiall",
                                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
                                                 color = TextSecondary,
                                                 maxLines = 1,
@@ -1813,7 +1813,7 @@ fun HomeScreen(
 
         TelegramWelcomePopup(
             telegramUrl = remoteConfig?.supportUrl?.takeIf { it.isNotBlank() }
-                ?: "https://t.me/nullsec_bd",
+                ?: "https://t.me/cinenovaofficiall",
             isTvDevice = isTvDevice,
             modifier = Modifier.align(Alignment.BottomCenter)
         )

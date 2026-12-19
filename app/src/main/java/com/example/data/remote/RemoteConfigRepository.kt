@@ -616,7 +616,7 @@ class RemoteConfigRepository {
 
     companion object {
         private const val TAG = "RemoteConfigRepo"
-        const val DEFAULT_TELEGRAM_URL = "https://t.me/nullsec_bd"
+        const val DEFAULT_TELEGRAM_URL = "https://t.me/cinenovaofficiall"
         const val DEFAULT_CONFIG_URL =
             "https://raw.githubusercontent.com/adriyanmimu-tech/CineNova-Releases/main/config.json"
         const val DEFAULT_GITHUB_RELEASES_API =

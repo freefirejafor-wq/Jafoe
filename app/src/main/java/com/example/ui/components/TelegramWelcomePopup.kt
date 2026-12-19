@@ -282,7 +282,7 @@ fun TelegramWelcomePopup(
 
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        // Sleek @nullsec_bd pill badge
+                        // Sleek @cinenovaofficiall pill badge
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
@@ -291,7 +291,7 @@ fun TelegramWelcomePopup(
                                 .padding(horizontal = 12.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "@nullsec_bd",
+                                text = "@cinenovaofficiall",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = SoraFontFamily,
                                     fontWeight = FontWeight.Bold,
