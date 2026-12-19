@@ -6,7 +6,6 @@ import android.os.SystemClock
 import android.util.Log
 import com.example.data.model.StreamOption
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.selects.select
@@ -48,7 +47,9 @@ object ServerHealthScorer {
         val stream: StreamOption,
         val ok: Boolean,
         val httpCode: Int,
-        val latencyMs: Long
+        val latencyMs: Long,
+        val rankIndex: Int = 0,
+        val bandwidthBps: Long = 0L
     )
 
     @Volatile
@@ -64,8 +65,8 @@ object ServerHealthScorer {
             .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
             .dns(CineNovaNetworkEngine.dohDns)
             .protocols(listOf(Protocol.HTTP_1_1))
-            .connectTimeout(2000, TimeUnit.MILLISECONDS)
-            .readTimeout(2400, TimeUnit.MILLISECONDS)
+            .connectTimeout(1600, TimeUnit.MILLISECONDS)
+            .readTimeout(2200, TimeUnit.MILLISECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(false)
@@ -223,66 +224,140 @@ object ServerHealthScorer {
         return hosts.sortedByDescending { getScore(it) }
     }
 
+    private const val MANIFEST_PEEK_BYTES = 96L * 1024L
+    private val HLS_BANDWIDTH_REGEX = Regex("""(?:AVERAGE-)?BANDWIDTH=(\d+)""")
+
     /**
-     * Probes top candidate streams in parallel with coroutine `async` + `select`, returning
-     * the FIRST verified healthy stream (`HTTP 200/206`) while immediately cancelling slower probes.
+     * Legacy helper kept for callers that just need the first healthy stream.
      */
     suspend fun probeFirstHealthyStream(
         candidates: List<StreamOption>,
         maxProbes: Int = 3,
         timeoutMs: Long = 2_100L
+    ): StreamOption? = probeBestStream(
+        candidates = candidates,
+        preferredUrl = null,
+        maxProbes = maxProbes,
+        timeoutMs = timeoutMs,
+        qualityHoldMs = 0L
+    )
+
+    /**
+     * ClipBox-style FastLoad parallel probe:
+     * - Probes every candidate concurrently (coroutine async + select).
+     * - Candidate order is the already-ranked best-quality/health order from HardwareCodecCapabilities.
+     * - Returns immediately when the top-ranked candidate is healthy.
+     * - If a lower-ranked server answers first, holds only a short quality window for a
+     *   higher-ranked probe that is still pending; if none is left, starts immediately.
+     */
+    suspend fun probeBestStream(
+        candidates: List<StreamOption>,
+        preferredUrl: String? = null,
+        maxProbes: Int = 5,
+        timeoutMs: Long = 2_300L,
+        qualityHoldMs: Long = 650L
     ): StreamOption? = withContext(Dispatchers.IO) {
-        val probeable = candidates
-            .filter { opt ->
-                val u = opt.url.trim()
-                u.startsWith("http", ignoreCase = true) &&
-                    !opt.format.equals("YOUTUBE", ignoreCase = true) &&
-                    !u.contains("youtube.com", ignoreCase = true)
-            }
-            .take(maxProbes)
+        val preferred = preferredUrl?.trim().orEmpty()
+        val base = candidates.filter { opt ->
+            val u = opt.url.trim()
+            u.startsWith("http", ignoreCase = true) &&
+                !opt.format.equals("YOUTUBE", ignoreCase = true) &&
+                !u.contains("youtube.com", ignoreCase = true)
+        }
+        val ordered = if (preferred.isBlank()) {
+            base
+        } else {
+            base.sortedBy { if (it.url.trim().equals(preferred, ignoreCase = true)) 0 else 1 }
+        }
+        val probeable = ordered
+            .distinctBy { it.url.trim() }
+            .take(maxProbes.coerceAtLeast(1))
 
         if (probeable.size <= 1) return@withContext probeable.firstOrNull()
 
-        withTimeoutOrNull(timeoutMs) {
+        var best: ProbeOutcome? = null
+        val startedAt = SystemClock.elapsedRealtime()
+        withTimeoutOrNull(timeoutMs.coerceAtLeast(200L)) {
             supervisorScope {
-                val pending = probeable.map { candidate ->
-                    async(Dispatchers.IO) {
-                        probeSingleStream(candidate)
+                val pending = probeable.mapIndexed { index, candidate ->
+                    index to async(Dispatchers.IO) {
+                        probeSingleStream(candidate, index)
                     }
-                }.toMutableList<Deferred<ProbeOutcome>>()
-
-                var winner: StreamOption? = null
+                }.toMutableList()
+                var holdDeadline = Long.MAX_VALUE
                 try {
-                    while (pending.isNotEmpty() && winner == null) {
-                        val outcome = select<ProbeOutcome> {
-                            pending.forEach { deferred ->
-                                deferred.onAwait { it }
+                    while (pending.isNotEmpty()) {
+                        val current = best
+                        if (current != null) {
+                            val higherPending = pending.any { it.first < current.rankIndex }
+                            if (current.rankIndex == 0 || !higherPending) break
+                            if (holdDeadline == Long.MAX_VALUE) {
+                                holdDeadline = SystemClock.elapsedRealtime() + qualityHoldMs.coerceAtLeast(0L)
                             }
+                            if (SystemClock.elapsedRealtime() >= holdDeadline) break
                         }
-                        pending.removeAll { it.isCompleted }
+
+                        val waitMs = if (holdDeadline == Long.MAX_VALUE) {
+                            Long.MAX_VALUE
+                        } else {
+                            (holdDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L)
+                        }
+                        val outcome = if (waitMs == Long.MAX_VALUE) {
+                            select<ProbeOutcome> {
+                                pending.forEach { entry -> entry.second.onAwait { it } }
+                            }
+                        } else {
+                            withTimeoutOrNull(waitMs) {
+                                select<ProbeOutcome> {
+                                    pending.forEach { entry -> entry.second.onAwait { it } }
+                                }
+                            } ?: break
+                        }
+                        pending.removeAll { it.second.isCompleted }
                         if (outcome.ok) {
-                            winner = outcome.stream
-                            Log.d(
-                                TAG,
-                                "Parallel probe winner: ${outcome.stream.label} (${outcome.latencyMs}ms, HTTP ${outcome.httpCode})"
-                            )
+                            val existing = best
+                            if (existing == null ||
+                                outcome.rankIndex < existing.rankIndex ||
+                                (outcome.rankIndex == existing.rankIndex && outcome.latencyMs < existing.latencyMs)
+                            ) {
+                                best = outcome
+                            }
+                            if (best?.rankIndex == 0) break
                         }
                     }
                 } finally {
-                    pending.forEach { it.cancel() }
+                    pending.forEach { it.second.cancel() }
                 }
-                winner
             }
         }
+
+        val winner = best
+        if (winner != null) {
+            Log.d(
+                TAG,
+                "FastLoad winner: ${winner.stream.label} [${winner.stream.quality}] rank #${winner.rankIndex} " +
+                    "(${winner.latencyMs}ms, HTTP ${winner.httpCode}, bw=${winner.bandwidthBps})"
+            )
+        } else {
+            Log.d(
+                TAG,
+                "FastLoad: no healthy candidate among ${probeable.size} probes " +
+                    "(${SystemClock.elapsedRealtime() - startedAt}ms)"
+            )
+        }
+        winner?.stream
     }
 
-    private fun probeSingleStream(stream: StreamOption): ProbeOutcome {
+    private fun probeSingleStream(stream: StreamOption, rankIndex: Int = 0): ProbeOutcome {
         val start = SystemClock.elapsedRealtime()
         val url = stream.url.trim()
-        val isAdaptive = stream.format.equals("HLS", ignoreCase = true) ||
-            stream.format.equals("DASH", ignoreCase = true) ||
-            url.contains(".m3u8", ignoreCase = true) ||
-            url.contains(".mpd", ignoreCase = true)
+        val lowerUrl = url.lowercase()
+        val isHls = stream.format.equals("HLS", ignoreCase = true) ||
+            lowerUrl.contains(".m3u8") ||
+            lowerUrl.contains("/hls/")
+        val isDash = stream.format.equals("DASH", ignoreCase = true) ||
+            lowerUrl.contains(".mpd")
+        val isAdaptive = isHls || isDash
         val isHakuna = url.contains(".hakunaymatata.com", ignoreCase = true) ||
             url.contains(".aoneroom.com", ignoreCase = true)
 
@@ -317,22 +392,80 @@ object ServerHealthScorer {
             }
 
             probeClient.newCall(reqBuilder.get().build()).execute().use { res ->
-                val elapsed = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
                 val code = res.code
-                val ok = code in 200..299
+                val contentType = res.header("Content-Type")
+                var ok = code in 200..299
+                var bandwidthBps = 0L
+                if (ok && isAdaptive) {
+                    // Validate the real manifest so HTTP 200 HTML error pages / empty playlists are skipped.
+                    val body = runCatching { res.peekBody(MANIFEST_PEEK_BYTES).string() }.getOrDefault("")
+                    val check = validateManifest(isHls, body, contentType)
+                    ok = check.first
+                    bandwidthBps = check.second
+                } else if (ok) {
+                    if (contentType?.contains("text/html", ignoreCase = true) == true) {
+                        ok = false
+                    }
+                }
+                val elapsed = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
                 if (ok) {
                     recordSuccess(url, elapsed)
                 } else {
                     recordFailure(url, code)
+                    FastLoadCache.forgetUrl(url)
                 }
-                ProbeOutcome(stream, ok, code, elapsed)
+                ProbeOutcome(stream, ok, code, elapsed, rankIndex, bandwidthBps)
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
             val elapsed = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
             recordFailure(url, null)
-            ProbeOutcome(stream, ok = false, httpCode = 0, latencyMs = elapsed)
+            FastLoadCache.forgetUrl(url)
+            ProbeOutcome(stream, ok = false, httpCode = 0, latencyMs = elapsed, rankIndex = rankIndex)
         }
+    }
+
+    private fun validateManifest(isHls: Boolean, body: String, contentType: String?): Pair<Boolean, Long> {
+        if (contentType?.contains("text/html", ignoreCase = true) == true) return false to 0L
+        val trimmed = body.trimStart('\uFEFF', ' ', '\r', '\n', '\t')
+        if (trimmed.isEmpty()) return false to 0L
+        if (isHls) {
+            if (trimmed.startsWith("<")) return false to 0L
+            if (!trimmed.contains("#EXTM3U")) return false to 0L
+            val lower = trimmed.lowercase()
+            if (lower.contains("<html") || lower.contains("<!doctype html")) return false to 0L
+            val hasStreamInf = trimmed.contains("#EXT-X-STREAM-INF")
+            val hasMediaTag = trimmed.contains("#EXTINF") ||
+                trimmed.contains("#EXT-X-TARGETDURATION") ||
+                trimmed.contains("#EXT-X-MEDIA-SEQUENCE") ||
+                trimmed.contains("#EXT-X-PLAYLIST-TYPE") ||
+                trimmed.contains("#EXT-X-ENDLIST") ||
+                trimmed.contains("#EXT-X-MAP") ||
+                trimmed.contains("#EXT-X-KEY")
+            if (!hasStreamInf && !hasMediaTag) return false to 0L
+            if (hasStreamInf) {
+                val hasVariantUri = trimmed.lineSequence().any { line ->
+                    val t = line.trim()
+                    t.isNotEmpty() && !t.startsWith("#")
+                }
+                if (!hasVariantUri) return false to 0L
+            }
+            val bandwidth = if (hasStreamInf) {
+                HLS_BANDWIDTH_REGEX.findAll(trimmed)
+                    .mapNotNull { it.groupValues.getOrNull(1)?.toLongOrNull() }
+                    .maxOrNull() ?: 0L
+            } else {
+                0L
+            }
+            return true to bandwidth
+        }
+        // DASH / other adaptive XML manifest
+        if (trimmed.startsWith("<")) {
+            val lower = trimmed.lowercase()
+            val validDash = lower.contains("<mpd") && !lower.contains("<html")
+            return validDash to 0L
+        }
+        return false to 0L
     }
 }

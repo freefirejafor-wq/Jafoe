@@ -370,6 +370,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         com.example.data.remote.ServerHealthScorer.init(applicationContext)
+        com.example.data.remote.FastLoadCache.init(applicationContext)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !pipReceiverRegistered) {
             runCatching {

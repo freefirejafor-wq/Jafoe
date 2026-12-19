@@ -35,6 +35,7 @@ import com.example.data.remote.BanglaSubtitleEngine
 import com.example.data.remote.CineNovaNetworkEngine
 import com.example.data.remote.CinePulseApiClient
 import com.example.data.remote.CinePulseApiException
+import com.example.data.remote.FastLoadCache
 import com.example.data.remote.MovieBoxDirectClient
 import com.example.data.remote.RemoteConfigRepository
 import com.example.data.remote.ServerHealthScorer
@@ -1577,12 +1578,57 @@ class CinePulseViewModel(
                 ).first
             }.getOrDefault(emptyList()).ifEmpty { detail?.streams.orEmpty() }
 
-            // Warm DoH DNS for the top ranked stream host
-            val topStream = rankCandidateStreams(streams, resolvedItem).firstOrNull()
-            if (topStream != null) {
-                CineNovaNetworkEngine.prewarmHost(topStream.url)
+            // FastLoad: warm DNS for every ranked host, probe candidates in parallel and remember
+            // the winning server so the very first tap starts on the proven source immediately.
+            val fastKey = FastLoadCache.key(
+                itemId = resolvedItem.id,
+                season = firstSeason,
+                episode = firstEp,
+                isMovie = resolvedMovie,
+                langCode = prefs.language.code
+            )
+            val ranked = FastLoadCache.orderWithRemembered(fastKey, rankCandidateStreams(streams, resolvedItem))
+            if (ranked.isEmpty()) return@launch
+            val freshRemembered = FastLoadCache.freshStream(fastKey, ranked)
+            if (freshRemembered != null &&
+                ranked.firstOrNull()?.url == freshRemembered.url &&
+                ServerHealthScorer.getScore(freshRemembered.url) >= 40
+            ) {
+                CineNovaNetworkEngine.prewarmHost(freshRemembered.url)
+                return@launch
+            }
+            val distinctTop = ranked
+                .distinctBy { CineNovaNetworkEngine.extractHost(it.url).ifBlank { it.url } }
+                .take(5)
+            val probeCandidates = if (distinctTop.size >= 2) distinctTop else ranked.take(2)
+            val winner = if (probeCandidates.size >= 2) {
+                ServerHealthScorer.probeBestStream(
+                    candidates = probeCandidates,
+                    preferredUrl = FastLoadCache.get(fastKey)?.streamUrl?.takeIf { ranked.firstOrNull()?.url == it },
+                    maxProbes = 5,
+                    timeoutMs = 2_300L,
+                    qualityHoldMs = 650L
+                ) ?: ranked.firstOrNull()
+            } else {
+                probeCandidates.firstOrNull()
+            }
+            if (winner != null) {
+                CineNovaNetworkEngine.prewarmHost(winner.url)
+                if (fastKey.isNotBlank()) FastLoadCache.remember(fastKey, winner, verified = true)
             }
         }
+    }
+
+    private fun fastLoadKey(item: MediaItem?, season: Int, episode: Int, isMovie: Boolean): String {
+        val id = item?.id.orEmpty()
+        if (id.isBlank()) return ""
+        return FastLoadCache.key(
+            itemId = id,
+            season = season,
+            episode = episode,
+            isMovie = isMovie,
+            langCode = preferences.value.language.code
+        )
     }
 
     private fun schedulePrewarmNextEpisode(item: MediaItem, currentSeason: Int, currentEpisode: Int) {
@@ -1618,7 +1664,46 @@ class CinePulseViewModel(
                     forceRefresh = false
                 )
             }.getOrDefault(emptyList<StreamOption>() to emptyList())
-            nextStreams.firstOrNull()?.let { CineNovaNetworkEngine.prewarmHost(it.url) }
+            if (nextStreams.isEmpty()) return@launch
+
+            val nextKey = FastLoadCache.key(
+                itemId = item.id,
+                season = nextTarget.first,
+                episode = nextTarget.second,
+                isMovie = false,
+                langCode = lang
+            )
+            val rankedNext = FastLoadCache.orderWithRemembered(nextKey, rankCandidateStreams(nextStreams, item))
+            if (rankedNext.isEmpty()) return@launch
+            val freshRemembered = FastLoadCache.freshStream(nextKey, rankedNext)
+            if (freshRemembered != null &&
+                rankedNext.firstOrNull()?.url == freshRemembered.url &&
+                ServerHealthScorer.getScore(freshRemembered.url) >= 40
+            ) {
+                CineNovaNetworkEngine.prewarmHost(freshRemembered.url)
+                return@launch
+            }
+            // Resolution + parallel probe of the next episode now: when the current episode ends,
+            // the next one opens on the already-verified winning server with near-zero wait.
+            val distinctNext = rankedNext
+                .distinctBy { CineNovaNetworkEngine.extractHost(it.url).ifBlank { it.url } }
+                .take(5)
+            val probeCandidates = if (distinctNext.size >= 2) distinctNext else rankedNext.take(2)
+            val winner = if (probeCandidates.size >= 2) {
+                ServerHealthScorer.probeBestStream(
+                    candidates = probeCandidates,
+                    preferredUrl = FastLoadCache.get(nextKey)?.streamUrl?.takeIf { rankedNext.firstOrNull()?.url == it },
+                    maxProbes = 4,
+                    timeoutMs = 2_100L,
+                    qualityHoldMs = 500L
+                ) ?: rankedNext.firstOrNull()
+            } else {
+                probeCandidates.firstOrNull()
+            }
+            if (winner != null && _detailState.value.selectedItem?.id == item.id) {
+                CineNovaNetworkEngine.prewarmHost(winner.url)
+                FastLoadCache.remember(nextKey, winner, verified = true)
+            }
         }
     }
 
@@ -2093,21 +2178,46 @@ class CinePulseViewModel(
                     (_detailState.value.detailState as? UiState.Success)?.data?.streams.orEmpty()
                 }
                 val resolvedStreams = fetchedStreams.ifEmpty { detailFallback }
-                val rankedStreams = rankCandidateStreams(resolvedStreams, item)
-                // Parallel async + select health probe across distinct hosts/top candidates to pick the fastest live stream
-                val distinctHostTop = rankedStreams
-                    .distinctBy { CineNovaNetworkEngine.extractHost(it.url).ifBlank { it.url } }
-                    .take(3)
-                val probeCandidates = if (distinctHostTop.size >= 2) distinctHostTop else rankedStreams.take(2)
-                val selectedBest = if (probeCandidates.size >= 2) {
-                    ServerHealthScorer.probeFirstHealthyStream(probeCandidates, maxProbes = 3, timeoutMs = 1_800L)
-                        ?: rankedStreams.firstOrNull()
-                } else {
-                    rankedStreams.firstOrNull()?.also { top ->
-                        withContext(Dispatchers.IO) { CineNovaNetworkEngine.prewarmHost(top.url) }
+                val fastKey = FastLoadCache.key(item.id, season, episode, isMovie, lang)
+                val rememberedEntry = FastLoadCache.get(fastKey)
+                val rankedStreams = FastLoadCache.orderWithRemembered(fastKey, rankCandidateStreams(resolvedStreams, item))
+                val freshRemembered = FastLoadCache.freshStream(fastKey, rankedStreams)
+                    ?.takeIf { stream ->
+                        ServerHealthScorer.getScore(stream.url) >= 40 &&
+                            rankedStreams.firstOrNull()?.url == stream.url
+                    }
+                val selectedBest = when {
+                    rankedStreams.isEmpty() -> null
+                    freshRemembered != null -> {
+                        // Verified recently (e.g. by next-episode/pre-open FastLoad prefetch) -> zero probe wait
+                        withContext(Dispatchers.IO) { CineNovaNetworkEngine.prewarmHost(freshRemembered.url) }
+                        freshRemembered
+                    }
+                    else -> {
+                        // FastLoad: probe top distinct-host candidates in parallel, quality + health aware
+                        val distinctHostTop = rankedStreams
+                            .distinctBy { CineNovaNetworkEngine.extractHost(it.url).ifBlank { it.url } }
+                            .take(5)
+                        val probeCandidates = if (distinctHostTop.size >= 2) distinctHostTop else rankedStreams.take(2)
+                        if (probeCandidates.size >= 2) {
+                            ServerHealthScorer.probeBestStream(
+                                candidates = probeCandidates,
+                                preferredUrl = rememberedEntry?.streamUrl?.takeIf { rankedStreams.firstOrNull()?.url == it },
+                                maxProbes = 5,
+                                timeoutMs = 2_300L,
+                                qualityHoldMs = 650L
+                            ) ?: rankedStreams.firstOrNull()
+                        } else {
+                            probeCandidates.firstOrNull()?.also { top ->
+                                withContext(Dispatchers.IO) { CineNovaNetworkEngine.prewarmHost(top.url) }
+                            }
+                        }
                     }
                 }
                 if (activeDetailSeq != reqSeq) return@launch
+                if (selectedBest != null && fastKey.isNotBlank()) {
+                    FastLoadCache.remember(fastKey, selectedBest, verified = true)
+                }
 
                 val orderedCaptions = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(captions)
                 val initialAutoCap = if (!userDisabledCaptionForSession) {
@@ -2163,7 +2273,8 @@ class CinePulseViewModel(
     }
 
     fun selectStreamOption(option: StreamOption) {
-        val curItem = _detailState.value.selectedItem
+        val curState = _detailState.value
+        val curItem = curState.selectedItem
         if (curItem != null) {
             val audioToken = extractAudioTokenFromStream(option)
             if (audioToken.isNotBlank() || curItem.detailPath.isNotBlank()) {
@@ -2173,6 +2284,11 @@ class CinePulseViewModel(
                     detailPath = curItem.detailPath,
                     audioLabel = audioToken
                 )
+            }
+            // Remember the user's manual server pick for this exact title/episode (FastLoad memory).
+            val key = fastLoadKey(curItem, curState.selectedSeason, curState.selectedEpisode, curState.isMovie)
+            if (key.isNotBlank()) {
+                FastLoadCache.remember(key, option, verified = false, pinned = true)
             }
         }
         _detailState.update {
@@ -2234,6 +2350,7 @@ class CinePulseViewModel(
      */
     fun fallbackToNextStream(failedStream: StreamOption, httpCode: Int? = null): Boolean {
         ServerHealthScorer.recordFailure(failedStream.url, httpCode)
+        FastLoadCache.forgetUrl(failedStream.url)
         val current = _detailState.value
         val failedHost = runCatching { Uri.parse(failedStream.url).host?.lowercase().orEmpty() }.getOrDefault("")
         val sameHostUrls = if (httpCode == 429 && failedHost.isNotBlank()) {
@@ -2261,6 +2378,10 @@ class CinePulseViewModel(
         }
 
         return if (next != null) {
+            val fastKey = fastLoadKey(current.selectedItem, current.selectedSeason, current.selectedEpisode, current.isMovie)
+            if (fastKey.isNotBlank() && !next.url.equals(failedStream.url, ignoreCase = true)) {
+                FastLoadCache.remember(fastKey, next, verified = false, pinned = false)
+            }
             _detailState.update {
                 it.copy(
                     failedStreamUrls = updatedFailed,

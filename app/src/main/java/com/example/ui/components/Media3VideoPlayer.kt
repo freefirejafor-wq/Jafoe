@@ -118,6 +118,7 @@ import com.example.data.model.StreamOption
 import com.example.data.remote.BanglaSubtitleEngine
 import com.example.data.remote.CineNovaNetworkEngine
 import com.example.data.remote.CinePulseApiClient
+import com.example.data.remote.FastLoadCache
 import com.example.data.remote.MovieBoxDirectClient
 import com.example.data.remote.ServerHealthScorer
 import com.example.ui.theme.CinemaRed
@@ -929,22 +930,23 @@ fun CinePulseVideoPlayer(
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
 
-            // Tuned playback buffer: 15-50s steady cushion + 1.5s fast start / 3.0s rebuffer stability
+            // Tuned playback buffer (FastLoad): quick 0.9-1.1s first frame + stable 2.5-2.8s rebuffer
+            // cushion while keeping a deep 15-50s forward buffer for smooth 4K/HDR playback.
             val fastLoadControl = if (isTvDevice) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(25_000, 50_000, 1_500, 3_000)
+                    .setBufferDurationsMs(25_000, 50_000, 1_100, 2_800)
                     .setBackBuffer(15_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else if (!isProgressiveRemote) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
+                    .setBufferDurationsMs(15_000, 50_000, 900, 2_500)
                     .setBackBuffer(12_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(20_000, 50_000, 1_500, 3_000)
+                    .setBufferDurationsMs(20_000, 50_000, 900, 2_500)
                     .setBackBuffer(15_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
@@ -1195,6 +1197,9 @@ fun CinePulseVideoPlayer(
                     captionBypassed = true
                     return
                 }
+
+                // This exact stream URL failed: clear it from FastLoad memory so next load re-probes
+                FastLoadCache.forgetUrl(activeProfile.url)
 
                 if ((httpCode == null || httpCode in setOf(426, 428, 429, 403, 401, 502, 503)) &&
                     profileIndex < profiles.lastIndex
