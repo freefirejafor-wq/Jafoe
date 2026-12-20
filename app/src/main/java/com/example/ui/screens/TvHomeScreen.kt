@@ -1,7 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,12 +35,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -117,6 +115,13 @@ private val TvMovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Boll
 private val TvSeriesSubTabs = listOf("Top Series", "Anime", "Asian Drama", "Indian Drama")
 private val TvGridColumns = 6
 
+@Stable
+private class TvSpotlightState {
+    var focusedItem by mutableStateOf<MediaItem?>(null)
+    var focusedHistory by mutableStateOf<WatchHistoryItem?>(null)
+    var heroBannerIndex by mutableIntStateOf(0)
+}
+
 /**
  * Dedicated Android TV / Google TV Home experience.
  *
@@ -161,15 +166,14 @@ fun TvHomeScreen(
     val reminderIds = remember(reminders) {
         reminders.map { it.contentId }.toSet() + reminders.map { it.id }.toSet()
     }
-    var focusedSpotlightItem by remember { mutableStateOf<MediaItem?>(null) }
-    var focusedHistoryEntry by remember { mutableStateOf<WatchHistoryItem?>(null) }
+    val spotlightState = remember { TvSpotlightState() }
 
     LaunchedEffect(preferences.safeMode, homeState.selectedTab) {
         if (preferences.safeMode && homeState.selectedTab == "18+") onSelectTab("All")
     }
     LaunchedEffect(homeState.selectedTab) {
-        focusedSpotlightItem = null
-        focusedHistoryEntry = null
+        spotlightState.focusedItem = null
+        spotlightState.focusedHistory = null
         listState.scrollToItem(0)
     }
 
@@ -352,7 +356,6 @@ fun TvHomeScreen(
     }
 
     val context = LocalContext.current
-    var heroBannerIndex by rememberSaveable(heroBanners.size) { mutableIntStateOf(0) }
 
     val catalogLookupById = remember(heroPool, heroBanners, newReleases) {
         (heroBanners + newReleases + heroPool).associateBy { it.id }
@@ -361,17 +364,18 @@ fun TvHomeScreen(
         (heroBanners + newReleases + heroPool).associateBy { it.title.lowercase().trim() }
     }
 
-    val onFocusMedia: (MediaItem) -> Unit = remember {
+    val onFocusMedia: (MediaItem) -> Unit = remember(spotlightState) {
         { item ->
-            focusedHistoryEntry = null
-            if (focusedSpotlightItem?.id != item.id || focusedSpotlightItem?.title != item.title) {
-                focusedSpotlightItem = item
+            spotlightState.focusedHistory = null
+            val prev = spotlightState.focusedItem
+            if (prev?.id != item.id || prev.title != item.title) {
+                spotlightState.focusedItem = item
             }
         }
     }
-    val onFocusHistory: (WatchHistoryItem) -> Unit = remember(catalogLookupById, catalogLookupByTitle) {
+    val onFocusHistory: (WatchHistoryItem) -> Unit = remember(spotlightState, catalogLookupById, catalogLookupByTitle) {
         { entry ->
-            focusedHistoryEntry = entry
+            spotlightState.focusedHistory = entry
             val enriched = catalogLookupById[entry.contentId]
                 ?: catalogLookupById[entry.id]
                 ?: catalogLookupByTitle[entry.title.lowercase().trim()]
@@ -383,33 +387,8 @@ fun TvHomeScreen(
             } else {
                 entry.toMediaItem().copy(backdropUrl = entry.posterUrl)
             }
-            focusedSpotlightItem = resolved
+            spotlightState.focusedItem = resolved
         }
-    }
-
-    val safeHeroIndex = if (heroBanners.isNotEmpty()) heroBannerIndex.coerceIn(0, heroBanners.lastIndex) else 0
-    val activeHeroBanner = heroBanners.getOrNull(safeHeroIndex)
-    val spotlightItem = focusedSpotlightItem ?: activeHeroBanner
-
-    val rawBackdropUrl = remember(spotlightItem) {
-        spotlightItem?.let { it.backdropUrl.ifBlank { it.posterUrl } }.orEmpty().trim()
-    }
-    var settledBackdropUrl by remember { mutableStateOf("") }
-    LaunchedEffect(rawBackdropUrl) {
-        if (rawBackdropUrl.isBlank()) return@LaunchedEffect
-        if (settledBackdropUrl.isBlank()) {
-            settledBackdropUrl = rawBackdropUrl
-            return@LaunchedEffect
-        }
-        if (rawBackdropUrl != settledBackdropUrl) {
-            delay(110L)
-            settledBackdropUrl = rawBackdropUrl
-        }
-    }
-    LaunchedEffect(spotlightItem?.id) {
-        val current = spotlightItem ?: return@LaunchedEffect
-        delay(650L)
-        onPrewarmMedia(current)
     }
 
     // Lightweight TV poster prewarm using the exact same memoryCacheKey format as CinedorPosterImage
@@ -469,63 +448,12 @@ fun TvHomeScreen(
                 )
         )
 
-        // Full-screen vivid focus-driven cinema backdrop (updates smoothly whenever focus moves to any movie)
-        val activeBgUrl = settledBackdropUrl.ifBlank { rawBackdropUrl }
-        if (activeBgUrl.isNotBlank()) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                Crossfade(
-                    targetState = activeBgUrl,
-                    animationSpec = tween(durationMillis = 260),
-                    label = "tv_full_screen_backdrop",
-                    modifier = Modifier.fillMaxSize()
-                ) { url ->
-                    CinedorPosterImage(
-                        primaryUrl = url,
-                        title = "",
-                        showTitleOnError = false,
-                        alignment = BiasAlignment(0.18f, -0.35f),
-                        targetWidthPx = 960,
-                        targetHeightPx = 540,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = 0.88f }
-                    )
-                }
-                // Left-to-right cinematic scrim: deep midnight sapphire behind left hero text,
-                // opening up across the right 62% so the focused movie artwork shines vibrantly
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to tvDeepCanvas.copy(alpha = 0.96f),
-                                    0.28f to tvDeepCanvas.copy(alpha = 0.85f),
-                                    0.48f to tvDeepCanvas.copy(alpha = 0.44f),
-                                    0.72f to tvDeepCanvas.copy(alpha = 0.14f),
-                                    1.0f to tvDeepCanvas.copy(alpha = 0.24f)
-                                )
-                            )
-                        )
-                )
-                // Soft top & bottom vignette so top bar and shelves stay razor-sharp over the glowing art
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to tvDeepCanvas.copy(alpha = 0.66f),
-                                    0.15f to Color.Transparent,
-                                    0.54f to tvDeepCanvas.copy(alpha = 0.28f),
-                                    0.82f to tvDeepCanvas.copy(alpha = 0.72f),
-                                    1.0f to tvDeepCanvas.copy(alpha = 0.95f)
-                                )
-                            )
-                        )
-                )
-            }
-        }
+        // Isolated full-screen dynamic focus backdrop (zero Crossfade / zero graphicsLayer offscreen textures = crash-free on low-RAM TVs)
+        TvDynamicBackdropLayer(
+            spotlightState = spotlightState,
+            heroBanners = heroBanners,
+            tvDeepCanvas = tvDeepCanvas
+        )
 
         LazyColumn(
             state = listState,
@@ -770,41 +698,13 @@ fun TvHomeScreen(
                         }
 
                         else -> {
-                            val currentHeroItem = spotlightItem
-                            if (currentHeroItem != null) {
+                            if (heroBanners.isNotEmpty() || history.isNotEmpty()) {
                                 item(key = "tv_hero", contentType = "tv_hero") {
-                                    TvHero(
-                                        item = currentHeroItem,
-                                        historyEntry = focusedHistoryEntry,
-                                        bannerCount = heroBanners.size,
-                                        bannerIndex = safeHeroIndex,
-                                        onPlayClick = {
-                                            val entry = focusedHistoryEntry
-                                            if (entry != null) {
-                                                onResumeHistory(entry)
-                                            } else {
-                                                onOpenMedia(currentHeroItem)
-                                            }
-                                        },
-                                        onMoreInfoClick = { onOpenMedia(currentHeroItem) },
-                                        onPrevBanner = if (heroBanners.size > 1) {
-                                            {
-                                                focusedHistoryEntry = null
-                                                focusedSpotlightItem = null
-                                                heroBannerIndex = if (safeHeroIndex == 0) heroBanners.lastIndex else safeHeroIndex - 1
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                        onNextBanner = if (heroBanners.size > 1) {
-                                            {
-                                                focusedHistoryEntry = null
-                                                focusedSpotlightItem = null
-                                                heroBannerIndex = if (safeHeroIndex == heroBanners.lastIndex) 0 else safeHeroIndex + 1
-                                            }
-                                        } else {
-                                            null
-                                        }
+                                    TvHeroSlot(
+                                        spotlightState = spotlightState,
+                                        heroBanners = heroBanners,
+                                        onOpenMedia = onOpenMedia,
+                                        onResumeHistory = onResumeHistory
                                     )
                                 }
                             } else {
@@ -1112,6 +1012,124 @@ private fun TvTopBar(
             modifier = Modifier.testTag("tv_source_switcher")
         )
     }
+}
+
+@Composable
+private fun TvDynamicBackdropLayer(
+    spotlightState: TvSpotlightState,
+    heroBanners: List<MediaItem>,
+    tvDeepCanvas: Color
+) {
+    val safeIndex = if (heroBanners.isNotEmpty()) spotlightState.heroBannerIndex.coerceIn(0, heroBanners.lastIndex) else 0
+    val activeItem = spotlightState.focusedItem ?: heroBanners.getOrNull(safeIndex)
+    val rawUrl = remember(activeItem?.id, activeItem?.backdropUrl, activeItem?.posterUrl) {
+        activeItem?.let { it.backdropUrl.ifBlank { it.posterUrl } }.orEmpty().trim()
+    }
+    var settledUrl by remember { mutableStateOf("") }
+    LaunchedEffect(rawUrl) {
+        if (rawUrl.isBlank()) return@LaunchedEffect
+        if (settledUrl.isBlank()) {
+            settledUrl = rawUrl
+            return@LaunchedEffect
+        }
+        if (rawUrl != settledUrl) {
+            delay(180L)
+            settledUrl = rawUrl
+        }
+    }
+
+    val displayUrl = settledUrl.ifBlank { rawUrl }
+    if (displayUrl.isBlank()) return
+
+    val horizontalScrim = remember(tvDeepCanvas) {
+        Brush.horizontalGradient(
+            colorStops = arrayOf(
+                0.0f to tvDeepCanvas.copy(alpha = 0.96f),
+                0.28f to tvDeepCanvas.copy(alpha = 0.86f),
+                0.48f to tvDeepCanvas.copy(alpha = 0.48f),
+                0.72f to tvDeepCanvas.copy(alpha = 0.18f),
+                1.0f to tvDeepCanvas.copy(alpha = 0.28f)
+            )
+        )
+    }
+    val verticalScrim = remember(tvDeepCanvas) {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to tvDeepCanvas.copy(alpha = 0.68f),
+                0.16f to Color.Transparent,
+                0.55f to tvDeepCanvas.copy(alpha = 0.32f),
+                0.82f to tvDeepCanvas.copy(alpha = 0.76f),
+                1.0f to tvDeepCanvas.copy(alpha = 0.96f)
+            )
+        )
+    }
+
+    // Single lightweight RGB_565 image layer (no Crossfade, no graphicsLayer offscreen RenderNode)
+    Box(modifier = Modifier.fillMaxSize()) {
+        CinedorPosterImage(
+            primaryUrl = displayUrl,
+            title = "",
+            showTitleOnError = false,
+            alignment = BiasAlignment(0.18f, -0.35f),
+            targetWidthPx = 640,
+            targetHeightPx = 360,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(horizontalScrim)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(verticalScrim)
+        )
+    }
+}
+
+@Composable
+private fun TvHeroSlot(
+    spotlightState: TvSpotlightState,
+    heroBanners: List<MediaItem>,
+    onOpenMedia: (MediaItem) -> Unit,
+    onResumeHistory: (WatchHistoryItem) -> Unit
+) {
+    val safeIndex = if (heroBanners.isNotEmpty()) spotlightState.heroBannerIndex.coerceIn(0, heroBanners.lastIndex) else 0
+    val item = spotlightState.focusedItem ?: heroBanners.getOrNull(safeIndex) ?: return
+    val historyEntry = spotlightState.focusedHistory
+    TvHero(
+        item = item,
+        historyEntry = historyEntry,
+        bannerCount = heroBanners.size,
+        bannerIndex = safeIndex,
+        onPlayClick = {
+            if (historyEntry != null) {
+                onResumeHistory(historyEntry)
+            } else {
+                onOpenMedia(item)
+            }
+        },
+        onMoreInfoClick = { onOpenMedia(item) },
+        onPrevBanner = if (heroBanners.size > 1) {
+            {
+                spotlightState.focusedHistory = null
+                spotlightState.focusedItem = null
+                spotlightState.heroBannerIndex = if (safeIndex == 0) heroBanners.lastIndex else safeIndex - 1
+            }
+        } else {
+            null
+        },
+        onNextBanner = if (heroBanners.size > 1) {
+            {
+                spotlightState.focusedHistory = null
+                spotlightState.focusedItem = null
+                spotlightState.heroBannerIndex = if (safeIndex == heroBanners.lastIndex) 0 else safeIndex + 1
+            }
+        } else {
+            null
+        }
+    )
 }
 
 @Composable
