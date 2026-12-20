@@ -160,12 +160,7 @@ fun CinedorPosterImage(
 ) {
     val context = LocalContext.current
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
-    val isLowRam = remember(context) {
-        runCatching {
-            val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-            am?.isLowRamDevice == true
-        }.getOrDefault(false)
-    }
+    val isLowRam = remember(context) { context.isLowRamHardware() }
     val effWidthPx = remember(targetWidthPx, isTvDevice, isLowRam) {
         if (isTvDevice) {
             if (targetWidthPx <= 600) minOf(targetWidthPx, if (isLowRam) 220 else 260) else minOf(targetWidthPx, if (isLowRam) 720 else 920)

@@ -83,6 +83,7 @@ import com.example.ui.components.PosterCard
 import com.example.ui.components.SportsMatchCard
 import com.example.ui.components.UpcomingReleaseCard
 import com.example.ui.components.formatPlayerTime
+import com.example.ui.components.isLowRamHardware
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.components.tvFocusableCard
 import coil.Coil
@@ -206,18 +207,24 @@ fun TvHomeScreen(
         (pinned + rest).distinctBy { it.canonicalDedupeKey() }.take(8)
     }
 
+    // Row 1: Latest Releases (strictly clean HD & OTT releases — hall/CAM prints separated into Hall Released row)
     val newReleases = remember(heroPool, homeState.curatedShelves, homeState.updates24h, successFeed?.upcomingItems) {
         val todayIso = currentDeviceDateIso()
         val upcomingKeys = successFeed?.upcomingItems.orEmpty()
             .flatMap { listOf(it.id, it.title.lowercase().trim(), it.canonicalDedupeKey()) }
             .toSet()
+        fun MediaItem.isCleanTvRelease(): Boolean =
+            !isHallPrintRelease() &&
+                !isUnreleasedOrUpcoming(upcomingKeys, todayIso) &&
+                !MainstreamRegionFilter.isForeignOrNicheSpam(this)
+
         val curated = homeState.curatedShelves
             .firstOrNull { it.id == "curated_new_2026" }?.items.orEmpty()
-            .filter { !it.isUnreleasedOrUpcoming(upcomingKeys, todayIso) && !MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+            .filter { it.isCleanTvRelease() }
         val updates = homeState.updates24h
-            .filter { !it.isUnreleasedOrUpcoming(upcomingKeys, todayIso) && !MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+            .filter { it.isCleanTvRelease() }
         val pool = heroPool
-            .filter { !it.isUnreleasedOrUpcoming(upcomingKeys, todayIso) && !MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+            .filter { it.isCleanTvRelease() }
 
         val primary = (updates.filter { it.extractReleaseYear() >= 2026 } +
             curated.filter { it.extractReleaseYear() >= 2026 } +
@@ -231,8 +238,33 @@ fun TvHomeScreen(
                 .sortedByDescending { it.releaseDateSortKey() })
                 .deduplicateByCanonicalTitle()
         }
-        val (hd, cam) = filled.partition { !it.title.contains("[CAM]", ignoreCase = true) }
-        (hd + cam).take(16)
+        filled.take(16)
+    }
+
+    // Row 3: K-Movies & Series (Korean blockbusters, K-Dramas & Asian series)
+    val kMoviesAndSeries = remember(heroPool, homeState.curatedShelves, homeState.updates24h, successFeed) {
+        val curatedKdrama = homeState.curatedShelves
+            .firstOrNull { it.id == "curated_kdrama" }
+            ?.items.orEmpty()
+        val extraPool = (homeState.updates24h + heroPool + successFeed?.sections.orEmpty().flatMap { it.items })
+            .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) && !it.isHallPrintRelease() && it.isKoreanMedia() }
+        (curatedKdrama + extraPool)
+            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
+            .deduplicateByCanonicalTitle()
+            .take(18)
+    }
+
+    // Row 5: Hall Released (dedicated theatre / CAM / HDTS / HDTC / PreDVD hall-print releases)
+    val hallReleasedItems = remember(heroPool, homeState.curatedShelves, homeState.updates24h, successFeed) {
+        val rawPool = homeState.updates24h +
+            homeState.curatedShelves.flatMap { it.items } +
+            heroPool +
+            successFeed?.sections.orEmpty().flatMap { it.items }
+        rawPool
+            .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) && it.isHallPrintRelease() }
+            .deduplicateByCanonicalTitle()
+            .sortedByDescending { it.releaseDateSortKey() }
+            .take(18)
     }
 
     val trendingMovies = remember(heroPool, successFeed) {
@@ -282,6 +314,7 @@ fun TvHomeScreen(
         homeState.curatedShelves
             .filterNot {
                 it.id == "curated_new_2026" || it.id == "curated_anime" ||
+                    it.id == "curated_kdrama" ||
                     it.id == "curated_music" || it.id == "yt_music_songs" ||
                     it.id == "yt_bangla_natok" || it.isUpcoming
             }
@@ -425,31 +458,33 @@ fun TvHomeScreen(
     val tvDeepCanvas = Color(0xFF070B16)
     val tvMidCanvas = Color(0xFF0B1120)
     val tvBottomCanvas = Color(0xFF050811)
+    val tvBgBrush = remember {
+        Brush.verticalGradient(
+            0.0f to tvMidCanvas,
+            0.40f to tvDeepCanvas,
+            1.0f to tvBottomCanvas
+        )
+    }
+    val tvAmbientGlowBrush = remember {
+        Brush.radialGradient(
+            colorStops = arrayOf(
+                0.0f to Color(0xFF172852).copy(alpha = 0.55f),
+                0.55f to Color.Transparent
+            ),
+            radius = 1000f
+        )
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    0.0f to tvMidCanvas,
-                    0.40f to tvDeepCanvas,
-                    1.0f to tvBottomCanvas
-                )
-            )
+            .background(tvBgBrush)
     ) {
         // Subtle sapphire ambient top glow
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color(0xFF172852).copy(alpha = 0.55f),
-                            0.55f to Color.Transparent
-                        ),
-                        radius = 1000f
-                    )
-                )
+                .background(tvAmbientGlowBrush)
         )
 
         // Isolated full-screen dynamic focus backdrop (zero Crossfade / zero graphicsLayer offscreen textures = crash-free on low-RAM TVs)
@@ -717,6 +752,24 @@ fun TvHomeScreen(
                                 }
                             }
 
+                            // ROW 1: Latest Releases (clean HD & OTT 2026 releases only)
+                            if (newReleases.isNotEmpty()) {
+                                item(key = "tv_new_releases_shelf", contentType = "tv_poster_shelf") {
+                                    TvPosterShelf(
+                                        title = "Latest Releases",
+                                        subtitle = "Fresh 2026 HD & OTT releases",
+                                        keyPrefix = "tv_new",
+                                        items = newReleases,
+                                        onOpenMedia = onOpenMedia,
+                                        onItemFocused = onFocusMedia,
+                                        onSeeAll = {
+                                            onOpenSection("Latest Releases", "genre:new2026", newReleases)
+                                        }
+                                    )
+                                }
+                            }
+
+                            // ROW 2: Continue Watching
                             if (history.isNotEmpty()) {
                                 item(key = "tv_continue_watching", contentType = "tv_continue_watching") {
                                     TvContinueWatchingRow(
@@ -727,7 +780,24 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            // Browse by OTT Platforms (all 20 MovieBox + MovieLinkBD OTTs)
+                            // ROW 3: K-Movies & Series
+                            if (kMoviesAndSeries.isNotEmpty()) {
+                                item(key = "tv_k_movies_series_shelf", contentType = "tv_poster_shelf") {
+                                    TvPosterShelf(
+                                        title = "K-Movies & Series",
+                                        subtitle = "Korean blockbusters, K-Dramas & series",
+                                        keyPrefix = "tv_kmovies",
+                                        items = kMoviesAndSeries,
+                                        onOpenMedia = onOpenMedia,
+                                        onItemFocused = onFocusMedia,
+                                        onSeeAll = {
+                                            onOpenSection("K-Movies & Series", "genre:kdrama", kMoviesAndSeries)
+                                        }
+                                    )
+                                }
+                            }
+
+                            // ROW 4: Browse by OTT Platforms (all 20 MovieBox + MovieLinkBD OTTs)
                             item(key = "tv_ott_platforms_shelf", contentType = "tv_ott_shelf") {
                                 OttPlatformsShelf(
                                     isTvDevice = true,
@@ -735,24 +805,24 @@ fun TvHomeScreen(
                                 )
                             }
 
-                            if (newReleases.isNotEmpty()) {
-                                item(key = "tv_new_releases_shelf") {
+                            // ROW 5: Hall Released (dedicated theatre / CAM / HDTS / HDTC hall-print releases)
+                            if (hallReleasedItems.isNotEmpty()) {
+                                item(key = "tv_hall_released_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
-                                        title = "New Releases 2026",
-                                        subtitle = "Fresh cinema, OTT & series",
-                                        keyPrefix = "tv_new",
-                                        items = newReleases,
+                                        title = "Hall Released",
+                                        subtitle = "Latest theatre & hall print releases",
+                                        keyPrefix = "tv_hall",
+                                        items = hallReleasedItems,
                                         onOpenMedia = onOpenMedia,
                                         onItemFocused = onFocusMedia,
                                         onSeeAll = {
-                                            onOpenSection("New Releases 2026", "genre:new2026", newReleases)
+                                            onOpenSection("Hall Released", "", hallReleasedItems)
                                         }
                                     )
                                 }
                             }
 
-                            // Moved up right after New Releases 2026 for faster genre browsing on TV
-                            item(key = "tv_genres") {
+                            item(key = "tv_genres", contentType = "tv_genres") {
                                 TvGenreChips(
                                     onSelectTab = onSelectTab,
                                     onOpenSection = onOpenSection,
@@ -761,7 +831,7 @@ fun TvHomeScreen(
                             }
 
                             if (trendingMovies.isNotEmpty()) {
-                                item(key = "tv_trending_movies_shelf") {
+                                item(key = "tv_trending_movies_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
                                         title = "Trending Movies",
                                         subtitle = "Most watched right now",
@@ -776,7 +846,7 @@ fun TvHomeScreen(
                             }
 
                             if (recommended.isNotEmpty()) {
-                                item(key = "tv_recommended_shelf") {
+                                item(key = "tv_recommended_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
                                         title = "Recommended For You",
                                         subtitle = if (history.isNotEmpty() || watchlist.isNotEmpty()) "Picked from your taste" else "Hot trending picks",
@@ -792,7 +862,7 @@ fun TvHomeScreen(
                             }
 
                             if (topRated.size >= 3) {
-                                item(key = "tv_top_rated_shelf") {
+                                item(key = "tv_top_rated_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
                                         title = "Top Rated Masterpieces",
                                         subtitle = "Critically acclaimed • IMDb 7.2+",
@@ -808,7 +878,7 @@ fun TvHomeScreen(
                             }
 
                             if (trendingSeries.isNotEmpty()) {
-                                item(key = "tv_trending_series_shelf") {
+                                item(key = "tv_trending_series_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
                                         title = "Trending Series",
                                         subtitle = "Binge-worthy shows, dramas & anime",
@@ -823,7 +893,7 @@ fun TvHomeScreen(
                             }
 
                             if (animeItems.size >= 3) {
-                                item(key = "tv_anime_shelf") {
+                                item(key = "tv_anime_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
                                         title = "Top Anime Hits",
                                         subtitle = "Popular Japanese & dubbed anime",
@@ -957,9 +1027,10 @@ private fun TvTopBar(
     onCycleSource: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val barBrush = if (isScrolled) {
+    val scrolledBrush = remember {
         Brush.verticalGradient(listOf(Color(0xF5070B16), Color(0xEC070B16)))
-    } else {
+    }
+    val topBrush = remember {
         Brush.verticalGradient(
             listOf(
                 Color(0xE6070B16),
@@ -968,6 +1039,7 @@ private fun TvTopBar(
             )
         )
     }
+    val barBrush = if (isScrolled) scrolledBrush else topBrush
 
     Row(
         modifier = modifier
@@ -1077,12 +1149,7 @@ private fun TvDynamicBackdropLayer(
     }
 
     val context = LocalContext.current
-    val isLowRamTv = remember(context) {
-        runCatching {
-            val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-            am?.isLowRamDevice == true
-        }.getOrDefault(false)
-    }
+    val isLowRamTv = remember(context) { context.isLowRamHardware() }
     val reqW = if (isLowRamTv) 480 else 640
     val reqH = if (isLowRamTv) 270 else 360
     val backdropRequest = remember(displayUrl, reqW, reqH, isLowRamTv) {
@@ -1588,18 +1655,19 @@ private fun TvContinueWatchingCard(
                 targetHeightPx = 270,
                 modifier = Modifier.fillMaxSize()
             )
+            val thumbScrim = remember {
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Transparent,
+                        0.55f to Color.Black.copy(alpha = 0.12f),
+                        1.0f to Color(0xCC070B16)
+                    )
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Transparent,
-                                0.55f to Color.Black.copy(alpha = 0.12f),
-                                1.0f to Color(0xCC070B16)
-                            )
-                        )
-                    )
+                    .background(thumbScrim)
             )
             if (badgeText.isNotBlank()) {
                 Box(

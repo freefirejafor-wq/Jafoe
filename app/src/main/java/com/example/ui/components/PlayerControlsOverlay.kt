@@ -2643,6 +2643,27 @@ internal fun Context.isAndroidTvDevice(): Boolean {
     return detected
 }
 
+@Volatile
+private var cachedIsLowRamHardware: Boolean? = null
+
+/**
+ * Cached low-RAM detector: catches both official Android Go / low-RAM flags AND budget TV boxes
+ * (e.g. 2GB RAM Android TV boxes) that omit ro.config.low_ram=true.
+ */
+internal fun Context.isLowRamHardware(): Boolean {
+    cachedIsLowRamHardware?.let { return it }
+    val detected = runCatching {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            ?: return@runCatching false
+        if (am.isLowRamDevice) return@runCatching true
+        val memInfo = android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(memInfo)
+        memInfo.totalMem in 1L..(2_300L * 1024L * 1024L)
+    }.getOrDefault(false)
+    cachedIsLowRamHardware = detected
+    return detected
+}
+
 /**
  * Adaptive poster grid column count so Android TV & wide screens show a crisp 6-column cinema grid
  * instead of 3 giant oversized posters filling the entire TV viewport.

@@ -170,6 +170,28 @@ private fun buildVisibleHomeTopTabs(@Suppress("UNUSED_PARAMETER") safeMode: Bool
 private val MovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Bollywood")
 private val SeriesSubTabs = listOf("Top Series", "Anime", "Asian Drama", "Indian Drama")
 
+private val HALL_PRINT_TITLE_REGEX = Regex(
+    """(?i)(\[\s*(?:cam|hdcam|camrip|hdtc|hdts|ts|tc|predvd|dvdscr|hall\s*print|theatre)\s*]|\(\s*(?:cam|hdcam|hdtc|hdts|ts|tc|predvd)\s*\)|\b(?:hdcam|hd-cam|camrip|cam-rip|hdtc|hd-tc|hdts|hd-ts|telesync|telecine|predvd|pre-dvd|dvdscr|hall\s*print|theatre\s*print|theater\s*print|cam\s*print)\b)"""
+)
+private val HALL_PRINT_BADGE_REGEX = Regex(
+    """(?i)\b(?:cam|hdcam|camrip|hdtc|hdts|ts|tc|predvd|dvdscr|hall|telesync|telecine)\b"""
+)
+
+internal fun MediaItem.isHallPrintRelease(): Boolean {
+    if (HALL_PRINT_TITLE_REGEX.containsMatchIn(title)) return true
+    if (qualityBadge.isNotBlank() && HALL_PRINT_BADGE_REGEX.containsMatchIn(qualityBadge)) return true
+    return false
+}
+
+internal fun MediaItem.isKoreanMedia(): Boolean {
+    if (country.contains("korea", ignoreCase = true)) return true
+    val lang = languageBadge.trim()
+    if (lang.contains("korean", ignoreCase = true) || lang.equals("ko", ignoreCase = true) || lang.equals("kr", ignoreCase = true)) return true
+    if (genres.any { it.contains("korean", ignoreCase = true) || it.contains("k-drama", ignoreCase = true) || it.contains("kdrama", ignoreCase = true) }) return true
+    if (title.contains("korean", ignoreCase = true) || title.contains("k-drama", ignoreCase = true) || title.contains("kdrama", ignoreCase = true)) return true
+    return false
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -277,24 +299,25 @@ fun HomeScreen(
         }
     }
 
-    // Curated New Releases 2026: always lead with genuinely freshest OTT & Movie uploads on BOTH Mobile and TV
+    // Row 1: Latest Releases (strictly clean HD/OTT releases — hall/CAM prints separated into Hall Released row)
     val newReleases2026 = remember(heroPool, successFeed?.upcomingItems, homeState.curatedShelves, homeState.updates24h) {
         val todayIso = com.example.data.model.currentDeviceDateIso()
         val upcomingKeys = successFeed?.upcomingItems.orEmpty()
             .flatMap { listOf(it.id, it.title.lowercase().trim(), it.canonicalDedupeKey()) }
             .toSet()
 
-        fun MediaItem.isPlayableRelease(): Boolean =
-            !isUnreleasedOrUpcoming(upcomingKeys, todayIso) && !MainstreamRegionFilter.isForeignOrNicheSpam(this)
+        fun MediaItem.isCleanPlayableRelease(): Boolean =
+            !isHallPrintRelease() &&
+                !isUnreleasedOrUpcoming(upcomingKeys, todayIso) &&
+                !MainstreamRegionFilter.isForeignOrNicheSpam(this)
 
         val shelfAll = homeState.curatedShelves
             .firstOrNull { it.id == "curated_new_2026" }
             ?.items.orEmpty()
-            .filter { it.isPlayableRelease() }
-        val updatesPlayable = homeState.updates24h.filter { it.isPlayableRelease() }
-        val poolPlayable = heroPool.filter { it.isPlayableRelease() }
+            .filter { it.isCleanPlayableRelease() }
+        val updatesPlayable = homeState.updates24h.filter { it.isCleanPlayableRelease() }
+        val poolPlayable = heroPool.filter { it.isCleanPlayableRelease() }
 
-        // Preserve freshest-upload-first order from updates24h & curated_new_2026; sort fallback heroPool by full YYYY-MM-DD date
         val fresh24h2026 = updatesPlayable.filter { it.releaseYearRank() >= 2026 }
         val shelf2026 = shelfAll.filter { it.releaseYearRank() >= 2026 }
         val feed2026 = poolPlayable
@@ -304,7 +327,6 @@ fun HomeScreen(
         val combined2026 = (fresh24h2026 + shelf2026 + feed2026)
             .deduplicateByCanonicalTitle()
 
-        // Only backfill with playable 2025 titles if fewer than 10 genuine playable 2026 titles exist
         val poolWithBackfill = if (combined2026.size >= 10) {
             combined2026
         } else {
@@ -318,9 +340,34 @@ fun HomeScreen(
             (combined2026 + backfill2025).deduplicateByCanonicalTitle()
         }
 
-        val (hdFirst, camLast) = poolWithBackfill.partition { !it.title.contains("[CAM]", ignoreCase = true) }
-        val (hd2026, hd2025) = hdFirst.partition { it.releaseYearRank() >= 2026 }
-        (hd2026 + hd2025 + camLast).deduplicateByCanonicalTitle().take(15)
+        val (hd2026, hd2025) = poolWithBackfill.partition { it.releaseYearRank() >= 2026 }
+        (hd2026 + hd2025).deduplicateByCanonicalTitle().take(16)
+    }
+
+    // Row 3: K-Movies & Series (Korean blockbusters, K-Dramas & Asian series)
+    val kMoviesAndSeries = remember(heroPool, homeState.curatedShelves, homeState.updates24h, successFeed) {
+        val curatedKdrama = homeState.curatedShelves
+            .firstOrNull { it.id == "curated_kdrama" }
+            ?.items.orEmpty()
+        val extraPool = (homeState.updates24h + heroPool + successFeed?.sections.orEmpty().flatMap { it.items })
+            .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) && !it.isHallPrintRelease() && it.isKoreanMedia() }
+        (curatedKdrama + extraPool)
+            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
+            .deduplicateByCanonicalTitle()
+            .take(18)
+    }
+
+    // Row 5: Hall Released (dedicated theatre / CAM / HDTS / HDTC / PreDVD hall-print releases)
+    val hallReleasedItems = remember(heroPool, homeState.curatedShelves, homeState.updates24h, successFeed) {
+        val rawPool = homeState.updates24h +
+            homeState.curatedShelves.flatMap { it.items } +
+            heroPool +
+            successFeed?.sections.orEmpty().flatMap { it.items }
+        rawPool
+            .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) && it.isHallPrintRelease() }
+            .deduplicateByCanonicalTitle()
+            .sortedByDescending { it.releaseDateSortKey() }
+            .take(18)
     }
 
     // Hero Carousel: lead strictly with pinned picks followed by mainstream 2026 HD/OTT cinema banners
@@ -328,8 +375,8 @@ fun HomeScreen(
         val pinned = remoteConfig?.pinnedHeroItems.orEmpty()
         val pinnedKeys = pinned.map { it.canonicalDedupeKey() }.toSet()
         val fresh2026Hero = (newReleases2026 + homeState.updates24h)
-            .filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
-            .filter { it.releaseYearRank() >= 2026 && !it.title.contains("[CAM]", ignoreCase = true) }
+            .filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) || it.isHallPrintRelease() }
+            .filter { it.releaseYearRank() >= 2026 }
             .filter { it.backdropUrl.isNotBlank() || it.posterUrl.isNotBlank() }
             .deduplicateByCanonicalTitle()
             .sortedByDescending { it.backdropUrl.isNotBlank() }
@@ -339,7 +386,7 @@ fun HomeScreen(
             .deduplicateByCanonicalTitle()
             .sortedWith(
                 compareByDescending<MediaItem> { it.releaseYearRank() }
-                    .thenByDescending { !it.title.contains("[CAM]", ignoreCase = true) }
+                    .thenByDescending { !it.isHallPrintRelease() }
                     .thenByDescending { it.backdropUrl.isNotBlank() }
                     .thenByDescending { it.releaseDateSortKey() }
             )
@@ -352,11 +399,11 @@ fun HomeScreen(
     val effectiveSectionOrder = remember(remoteConfig?.homeLayoutOrder, remoteConfig?.hiddenHomeSections) {
         val configured = remoteConfig?.homeLayoutOrder.orEmpty()
         val hidden = remoteConfig?.hiddenHomeSections.orEmpty()
-        // Always keep Browse Genres right after New Releases 2026 even if remote config sends legacy ordering.
-        val baseOrder = listOf("featured", "new2026", "genres") + configured + RemoteAppConfig.DEFAULT_HOME_LAYOUT_ORDER
+        // Latest Releases is pinned at Row 1 above Continue Watching, so exclude legacy "new2026" slot to avoid duplicates.
+        val baseOrder = listOf("featured", "genres") + configured + RemoteAppConfig.DEFAULT_HOME_LAYOUT_ORDER
         baseOrder
             .distinct()
-            .filterNot { it in hidden || it == "sports" }
+            .filterNot { it in hidden || it == "sports" || it == "new2026" }
     }
     var ambientBackdropUrl by remember { mutableStateOf("") }
     val openMediaWithBackdrop: (MediaItem) -> Unit = remember(onOpenMedia) {
@@ -698,30 +745,40 @@ fun HomeScreen(
         }
     }
 
+    val homeBgBrush = remember {
+        Brush.verticalGradient(
+            0.0f to MidnightGlowTop,
+            0.38f to ObsidianBackground,
+            1.0f to MidnightCanvasDeep
+        )
+    }
+    val homeAmbientGlowBrush = remember {
+        Brush.radialGradient(
+            colorStops = arrayOf(
+                0.0f to MidnightGlowCrimson.copy(alpha = 0.55f),
+                0.60f to Color.Transparent
+            ),
+            radius = 960f
+        )
+    }
+    val homeBackdropScrimBrush = remember {
+        Brush.verticalGradient(
+            0.0f to ObsidianBackground.copy(alpha = 0.25f),
+            0.58f to ObsidianBackground.copy(alpha = 0.72f),
+            1.0f to ObsidianBackground
+        )
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    0.0f to MidnightGlowTop,
-                    0.38f to ObsidianBackground,
-                    1.0f to MidnightCanvasDeep
-                )
-            )
+            .background(homeBgBrush)
     ) {
         // Subtle atmospheric cinema glow behind the whole Home screen
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0.0f to MidnightGlowCrimson.copy(alpha = 0.55f),
-                            0.60f to Color.Transparent
-                        ),
-                        radius = 960f
-                    )
-                )
+                .background(homeAmbientGlowBrush)
         )
 
         // Dynamic selected/active movie backdrop behind Home canvas
@@ -748,13 +805,7 @@ fun HomeScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to ObsidianBackground.copy(alpha = 0.25f),
-                                0.58f to ObsidianBackground.copy(alpha = 0.72f),
-                                1.0f to ObsidianBackground
-                            )
-                        )
+                        .background(homeBackdropScrimBrush)
                 )
             }
         }
@@ -1071,7 +1122,39 @@ fun HomeScreen(
                                 }
                             }
 
-                            // Continue Watching Floating Glass Dock (Mini Resume Bar on Mobile, Compact Horizontal Row on TV)
+                            // ROW 1: Latest Releases (Clean HD & OTT 2026 releases only)
+                            if (newReleases2026.isNotEmpty()) {
+                                item(key = "home_latest_releases_shelf", contentType = "poster_shelf") {
+                                    SectionHeaderRow(
+                                        title = "Latest Releases",
+                                        subtitle = "Fresh 2026 HD & OTT releases",
+                                        actionLabel = seeAllText,
+                                        onActionClick = {
+                                            onOpenSection("Latest Releases", "genre:new2026", newReleases2026)
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            newReleases2026,
+                                            key = { idx, item -> "nr26_${item.source}_${item.id}_$idx" },
+                                            contentType = { _, _ -> "poster_card" }
+                                        ) { _, item ->
+                                            PosterCard(
+                                                item = item,
+                                                showNewBadge = item.year == "2026" || homeState.updates24h.any { it.id == item.id },
+                                                onClick = { openMediaWithBackdrop(item) }
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(22.dp))
+                                }
+                            }
+
+                            // ROW 2: Continue Watching
                             if (history.isNotEmpty()) {
                                 item(key = "home_continue_watching_shelf", contentType = "continue_watching") {
                                     ContinueWatchingDock(
@@ -1084,26 +1167,31 @@ fun HomeScreen(
                                 }
                             }
 
-                            // My Watchlist Shelf (Android TV Home only)
-                            if (isTvDevice && watchlist.isNotEmpty()) {
-                                item(key = "home_watchlist_shelf") {
+                            // ROW 3: K-Movies & Series
+                            if (kMoviesAndSeries.isNotEmpty()) {
+                                item(key = "home_k_movies_series_shelf", contentType = "poster_shelf") {
                                     SectionHeaderRow(
-                                        title = "My Watchlist",
-                                        subtitle = "${watchlist.size} saved ${if (watchlist.size == 1) "title" else "titles"}"
+                                        title = "K-Movies & Series",
+                                        subtitle = "Korean blockbusters, K-Dramas & series",
+                                        actionLabel = seeAllText,
+                                        onActionClick = {
+                                            onOpenSection("K-Movies & Series", "genre:kdrama", kMoviesAndSeries)
+                                        }
                                     )
                                     Spacer(modifier = Modifier.height(12.dp))
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                                     ) {
                                         itemsIndexed(
-                                            watchlist.take(20),
-                                            key = { idx, wl -> "wl_${wl.id}_$idx" }
-                                        ) { _, wl ->
+                                            kMoviesAndSeries,
+                                            key = { idx, item -> "km_${item.source}_${item.id}_$idx" },
+                                            contentType = { _, _ -> "poster_card" }
+                                        ) { _, item ->
                                             PosterCard(
-                                                item = wl.toMediaItem(),
-                                                highlightRating = wl.rating.isNotBlank(),
-                                                onClick = { openMediaWithBackdrop(wl.toMediaItem()) }
+                                                item = item,
+                                                highlightRating = (item.rating.toDoubleOrNull() ?: 0.0) >= 7.0,
+                                                onClick = { openMediaWithBackdrop(item) }
                                             )
                                         }
                                     }
@@ -1111,12 +1199,44 @@ fun HomeScreen(
                                 }
                             }
 
-                            // Browse by OTT Platforms (Netflix, Hoichoi, Chorki, Prime, JioHotstar, ZEE5, SonyLIV & more)
+                            // ROW 4: Browse by OTT Platforms (compact realistic app icons)
                             item(key = "home_ott_platforms_shelf", contentType = "ott_shelf") {
                                 OttPlatformsShelf(
                                     isTvDevice = false,
                                     onSelectPlatform = onOpenPlatform
                                 )
+                            }
+
+                            // ROW 5: Hall Released (dedicated theatre / CAM / HDTS / HDTC hall-print releases)
+                            if (hallReleasedItems.isNotEmpty()) {
+                                item(key = "home_hall_released_shelf", contentType = "poster_shelf") {
+                                    SectionHeaderRow(
+                                        title = "Hall Released",
+                                        subtitle = "Latest theatre & hall print releases",
+                                        actionLabel = seeAllText,
+                                        onActionClick = {
+                                            onOpenSection("Hall Released", "", hallReleasedItems)
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            hallReleasedItems,
+                                            key = { idx, item -> "hall_${item.source}_${item.id}_$idx" },
+                                            contentType = { _, _ -> "poster_card" }
+                                        ) { _, item ->
+                                            PosterCard(
+                                                item = item,
+                                                showNewBadge = item.releaseYearRank() >= 2026,
+                                                onClick = { openMediaWithBackdrop(item) }
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(22.dp))
+                                }
                             }
 
                             effectiveSectionOrder.forEach { sectionKey ->
@@ -1210,7 +1330,7 @@ fun HomeScreen(
                                     }
 
                                     "trending_movies" -> if (trendingMovies.isNotEmpty() || homeState.isSubTabMoviesLoading) {
-                                        item(key = "trending_movies_ranked") {
+                                        item(key = "trending_movies_ranked", contentType = "poster_shelf") {
                                             SectionHeaderRow(
                                                 title = stringResource(R.string.trending_movies),
                                                 subtitle = "Most watched right now",
@@ -1240,7 +1360,8 @@ fun HomeScreen(
                                                 ) {
                                                     itemsIndexed(
                                                         trendingMovies,
-                                                        key = { idx, item -> "tm_${selectedMovieSubTab}_${item.id}_$idx" }
+                                                        key = { idx, item -> "tm_${selectedMovieSubTab}_${item.id}_$idx" },
+                                                        contentType = { _, _ -> "poster_card" }
                                                     ) { idx, item ->
                                                         PosterCard(
                                                             item = item,
@@ -1255,7 +1376,7 @@ fun HomeScreen(
                                     }
 
                                     "recommended" -> if (recommendedForYou.size >= 3) {
-                                        item(key = "recommended_for_you") {
+                                        item(key = "recommended_for_you", contentType = "poster_shelf") {
                                             SectionHeaderRow(
                                                 title = "Recommended For You",
                                                 subtitle = if (hasTasteHistory) {
@@ -1275,7 +1396,8 @@ fun HomeScreen(
                                             ) {
                                                 itemsIndexed(
                                                     recommendedForYou,
-                                                    key = { idx, item -> "rec_${item.source}_${item.id}_$idx" }
+                                                    key = { idx, item -> "rec_${item.source}_${item.id}_$idx" },
+                                                    contentType = { _, _ -> "poster_card" }
                                                 ) { _, item ->
                                                     PosterCard(
                                                         item = item,
@@ -1290,7 +1412,7 @@ fun HomeScreen(
                                     }
 
                                     "top_rated" -> if (topRatedMasterpieces.size >= 3) {
-                                        item(key = "top_rated_masterpieces") {
+                                        item(key = "top_rated_masterpieces", contentType = "poster_shelf") {
                                             SectionHeaderRow(
                                                 title = "Top Rated Masterpieces",
                                                 subtitle = "Critically acclaimed • IMDb 7.2+",
@@ -1306,7 +1428,8 @@ fun HomeScreen(
                                             ) {
                                                 itemsIndexed(
                                                     topRatedMasterpieces,
-                                                    key = { idx, item -> "trm_${item.source}_${item.id}_$idx" }
+                                                    key = { idx, item -> "trm_${item.source}_${item.id}_$idx" },
+                                                    contentType = { _, _ -> "poster_card" }
                                                 ) { _, item ->
                                                     PosterCard(
                                                         item = item,
@@ -1320,7 +1443,7 @@ fun HomeScreen(
                                     }
 
                                     "trending_series" -> if (trendingSeries.isNotEmpty() || homeState.isSubTabSeriesLoading) {
-                                        item(key = "trending_series_ranked") {
+                                        item(key = "trending_series_ranked", contentType = "poster_shelf") {
                                             SectionHeaderRow(
                                                 title = stringResource(R.string.trending_series),
                                                 subtitle = "Binge-worthy shows, dramas & anime",
@@ -1350,7 +1473,8 @@ fun HomeScreen(
                                                 ) {
                                                     itemsIndexed(
                                                         trendingSeries,
-                                                        key = { idx, item -> "ts_${selectedSeriesSubTab}_${item.id}_$idx" }
+                                                        key = { idx, item -> "ts_${selectedSeriesSubTab}_${item.id}_$idx" },
+                                                        contentType = { _, _ -> "poster_card" }
                                                     ) { idx, item ->
                                                         PosterCard(
                                                             item = item,
@@ -1379,7 +1503,7 @@ fun HomeScreen(
                                     }
 
                                     "anime" -> if (animeShowcaseItems.size >= 3) {
-                                        item(key = "top_anime_showcase") {
+                                        item(key = "top_anime_showcase", contentType = "poster_shelf") {
                                             SectionHeaderRow(
                                                 title = "Top Anime Hits",
                                                 subtitle = "Popular Japanese & dubbed anime",
@@ -1393,7 +1517,8 @@ fun HomeScreen(
                                             ) {
                                                 itemsIndexed(
                                                     animeShowcaseItems,
-                                                    key = { idx, item -> "anm_${item.source}_${item.id}_$idx" }
+                                                    key = { idx, item -> "anm_${item.source}_${item.id}_$idx" },
+                                                    contentType = { _, _ -> "poster_card" }
                                                 ) { _, item ->
                                                     PosterCard(
                                                         item = item,
@@ -1530,6 +1655,7 @@ fun HomeScreen(
                                         val combinedHomeSections = homeState.curatedShelves
                                             .filterNot {
                                                 it.id == "curated_new_2026" || it.id == "curated_anime" ||
+                                                    it.id == "curated_kdrama" ||
                                                     it.id == "curated_music" || it.id == "yt_music_songs" ||
                                                     it.id == "yt_bangla_natok" || it.isUpcoming
                                             }
@@ -1540,7 +1666,8 @@ fun HomeScreen(
 
                                         itemsIndexed(
                                             combinedHomeSections,
-                                            key = { idx, section -> "sec_${section.id}_$idx" }
+                                            key = { idx, section -> "sec_${section.id}_$idx" },
+                                            contentType = { _, _ -> "poster_shelf" }
                                         ) { _, section ->
                                             val sectionSubtitle = when (section.id) {
                                                 "curated_kdrama" -> "Acclaimed Korean & Asian series"
@@ -1572,7 +1699,8 @@ fun HomeScreen(
                                             ) {
                                                 itemsIndexed(
                                                     section.items.take(18),
-                                                    key = { idx, item -> "${section.id}_${item.id}_$idx" }
+                                                    key = { idx, item -> "${section.id}_${item.id}_$idx" },
+                                                    contentType = { _, _ -> "poster_card" }
                                                 ) { idx, item ->
                                                     PosterCard(
                                                         item = item,
@@ -1638,7 +1766,8 @@ fun HomeScreen(
                                                 ) {
                                                     itemsIndexed(
                                                         popularShelfItems,
-                                                        key = { idx, media -> "pop_shelf_${media.source}_${media.id}_$idx" }
+                                                        key = { idx, media -> "pop_shelf_${media.source}_${media.id}_$idx" },
+                                                        contentType = { _, _ -> "poster_card" }
                                                     ) { _, media ->
                                                         PosterCard(
                                                             item = media,
@@ -1918,26 +2047,24 @@ private fun FloatingHomeTopBar(
 
     val searchPillShape = RoundedCornerShape(19.dp)
     val tabChipShape = RoundedCornerShape(50)
-    val headerBgModifier = if (showSolidHeader) {
-        Modifier.background(
-            Brush.verticalGradient(
-                listOf(
-                    MidnightGlowTop.copy(alpha = 0.97f),
-                    ObsidianBackground.copy(alpha = 0.97f)
-                )
-            )
-        )
-    } else {
-        Modifier.background(
-            Brush.verticalGradient(
-                colorStops = arrayOf(
-                    0.0f to MidnightGlowTop.copy(alpha = 0.94f),
-                    0.75f to ObsidianBackground.copy(alpha = 0.86f),
-                    1.0f to Color.Transparent
-                )
+    val solidHeaderBrush = remember {
+        Brush.verticalGradient(
+            listOf(
+                MidnightGlowTop.copy(alpha = 0.97f),
+                ObsidianBackground.copy(alpha = 0.97f)
             )
         )
     }
+    val transparentHeaderBrush = remember {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to MidnightGlowTop.copy(alpha = 0.94f),
+                0.75f to ObsidianBackground.copy(alpha = 0.86f),
+                1.0f to Color.Transparent
+            )
+        )
+    }
+    val headerBgModifier = Modifier.background(if (showSolidHeader) solidHeaderBrush else transparentHeaderBrush)
 
     Column(
         modifier = modifier

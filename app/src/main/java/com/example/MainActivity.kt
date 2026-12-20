@@ -122,6 +122,7 @@ import com.example.ui.components.SecretControlBottomSheet
 import com.example.ui.components.TvNavRail
 import com.example.ui.components.TvRailItem
 import com.example.ui.components.isAndroidTvDevice
+import com.example.ui.components.isLowRamHardware
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.screens.DetailPlayerScreen
 import com.example.ui.screens.DownloadsScreen
@@ -203,10 +204,7 @@ class MainActivity : ComponentActivity() {
                 sharedImageLoader?.let { return@synchronized it }
                 val appCtx = context.applicationContext
                 val isTv = appCtx.isAndroidTvDevice()
-                val isLowRam = runCatching {
-                    val am = appCtx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-                    am?.isLowRamDevice == true
-                }.getOrDefault(false)
+                val isLowRam = appCtx.isLowRamHardware()
                 val imageOkHttp = OkHttpClient.Builder()
                     .dispatcher(
                         Dispatcher().apply {

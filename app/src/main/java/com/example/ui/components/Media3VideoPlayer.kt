@@ -829,12 +829,7 @@ fun CinePulseVideoPlayer(
                 .apply()
         }
     }
-    val isLowRamDevice = remember(context) {
-        runCatching {
-            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-            am?.isLowRamDevice == true
-        }.getOrDefault(false)
-    }
+    val isLowRamDevice = remember(context) { context.isLowRamHardware() }
     var preferSoftwareAudioDecoder by remember(stream.url) { mutableStateOf(false) }
     var isTempBoosted by remember(stream.url) { mutableStateOf(false) }
     var resizeOption by remember(isTvDevice) {
