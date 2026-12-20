@@ -332,6 +332,7 @@ class CinePulseViewModel(
                     ContentSource.ALL -> "Catalog: All Servers"
                     ContentSource.MOVIEBOX -> "Catalog: Server 1"
                     ContentSource.MOVIELINKBD -> "Catalog: Server 2"
+                    ContentSource.HDHUB4U -> "Catalog: 4K Server"
                 }
             )
             loadHome(forceRefresh = true, prefsOverride = updated)

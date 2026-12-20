@@ -1670,6 +1670,7 @@ fun HomeScreen(
                                             contentType = { _, _ -> "poster_shelf" }
                                         ) { _, section ->
                                             val sectionSubtitle = when (section.id) {
+                                                "curated_4k_uhd" -> "True 2160p 4K UHD & Dual Audio"
                                                 "curated_kdrama" -> "Acclaimed Korean & Asian series"
                                                 "curated_bengali" -> "Bangla & Kolkata cinema hits"
                                                 "curated_bollywood" -> "Popular Hindi blockbusters"

@@ -1005,6 +1005,7 @@ fun TvHomeScreen(
 }
 
 private fun curatedSectionSubtitle(sectionId: String): String? = when (sectionId) {
+    "curated_4k_uhd" -> "True 2160p 4K UHD & Dual Audio"
     "curated_kdrama" -> "Acclaimed Korean & Asian series"
     "curated_bengali" -> "Bangla & Kolkata cinema hits"
     "curated_bollywood" -> "Popular Hindi blockbusters"

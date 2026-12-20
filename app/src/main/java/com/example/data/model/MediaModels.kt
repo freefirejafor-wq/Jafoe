@@ -5,7 +5,8 @@ import androidx.compose.runtime.Immutable
 enum class ContentSource(val apiValue: String, val label: String) {
     ALL("all", "All Servers"),
     MOVIEBOX("moviebox", "Server 1"),
-    MOVIELINKBD("movielinkbd", "Server 2");
+    MOVIELINKBD("movielinkbd", "Server 2"),
+    HDHUB4U("hdhub4u", "4K Server");
 
     companion object {
         fun fromApi(value: String?): ContentSource =
@@ -15,7 +16,7 @@ enum class ContentSource(val apiValue: String, val label: String) {
 
 object BrandSanitizer {
     private val thirdPartyBrandRegex = Regex(
-        """(?i)(?:\s*[•|·\-–—]\s*)?(?:movielink\s*bd|movielinkbd|movie\s*box|moviebox|mlbd|mbox)(?:\s*[•|·\-–—]\s*)?"""
+        """(?i)(?:\s*[•|·\-–—]\s*)?(?:movielink\s*bd|movielinkbd|movie\s*box|moviebox|hdhub4u|hdhub|mlbd|mbox)(?:\s*[•|·\-–—]\s*)?"""
     )
     private val extraSeparatorsRegex = Regex("""(?:\s*[•|·]\s*){2,}""")
 
@@ -466,8 +467,10 @@ fun MediaItem.canonicalDedupeKey(): String {
 private fun MediaItem.dedupePreferenceScore(): Int {
     val t = title.lowercase(java.util.Locale.US)
     val badge = languageBadge.lowercase(java.util.Locale.US)
+    val q = qualityBadge.uppercase(java.util.Locale.US)
     var score = 0
-    if (!t.contains("[cam]") && !t.contains("camrip") && !t.contains("hdtc")) score += 40
+    if (!t.contains("[cam]") && !t.contains("camrip") && !t.contains("hdtc") && !t.contains("hdts")) score += 40
+    if (q.contains("4K") || q.contains("2160") || q.contains("UHD")) score += 16
     if (backdropUrl.isNotBlank()) score += 8
     if (rating.isNotBlank()) score += 5
     // Prefer original / clean title or Hindi/Bengali/English over South/foreign dub variants on Home cards

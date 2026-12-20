@@ -349,17 +349,22 @@ fun PosterCard(
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
     val isWideCard = cardWidth == null || isTvDevice
     val effectiveCardWidth = if (isTvDevice && cardWidth != null) maxOf(cardWidth, 134.dp) else cardWidth
-    val footerCode = remember(item.languageBadge, item.qualityBadge) {
+    val is4kBadge = remember(item.qualityBadge, item.title) {
+        val q = item.qualityBadge.uppercase(Locale.US)
+        q.contains("4K") || q.contains("2160") || q.contains("UHD") || q.contains("DS4K") ||
+            Regex("""(?i)\b(4k|2160p|ds4k|uhd)\b""").containsMatchIn(item.title)
+    }
+    val footerCode = remember(item.languageBadge, item.qualityBadge, is4kBadge) {
         val lang = formatCompactFooterCode(item.languageBadge)
         val qual = formatCompactFooterCode(item.qualityBadge)
-        if (qual == "4K") "4K" else lang.ifBlank { qual }
+        if (lang.isNotBlank()) lang else if (is4kBadge) "4K" else qual
     }
     val displayYear = remember(item.year, item.title) {
         item.year.trim().takeIf { it.isNotBlank() && it != "0" }
             ?: POSTER_YEAR_REGEX.find(item.title)?.groupValues?.getOrNull(1)
             ?: ""
     }
-    val isUltraHd = footerCode == "4K"
+    val isUltraHd = is4kBadge || footerCode == "4K"
     val sizeMod = if (effectiveCardWidth != null) modifier.width(effectiveCardWidth) else modifier
 
     Box(
@@ -456,6 +461,32 @@ fun PosterCard(
                             ),
                             color = PureWhite,
                             maxLines = 1
+                        )
+                    }
+                }
+
+                // Crisp Golden 4K Ultra HD badge top-end on genuine 4K/2160p titles
+                if (is4kBadge) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xE0181204))
+                            .border(0.9.dp, CinemaGold.copy(alpha = 0.88f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 5.5.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "4K",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = SoraFontFamily,
+                                fontWeight = FontWeight.Black,
+                                fontSize = if (isWideCard) 9.sp else 8.2.sp,
+                                letterSpacing = 0.5.sp
+                            ),
+                            color = CinemaGold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
