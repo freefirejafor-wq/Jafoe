@@ -1879,10 +1879,32 @@ class CinePulseViewModel(
             it.id == sanitizeLocalDocId(item.id, item.title) || it.contentId == item.id
         }
         val initialIsMovie = item.mediaType == MediaCategoryType.MOVIE
+        val titleSeasonHint = if (!initialIsMovie) {
+            Regex("""(?i)(?:\bS|\bSeason\s*)(\d{1,2})\b""")
+                .find(item.title)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toIntOrNull()
+                ?.takeIf { it in 1..60 }
+        } else {
+            null
+        }
         val useExplicit = explicitEpisodeSelection || resumeMs > 0L || initialSeason > 1 || initialEpisode > 1
-        val startSeason = if (useExplicit) initialSeason.coerceAtLeast(1) else (historyMatch?.season?.coerceAtLeast(1) ?: 1)
-        val startEpisode = if (useExplicit) initialEpisode.coerceAtLeast(1) else (historyMatch?.episode?.coerceAtLeast(1) ?: 1)
-        val rawSavedPos = if (resumeMs > 0L) resumeMs else (historyMatch?.positionMs ?: 0L)
+        val startSeason = when {
+            useExplicit -> initialSeason.coerceAtLeast(1)
+            titleSeasonHint != null -> titleSeasonHint
+            else -> historyMatch?.season?.coerceAtLeast(1) ?: 1
+        }
+        val startEpisode = when {
+            useExplicit -> initialEpisode.coerceAtLeast(1)
+            titleSeasonHint != null && historyMatch?.season != titleSeasonHint -> 1
+            else -> historyMatch?.episode?.coerceAtLeast(1) ?: 1
+        }
+        val rawSavedPos = when {
+            resumeMs > 0L -> resumeMs
+            titleSeasonHint != null && historyMatch?.season != titleSeasonHint -> 0L
+            else -> historyMatch?.positionMs ?: 0L
+        }
         val savedDuration = historyMatch?.durationMs ?: 0L
         val isNearEndCredits = savedDuration > 60_000L && rawSavedPos >= (savedDuration * 95L) / 100L
         val startPos = if (resumeMs <= 0L && isNearEndCredits) 0L else rawSavedPos.coerceAtLeast(0L)

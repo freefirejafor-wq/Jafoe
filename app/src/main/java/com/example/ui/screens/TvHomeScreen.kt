@@ -116,7 +116,7 @@ private val TvTabsSafe = listOf("All", "Movies", "Series", "Anime", "Dramas", "N
 private val TvTabsFull = listOf("All", "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music", "Upcoming")
 private val TvMovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Bollywood")
 private val TvSeriesSubTabs = listOf("Top Series", "Anime", "Asian Drama", "Indian Drama")
-private val TvGridColumns = 6
+private val TvGridColumns = 8
 private val TvFocusCyan = Color(0xFF00E5FF)
 
 @Stable
@@ -619,8 +619,8 @@ fun TvHomeScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 24.dp, vertical = 8.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            .padding(horizontal = 24.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         rowItems.forEach { item ->
                                             val docId = remember(item.id, item.title) {
@@ -1945,8 +1945,8 @@ private fun TvPosterGridRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 24.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         items.forEach { media ->
             PosterCard(

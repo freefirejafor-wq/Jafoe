@@ -2665,17 +2665,18 @@ internal fun Context.isLowRamHardware(): Boolean {
 }
 
 /**
- * Adaptive poster grid column count so Android TV & wide screens show a crisp 6-column cinema grid
- * instead of 3 giant oversized posters filling the entire TV viewport.
+ * Adaptive poster grid column count so Android TV & wide screens show a crisp compact 8-column
+ * cinema grid (~24 posters visible simultaneously on screen) while phones stay 3-column.
  */
 @Composable
 internal fun rememberPosterGridColumns(isTvDevice: Boolean): Int {
     val screenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
     return remember(screenWidthDp, isTvDevice) {
         when {
-            isTvDevice && screenWidthDp >= 900 -> 6
-            isTvDevice -> 5
-            screenWidthDp >= 1000 -> 6
+            isTvDevice && screenWidthDp >= 900 -> 8
+            isTvDevice && screenWidthDp >= 720 -> 7
+            isTvDevice -> 6
+            screenWidthDp >= 1000 -> 7
             screenWidthDp >= 740 -> 5
             screenWidthDp >= 540 -> 4
             else -> 3

@@ -1287,7 +1287,7 @@ fun ExploreScreen(
 
                     is UiState.Success -> {
                         val filteredList = itemsState.data
-                            .distinctBy { it.title.lowercase().trim() }
+                            .distinctBy { "${it.source.lowercase()}:${it.id.trim().lowercase()}:${it.title.lowercase().trim()}" }
 
                         val shownTitles = filteredList.map { it.title.lowercase().trim() }.toSet()
                         val recommendedFallback = state.rankedCharts.values.flatten()
@@ -1310,7 +1310,7 @@ fun ExploreScreen(
                             val rows = filteredList.chunked(gridColumns)
                             itemsIndexed(
                                 rows,
-                                key = { idx, row -> "res_${idx}_${row.firstOrNull()?.id.orEmpty()}" }
+                                key = { idx, row -> "res_${idx}_${row.firstOrNull()?.id.orEmpty()}_${row.firstOrNull()?.title.orEmpty()}" }
                             ) { rowIdx, rowItems ->
                                 val isLastResultRow = rowIdx == rows.lastIndex
                                 val isAbsoluteBottom = isLastResultRow &&
@@ -1320,8 +1320,11 @@ fun ExploreScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        .padding(
+                                            horizontal = 16.dp,
+                                            vertical = if (isTvDevice) 5.dp else 6.dp
+                                        ),
+                                    horizontalArrangement = Arrangement.spacedBy(if (isTvDevice) 8.dp else 10.dp)
                                 ) {
                                     rowItems.forEachIndexed { colIdx, item ->
                                         PosterCard(

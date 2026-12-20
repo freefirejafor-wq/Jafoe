@@ -125,7 +125,7 @@ fun CineNovaLaunchSplash(
                     return@runCatching
                 }
                 audioPlayerRef.set(mp)
-                mp.setVolume(0.40f, 0.40f)
+                mp.setVolume(0.88f, 0.88f)
                 mp.setOnPreparedListener { ready ->
                     if (audioDisposed.get()) {
                         runCatching { ready.release() }
@@ -162,7 +162,7 @@ fun CineNovaLaunchSplash(
     // Hard failsafe timer: guarantees splash ALWAYS exits even on slow/stalled TV frame clocks
     LaunchedEffect(isTvDevice) {
         runCatching { splashFocusRequester.requestFocus() }
-        delay(if (isTvDevice) 1450L else 1700L)
+        delay(2650L)
         triggerFinished()
     }
 
@@ -171,17 +171,17 @@ fun CineNovaLaunchSplash(
             timeline.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
-                    durationMillis = if (isTvDevice) 850 else 980,
+                    durationMillis = 1450,
                     easing = FastOutSlowInEasing
                 )
             )
-            delay(if (isTvDevice) 140L else 180L)
+            delay(420L)
             isExiting = true
         } else {
             exitAlpha.animateTo(
                 targetValue = 0f,
                 animationSpec = tween(
-                    durationMillis = if (isTvDevice) 160 else 180,
+                    durationMillis = 220,
                     easing = FastOutSlowInEasing
                 )
             )

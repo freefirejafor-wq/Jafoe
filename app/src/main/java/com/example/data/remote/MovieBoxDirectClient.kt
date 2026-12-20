@@ -56,8 +56,8 @@ class MovieBoxDirectClient {
         private const val TAG = "MovieBoxDirect"
 
         val PRIMARY_HOSTS = listOf(
-            "https://movie-box.co",
             "https://h5-api.aoneroom.com",
+            "https://movie-box.co",
             "https://themoviebox.xyz",
             "https://moviebox01.com",
             "https://moviebox.ph"
@@ -579,7 +579,7 @@ class MovieBoxDirectClient {
         val payload = JSONObject().apply {
             put("keyword", keyword)
             put("page", page)
-            put("perPage", 24)
+            put("perPage", 36)
             put("subjectType", 0)
         }
         val (body, _) = mbRequest(

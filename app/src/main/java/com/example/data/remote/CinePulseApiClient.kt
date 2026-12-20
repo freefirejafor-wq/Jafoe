@@ -1458,7 +1458,7 @@ class CinePulseApiClient(
         val fastJobs = listOf(
             launch {
                 ytMatchedRef.set(
-                    withTimeoutOrNull(3800L) {
+                    withTimeoutOrNull(5000L) {
                         runCatching { youTubeFeed.searchYouTube(cleanQuery, maxResults = 24, page = page) }
                             .getOrDefault(emptyList())
                     }.orEmpty()
@@ -1479,7 +1479,7 @@ class CinePulseApiClient(
         val slowJobs = listOf(
             launch {
                 directMlbdListRef.set(
-                    withTimeoutOrNull(4500L) {
+                    withTimeoutOrNull(6500L) {
                         runCatching { movieLinkBdDirect.search(cleanQuery, page, safeMode) }
                             .onFailure { err -> Log.w(TAG, "Direct MovieLinkBD search failed: ${err.message}") }
                             .getOrDefault(emptyList())
@@ -1490,7 +1490,7 @@ class CinePulseApiClient(
             launch {
                 if (isApiKeyConfigured) {
                     workerAllListRef.set(
-                        withTimeoutOrNull(2800L) {
+                        withTimeoutOrNull(3200L) {
                             runCatching {
                                 val (body, _) = getJson(
                                     "/api/v1/search",
@@ -1506,7 +1506,7 @@ class CinePulseApiClient(
             launch {
                 if (isApiKeyConfigured) {
                     workerMlbdOnlyRef.set(
-                        withTimeoutOrNull(2800L) {
+                        withTimeoutOrNull(3200L) {
                             runCatching {
                                 val (body, _) = getJson(
                                     "/api/v1/search",
@@ -1525,8 +1525,8 @@ class CinePulseApiClient(
             .map { it.groupValues[1].trim().lowercase() }
             .filter { it.isNotBlank() }
             .toList()
-        val coreTokens = MovieBoxDirectClient.cleanSearchTitle(cleanQuery)
-            .lowercase()
+        val cleanQueryLower = MovieBoxDirectClient.cleanSearchTitle(cleanQuery).lowercase().trim()
+        val coreTokens = cleanQueryLower
             .split(Regex("""[^a-z0-9\u0980-\u09FF]+"""))
             .filter { it.length >= 2 }
             .distinct()
@@ -1543,14 +1543,38 @@ class CinePulseApiClient(
             }
             if (coreHits == 0) return -1000
             var score = coreHits * 100
-            if (coreHits == coreTokens.size) score += 200
+            if (coreHits == coreTokens.size) score += 220
+            if (cleanQueryLower.length >= 3 && (cleanLower.contains(cleanQueryLower) || titleLower.contains(cleanQueryLower))) {
+                score += 160
+            }
             if (coreTokens.firstOrNull()?.let { cleanLower.startsWith(it) } == true) score += 40
             if (langHints.any { lh -> titleLower.contains(lh) || item.languageBadge.lowercase().contains(lh) }) {
                 score += 60
             }
-            // Slight tie-breaker preserving original API ranking order
-            score -= baseIdx.coerceAtMost(30)
+            // Gentle tie-breaker preserving original API season/ranking order (S24, S23, S22...)
+            score -= baseIdx.coerceAtMost(40)
             return score
+        }
+
+        fun isStrongMatch(item: MediaItem): Boolean {
+            if (coreTokens.isEmpty()) return true
+            val titleLower = item.title.lowercase()
+            val cleanLower = MovieBoxDirectClient.cleanSearchTitle(item.title).lowercase()
+            if (cleanQueryLower.length >= 3 && (cleanLower.contains(cleanQueryLower) || titleLower.contains(cleanQueryLower))) {
+                return true
+            }
+            return coreTokens.all { tok -> cleanLower.contains(tok) || titleLower.contains(tok) }
+        }
+
+        // Preserve separate seasons that share the same MovieBox subjectId (e.g. Family Guy S24..S1)
+        fun searchIdentityKey(item: MediaItem, includeSource: Boolean): String {
+            val idPart = item.id.trim().lowercase()
+            val titlePart = item.title.trim().lowercase()
+            return if (includeSource) {
+                "${item.source.lowercase()}:$idPart|$titlePart"
+            } else {
+                "$idPart|$titlePart"
+            }
         }
 
         fun buildMerged(): List<MediaItem> {
@@ -1565,9 +1589,10 @@ class CinePulseApiClient(
             val mlbdFromAll = workerAllList.filter { it.source.equals("movielinkbd", ignoreCase = true) }
             val mlbdItems = (directMlbdList + workerMlbdOnly + mlbdFromAll)
                 .map { if (it.source.equals("movielinkbd", ignoreCase = true)) it else it.copy(source = "movielinkbd") }
-                .distinctBy { it.id.ifBlank { it.title.lowercase() } }
+                .distinctBy { searchIdentityKey(it, includeSource = false) }
             val workerMbItems = workerAllList.filterNot { it.source.equals("movielinkbd", ignoreCase = true) }
-            val combinedMb = (directList + workerMbItems).distinctBy { it.id.ifBlank { it.title.lowercase() } }
+            val combinedMb = (directList + workerMbItems)
+                .distinctBy { searchIdentityKey(it, includeSource = false) }
 
             val rawDual = interleaveDualSite(combinedMb, mlbdItems)
             val hasCoreMatches = coreTokens.isNotEmpty() && rawDual.any { relevanceScore(it, 0) > 0 }
@@ -1584,17 +1609,19 @@ class CinePulseApiClient(
                 rawDual
             }
 
+            val (strongCatalog, weakCatalog) = dualCatalog.partition { isStrongMatch(it) }
             val merged = if (ytPriority) {
-                interleaveDualSite(ytMatched, dualCatalog)
-            } else if (dualCatalog.size >= 4) {
-                // Show top exact Movie/Series/Anime matches first before appending YouTube results
-                val topCatalog = dualCatalog.take(8)
-                val restCatalog = dualCatalog.drop(8)
-                topCatalog + interleaveDualSite(restCatalog, ytMatched)
+                interleaveDualSite(ytMatched, strongCatalog) + weakCatalog
+            } else if (strongCatalog.isNotEmpty()) {
+                // Show all exact MovieBox + MovieLinkBD matches (including every season S24..S1),
+                // then blend YouTube results BEFORE weak single-word partial matches
+                val leadStrong = strongCatalog.take(12)
+                val restStrong = strongCatalog.drop(12)
+                leadStrong + interleaveDualSite(restStrong, ytMatched) + weakCatalog
             } else {
-                interleaveDualSite(dualCatalog, ytMatched)
+                interleaveDualSite(ytMatched, weakCatalog)
             }
-            return merged.distinctBy { "${it.source.lowercase()}:${it.id.ifBlank { it.title.lowercase() }}" }
+            return merged.distinctBy { searchIdentityKey(it, includeSource = true) }
         }
 
         // Emit partial fast results the instant YouTube or MovieBox responds (~0.4-0.9s)
