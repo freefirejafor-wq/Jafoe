@@ -545,10 +545,7 @@ fun CinedorMainShell(
     }
     val shellContext = LocalContext.current
     val isTvDevice = remember(shellContext) { shellContext.isAndroidTvDevice() }
-    var showLaunchSplash by rememberSaveable(isTvDevice) { mutableStateOf(!isTvDevice) }
-    LaunchedEffect(isTvDevice) {
-        if (isTvDevice) onSplashFinished()
-    }
+    var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
     var showSecretControl by remember { mutableStateOf(false) }
     var bypassMaintenanceForOffline by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -887,6 +884,10 @@ fun CinedorMainShell(
                                 onSelectSeriesSubTab = { viewModel.selectSeriesSubTab(it) },
                                 onOpenSection = { title, path, items ->
                                     viewModel.openExploreSection(title, path, items)
+                                    currentTab = CinedorTab.EXPLORE
+                                },
+                                onOpenPlatform = { key, label ->
+                                    viewModel.selectPlatform(key, label)
                                     currentTab = CinedorTab.EXPLORE
                                 },
                                 onLoadMoreHomeTab = { viewModel.loadMoreHomeTab() },

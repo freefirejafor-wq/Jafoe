@@ -101,6 +101,7 @@ import com.example.ui.components.EditorialSpotlightCard
 import com.example.ui.components.EmptyLibraryCard
 import com.example.ui.components.HeroBannerCarousel
 import com.example.ui.components.HeroLoadingSkeleton
+import com.example.ui.components.OttPlatformsShelf
 import com.example.ui.components.PosterCard
 import com.example.ui.components.ProvideCinemaShimmer
 import com.example.ui.components.RemoteNoticeBanner
@@ -190,6 +191,7 @@ fun HomeScreen(
     onSelectMovieSubTab: (String) -> Unit = {},
     onSelectSeriesSubTab: (String) -> Unit = {},
     onOpenSection: (title: String, categoryPath: String, items: List<MediaItem>) -> Unit = { _, _, _ -> },
+    onOpenPlatform: (key: String, label: String) -> Unit = { _, _ -> },
     onLoadMoreHomeTab: () -> Unit = {},
     onLoadMoreHomeDiscover: () -> Unit = {},
     onPrewarmMedia: (MediaItem) -> Unit = {},
@@ -221,6 +223,7 @@ fun HomeScreen(
             onSelectMovieSubTab = onSelectMovieSubTab,
             onSelectSeriesSubTab = onSelectSeriesSubTab,
             onOpenSection = onOpenSection,
+            onOpenPlatform = onOpenPlatform,
             onLoadMoreHomeTab = onLoadMoreHomeTab,
             onLoadMoreHomeDiscover = onLoadMoreHomeDiscover,
             onPrewarmMedia = onPrewarmMedia,
@@ -1106,6 +1109,14 @@ fun HomeScreen(
                                     }
                                     Spacer(modifier = Modifier.height(22.dp))
                                 }
+                            }
+
+                            // Browse by OTT Platforms (Netflix, Hoichoi, Chorki, Prime, JioHotstar, ZEE5, SonyLIV & more)
+                            item(key = "home_ott_platforms_shelf", contentType = "ott_shelf") {
+                                OttPlatformsShelf(
+                                    isTvDevice = false,
+                                    onSelectPlatform = onOpenPlatform
+                                )
                             }
 
                             effectiveSectionOrder.forEach { sectionKey ->

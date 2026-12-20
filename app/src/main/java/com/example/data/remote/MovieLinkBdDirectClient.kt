@@ -578,9 +578,11 @@ class MovieLinkBdDirectClient {
                 "sonyliv" -> "sonyliv"
                 "mxplayer" -> "mxplayer"
                 "crunchyroll" -> "crunchyroll"
-                "hbomax", "max" -> "hbomax"
+                "hbomax", "max", "hbo" -> "hbomax"
+                "hulu" -> "hulu"
                 "paramount", "paramountplus" -> "paramount"
-                "deepto" -> "deepto"
+                "viki", "rakutenviki" -> "viki"
+                "deepto", "deeptoplay" -> "deepto"
                 "iscreen" -> "iscreen"
                 else -> key
             }

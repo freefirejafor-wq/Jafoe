@@ -78,6 +78,7 @@ import com.example.data.model.releaseDateSortKey
 import com.example.data.remote.RemoteAppConfig
 import com.example.ui.components.ApiErrorOrKeyCard
 import com.example.ui.components.CinedorPosterImage
+import com.example.ui.components.OttPlatformsShelf
 import com.example.ui.components.PosterCard
 import com.example.ui.components.SportsMatchCard
 import com.example.ui.components.UpcomingReleaseCard
@@ -153,6 +154,7 @@ fun TvHomeScreen(
     onSelectMovieSubTab: (String) -> Unit = {},
     onSelectSeriesSubTab: (String) -> Unit = {},
     onOpenSection: (title: String, categoryPath: String, items: List<MediaItem>) -> Unit = { _, _, _ -> },
+    onOpenPlatform: (key: String, label: String) -> Unit = { _, _ -> },
     onLoadMoreHomeTab: () -> Unit = {},
     onLoadMoreHomeDiscover: () -> Unit = {},
     onPrewarmMedia: (MediaItem) -> Unit = {},
@@ -723,6 +725,14 @@ fun TvHomeScreen(
                                         onItemFocused = onFocusHistory
                                     )
                                 }
+                            }
+
+                            // Browse by OTT Platforms (all 20 MovieBox + MovieLinkBD OTTs)
+                            item(key = "tv_ott_platforms_shelf", contentType = "tv_ott_shelf") {
+                                OttPlatformsShelf(
+                                    isTvDevice = true,
+                                    onSelectPlatform = onOpenPlatform
+                                )
                             }
 
                             if (newReleases.isNotEmpty()) {
