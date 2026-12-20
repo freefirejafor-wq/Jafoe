@@ -2081,43 +2081,7 @@ class CinePulseApiClient(
             val mergedWorkerCaptions = mutableListOf<CaptionTrack>()
 
             val queries = buildList {
-                if (isHdHub4uItem) {
-            // Direct HDHub4u 4K (2160p / 1080p / 720p / 480p) Cloudflare R2 / PixelDrain stream extraction
-            runCatching {
-                hdHub4uDirect.getStreams(item, isMovie, effectiveSe, effectiveEp)
-            }.onFailure { err ->
-                Log.w(TAG, "Direct HDHub4u getStreams failed: ${err.message}")
-            }.getOrNull()?.let { (s, c) ->
-                collectedStreams.addAll(s.map(::decorateStream))
-                collectedCaptions.addAll(c)
-            }
-            // Smart cross-source fallback to MovieBox / MovieLinkBD if an HDHub4u title only has shortener links
-            if (collectedStreams.isEmpty() && cleanTitle.length >= 2) {
-                val mbFallback = runCatching {
-                    val matched = movieBoxDirect.search(cleanTitle, 1, lang, safeMode = true)
-                        .firstOrNull { it.id.all(Char::isDigit) }
-                    if (matched != null) {
-                        movieBoxDirect.getStreams(matched.id, matched.detailPath, effectiveSe, effectiveEp, lang)
-                    } else null
-                }.getOrNull()
-                if (mbFallback != null && mbFallback.first.isNotEmpty()) {
-                    collectedStreams.addAll(mbFallback.first.map(::decorateStream))
-                    collectedCaptions.addAll(mbFallback.second)
-                } else {
-                    val mlbdMatch = runCatching {
-                        movieLinkBdDirect.search(cleanTitle, 1, safeMode = true).firstOrNull()
-                    }.getOrNull()
-                    if (mlbdMatch != null) {
-                        runCatching {
-                            movieLinkBdDirect.getStreams(mlbdMatch, isMovie, effectiveSe, effectiveEp)
-                        }.getOrNull()?.let { (s, c) ->
-                            collectedStreams.addAll(s.map(::decorateStream))
-                            collectedCaptions.addAll(c)
-                        }
-                    }
-                }
-            }
-        } else if (isMovieLinkBdItem) {
+                if (isMovieLinkBdItem) {
                     // Site 2 (MovieLinkBD) primary stream query (supports full URL, /series/mKs_... detailPath, slug id, or title)
                     if (cleanTitle.isNotBlank() || item.id.isNotBlank() || item.detailPath.isNotBlank()) {
                         add(
