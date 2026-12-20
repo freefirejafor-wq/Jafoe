@@ -36,10 +36,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.Call
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * Zero-permission, Play-policy compliant offline video download manager.
@@ -238,7 +240,8 @@ class VideoDownloadManager(
         }
 
         val downloadId = buildDownloadId(media.id, media.title, isMovie, season, episode)
-        val safeFileName = "${sanitizeLocalDocId(downloadId, "video")}.mp4"
+        val ext = detectVideoExtension(cleanUrl, stream.format)
+        val safeFileName = "${sanitizeLocalDocId(downloadId, "video")}.$ext"
         val finalFile = File(offlineDir, safeFileName)
         val referer = stream.headers["Referer"].orEmpty()
         val chosenQuality = stream.quality.ifBlank { "HD" }.take(32)
@@ -349,6 +352,39 @@ class VideoDownloadManager(
         }
     }
 
+    private val downloadHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(com.example.data.remote.CineNovaNetworkEngine.sharedConnectionPool)
+            .dns(com.example.data.remote.CineNovaNetworkEngine.dohDns)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    private fun detectVideoExtension(url: String, format: String): String {
+        val cleanPath = url.substringBefore('?').substringBefore('#').lowercase()
+        val fmt = format.trim().lowercase()
+        return when {
+            cleanPath.endsWith(".mkv") || fmt == "mkv" -> "mkv"
+            cleanPath.endsWith(".webm") || fmt == "webm" -> "webm"
+            cleanPath.endsWith(".mov") -> "mov"
+            else -> "mp4"
+        }
+    }
+
+    private fun detectVideoMimeType(fileNameOrUrl: String, format: String): String {
+        return when (detectVideoExtension(fileNameOrUrl, format)) {
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
+            else -> "video/mp4"
+        }
+    }
+
     private fun launchDownloadJob(
         record: DownloadedMediaItem,
         extraHeaders: Map<String, String>,
@@ -378,9 +414,9 @@ class VideoDownloadManager(
                     record.streamUrl.contains(".aoneroom.com", ignoreCase = true)
 
                 val clients = if (isHakunaCdn) {
-                    listOf(sharedMediaOkHttpClient, edgePopMediaOkHttpClient, h2MediaOkHttpClient)
+                    listOf(sharedMediaOkHttpClient, edgePopMediaOkHttpClient, h2MediaOkHttpClient, downloadHttpClient)
                 } else {
-                    listOf(sharedMediaOkHttpClient, h2MediaOkHttpClient)
+                    listOf(downloadHttpClient, h2MediaOkHttpClient, sharedMediaOkHttpClient)
                 }
 
                 var lastError = "Unable to connect to video server"
@@ -446,6 +482,10 @@ class VideoDownloadManager(
                                 }
 
                                 val isPartial = response.code == 206 && resumeOffset > 0L
+                                if (!isPartial && resumeOffset > 0L) {
+                                    // Upstream ignored Range header and sent full file from byte 0 — restart cleanly
+                                    runCatching { partFile.delete() }
+                                }
                                 val contentLen = body.contentLength()
                                 val totalBytes = when {
                                     isPartial && contentLen > 0L -> resumeOffset + contentLen
@@ -512,13 +552,20 @@ class VideoDownloadManager(
 
                                 val finalSize = finalFile.length().coerceAtLeast(downloaded)
                                 val isTv = runCatching { appContext.isAndroidTvDevice() }.getOrDefault(false)
-                                val savedToGallery = if (!isTv && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                // Skip auto-duplicating huge (>1.5GB) 4K files into Gallery to avoid filling phone storage; user can still export manually
+                                val freeBytesAfterDl = getAvailableDeviceBytes()
+                                val canDuplicateToGallery = !isTv &&
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                                    finalSize <= 1_536L * 1024L * 1024L &&
+                                    freeBytesAfterDl > finalSize + MIN_FREE_BYTES
+                                val savedToGallery = if (canDuplicateToGallery) {
                                     saveFileToGallery(
                                         sourceFile = finalFile,
                                         title = record.title,
                                         season = record.season,
                                         episode = record.episode,
-                                        quality = record.quality
+                                        quality = record.quality,
+                                        format = record.format
                                     ).isSuccess
                                 } else {
                                     false
@@ -585,7 +632,8 @@ class VideoDownloadManager(
             title = item.title,
             season = item.season,
             episode = item.episode,
-            quality = item.quality
+            quality = item.quality,
+            format = item.format
         )
     }
 
@@ -594,12 +642,15 @@ class VideoDownloadManager(
         title: String,
         season: Int,
         episode: Int,
-        quality: String
+        quality: String,
+        format: String = "MP4"
     ): Result<String> {
+        val ext = detectVideoExtension(sourceFile.name, format)
+        val mimeType = detectVideoMimeType(sourceFile.name, format)
         val epSuffix = if (season > 0 && episode > 0) "_S${season}E${episode}" else ""
         val qSuffix = quality.trim().takeIf { it.isNotBlank() }?.let { "_${it.replace(Regex("[^A-Za-z0-9]"), "")}" }.orEmpty()
         val safeBase = title.replace(Regex("[^A-Za-z0-9._ -]"), "").trim().replace(Regex("\\s+"), "_").take(50).ifBlank { "CineNova_Video" }
-        val displayName = "${safeBase}${epSuffix}${qSuffix}.mp4"
+        val displayName = "${safeBase}${epSuffix}${qSuffix}.$ext"
 
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -618,7 +669,7 @@ class VideoDownloadManager(
 
                 val values = ContentValues().apply {
                     put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
-                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Video.Media.MIME_TYPE, mimeType)
                     put(MediaStore.Video.Media.RELATIVE_PATH, relPath)
                     put(MediaStore.Video.Media.IS_PENDING, 1)
                 }
@@ -650,7 +701,7 @@ class VideoDownloadManager(
                 }
                 val dest = File(moviesDir, displayName)
                 sourceFile.copyTo(dest, overwrite = true)
-                MediaScannerConnection.scanFile(appContext, arrayOf(dest.absolutePath), arrayOf("video/mp4"), null)
+                MediaScannerConnection.scanFile(appContext, arrayOf(dest.absolutePath), arrayOf(mimeType), null)
                 "Movies/CineNova/$displayName"
             }
         }

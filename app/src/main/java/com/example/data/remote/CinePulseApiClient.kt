@@ -2366,6 +2366,24 @@ class CinePulseApiClient(
         val rankedStreams = collectedStreams
             .distinctBy { it.url }
             .sortedByDescending { highQualityScore(it) }
+        // Auto-enrich missing or non-Bangla subtitles from free OpenSubtitles v3 + REST (quick 3s cap, zero startup stall)
+        val hasRealBangla = collectedCaptions.any { BanglaSubtitleEngine.isBengaliTrack(it) }
+        if ((collectedCaptions.isEmpty() || !hasRealBangla) && cleanTitle.length >= 2) {
+            val onlineSubs = withTimeoutOrNull(3000L) {
+                runCatching {
+                    BanglaSubtitleEngine.fetchOnlineSubtitles(
+                        title = cleanTitle,
+                        year = item.year,
+                        isMovie = isMovie,
+                        season = effectiveSe,
+                        episode = effectiveEp
+                    )
+                }.getOrDefault(emptyList())
+            }.orEmpty()
+            if (onlineSubs.isNotEmpty()) {
+                collectedCaptions.addAll(onlineSubs)
+            }
+        }
         val dedupedCaptions = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(collectedCaptions)
 
         val result = rankedStreams to dedupedCaptions

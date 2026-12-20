@@ -357,7 +357,26 @@ fun HomeScreen(
             .take(18)
     }
 
-    // Row 5: Hall Released (dedicated theatre / CAM / HDTS / HDTC / PreDVD hall-print releases)
+    // Row 5: 4K Ultra HD (promoted right after Browse by OTT so true 2160p/4K movies are front & center)
+    val ultraHd4kItems = remember(heroPool, homeState.curatedShelves, homeState.updates24h, successFeed) {
+        val curated4k = homeState.curatedShelves
+            .firstOrNull { it.id == "curated_4k_uhd" }
+            ?.items.orEmpty()
+        val extra4k = (homeState.updates24h + heroPool + successFeed?.sections.orEmpty().flatMap { it.items })
+            .filter { item ->
+                val q = item.qualityBadge.uppercase()
+                item.hasResource && !CategoryPurityFilter.isAdultLeak(item) && !item.isHallPrintRelease() && (
+                    q.contains("4K") || q.contains("2160") || q.contains("UHD") || q.contains("DS4K") ||
+                        Regex("""(?i)\b(4k|2160p|ds4k|uhd)\b""").containsMatchIn(item.title)
+                    )
+            }
+        (curated4k + extra4k)
+            .filterNot { CategoryPurityFilter.isAdultLeak(it) || it.isHallPrintRelease() }
+            .deduplicateByCanonicalTitle()
+            .take(18)
+    }
+
+    // Row 6: Hall Released (dedicated theatre / CAM / HDTS / HDTC / PreDVD hall-print releases)
     val hallReleasedItems = remember(heroPool, homeState.curatedShelves, homeState.updates24h, successFeed) {
         val rawPool = homeState.updates24h +
             homeState.curatedShelves.flatMap { it.items } +
@@ -1207,7 +1226,38 @@ fun HomeScreen(
                                 )
                             }
 
-                            // ROW 5: Hall Released (dedicated theatre / CAM / HDTS / HDTC hall-print releases)
+                            // ROW 5: 4K Ultra HD (promoted near the top right after OTT)
+                            if (ultraHd4kItems.isNotEmpty()) {
+                                item(key = "home_4k_uhd_shelf", contentType = "poster_shelf") {
+                                    SectionHeaderRow(
+                                        title = "4K Ultra HD",
+                                        subtitle = "True 2160p 4K UHD & Dual Audio",
+                                        actionLabel = seeAllText,
+                                        onActionClick = {
+                                            onOpenSection("4K Ultra HD", "genre:4k", ultraHd4kItems)
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            ultraHd4kItems,
+                                            key = { idx, item -> "uhd4k_${item.source}_${item.id}_$idx" },
+                                            contentType = { _, _ -> "poster_card" }
+                                        ) { _, item ->
+                                            PosterCard(
+                                                item = item,
+                                                onClick = { openMediaWithBackdrop(item) }
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(22.dp))
+                                }
+                            }
+
+                            // ROW 6: Hall Released (dedicated theatre / CAM / HDTS / HDTC hall-print releases)
                             if (hallReleasedItems.isNotEmpty()) {
                                 item(key = "home_hall_released_shelf", contentType = "poster_shelf") {
                                     SectionHeaderRow(
@@ -1655,7 +1705,7 @@ fun HomeScreen(
                                         val combinedHomeSections = homeState.curatedShelves
                                             .filterNot {
                                                 it.id == "curated_new_2026" || it.id == "curated_anime" ||
-                                                    it.id == "curated_kdrama" ||
+                                                    it.id == "curated_kdrama" || it.id == "curated_4k_uhd" ||
                                                     it.id == "curated_music" || it.id == "yt_music_songs" ||
                                                     it.id == "yt_bangla_natok" || it.isUpcoming
                                             }

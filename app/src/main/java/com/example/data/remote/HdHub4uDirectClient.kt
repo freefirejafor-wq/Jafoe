@@ -223,7 +223,7 @@ class HdHub4uDirectClient {
     }
 
     private fun parsePingoraResponse(json: String, safeMode: Boolean): List<MediaItem> {
-        val root = JSONObject(json)
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
         val hits = root.optJSONArray("hits") ?: return emptyList()
         val out = ArrayList<MediaItem>(hits.length())
 

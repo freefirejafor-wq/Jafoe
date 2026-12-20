@@ -16,10 +16,13 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 
 data class BanglaSubtitleResult(
     val captions: List<CaptionTrack>,
@@ -607,8 +610,237 @@ object BanglaSubtitleEngine {
                 Log.w(TAG, "Subtitle download failed HTTP ${res.code} for $url")
                 return ""
             }
-            return res.body?.string().orEmpty()
+            val bytes = res.body?.bytes() ?: return ""
+            if (bytes.isEmpty()) return ""
+            val isGzip = url.endsWith(".gz", ignoreCase = true) ||
+                (bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte())
+            return if (isGzip) {
+                runCatching {
+                    GZIPInputStream(bytes.inputStream()).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                }.getOrElse { String(bytes, Charsets.UTF_8) }
+            } else {
+                String(bytes, Charsets.UTF_8)
+            }
         }
+    }
+
+    private val imdbLookupCache = ConcurrentHashMap<String, String>()
+    private val onlineSubCache = ConcurrentHashMap<String, List<CaptionTrack>>()
+
+    /**
+     * Fetches real free subtitles from OpenSubtitles v3 (opensubtitles-v3.strem.io),
+     * OpenSubtitles REST (rest.opensubtitles.org — including human Bangla tracks!),
+     * and optional SubDL API (api.subdl.com) when an API key is provided.
+     */
+    suspend fun fetchOnlineSubtitles(
+        title: String,
+        year: String = "",
+        isMovie: Boolean = true,
+        season: Int = 1,
+        episode: Int = 1,
+        imdbIdHint: String = "",
+        subdlApiKey: String = ""
+    ): List<CaptionTrack> = withContext(Dispatchers.IO) {
+        val cleanTitle = MovieBoxDirectClient.cleanSearchTitle(title).trim()
+        if (cleanTitle.length < 2 && imdbIdHint.isBlank()) return@withContext emptyList()
+
+        val cacheKey = "${cleanTitle.lowercase()}|$year|$isMovie|$season|$episode|$imdbIdHint"
+        onlineSubCache[cacheKey]?.let { return@withContext it }
+
+        val resolvedImdb = imdbIdHint.trim().takeIf { it.startsWith("tt", ignoreCase = true) }
+            ?: lookupImdbIdViaCinemeta(cleanTitle, year, isMovie)
+
+        val collected = mutableListOf<CaptionTrack>()
+
+        coroutineScope {
+            val stremioJob = async {
+                if (resolvedImdb.isBlank()) return@async emptyList<CaptionTrack>()
+                val targetId = if (isMovie) resolvedImdb else "$resolvedImdb:${season.coerceAtLeast(1)}:${episode.coerceAtLeast(1)}"
+                val typePath = if (isMovie) "movie" else "series"
+                runCatching {
+                    val req = Request.Builder()
+                        .url("https://opensubtitles-v3.strem.io/subtitles/$typePath/$targetId.json")
+                        .header("User-Agent", "CineNova/1.0")
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { res ->
+                        if (!res.isSuccessful) return@use emptyList()
+                        val raw = res.body?.string().orEmpty()
+                        val arr = JSONObject(raw).optJSONArray("subtitles") ?: return@use emptyList()
+                        val out = mutableListOf<CaptionTrack>()
+                        val wantedLangs = setOf("ben", "bn", "eng", "en", "hin", "hi")
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val url = obj.optString("url").trim()
+                            val langRaw = obj.optString("lang").trim().lowercase()
+                            if (url.isBlank() || langRaw !in wantedLangs) continue
+                            val normLang = when (langRaw) {
+                                "ben", "bn" -> "bn"
+                                "hin", "hi" -> "hi"
+                                else -> "en"
+                            }
+                            val label = when (normLang) {
+                                "bn" -> "বাংলা (OpenSubtitles)"
+                                "hi" -> "Hindi (OpenSubtitles)"
+                                else -> "English (OpenSubtitles)"
+                            }
+                            val id = "osv3_${obj.optString("id", i.toString())}"
+                            out.add(CaptionTrack(id = id, language = normLang, label = label, url = url))
+                        }
+                        // Keep top 2 per language to keep menu snappy
+                        out.groupBy { it.language }.values.flatMap { it.take(2) }
+                    }
+                }.getOrDefault(emptyList())
+            }
+
+            val restBnJob = async {
+                fetchOpenSubtitlesRest(cleanTitle, "ben", "bn", "বাংলা (OpenSubtitles)")
+            }
+            val restEnJob = async {
+                fetchOpenSubtitlesRest(cleanTitle, "eng", "en", "English (OpenSubtitles)")
+            }
+            val subdlJob = async {
+                if (subdlApiKey.isBlank()) return@async emptyList<CaptionTrack>()
+                fetchSubDlSubtitles(cleanTitle, resolvedImdb, isMovie, season, episode, subdlApiKey)
+            }
+
+            collected.addAll(stremioJob.await())
+            collected.addAll(restBnJob.await())
+            collected.addAll(restEnJob.await())
+            collected.addAll(subdlJob.await())
+        }
+
+        val ordered = orderCaptionsWithBengaliFirst(collected).take(8)
+        if (ordered.isNotEmpty()) {
+            onlineSubCache[cacheKey] = ordered
+        }
+        ordered
+    }
+
+    private fun lookupImdbIdViaCinemeta(cleanTitle: String, year: String, isMovie: Boolean): String {
+        val key = "${cleanTitle.lowercase()}|$year|$isMovie"
+        imdbLookupCache[key]?.let { return it }
+        val typePath = if (isMovie) "movie" else "series"
+        val encoded = URLEncoder.encode(cleanTitle, "UTF-8")
+        val found = runCatching {
+            val req = Request.Builder()
+                .url("https://v3-cinemeta.strem.io/catalog/$typePath/top/search=$encoded.json")
+                .header("User-Agent", "CineNova/1.0")
+                .get()
+                .build()
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use ""
+                val metas = JSONObject(res.body?.string().orEmpty()).optJSONArray("metas") ?: return@use ""
+                var bestId = ""
+                for (i in 0 until minOf(metas.length(), 6)) {
+                    val m = metas.optJSONObject(i) ?: continue
+                    val id = m.optString("imdb_id").ifBlank { m.optString("id") }.trim()
+                    if (!id.startsWith("tt")) continue
+                    val name = m.optString("name").trim()
+                    val rel = m.optString("releaseInfo").trim()
+                    if (bestId.isBlank()) bestId = id
+                    if (name.equals(cleanTitle, ignoreCase = true) && (year.isBlank() || rel.contains(year))) {
+                        return@use id
+                    }
+                }
+                bestId
+            }
+        }.getOrDefault("")
+        if (found.isNotBlank()) imdbLookupCache[key] = found
+        return found
+    }
+
+    private fun fetchOpenSubtitlesRest(
+        cleanTitle: String,
+        apiLang: String,
+        isoLang: String,
+        label: String
+    ): List<CaptionTrack> {
+        if (cleanTitle.length < 2) return emptyList()
+        val encoded = URLEncoder.encode(cleanTitle, "UTF-8").replace("+", "%20")
+        return runCatching {
+            val req = Request.Builder()
+                .url("https://rest.opensubtitles.org/search/query-$encoded/sublanguageid-$apiLang")
+                .header("User-Agent", "CineNova v1.0")
+                .get()
+                .build()
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use emptyList()
+                val raw = res.body?.string().orEmpty().trim()
+                if (!raw.startsWith("[")) return@use emptyList()
+                val arr = JSONArray(raw)
+                val out = mutableListOf<CaptionTrack>()
+                for (i in 0 until minOf(arr.length(), 4)) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val dl = obj.optString("SubDownloadLink").trim()
+                    if (!dl.startsWith("https://")) continue
+                    val fileId = obj.optString("IDSubtitleFile", i.toString())
+                    val subName = obj.optString("SubFileName").trim()
+                    out.add(
+                        CaptionTrack(
+                            id = "osrest_${isoLang}_$fileId",
+                            language = isoLang,
+                            label = if (isoLang == "bn" && subName.isNotBlank()) "বাংলা • ${subName.take(18)}" else label,
+                            url = dl
+                        )
+                    )
+                    if (out.size >= 2) break
+                }
+                out
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun fetchSubDlSubtitles(
+        cleanTitle: String,
+        imdbId: String,
+        isMovie: Boolean,
+        season: Int,
+        episode: Int,
+        apiKey: String
+    ): List<CaptionTrack> {
+        val urlBuilder = "https://api.subdl.com/api/v1/subtitles".toHttpUrl().newBuilder()
+            .addQueryParameter("api_key", apiKey)
+            .addQueryParameter("languages", "BN,EN,HI")
+            .addQueryParameter("type", if (isMovie) "movie" else "tv")
+        if (imdbId.startsWith("tt")) {
+            urlBuilder.addQueryParameter("imdb_id", imdbId)
+        } else {
+            urlBuilder.addQueryParameter("film_name", cleanTitle)
+        }
+        if (!isMovie) {
+            urlBuilder.addQueryParameter("season_number", season.coerceAtLeast(1).toString())
+            urlBuilder.addQueryParameter("episode_number", episode.coerceAtLeast(1).toString())
+        }
+        return runCatching {
+            val req = Request.Builder().url(urlBuilder.build()).header("User-Agent", "CineNova/1.0").get().build()
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use emptyList()
+                val arr = JSONObject(res.body?.string().orEmpty()).optJSONArray("subtitles") ?: return@use emptyList()
+                val out = mutableListOf<CaptionTrack>()
+                for (i in 0 until minOf(arr.length(), 6)) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val rawUrl = obj.optString("url").trim()
+                    if (rawUrl.isBlank()) continue
+                    val fullUrl = if (rawUrl.startsWith("http")) rawUrl else "https://dl.subdl.com$rawUrl"
+                    val lang = obj.optString("lang", "EN").lowercase()
+                    val iso = when {
+                        "bengali" in lang || lang == "bn" -> "bn"
+                        "hindi" in lang || lang == "hi" -> "hi"
+                        else -> "en"
+                    }
+                    out.add(
+                        CaptionTrack(
+                            id = "subdl_${iso}_$i",
+                            language = iso,
+                            label = if (iso == "bn") "বাংলা (SubDL)" else "${iso.uppercase()} (SubDL)",
+                            url = fullUrl
+                        )
+                    )
+                }
+                out
+            }
+        }.getOrDefault(emptyList())
     }
 
     internal fun parseSubtitleCues(raw: String): List<SubtitleCue> {

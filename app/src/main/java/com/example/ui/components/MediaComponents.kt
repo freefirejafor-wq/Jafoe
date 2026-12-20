@@ -347,6 +347,7 @@ fun PosterCard(
 ) {
     val context = LocalContext.current
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
+    val isLowRam = remember(context) { context.isLowRamHardware() }
     val isWideCard = cardWidth == null || isTvDevice
     val effectiveCardWidth = if (isTvDevice && cardWidth != null) maxOf(cardWidth, 134.dp) else cardWidth
     val is4kBadge = remember(item.qualityBadge, item.title) {
@@ -370,9 +371,9 @@ fun PosterCard(
     Box(
         modifier = sizeMod
             .then(
-                if (!isTvDevice) {
+                if (!isTvDevice && !isLowRam) {
                     Modifier.shadow(
-                        elevation = 7.dp,
+                        elevation = 6.dp,
                         shape = PosterCardShape,
                         ambientColor = Color.Black,
                         spotColor = Color(0xFF0A1636)
@@ -404,8 +405,8 @@ fun PosterCard(
                     primaryUrl = item.posterUrl,
                     fallbackUrl = item.backdropUrl,
                     title = item.title,
-                    targetWidthPx = if (isTvDevice) 260 else 340,
-                    targetHeightPx = if (isTvDevice) 390 else 500,
+                    targetWidthPx = if (isTvDevice) (if (isLowRam) 180 else 220) else (if (isLowRam) 220 else 300),
+                    targetHeightPx = if (isTvDevice) (if (isLowRam) 270 else 330) else (if (isLowRam) 330 else 440),
                     modifier = Modifier.fillMaxSize()
                 )
 

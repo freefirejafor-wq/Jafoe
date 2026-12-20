@@ -103,6 +103,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -945,30 +946,30 @@ fun CinePulseVideoPlayer(
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
 
-            // Tuned playback buffer (FastLoad): quick first frame + safe memory caps on low-RAM Android TVs.
+            // Stable playback buffer: quick first frame + generous cushion so quality never drops on brief network dips.
             val fastLoadControl = if (isLowRamDevice) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(12_000, 24_000, 700, 2_200)
+                    .setBufferDurationsMs(14_000, 28_000, 800, 2_500)
                     .setBackBuffer(5_000, false)
-                    .setTargetBufferBytes(16 * 1024 * 1024)
+                    .setTargetBufferBytes(18 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(false)
                     .build()
             } else if (isTvDevice) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(18_000, 36_000, 750, 2_600)
+                    .setBufferDurationsMs(22_000, 45_000, 900, 2_800)
                     .setBackBuffer(10_000, true)
-                    .setTargetBufferBytes(32 * 1024 * 1024)
+                    .setTargetBufferBytes(36 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(false)
                     .build()
             } else if (!isProgressiveRemote) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15_000, 45_000, 500, 2_400)
+                    .setBufferDurationsMs(22_000, 55_000, 700, 2_600)
                     .setBackBuffer(12_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(20_000, 45_000, 600, 2_400)
+                    .setBufferDurationsMs(24_000, 55_000, 750, 2_600)
                     .setBackBuffer(15_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
@@ -1012,13 +1013,22 @@ fun CinePulseVideoPlayer(
             val highQualityBandwidthMeter = DefaultBandwidthMeter.Builder(context)
                 .setInitialBitrateEstimate(if (isTvDevice) 25_000_000L else 14_000_000L)
                 .build()
-            val trackSelector = DefaultTrackSelector(context).apply {
+            // Anti-quality-drop AdaptiveTrackSelection: quick upgrade (3.5s) and heavily resists
+            // downgrading (90s) so movies stay rock-solid stable at 4K / 1080p during temporary speed dips.
+            val stableTrackFactory = AdaptiveTrackSelection.Factory(
+                /* minDurationForQualityIncreaseMs = */ 3_500,
+                /* maxDurationForQualityDecreaseMs = */ 90_000,
+                /* minDurationToRetainAfterDiscardMs = */ 30_000,
+                /* bandwidthFraction = */ 0.88f
+            )
+            val trackSelector = DefaultTrackSelector(context, stableTrackFactory).apply {
                 setParameters(
                     buildUponParameters()
                         .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
                         .setMaxVideoSize(maxW, maxH)
                         .setViewportSize(maxW, maxH, true)
                         .setMaxVideoBitrate(Int.MAX_VALUE)
+                        .setForceHighestSupportedBitrate(!isLowRamDevice)
                         .setAllowVideoMixedMimeTypeAdaptiveness(true)
                         .setAllowAudioMixedMimeTypeAdaptiveness(true)
                         .setExceedRendererCapabilitiesIfNecessary(false)

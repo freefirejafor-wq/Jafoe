@@ -116,7 +116,7 @@ private val TvTabsSafe = listOf("All", "Movies", "Series", "Anime", "Dramas", "N
 private val TvTabsFull = listOf("All", "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music", "Upcoming")
 private val TvMovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Bollywood")
 private val TvSeriesSubTabs = listOf("Top Series", "Anime", "Asian Drama", "Indian Drama")
-private val TvGridColumns = 8
+private val TvGridColumns = 7
 private val TvFocusCyan = Color(0xFF00E5FF)
 
 @Stable
@@ -254,7 +254,26 @@ fun TvHomeScreen(
             .take(18)
     }
 
-    // Row 5: Hall Released (dedicated theatre / CAM / HDTS / HDTC / PreDVD hall-print releases)
+    // Row 5: 4K Ultra HD (promoted near the top right after OTT)
+    val ultraHd4kItems = remember(heroPool, homeState.curatedShelves, homeState.updates24h, successFeed) {
+        val curated4k = homeState.curatedShelves
+            .firstOrNull { it.id == "curated_4k_uhd" }
+            ?.items.orEmpty()
+        val extra4k = (homeState.updates24h + heroPool + successFeed?.sections.orEmpty().flatMap { it.items })
+            .filter { item ->
+                val q = item.qualityBadge.uppercase()
+                item.hasResource && !CategoryPurityFilter.isAdultLeak(item) && !item.isHallPrintRelease() && (
+                    q.contains("4K") || q.contains("2160") || q.contains("UHD") || q.contains("DS4K") ||
+                        Regex("""(?i)\b(4k|2160p|ds4k|uhd)\b""").containsMatchIn(item.title)
+                    )
+            }
+        (curated4k + extra4k)
+            .filterNot { CategoryPurityFilter.isAdultLeak(it) || it.isHallPrintRelease() }
+            .deduplicateByCanonicalTitle()
+            .take(18)
+    }
+
+    // Row 6: Hall Released (dedicated theatre / CAM / HDTS / HDTC / PreDVD hall-print releases)
     val hallReleasedItems = remember(heroPool, homeState.curatedShelves, homeState.updates24h, successFeed) {
         val rawPool = homeState.updates24h +
             homeState.curatedShelves.flatMap { it.items } +
@@ -314,7 +333,7 @@ fun TvHomeScreen(
         homeState.curatedShelves
             .filterNot {
                 it.id == "curated_new_2026" || it.id == "curated_anime" ||
-                    it.id == "curated_kdrama" ||
+                    it.id == "curated_kdrama" || it.id == "curated_4k_uhd" ||
                     it.id == "curated_music" || it.id == "yt_music_songs" ||
                     it.id == "yt_bangla_natok" || it.isUpcoming
             }
@@ -428,23 +447,24 @@ fun TvHomeScreen(
         }
     }
 
-    // Lightweight TV poster prewarm using the exact same memoryCacheKey format as CinedorPosterImage
+    // Lightweight TV poster prewarm (skipped on low-RAM boxes to prevent startup RAM spikes)
     LaunchedEffect(successFeed) {
         val feed = successFeed ?: return@LaunchedEffect
-        delay(350L)
+        if (context.isLowRamHardware()) return@LaunchedEffect
+        delay(420L)
         val loader = Coil.imageLoader(context)
         val firstPosters = (newReleases + trendingMovies + feed.trendingItems)
             .distinctBy { it.posterUrl }
-            .take(8)
+            .take(6)
         firstPosters.forEach { item ->
             val url = item.posterUrl.ifBlank { item.backdropUrl }.trim()
             if (url.isNotBlank()) {
                 loader.enqueue(
                     ImageRequest.Builder(context)
                         .data(url)
-                        .memoryCacheKey("$url@260x390")
+                        .memoryCacheKey("$url@220x330")
                         .diskCacheKey(url)
-                        .size(260, 390)
+                        .size(220, 330)
                         .precision(Precision.INEXACT)
                         .allowRgb565(true)
                         .memoryCachePolicy(CachePolicy.ENABLED)
@@ -805,7 +825,24 @@ fun TvHomeScreen(
                                 )
                             }
 
-                            // ROW 5: Hall Released (dedicated theatre / CAM / HDTS / HDTC hall-print releases)
+                            // ROW 5: 4K Ultra HD (promoted right after OTT)
+                            if (ultraHd4kItems.isNotEmpty()) {
+                                item(key = "tv_4k_uhd_shelf", contentType = "tv_poster_shelf") {
+                                    TvPosterShelf(
+                                        title = "4K Ultra HD",
+                                        subtitle = "True 2160p 4K UHD & Dual Audio",
+                                        keyPrefix = "tv_4k_uhd",
+                                        items = ultraHd4kItems,
+                                        onOpenMedia = onOpenMedia,
+                                        onItemFocused = onFocusMedia,
+                                        onSeeAll = {
+                                            onOpenSection("4K Ultra HD", "genre:4k", ultraHd4kItems)
+                                        }
+                                    )
+                                }
+                            }
+
+                            // ROW 6: Hall Released (dedicated theatre / CAM / HDTS / HDTC hall-print releases)
                             if (hallReleasedItems.isNotEmpty()) {
                                 item(key = "tv_hall_released_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
