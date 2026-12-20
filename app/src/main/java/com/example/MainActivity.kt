@@ -545,7 +545,10 @@ fun CinedorMainShell(
     }
     val shellContext = LocalContext.current
     val isTvDevice = remember(shellContext) { shellContext.isAndroidTvDevice() }
-    var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
+    var showLaunchSplash by rememberSaveable(isTvDevice) { mutableStateOf(!isTvDevice) }
+    LaunchedEffect(isTvDevice) {
+        if (isTvDevice) onSplashFinished()
+    }
     var showSecretControl by remember { mutableStateOf(false) }
     var bypassMaintenanceForOffline by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }

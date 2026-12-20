@@ -312,6 +312,8 @@ private val SectionAccentBarBrush = Brush.verticalGradient(
 )
 private val SectionSeeAllShape = CircleShape
 
+private val TvFocusCyan = Color(0xFF00E5FF)
+
 @Composable
 internal fun Modifier.tvFocusableCard(
     shape: Shape,
@@ -320,11 +322,6 @@ internal fun Modifier.tvFocusableCard(
     val context = LocalContext.current
     if (!context.isAndroidTvDevice()) return this
     var isFocused by remember { mutableStateOf(false) }
-    val scale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (isFocused) 1.04f else 1f,
-        animationSpec = androidx.compose.animation.core.tween(durationMillis = 90),
-        label = "tv_card_focus_scale"
-    )
     return this
         .onFocusChanged { state ->
             val nowFocused = state.isFocused
@@ -333,13 +330,9 @@ internal fun Modifier.tvFocusableCard(
             }
             isFocused = nowFocused
         }
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
         .then(
             if (isFocused) {
-                Modifier.border(2.2.dp, PureWhite, shape)
+                Modifier.border(2.6.dp, TvFocusCyan, shape)
             } else {
                 Modifier
             }
@@ -389,7 +382,7 @@ fun PosterCard(
                 }
             )
             .tvFocusableCard(PosterCardShape, onFocused = onFocused)
-            .cinemaClickable(shape = PosterCardShape, pressedScale = 0.96f, onClick = onClick)
+            .cinemaClickable(shape = PosterCardShape, pressedScale = if (isTvDevice) 1f else 0.96f, onClick = onClick)
             .clip(PosterCardShape)
             .background(PosterCardSurfaceBrush)
             .border(

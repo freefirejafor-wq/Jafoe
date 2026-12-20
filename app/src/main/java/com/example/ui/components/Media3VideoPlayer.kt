@@ -1009,18 +1009,20 @@ fun CinePulseVideoPlayer(
                 .setEnableDecoderFallback(true)
                 .setMediaCodecSelector(hwPreferredSelector)
 
-            // Unlock full hardware-supported resolution (up to 4K 2160p) + high initial bitrate so
-            // adaptive HLS (4.93 Mbps 1080p) and MovieBox HEVC DASH start sharp immediately instead of 480p.
+            // Unlock full 4K 2160p hardware resolution + high initial bitrate (25 Mbps TV / 14 Mbps Mobile)
+            // so adaptive HLS/DASH & 4K HEVC streams start razor-sharp immediately instead of dropping to 480p/720p.
             val hwProfile = HardwareCodecCapabilities.profile
+            val maxW = if (isTvDevice && hwProfile.supportsHevcHardware) maxOf(hwProfile.maxHardwareWidth, 3840) else hwProfile.maxHardwareWidth
+            val maxH = if (isTvDevice && hwProfile.supportsHevcHardware) maxOf(hwProfile.maxHardwareHeight, 2160) else hwProfile.maxHardwareHeight
             val highQualityBandwidthMeter = DefaultBandwidthMeter.Builder(context)
-                .setInitialBitrateEstimate(if (isTvDevice) 10_000_000L else 6_000_000L)
+                .setInitialBitrateEstimate(if (isTvDevice) 25_000_000L else 14_000_000L)
                 .build()
             val trackSelector = DefaultTrackSelector(context).apply {
                 setParameters(
                     buildUponParameters()
                         .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-                        .setMaxVideoSize(hwProfile.maxHardwareWidth, hwProfile.maxHardwareHeight)
-                        .setViewportSize(hwProfile.maxHardwareWidth, hwProfile.maxHardwareHeight, true)
+                        .setMaxVideoSize(maxW, maxH)
+                        .setViewportSize(maxW, maxH, true)
                         .setMaxVideoBitrate(Int.MAX_VALUE)
                         .setAllowVideoMixedMimeTypeAdaptiveness(true)
                         .setAllowAudioMixedMimeTypeAdaptiveness(true)

@@ -2664,7 +2664,7 @@ internal fun rememberPosterGridColumns(isTvDevice: Boolean): Int {
 
 internal fun Modifier.tvFocusHighlight(
     shape: Shape = RoundedCornerShape(10.dp),
-    focusBorderColor: Color = PureWhite
+    focusBorderColor: Color = Color(0xFF00E5FF)
 ): Modifier {
     // Zero allocation fast-path on Mobile touch devices (eliminates composed + focus state overhead during scrolling)
     if (cachedIsAndroidTvDevice == false) return this
@@ -2674,24 +2674,19 @@ internal fun Modifier.tvFocusHighlight(
             this
         } else {
             var isFocused by remember { mutableStateOf(false) }
-            val scale by androidx.compose.animation.core.animateFloatAsState(
-                targetValue = if (isFocused) 1.035f else 1f,
-                animationSpec = androidx.compose.animation.core.tween(durationMillis = 90),
-                label = "tv_focus_scale"
-            )
-            // Replace harsh legacy red focus ring with crisp modern platinum-white luminous rim (zero Brush alloc)
-            val resolvedRim = if (focusBorderColor == CinemaRed) PureWhite else focusBorderColor
+            // Vibrant electric cyan rim (no jumpy scale bounce so TV screen stays rock-steady)
+            val resolvedRim = if (focusBorderColor == CinemaRed || focusBorderColor == PureWhite) {
+                Color(0xFF00E5FF)
+            } else {
+                focusBorderColor
+            }
             this
                 .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }
                 .then(
                     if (isFocused) {
                         Modifier
-                            .background(PureWhite.copy(alpha = 0.10f), shape)
-                            .border(width = 2.dp, color = resolvedRim, shape = shape)
+                            .background(resolvedRim.copy(alpha = 0.14f), shape)
+                            .border(width = 2.4.dp, color = resolvedRim, shape = shape)
                     } else {
                         Modifier
                     }

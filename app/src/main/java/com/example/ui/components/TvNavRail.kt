@@ -115,7 +115,7 @@ private fun TvRailRow(item: TvRailItem) {
             .background(bgColor)
             .then(
                 when {
-                    focused -> Modifier.border(1.5.dp, PureWhite, shape)
+                    focused -> Modifier.border(2.2.dp, Color(0xFF00E5FF), shape)
                     item.selected -> Modifier.border(0.75.dp, Color.White.copy(alpha = 0.14f), shape)
                     else -> Modifier
                 }

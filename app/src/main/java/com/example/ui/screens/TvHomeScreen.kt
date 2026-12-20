@@ -85,10 +85,11 @@ import com.example.ui.components.formatPlayerTime
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.components.tvFocusableCard
 import coil.Coil
+import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 import com.example.ui.theme.CinemaGold
@@ -114,6 +115,7 @@ private val TvTabsFull = listOf("All", "Movies", "Series", "Anime", "Dramas", "1
 private val TvMovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Bollywood")
 private val TvSeriesSubTabs = listOf("Top Series", "Anime", "Asian Drama", "Indian Drama")
 private val TvGridColumns = 6
+private val TvFocusCyan = Color(0xFF00E5FF)
 
 @Stable
 private class TvSpotlightState {
@@ -1071,16 +1073,30 @@ private fun TvDynamicBackdropLayer(
             am?.isLowRamDevice == true
         }.getOrDefault(false)
     }
+    val reqW = if (isLowRamTv) 480 else 640
+    val reqH = if (isLowRamTv) 270 else 360
+    val backdropRequest = remember(displayUrl, reqW, reqH, isLowRamTv) {
+        ImageRequest.Builder(context)
+            .data(displayUrl)
+            .memoryCacheKey("$displayUrl@${reqW}x${reqH}")
+            .diskCacheKey(displayUrl)
+            .size(reqW, reqH)
+            .precision(Precision.INEXACT)
+            .allowRgb565(true)
+            .allowHardware(!isLowRamTv)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .crossfade(false)
+            .build()
+    }
 
-    // Single lightweight RGB_565 image layer (no Crossfade, no graphicsLayer offscreen RenderNode)
+    // Single lightweight RGB_565 AsyncImage (no Crossfade, no placeholder flicker, no offscreen GPU layer)
     Box(modifier = Modifier.fillMaxSize()) {
-        CinedorPosterImage(
-            primaryUrl = displayUrl,
-            title = "",
-            showTitleOnError = false,
+        AsyncImage(
+            model = backdropRequest,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
             alignment = BiasAlignment(0.18f, -0.35f),
-            targetWidthPx = if (isLowRamTv) 480 else 640,
-            targetHeightPx = if (isLowRamTv) 270 else 360,
             modifier = Modifier.fillMaxSize()
         )
         Box(
@@ -1194,59 +1210,38 @@ private fun TvHero(
         }
     }
 
-    // Transparent full-bleed editorial stage over the vivid full-screen dynamic backdrop (zero dead space)
+    // Compact top-left editorial stage (fixed height so changing focus NEVER shifts rows or shakes screen)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(264.dp)
-            .padding(start = 24.dp, end = 24.dp, top = 66.dp, bottom = 10.dp)
+            .height(206.dp)
+            .padding(start = 24.dp, end = 24.dp, top = 58.dp, bottom = 6.dp)
             .testTag("tv_hero_banner")
     ) {
-        if (remainingBadge.isNotBlank()) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .clip(CircleShape)
-                    .background(Color(0xCC0D162C))
-                    .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                    .padding(horizontal = 12.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    text = remainingBadge,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = PureWhite,
-                    maxLines = 1
-                )
-            }
-        }
-
         Column(
             modifier = Modifier
-                .align(Alignment.BottomStart)
+                .align(Alignment.TopStart)
                 .fillMaxWidth(0.56f),
-            verticalArrangement = Arrangement.Bottom
+            verticalArrangement = Arrangement.Top
         ) {
+            // Compact top-left metadata strip (Type • Rating • Meta)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(5.dp))
                         .background(CinemaRed.copy(alpha = 0.26f))
-                        .border(0.75.dp, CinemaRed.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                        .border(0.7.dp, CinemaRed.copy(alpha = 0.65f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = typeBadge,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 10.sp,
-                            letterSpacing = 1.1.sp
+                            fontSize = 9.5.sp,
+                            letterSpacing = 1.0.sp
                         ),
                         color = Color(0xFFBFD7FF),
                         maxLines = 1
@@ -1256,16 +1251,16 @@ private fun TvHero(
                 if (!ratingText.isNullOrBlank()) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(5.dp))
                             .background(CinemaGold.copy(alpha = 0.18f))
-                            .border(0.6.dp, CinemaGold.copy(alpha = 0.50f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                            .border(0.6.dp, CinemaGold.copy(alpha = 0.50f), RoundedCornerShape(5.dp))
+                            .padding(horizontal = 6.dp, vertical = 1.5.dp)
                     ) {
                         Text(
                             text = "★ $ratingText",
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
+                                fontSize = 10.sp
                             ),
                             color = CinemaGold,
                             maxLines = 1
@@ -1278,48 +1273,76 @@ private fun TvHero(
                         text = metaLine,
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.Medium,
-                            fontSize = 12.sp
+                            fontSize = 11.sp
                         ),
-                        color = PureWhite.copy(alpha = 0.82f),
+                        color = PureWhite.copy(alpha = 0.80f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(5.dp))
 
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.displaySmall.copy(
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 28.sp,
-                    lineHeight = 32.sp,
-                    letterSpacing = (-0.5).sp
-                ),
-                color = PureWhite,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            // Compact Movie Name + Remaining Minutes tightly grouped on the far left
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 21.sp,
+                        lineHeight = 25.sp,
+                        letterSpacing = (-0.4).sp
+                    ),
+                    color = PureWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
 
-            Spacer(modifier = Modifier.height(6.dp))
+                if (remainingBadge.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(TvFocusCyan.copy(alpha = 0.16f))
+                            .border(0.75.dp, TvFocusCyan.copy(alpha = 0.65f), CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = remainingBadge,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = TvFocusCyan,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
 
             Text(
                 text = summaryText,
                 style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 12.5.sp,
-                    lineHeight = 17.sp
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp
                 ),
-                color = PureWhite.copy(alpha = 0.82f),
-                maxLines = 2,
+                color = PureWhite.copy(alpha = 0.78f),
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 TvHeroButton(
                     label = if (historyEntry != null) "Resume" else "Play Now",
@@ -1347,10 +1370,10 @@ private fun TvHero(
                         text = "${bannerIndex + 1}/$bannerCount",
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.5.sp,
+                            fontSize = 11.sp,
                             fontFeatureSettings = "tnum"
                         ),
-                        color = PureWhite.copy(alpha = 0.82f)
+                        color = PureWhite.copy(alpha = 0.80f)
                     )
                     TvCircleButton(
                         icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -1372,34 +1395,24 @@ private fun TvHeroButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(9.dp)
     var focused by remember { mutableStateOf(false) }
-    val scale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (focused) 1.05f else 1f,
-        animationSpec = androidx.compose.animation.core.tween(durationMillis = 90),
-        label = "tv_hero_btn_scale"
-    )
     val bg = when {
         primary -> Color(0xFFFFFFFF)
-        focused -> Color(0xFF283A63)
+        focused -> Color(0xFF1A3256)
         else -> Color(0xCC11192E)
     }
     val contentColor = if (primary) Color(0xFF070B16) else Color(0xFFF6F8FF)
     val borderColor = when {
-        focused && primary -> CinemaRed
-        focused -> Color.White
+        focused -> TvFocusCyan
         primary -> Color.Transparent
         else -> Color.White.copy(alpha = 0.24f)
     }
-    val borderWidth = if (focused) 2.5.dp else 0.9.dp
+    val borderWidth = if (focused) 2.4.dp else 0.9.dp
 
     Row(
         modifier = modifier
             .onFocusChanged { focused = it.isFocused }
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .clip(shape)
             .background(bg, shape)
             .then(
@@ -1410,21 +1423,21 @@ private fun TvHeroButton(
                 }
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = contentColor,
-            modifier = Modifier.size(19.dp)
+            modifier = Modifier.size(17.dp)
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge.copy(
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 13.5.sp
+                fontSize = 12.5.sp
             ),
             color = contentColor,
             maxLines = 1
@@ -1443,12 +1456,12 @@ private fun TvCircleButton(
     Box(
         modifier = modifier
             .onFocusChanged { focused = it.isFocused }
-            .size(34.dp)
+            .size(32.dp)
             .clip(CircleShape)
-            .background(if (focused) Color.White else Color(0xB3121B30))
+            .background(if (focused) TvFocusCyan else Color(0xB3121B30))
             .border(
-                width = if (focused) 1.5.dp else 0.8.dp,
-                color = if (focused) Color.White else Color.White.copy(alpha = 0.20f),
+                width = if (focused) 2.dp else 0.8.dp,
+                color = if (focused) TvFocusCyan else Color.White.copy(alpha = 0.20f),
                 shape = CircleShape
             )
             .clickable(onClick = onClick),
@@ -1530,11 +1543,6 @@ private fun TvContinueWatchingCard(
     }
     val cardShape = RoundedCornerShape(12.dp)
     var isFocused by remember { mutableStateOf(false) }
-    val scale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (isFocused) 1.04f else 1f,
-        animationSpec = androidx.compose.animation.core.tween(durationMillis = 90),
-        label = "tv_cw_scale"
-    )
 
     Column(
         modifier = modifier
@@ -1544,15 +1552,11 @@ private fun TvContinueWatchingCard(
                 if (now && !isFocused) onFocused?.invoke()
                 isFocused = now
             }
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .clip(cardShape)
             .background(Color(0xD90E1526), cardShape)
             .border(
-                width = if (isFocused) 2.dp else 0.75.dp,
-                color = if (isFocused) PureWhite else Color.White.copy(alpha = 0.14f),
+                width = if (isFocused) 2.6.dp else 0.75.dp,
+                color = if (isFocused) TvFocusCyan else Color.White.copy(alpha = 0.14f),
                 shape = cardShape
             )
             .clickable(onClick = onClick)
@@ -1938,8 +1942,8 @@ private fun TvSectionHeader(
                 modifier = Modifier
                     .onFocusChanged { focused = it.isFocused }
                     .clip(shape)
-                    .background(if (focused) Color.White.copy(alpha = 0.16f) else Color.Transparent)
-                    .then(if (focused) Modifier.border(1.2.dp, PureWhite, shape) else Modifier)
+                    .background(if (focused) TvFocusCyan.copy(alpha = 0.18f) else Color.Transparent)
+                    .then(if (focused) Modifier.border(1.8.dp, TvFocusCyan, shape) else Modifier)
                     .clickable(onClick = onActionClick)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2010,12 +2014,12 @@ private fun TvActionChip(
     val shape = CircleShape
     var focused by remember { mutableStateOf(false) }
     val bgColor = when {
-        focused -> Color(0xFFFFFFFF)
+        focused -> TvFocusCyan
         selected -> Color.White.copy(alpha = 0.16f)
         else -> if (showIndicator) Color.Transparent else Color(0xFF141E35)
     }
     val borderColor = when {
-        focused -> Color.White
+        focused -> TvFocusCyan
         selected -> Color.White.copy(alpha = 0.34f)
         else -> if (showIndicator) Color.Transparent else Color.White.copy(alpha = 0.12f)
     }
@@ -2063,8 +2067,8 @@ private fun TvTopIconButton(
             .onFocusChanged { focused = it.isFocused }
             .size(40.dp)
             .clip(shape)
-            .background(if (focused) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.07f))
-            .then(if (focused) Modifier.border(1.5.dp, PureWhite, shape) else Modifier.border(0.6.dp, GlassHairline, shape))
+            .background(if (focused) TvFocusCyan.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.07f))
+            .then(if (focused) Modifier.border(2.dp, TvFocusCyan, shape) else Modifier.border(0.6.dp, GlassHairline, shape))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -2089,8 +2093,8 @@ private fun TvTopPillButton(
         modifier = modifier
             .onFocusChanged { focused = it.isFocused }
             .clip(shape)
-            .background(if (focused) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.07f))
-            .then(if (focused) Modifier.border(1.5.dp, PureWhite, shape) else Modifier.border(0.6.dp, GlassHairline, shape))
+            .background(if (focused) TvFocusCyan.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.07f))
+            .then(if (focused) Modifier.border(2.dp, TvFocusCyan, shape) else Modifier.border(0.6.dp, GlassHairline, shape))
             .clickable(onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2132,8 +2136,8 @@ private fun TvLoadMoreButton(
             modifier = Modifier
                 .onFocusChanged { focused = it.isFocused }
                 .clip(shape)
-                .background(if (focused) Color.White.copy(alpha = 0.18f) else ObsidianCard)
-                .then(if (focused) Modifier.border(1.4.dp, PureWhite, shape) else Modifier.border(0.8.dp, GlassHairline, shape))
+                .background(if (focused) TvFocusCyan.copy(alpha = 0.20f) else ObsidianCard)
+                .then(if (focused) Modifier.border(2.dp, TvFocusCyan, shape) else Modifier.border(0.8.dp, GlassHairline, shape))
                 .clickable { if (!isLoading) onClick() }
                 .padding(horizontal = 26.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,

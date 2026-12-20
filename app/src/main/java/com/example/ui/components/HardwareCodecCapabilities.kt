@@ -122,11 +122,11 @@ object HardwareCodecCapabilities {
 
     /** Extracts vertical resolution height (e.g. 2160, 1080, 720, 480) from a stream's metadata. */
     fun extractStreamHeight(opt: StreamOption): Int {
-        val text = "${opt.quality} ${opt.label}".lowercase()
+        val text = "${opt.quality} ${opt.label} ${opt.url}".lowercase()
         return when {
-            text.contains("2160") || text.contains("4k") || text.contains("uhd") -> 2160
+            text.contains("2160") || text.contains("4k") || text.contains("uhd") || text.contains("ultra hd") -> 2160
             text.contains("1440") || text.contains("2k") -> 1440
-            text.contains("1080") || text.contains("fhd") -> 1080
+            text.contains("1080") || text.contains("fhd") || text.contains("full hd") -> 1080
             text.contains("720") -> 720
             text.contains("540") -> 540
             text.contains("480") || text.contains("sd") -> 480
@@ -164,13 +164,13 @@ object HardwareCodecCapabilities {
         val pref = preferredQuality.trim().lowercase()
         val isAuto = pref.isBlank() || pref == "auto"
         val targetHeight = when {
-            pref == "4k" || pref.contains("2160") -> minOf(2160, p.maxHardwareHeight)
-            pref.contains("1080") -> minOf(1080, p.maxHardwareHeight)
+            pref == "4k" || pref.contains("2160") -> 2160
+            pref.contains("1080") -> minOf(1080, maxOf(1080, p.maxHardwareHeight))
             pref.contains("720") -> 720
             pref.contains("480") -> 480
             pref.contains("360") -> 360
             isAuto -> when {
-                p.maxHardwareHeight >= 2160 -> 2160
+                p.maxHardwareHeight >= 2160 || (isTvDevice && p.supportsHevcHardware) -> 2160
                 p.maxHardwareHeight >= 1440 -> 1440
                 p.maxHardwareHeight >= 1080 -> 1080
                 else -> 720
@@ -180,7 +180,7 @@ object HardwareCodecCapabilities {
 
         return streams.sortedByDescending { opt ->
             val h = extractStreamHeight(opt)
-            val smooth = isHardwareSmooth(opt)
+            val smooth = isHardwareSmooth(opt) || (pref == "4k" && h == 2160 && p.supportsHevcHardware)
             val health = ServerHealthScorer.getScore(opt.url)
             val isHlsOrDash = opt.format.equals("HLS", ignoreCase = true) ||
                 opt.format.equals("DASH", ignoreCase = true) ||
@@ -188,14 +188,15 @@ object HardwareCodecCapabilities {
                 opt.url.contains(".mpd", ignoreCase = true)
 
             var score = health.toDouble()
-            if (smooth) score += 80.0 else score -= 90.0
+            if (smooth) score += 85.0 else score -= 90.0
 
-            // Strictly tiered resolution scoring up to targetHeight so 4K > 1080p > 720p > 480p
+            // Strictly tiered resolution scoring up to targetHeight so 4K 2160p > 1440p > 1080p > 720p > 480p
             score += when {
-                h == targetHeight -> 90.0
+                h == targetHeight && h >= 2160 -> 115.0
+                h == targetHeight -> 95.0
                 h < targetHeight -> when {
-                    h >= 1440 -> 76.0
-                    h >= 1080 -> 66.0
+                    h >= 1440 -> 80.0
+                    h >= 1080 -> 70.0
                     h >= 720 -> 44.0
                     h >= 480 -> 24.0
                     else -> 8.0
