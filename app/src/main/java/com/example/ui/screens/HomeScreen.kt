@@ -596,14 +596,18 @@ fun HomeScreen(
         history.isNotEmpty() || watchlist.isNotEmpty()
     }
 
-    // Items not yet shown in top flagship shelves so bottom Most Popular stays 100% fresh & non-repetitive
+    // Items not yet shown in top flagship shelves, backfilled from heroPool so Most Popular always scrolls smoothly with 18+ titles
     val unseenPopularPool = remember(heroPool, newReleases2026, trendingMovies, recommendedForYou, topRatedMasterpieces, trendingSeries, animeShowcaseItems) {
         val shownKeys = (newReleases2026 + trendingMovies + recommendedForYou + topRatedMasterpieces + trendingSeries + animeShowcaseItems)
             .map { it.title.lowercase().trim() }
             .toSet()
-        heroPool.filterNot { it.title.lowercase().trim() in shownKeys }
-            .ifEmpty { heroPool }
+        val fresh = heroPool.filterNot { it.title.lowercase().trim() in shownKeys }
             .distinctBy { it.title.lowercase().trim() }
+        if (fresh.size >= 18) {
+            fresh
+        } else {
+            (fresh + heroPool).distinctBy { it.title.lowercase().trim() }
+        }
     }
 
     val leagueTabs = remember(successFeed?.sportsMatches, homeState.sportsLeagues) {
@@ -1600,19 +1604,56 @@ fun HomeScreen(
                                     }
 
                                     "popular" -> {
-                                        val combinedDiscoverGrid = (unseenPopularPool.take(24) + homeState.discoverMoreItems)
+                                        val popularShelfItems = unseenPopularPool
                                             .filterNot { CategoryPurityFilter.isAdultLeak(it) }
                                             .deduplicateByCanonicalTitle()
+                                            .take(24)
 
-                                        if (combinedDiscoverGrid.size >= 3) {
-                                            item(key = "most_trending_header") {
-                                                SectionHeaderRow(title = stringResource(R.string.most_popular))
+                                        if (popularShelfItems.size >= 3) {
+                                            item(key = "most_trending_header", contentType = "poster_shelf") {
+                                                val popularTitle = stringResource(R.string.most_popular)
+                                                SectionHeaderRow(
+                                                    title = popularTitle,
+                                                    subtitle = "Fan-favorite hits & binge picks",
+                                                    actionLabel = seeAllText,
+                                                    onActionClick = {
+                                                        onOpenSection(popularTitle, "", popularShelfItems)
+                                                    }
+                                                )
+                                                Spacer(modifier = Modifier.height(12.dp))
+                                                LazyRow(
+                                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    itemsIndexed(
+                                                        popularShelfItems,
+                                                        key = { idx, media -> "pop_shelf_${media.source}_${media.id}_$idx" }
+                                                    ) { _, media ->
+                                                        PosterCard(
+                                                            item = media,
+                                                            onClick = { openMediaWithBackdrop(media) }
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(modifier = Modifier.height(22.dp))
+                                            }
+                                        }
+
+                                        val extraDiscoverGrid = homeState.discoverMoreItems
+                                            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
+                                            .deduplicateByCanonicalTitle()
+                                        if (extraDiscoverGrid.isNotEmpty()) {
+                                            item(key = "more_discover_header") {
+                                                SectionHeaderRow(
+                                                    title = "More Movies & Shows",
+                                                    subtitle = "${extraDiscoverGrid.size} fresh picks loaded"
+                                                )
                                                 Spacer(modifier = Modifier.height(12.dp))
                                             }
-                                            val popularRows = combinedDiscoverGrid.chunked(gridColumns)
+                                            val discoverRows = extraDiscoverGrid.chunked(gridColumns)
                                             itemsIndexed(
-                                                popularRows,
-                                                key = { idx, row -> "pop_${idx}_${row.firstOrNull()?.id.orEmpty()}" }
+                                                discoverRows,
+                                                key = { idx, row -> "pop_more_${idx}_${row.firstOrNull()?.id.orEmpty()}" }
                                             ) { _, rowItems ->
                                                 Row(
                                                     modifier = Modifier

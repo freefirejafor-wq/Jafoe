@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,7 +12,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,8 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -51,7 +51,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -84,7 +83,6 @@ import com.example.ui.components.CinedorPosterImage
 import com.example.ui.components.PosterCard
 import com.example.ui.components.SportsMatchCard
 import com.example.ui.components.UpcomingReleaseCard
-import com.example.ui.components.cinemaClickable
 import com.example.ui.components.formatPlayerTime
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.components.tvFocusableCard
@@ -160,17 +158,18 @@ fun TvHomeScreen(
     val listState = rememberLazyListState()
     val successFeed = (homeState.feedState as? UiState.Success)?.data
     val visibleTabs = remember(preferences.safeMode) { if (preferences.safeMode) TvTabsSafe else TvTabsFull }
-    val watchlistIds = remember(watchlist) {
-        watchlist.map { it.contentId }.toSet() + watchlist.map { it.id }.toSet()
-    }
     val reminderIds = remember(reminders) {
         reminders.map { it.contentId }.toSet() + reminders.map { it.id }.toSet()
     }
+    var focusedSpotlightItem by remember { mutableStateOf<MediaItem?>(null) }
+    var focusedHistoryEntry by remember { mutableStateOf<WatchHistoryItem?>(null) }
 
     LaunchedEffect(preferences.safeMode, homeState.selectedTab) {
         if (preferences.safeMode && homeState.selectedTab == "18+") onSelectTab("All")
     }
     LaunchedEffect(homeState.selectedTab) {
+        focusedSpotlightItem = null
+        focusedHistoryEntry = null
         listState.scrollToItem(0)
     }
 
@@ -353,14 +352,64 @@ fun TvHomeScreen(
     }
 
     val context = LocalContext.current
-    var focusedBackdropUrl by remember { mutableStateOf("") }
-    val onPreviewBackdrop: (String) -> Unit = remember {
-        { rawUrl ->
-            val next = rawUrl.trim()
-            if (next.isNotBlank() && next != focusedBackdropUrl) {
-                focusedBackdropUrl = next
+    var heroBannerIndex by rememberSaveable(heroBanners.size) { mutableIntStateOf(0) }
+
+    val catalogLookupById = remember(heroPool, heroBanners, newReleases) {
+        (heroBanners + newReleases + heroPool).associateBy { it.id }
+    }
+    val catalogLookupByTitle = remember(heroPool, heroBanners, newReleases) {
+        (heroBanners + newReleases + heroPool).associateBy { it.title.lowercase().trim() }
+    }
+
+    val onFocusMedia: (MediaItem) -> Unit = remember {
+        { item ->
+            focusedHistoryEntry = null
+            if (focusedSpotlightItem?.id != item.id || focusedSpotlightItem?.title != item.title) {
+                focusedSpotlightItem = item
             }
         }
+    }
+    val onFocusHistory: (WatchHistoryItem) -> Unit = remember(catalogLookupById, catalogLookupByTitle) {
+        { entry ->
+            focusedHistoryEntry = entry
+            val enriched = catalogLookupById[entry.contentId]
+                ?: catalogLookupById[entry.id]
+                ?: catalogLookupByTitle[entry.title.lowercase().trim()]
+            val resolved = if (enriched != null) {
+                enriched.copy(
+                    posterUrl = enriched.posterUrl.ifBlank { entry.posterUrl },
+                    backdropUrl = enriched.backdropUrl.ifBlank { enriched.posterUrl.ifBlank { entry.posterUrl } }
+                )
+            } else {
+                entry.toMediaItem().copy(backdropUrl = entry.posterUrl)
+            }
+            focusedSpotlightItem = resolved
+        }
+    }
+
+    val safeHeroIndex = if (heroBanners.isNotEmpty()) heroBannerIndex.coerceIn(0, heroBanners.lastIndex) else 0
+    val activeHeroBanner = heroBanners.getOrNull(safeHeroIndex)
+    val spotlightItem = focusedSpotlightItem ?: activeHeroBanner
+
+    val rawBackdropUrl = remember(spotlightItem) {
+        spotlightItem?.let { it.backdropUrl.ifBlank { it.posterUrl } }.orEmpty().trim()
+    }
+    var settledBackdropUrl by remember { mutableStateOf("") }
+    LaunchedEffect(rawBackdropUrl) {
+        if (rawBackdropUrl.isBlank()) return@LaunchedEffect
+        if (settledBackdropUrl.isBlank()) {
+            settledBackdropUrl = rawBackdropUrl
+            return@LaunchedEffect
+        }
+        if (rawBackdropUrl != settledBackdropUrl) {
+            delay(110L)
+            settledBackdropUrl = rawBackdropUrl
+        }
+    }
+    LaunchedEffect(spotlightItem?.id) {
+        val current = spotlightItem ?: return@LaunchedEffect
+        delay(650L)
+        onPrewarmMedia(current)
     }
 
     // Lightweight TV poster prewarm using the exact same memoryCacheKey format as CinedorPosterImage
@@ -420,33 +469,58 @@ fun TvHomeScreen(
                 )
         )
 
-        // Dynamic ambient movie backdrop when user focuses a movie on TV Home (heavily veiled for crisp legibility)
-        if (focusedBackdropUrl.isNotBlank()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(420.dp)
-                    .align(Alignment.TopCenter)
-            ) {
-                CinedorPosterImage(
-                    primaryUrl = focusedBackdropUrl,
-                    title = "",
-                    showTitleOnError = false,
-                    alignment = Alignment.TopCenter,
-                    targetWidthPx = 720,
-                    targetHeightPx = 405,
+        // Full-screen vivid focus-driven cinema backdrop (updates smoothly whenever focus moves to any movie)
+        val activeBgUrl = settledBackdropUrl.ifBlank { rawBackdropUrl }
+        if (activeBgUrl.isNotBlank()) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Crossfade(
+                    targetState = activeBgUrl,
+                    animationSpec = tween(durationMillis = 260),
+                    label = "tv_full_screen_backdrop",
+                    modifier = Modifier.fillMaxSize()
+                ) { url ->
+                    CinedorPosterImage(
+                        primaryUrl = url,
+                        title = "",
+                        showTitleOnError = false,
+                        alignment = BiasAlignment(0.18f, -0.35f),
+                        targetWidthPx = 960,
+                        targetHeightPx = 540,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = 0.88f }
+                    )
+                }
+                // Left-to-right cinematic scrim: deep midnight sapphire behind left hero text,
+                // opening up across the right 62% so the focused movie artwork shines vibrantly
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = 0.16f }
+                        .background(
+                            Brush.horizontalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to tvDeepCanvas.copy(alpha = 0.96f),
+                                    0.28f to tvDeepCanvas.copy(alpha = 0.85f),
+                                    0.48f to tvDeepCanvas.copy(alpha = 0.44f),
+                                    0.72f to tvDeepCanvas.copy(alpha = 0.14f),
+                                    1.0f to tvDeepCanvas.copy(alpha = 0.24f)
+                                )
+                            )
+                        )
                 )
+                // Soft top & bottom vignette so top bar and shelves stay razor-sharp over the glowing art
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0.0f to tvDeepCanvas.copy(alpha = 0.55f),
-                                0.55f to tvDeepCanvas.copy(alpha = 0.82f),
-                                1.0f to tvDeepCanvas
+                                colorStops = arrayOf(
+                                    0.0f to tvDeepCanvas.copy(alpha = 0.66f),
+                                    0.15f to Color.Transparent,
+                                    0.54f to tvDeepCanvas.copy(alpha = 0.28f),
+                                    0.82f to tvDeepCanvas.copy(alpha = 0.72f),
+                                    1.0f to tvDeepCanvas.copy(alpha = 0.95f)
+                                )
                             )
                         )
                 )
@@ -679,9 +753,7 @@ fun TvHomeScreen(
                                             items = rowItems,
                                             columns = TvGridColumns,
                                             onOpenMedia = onOpenMedia,
-                                            onItemFocused = { item ->
-                                                onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl })
-                                            }
+                                            onItemFocused = onFocusMedia
                                         )
                                     }
                                     if (homeState.canLoadMoreHomeTab) {
@@ -698,13 +770,41 @@ fun TvHomeScreen(
                         }
 
                         else -> {
-                            if (heroBanners.isNotEmpty()) {
+                            val currentHeroItem = spotlightItem
+                            if (currentHeroItem != null) {
                                 item(key = "tv_hero", contentType = "tv_hero") {
                                     TvHero(
-                                        banners = heroBanners,
-                                        watchlistIds = watchlistIds,
-                                        onOpenMedia = onOpenMedia,
-                                        onToggleWatchlist = onToggleWatchlist
+                                        item = currentHeroItem,
+                                        historyEntry = focusedHistoryEntry,
+                                        bannerCount = heroBanners.size,
+                                        bannerIndex = safeHeroIndex,
+                                        onPlayClick = {
+                                            val entry = focusedHistoryEntry
+                                            if (entry != null) {
+                                                onResumeHistory(entry)
+                                            } else {
+                                                onOpenMedia(currentHeroItem)
+                                            }
+                                        },
+                                        onMoreInfoClick = { onOpenMedia(currentHeroItem) },
+                                        onPrevBanner = if (heroBanners.size > 1) {
+                                            {
+                                                focusedHistoryEntry = null
+                                                focusedSpotlightItem = null
+                                                heroBannerIndex = if (safeHeroIndex == 0) heroBanners.lastIndex else safeHeroIndex - 1
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onNextBanner = if (heroBanners.size > 1) {
+                                            {
+                                                focusedHistoryEntry = null
+                                                focusedSpotlightItem = null
+                                                heroBannerIndex = if (safeHeroIndex == heroBanners.lastIndex) 0 else safeHeroIndex + 1
+                                            }
+                                        } else {
+                                            null
+                                        }
                                     )
                                 }
                             } else {
@@ -718,20 +818,7 @@ fun TvHomeScreen(
                                     TvContinueWatchingRow(
                                         history = history,
                                         onResumeHistory = onResumeHistory,
-                                        onItemFocused = { entry -> onPreviewBackdrop(entry.posterUrl) }
-                                    )
-                                }
-                            }
-
-                            if (watchlist.isNotEmpty()) {
-                                item(key = "tv_watchlist_shelf") {
-                                    TvPosterShelf(
-                                        title = "My Watchlist",
-                                        subtitle = "${watchlist.size} saved ${if (watchlist.size == 1) "title" else "titles"}",
-                                        keyPrefix = "tv_wl",
-                                        items = watchlist.take(18).map { it.toMediaItem() },
-                                        onOpenMedia = onOpenMedia,
-                                        onItemFocused = { item -> onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl }) }
+                                        onItemFocused = onFocusHistory
                                     )
                                 }
                             }
@@ -744,7 +831,7 @@ fun TvHomeScreen(
                                         keyPrefix = "tv_new",
                                         items = newReleases,
                                         onOpenMedia = onOpenMedia,
-                                        onItemFocused = { item -> onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl }) },
+                                        onItemFocused = onFocusMedia,
                                         onSeeAll = {
                                             onOpenSection("New Releases 2026", "genre:new2026", newReleases)
                                         }
@@ -769,7 +856,7 @@ fun TvHomeScreen(
                                         keyPrefix = "tv_movies",
                                         items = trendingMovies,
                                         onOpenMedia = onOpenMedia,
-                                        onItemFocused = { item -> onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl }) },
+                                        onItemFocused = onFocusMedia,
                                         ranked = true,
                                         onSeeAll = { onSelectTab("Movies") }
                                     )
@@ -784,7 +871,7 @@ fun TvHomeScreen(
                                         keyPrefix = "tv_rec",
                                         items = recommended,
                                         onOpenMedia = onOpenMedia,
-                                        onItemFocused = { item -> onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl }) },
+                                        onItemFocused = onFocusMedia,
                                         onSeeAll = {
                                             onOpenSection("Recommended For You", "", recommended)
                                         }
@@ -800,7 +887,7 @@ fun TvHomeScreen(
                                         keyPrefix = "tv_top_rated",
                                         items = topRated,
                                         onOpenMedia = onOpenMedia,
-                                        onItemFocused = { item -> onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl }) },
+                                        onItemFocused = onFocusMedia,
                                         onSeeAll = {
                                             onOpenSection("Top Rated Masterpieces", "", topRated)
                                         }
@@ -816,7 +903,7 @@ fun TvHomeScreen(
                                         keyPrefix = "tv_series",
                                         items = trendingSeries,
                                         onOpenMedia = onOpenMedia,
-                                        onItemFocused = { item -> onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl }) },
+                                        onItemFocused = onFocusMedia,
                                         ranked = true,
                                         onSeeAll = { onSelectTab("Series") }
                                     )
@@ -831,7 +918,7 @@ fun TvHomeScreen(
                                         keyPrefix = "tv_anime",
                                         items = animeItems,
                                         onOpenMedia = onOpenMedia,
-                                        onItemFocused = { item -> onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl }) },
+                                        onItemFocused = onFocusMedia,
                                         onSeeAll = { onSelectTab("Anime") }
                                     )
                                 }
@@ -855,7 +942,7 @@ fun TvHomeScreen(
                                         keyPrefix = "tv_curated_${section.id}",
                                         items = section.items.take(18),
                                         onOpenMedia = onOpenMedia,
-                                        onItemFocused = { item -> onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl }) },
+                                        onItemFocused = onFocusMedia,
                                         ranked = section.isRanked,
                                         onSeeAll = {
                                             onOpenSection(section.title, section.categoryPath, section.items)
@@ -899,9 +986,7 @@ fun TvHomeScreen(
                                         items = rowItems,
                                         columns = TvGridColumns,
                                         onOpenMedia = onOpenMedia,
-                                        onItemFocused = { item ->
-                                            onPreviewBackdrop(item.backdropUrl.ifBlank { item.posterUrl })
-                                        }
+                                        onItemFocused = onFocusMedia
                                     )
                                 }
                             }
@@ -1031,246 +1116,223 @@ private fun TvTopBar(
 
 @Composable
 private fun TvHero(
-    banners: List<MediaItem>,
-    watchlistIds: Set<String>,
-    onOpenMedia: (MediaItem) -> Unit,
-    onToggleWatchlist: (MediaItem) -> Unit
+    item: MediaItem,
+    historyEntry: WatchHistoryItem?,
+    bannerCount: Int,
+    bannerIndex: Int,
+    onPlayClick: () -> Unit,
+    onMoreInfoClick: () -> Unit,
+    onPrevBanner: (() -> Unit)?,
+    onNextBanner: (() -> Unit)?
 ) {
-    var activeIndex by rememberSaveable(banners.size) { mutableIntStateOf(0) }
-    val safeIndex = activeIndex.coerceIn(0, banners.lastIndex)
-    val item = banners[safeIndex]
-    val docId = remember(item.id, item.title) { sanitizeLocalDocId(item.id, item.title) }
-    val inWatchlist = watchlistIds.contains(item.id) || watchlistIds.contains(docId)
-    val metaLine = remember(item.id, item.year, item.genres, item.mediaType) {
-        buildList {
-            if (item.year.isNotBlank()) add(item.year)
-            item.genres.take(2).forEach { add(it) }
-            add(item.mediaType.label)
-        }.joinToString(" • ")
+    val ratingText = remember(item.rating) {
+        item.rating.trim().takeIf { it.isNotBlank() && it != "0" && it != "0.0" }
     }
-    val heroBg = Color(0xFF070B16)
-    val posterCardShape = RoundedCornerShape(14.dp)
+    val typeBadge = remember(item.mediaType, historyEntry) {
+        val base = item.mediaType.label.uppercase()
+        if (historyEntry != null && (historyEntry.mediaType != MediaCategoryType.MOVIE.wireValue || historyEntry.season > 1 || historyEntry.episode > 1)) {
+            "$base • S${historyEntry.season.coerceAtLeast(1)} E${historyEntry.episode.coerceAtLeast(1)}"
+        } else {
+            base
+        }
+    }
+    val metaLine = remember(item.id, item.year, item.genres, item.qualityBadge, item.languageBadge) {
+        buildList {
+            val yearText = item.year.ifBlank {
+                val yr = item.extractReleaseYear()
+                if (yr > 0) yr.toString() else ""
+            }
+            if (yearText.isNotBlank()) add(yearText)
+            item.genres.take(2).forEach { if (it.isNotBlank()) add(it) }
+            if (item.qualityBadge.isNotBlank()) add(item.qualityBadge)
+            if (item.languageBadge.isNotBlank()) add(item.languageBadge)
+        }.distinct().joinToString(" • ")
+    }
+    val remainingBadge = remember(historyEntry) {
+        val entry = historyEntry ?: return@remember ""
+        val remainingMs = (entry.durationMs - entry.positionMs).coerceAtLeast(0L)
+        if (entry.durationMs > 0L && remainingMs > 60_000L) {
+            val mins = remainingMs / 60_000L
+            if (mins >= 60L) "${mins / 60L}h ${mins % 60L}m left" else "${mins}m left"
+        } else {
+            ""
+        }
+    }
+    val summaryText = remember(item.description, metaLine, item.mediaType) {
+        item.description.trim().ifBlank {
+            if (metaLine.isNotBlank()) {
+                "Stream in HD on CineNova • $metaLine"
+            } else {
+                "Stream ${item.mediaType.label.lowercase()} in crisp HD on CineNova"
+            }
+        }
+    }
 
+    // Transparent full-bleed editorial stage over the vivid full-screen dynamic backdrop (zero dead space)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(328.dp)
-            .background(heroBg)
+            .height(264.dp)
+            .padding(start = 24.dp, end = 24.dp, top = 66.dp, bottom = 10.dp)
             .testTag("tv_hero_banner")
     ) {
-        // Heavily veiled atmospheric backdrop so white credits/posters can NEVER bleed behind typography
-        CinedorPosterImage(
-            primaryUrl = item.backdropUrl.ifBlank { item.posterUrl },
-            fallbackUrl = item.posterUrl,
-            title = "",
-            showTitleOnError = false,
-            alignment = Alignment.TopCenter,
-            targetWidthPx = 920,
-            targetHeightPx = 520,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = 0.24f }
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        colorStops = arrayOf(
-                            0.0f to heroBg.copy(alpha = 0.96f),
-                            0.46f to heroBg.copy(alpha = 0.88f),
-                            0.78f to heroBg.copy(alpha = 0.68f),
-                            1.0f to heroBg.copy(alpha = 0.82f)
-                        )
-                    )
-                )
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to heroBg.copy(alpha = 0.86f),
-                            0.28f to heroBg.copy(alpha = 0.25f),
-                            0.72f to heroBg.copy(alpha = 0.35f),
-                            1.0f to heroBg
-                        )
-                    )
-                )
-        )
-
-        // Split Hero Content Row: crisp editorial left + framed 2:3 poster showcase right
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(start = 24.dp, end = 24.dp, top = 66.dp, bottom = 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(24.dp)
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.Center
+        if (remainingBadge.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .clip(CircleShape)
+                    .background(Color(0xCC0D162C))
+                    .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
             ) {
-                // Sleek pill eyebrow badge
+                Text(
+                    text = remainingBadge,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = PureWhite,
+                    maxLines = 1
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth(0.56f),
+            verticalArrangement = Arrangement.Bottom
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Box(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(CinemaRed.copy(alpha = 0.18f))
-                        .border(0.75.dp, CinemaRed.copy(alpha = 0.55f), CircleShape)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(CinemaRed.copy(alpha = 0.26f))
+                        .border(0.75.dp, CinemaRed.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 9.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        text = "FEATURED",
+                        text = typeBadge,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 10.sp,
-                            letterSpacing = 1.4.sp
+                            letterSpacing = 1.1.sp
                         ),
-                        color = Color(0xFF9AC0FF),
+                        color = Color(0xFFBFD7FF),
                         maxLines = 1
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.displaySmall.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 27.sp,
-                        lineHeight = 31.sp,
-                        letterSpacing = (-0.5).sp
-                    ),
-                    color = PureWhite,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (item.rating.isNotBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(CinemaGold.copy(alpha = 0.16f))
-                                .border(0.6.dp, CinemaGold.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "★ ${item.rating}",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.5.sp
-                                ),
-                                color = CinemaGold,
-                                maxLines = 1
-                            )
-                        }
+                if (!ratingText.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(CinemaGold.copy(alpha = 0.18f))
+                            .border(0.6.dp, CinemaGold.copy(alpha = 0.50f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "★ $ratingText",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            ),
+                            color = CinemaGold,
+                            maxLines = 1
+                        )
                     }
+                }
+
+                if (metaLine.isNotBlank()) {
                     Text(
                         text = metaLine,
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.Medium,
-                            fontSize = 12.5.sp
+                            fontSize = 12.sp
                         ),
-                        color = TextSecondary,
+                        color = PureWhite.copy(alpha = 0.82f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-
-                if (item.description.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = item.description,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.sp,
-                            lineHeight = 16.5.sp
-                        ),
-                        color = TextSecondary.copy(alpha = 0.86f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    TvHeroButton(
-                        label = "Play Now",
-                        icon = Icons.Rounded.PlayArrow,
-                        primary = true,
-                        onClick = { onOpenMedia(item) },
-                        modifier = Modifier.testTag("tv_hero_play")
-                    )
-                    TvHeroButton(
-                        label = if (inWatchlist) "In My List" else "My List",
-                        icon = if (inWatchlist) Icons.Rounded.Check else Icons.Rounded.Add,
-                        primary = false,
-                        onClick = { onToggleWatchlist(item) },
-                        modifier = Modifier.testTag("tv_hero_watchlist")
-                    )
-                    if (banners.size > 1) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        TvCircleButton(
-                            icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                            contentDescription = "Previous featured title",
-                            onClick = { activeIndex = if (safeIndex == 0) banners.lastIndex else safeIndex - 1 },
-                            modifier = Modifier.testTag("tv_hero_prev")
-                        )
-                        Text(
-                            text = "${safeIndex + 1}/${banners.size}",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.5.sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = TextSecondary
-                        )
-                        TvCircleButton(
-                            icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "Next featured title",
-                            onClick = { activeIndex = if (safeIndex == banners.lastIndex) 0 else safeIndex + 1 },
-                            modifier = Modifier.testTag("tv_hero_next")
-                        )
-                    }
-                }
             }
 
-            // Right framed 2:3 poster showcase card (zero stretched heads or credit bleed!)
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .padding(vertical = 4.dp)
-                    .aspectRatio(2f / 3f)
-                    .shadow(
-                        elevation = 18.dp,
-                        shape = posterCardShape,
-                        ambientColor = Color.Black,
-                        spotColor = Color(0xFF0A1D4D)
-                    )
-                    .clip(posterCardShape)
-                    .background(Color(0xFF0F172A))
-                    .border(1.dp, Color.White.copy(alpha = 0.20f), posterCardShape)
-                    .cinemaClickable(shape = posterCardShape, pressedScale = 0.96f) { onOpenMedia(item) }
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 28.sp,
+                    lineHeight = 32.sp,
+                    letterSpacing = (-0.5).sp
+                ),
+                color = PureWhite,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
+                text = summaryText,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp
+                ),
+                color = PureWhite.copy(alpha = 0.82f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                CinedorPosterImage(
-                    primaryUrl = item.posterUrl.ifBlank { item.backdropUrl },
-                    fallbackUrl = item.backdropUrl,
-                    title = item.title,
-                    alignment = Alignment.TopCenter,
-                    targetWidthPx = 420,
-                    targetHeightPx = 630,
-                    modifier = Modifier.fillMaxSize()
+                TvHeroButton(
+                    label = if (historyEntry != null) "Resume" else "Play Now",
+                    icon = Icons.Rounded.PlayArrow,
+                    primary = true,
+                    onClick = onPlayClick,
+                    modifier = Modifier.testTag("tv_hero_play")
                 )
+                TvHeroButton(
+                    label = "More Info",
+                    icon = Icons.Rounded.Info,
+                    primary = false,
+                    onClick = onMoreInfoClick,
+                    modifier = Modifier.testTag("tv_hero_info")
+                )
+                if (bannerCount > 1 && onPrevBanner != null && onNextBanner != null) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    TvCircleButton(
+                        icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = "Previous featured title",
+                        onClick = onPrevBanner,
+                        modifier = Modifier.testTag("tv_hero_prev")
+                    )
+                    Text(
+                        text = "${bannerIndex + 1}/$bannerCount",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.5.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = PureWhite.copy(alpha = 0.82f)
+                    )
+                    TvCircleButton(
+                        icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "Next featured title",
+                        onClick = onNextBanner,
+                        modifier = Modifier.testTag("tv_hero_next")
+                    )
+                }
             }
         }
     }
@@ -1461,10 +1523,10 @@ private fun TvContinueWatchingCard(
                 scaleY = scale
             }
             .clip(cardShape)
-            .background(Color(0xFF0E1526), cardShape)
+            .background(Color(0xD90E1526), cardShape)
             .border(
                 width = if (isFocused) 2.dp else 0.75.dp,
-                color = if (isFocused) PureWhite else Color.White.copy(alpha = 0.09f),
+                color = if (isFocused) PureWhite else Color.White.copy(alpha = 0.14f),
                 shape = cardShape
             )
             .clickable(onClick = onClick)
