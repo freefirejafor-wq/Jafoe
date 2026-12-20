@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,6 +46,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
@@ -78,7 +80,6 @@ import com.example.data.model.isUnreleasedOrUpcoming
 import com.example.data.model.releaseDateSortKey
 import com.example.data.remote.RemoteAppConfig
 import com.example.ui.components.ApiErrorOrKeyCard
-import com.example.ui.components.CineNovaBrandMark
 import com.example.ui.components.CinedorPosterImage
 import com.example.ui.components.PosterCard
 import com.example.ui.components.SportsMatchCard
@@ -389,58 +390,63 @@ fun TvHomeScreen(
         }
     }
 
+    val tvDeepCanvas = Color(0xFF070B16)
+    val tvMidCanvas = Color(0xFF0B1120)
+    val tvBottomCanvas = Color(0xFF050811)
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    0.0f to MidnightGlowTop,
-                    0.35f to ObsidianBackground,
-                    1.0f to MidnightCanvasDeep
+                    0.0f to tvMidCanvas,
+                    0.40f to tvDeepCanvas,
+                    1.0f to tvBottomCanvas
                 )
             )
     ) {
-        // Subtle crimson ambient top-left glow (rich atmosphere without pure flat black)
+        // Subtle sapphire ambient top glow
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.radialGradient(
                         colorStops = arrayOf(
-                            0.0f to MidnightGlowCrimson.copy(alpha = 0.65f),
+                            0.0f to Color(0xFF172852).copy(alpha = 0.55f),
                             0.55f to Color.Transparent
                         ),
-                        radius = 1100f
+                        radius = 1000f
                     )
                 )
         )
 
-        // Dynamic ambient movie backdrop when user focuses a movie on TV Home (zero blur shader overhead)
+        // Dynamic ambient movie backdrop when user focuses a movie on TV Home (heavily veiled for crisp legibility)
         if (focusedBackdropUrl.isNotBlank()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(460.dp)
+                    .height(420.dp)
                     .align(Alignment.TopCenter)
             ) {
                 CinedorPosterImage(
                     primaryUrl = focusedBackdropUrl,
                     title = "",
                     showTitleOnError = false,
+                    alignment = Alignment.TopCenter,
                     targetWidthPx = 720,
                     targetHeightPx = 405,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = 0.28f }
+                        .graphicsLayer { alpha = 0.16f }
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0.0f to ObsidianBackground.copy(alpha = 0.35f),
-                                0.55f to ObsidianBackground.copy(alpha = 0.72f),
-                                1.0f to ObsidianBackground
+                                0.0f to tvDeepCanvas.copy(alpha = 0.55f),
+                                0.55f to tvDeepCanvas.copy(alpha = 0.82f),
+                                1.0f to tvDeepCanvas
                             )
                         )
                 )
@@ -492,7 +498,7 @@ fun TvHomeScreen(
                                     if (sportsLeagues.size > 1) {
                                         Spacer(modifier = Modifier.height(12.dp))
                                         LazyRow(
-                                            contentPadding = PaddingValues(horizontal = 28.dp),
+                                            contentPadding = PaddingValues(horizontal = 24.dp),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             itemsIndexed(sportsLeagues, key = { _, league -> "tv_league_$league" }) { _, league ->
@@ -523,7 +529,7 @@ fun TvHomeScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 28.dp, vertical = 8.dp),
+                                            .padding(horizontal = 24.dp, vertical = 8.dp),
                                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
                                         rowItems.forEach { match ->
@@ -572,7 +578,7 @@ fun TvHomeScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 28.dp, vertical = 8.dp),
+                                            .padding(horizontal = 24.dp, vertical = 8.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         rowItems.forEach { item ->
@@ -955,12 +961,12 @@ private fun TvTopBar(
     modifier: Modifier = Modifier
 ) {
     val barBrush = if (isScrolled) {
-        Brush.verticalGradient(listOf(Color(0xFA000000), Color(0xFA000000)))
+        Brush.verticalGradient(listOf(Color(0xF5070B16), Color(0xEC070B16)))
     } else {
         Brush.verticalGradient(
             listOf(
-                Color(0xE6000000),
-                Color(0x99000000),
+                Color(0xE6070B16),
+                Color(0x99070B16),
                 Color.Transparent
             )
         )
@@ -970,31 +976,27 @@ private fun TvTopBar(
         modifier = modifier
             .fillMaxWidth()
             .background(barBrush)
-            .padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 12.dp),
+            .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
-            CineNovaBrandMark(size = 34.dp, cornerRadius = 9.dp)
-            Text(
-                text = "CINENOVA",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 16.sp,
-                    letterSpacing = 2.2.sp
-                ),
-                color = PureWhite,
-                maxLines = 1
-            )
-        }
+        Text(
+            text = "CINENOVA",
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 13.5.sp,
+                letterSpacing = 1.8.sp
+            ),
+            color = PureWhite.copy(alpha = 0.92f),
+            maxLines = 1
+        )
+
+        Spacer(modifier = Modifier.width(4.dp))
 
         LazyRow(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            contentPadding = PaddingValues(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             itemsIndexed(
@@ -1046,180 +1048,228 @@ private fun TvHero(
             add(item.mediaType.label)
         }.joinToString(" • ")
     }
-    val heroShape = RoundedCornerShape(0.dp)
+    val heroBg = Color(0xFF070B16)
+    val posterCardShape = RoundedCornerShape(14.dp)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(452.dp)
-            .background(ObsidianSurfaceVariant)
+            .height(328.dp)
+            .background(heroBg)
             .testTag("tv_hero_banner")
     ) {
+        // Heavily veiled atmospheric backdrop so white credits/posters can NEVER bleed behind typography
         CinedorPosterImage(
             primaryUrl = item.backdropUrl.ifBlank { item.posterUrl },
             fallbackUrl = item.posterUrl,
-            title = item.title,
-            targetWidthPx = 1280,
-            targetHeightPx = 720,
+            title = "",
+            showTitleOnError = false,
+            alignment = Alignment.TopCenter,
+            targetWidthPx = 920,
+            targetHeightPx = 520,
             modifier = Modifier
                 .fillMaxSize()
-                .cinemaClickable(shape = heroShape) { onOpenMedia(item) }
+                .graphicsLayer { alpha = 0.24f }
         )
-
-        // Single left cinema scrim keeps text crisp without stacking full-screen layers.
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.horizontalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color(0xF0000000),
-                            0.38f to Color(0xB8000000),
-                            0.72f to Color(0x1F000000),
-                            1.0f to Color.Transparent
+                            0.0f to heroBg.copy(alpha = 0.96f),
+                            0.46f to heroBg.copy(alpha = 0.88f),
+                            0.78f to heroBg.copy(alpha = 0.68f),
+                            1.0f to heroBg.copy(alpha = 0.82f)
                         )
                     )
                 )
         )
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(170.dp)
-                .align(Alignment.BottomCenter)
+                .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, ObsidianBackground)
+                        colorStops = arrayOf(
+                            0.0f to heroBg.copy(alpha = 0.86f),
+                            0.28f to heroBg.copy(alpha = 0.25f),
+                            0.72f to heroBg.copy(alpha = 0.35f),
+                            1.0f to heroBg
+                        )
                     )
                 )
         )
 
-        Column(
+        // Split Hero Content Row: crisp editorial left + framed 2:3 poster showcase right
+        Row(
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth(0.66f)
-                .padding(start = 32.dp, bottom = 26.dp)
+                .fillMaxSize()
+                .padding(start = 24.dp, end = 24.dp, top = 66.dp, bottom = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center
             ) {
+                // Sleek pill eyebrow badge
                 Box(
                     modifier = Modifier
-                        .size(7.dp)
                         .clip(CircleShape)
-                        .background(CinemaRed)
-                )
-                Text(
-                    text = "FEATURED ON CINENOVA",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 11.sp,
-                        letterSpacing = 1.6.sp
-                    ),
-                    color = PureWhite.copy(alpha = 0.88f),
-                    maxLines = 1
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.displaySmall.copy(
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 35.sp,
-                    lineHeight = 39.sp,
-                    letterSpacing = (-0.7).sp
-                ),
-                color = PureWhite,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (item.rating.isNotBlank()) {
+                        .background(CinemaRed.copy(alpha = 0.18f))
+                        .border(0.75.dp, CinemaRed.copy(alpha = 0.55f), CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
                     Text(
-                        text = "★ ${item.rating}",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
+                        text = "FEATURED",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 10.sp,
+                            letterSpacing = 1.4.sp
                         ),
-                        color = CinemaGold,
+                        color = Color(0xFF9AC0FF),
                         maxLines = 1
                     )
                 }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
                 Text(
-                    text = metaLine,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 13.sp
+                    text = item.title,
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 27.sp,
+                        lineHeight = 31.sp,
+                        letterSpacing = (-0.5).sp
                     ),
-                    color = TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (item.description.isNotBlank()) {
-                Spacer(modifier = Modifier.height(7.dp))
-                Text(
-                    text = item.description,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
-                    color = TextSecondary,
+                    color = PureWhite,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                TvHeroButton(
-                    label = "Play Now",
-                    icon = Icons.Rounded.PlayArrow,
-                    primary = true,
-                    onClick = { onOpenMedia(item) },
-                    modifier = Modifier.testTag("tv_hero_play")
-                )
-                TvHeroButton(
-                    label = if (inWatchlist) "In My List" else "My List",
-                    icon = if (inWatchlist) Icons.Rounded.Check else Icons.Rounded.Add,
-                    primary = false,
-                    onClick = { onToggleWatchlist(item) },
-                    modifier = Modifier.testTag("tv_hero_watchlist")
-                )
-            }
-        }
 
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 30.dp, bottom = 28.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "${safeIndex + 1} / ${banners.size}",
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.sp,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = TextSecondary
-            )
-            if (banners.size > 1) {
-                TvCircleButton(
-                    icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = "Previous featured title",
-                    onClick = { activeIndex = if (safeIndex == 0) banners.lastIndex else safeIndex - 1 },
-                    modifier = Modifier.testTag("tv_hero_prev")
-                )
-                TvCircleButton(
-                    icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = "Next featured title",
-                    onClick = { activeIndex = if (safeIndex == banners.lastIndex) 0 else safeIndex + 1 },
-                    modifier = Modifier.testTag("tv_hero_next")
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (item.rating.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(CinemaGold.copy(alpha = 0.16f))
+                                .border(0.6.dp, CinemaGold.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "★ ${item.rating}",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.5.sp
+                                ),
+                                color = CinemaGold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Text(
+                        text = metaLine,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.5.sp
+                        ),
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (item.description.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = item.description,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.sp,
+                            lineHeight = 16.5.sp
+                        ),
+                        color = TextSecondary.copy(alpha = 0.86f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TvHeroButton(
+                        label = "Play Now",
+                        icon = Icons.Rounded.PlayArrow,
+                        primary = true,
+                        onClick = { onOpenMedia(item) },
+                        modifier = Modifier.testTag("tv_hero_play")
+                    )
+                    TvHeroButton(
+                        label = if (inWatchlist) "In My List" else "My List",
+                        icon = if (inWatchlist) Icons.Rounded.Check else Icons.Rounded.Add,
+                        primary = false,
+                        onClick = { onToggleWatchlist(item) },
+                        modifier = Modifier.testTag("tv_hero_watchlist")
+                    )
+                    if (banners.size > 1) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        TvCircleButton(
+                            icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = "Previous featured title",
+                            onClick = { activeIndex = if (safeIndex == 0) banners.lastIndex else safeIndex - 1 },
+                            modifier = Modifier.testTag("tv_hero_prev")
+                        )
+                        Text(
+                            text = "${safeIndex + 1}/${banners.size}",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.5.sp,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = TextSecondary
+                        )
+                        TvCircleButton(
+                            icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Next featured title",
+                            onClick = { activeIndex = if (safeIndex == banners.lastIndex) 0 else safeIndex + 1 },
+                            modifier = Modifier.testTag("tv_hero_next")
+                        )
+                    }
+                }
+            }
+
+            // Right framed 2:3 poster showcase card (zero stretched heads or credit bleed!)
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp)
+                    .aspectRatio(2f / 3f)
+                    .shadow(
+                        elevation = 18.dp,
+                        shape = posterCardShape,
+                        ambientColor = Color.Black,
+                        spotColor = Color(0xFF0A1D4D)
+                    )
+                    .clip(posterCardShape)
+                    .background(Color(0xFF0F172A))
+                    .border(1.dp, Color.White.copy(alpha = 0.20f), posterCardShape)
+                    .cinemaClickable(shape = posterCardShape, pressedScale = 0.96f) { onOpenMedia(item) }
+            ) {
+                CinedorPosterImage(
+                    primaryUrl = item.posterUrl.ifBlank { item.backdropUrl },
+                    fallbackUrl = item.backdropUrl,
+                    title = item.title,
+                    alignment = Alignment.TopCenter,
+                    targetWidthPx = 420,
+                    targetHeightPx = 630,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }
@@ -1235,31 +1285,58 @@ private fun TvHeroButton(
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(10.dp)
-    val bg = if (primary) PureWhite else Color.White.copy(alpha = 0.16f)
-    val contentColor = if (primary) OnPureWhite else PureWhite
+    var focused by remember { mutableStateOf(false) }
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (focused) 1.05f else 1f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 90),
+        label = "tv_hero_btn_scale"
+    )
+    val bg = when {
+        primary -> Color(0xFFFFFFFF)
+        focused -> Color(0xFF283A63)
+        else -> Color(0xCC11192E)
+    }
+    val contentColor = if (primary) Color(0xFF070B16) else Color(0xFFF6F8FF)
+    val borderColor = when {
+        focused && primary -> CinemaRed
+        focused -> Color.White
+        primary -> Color.Transparent
+        else -> Color.White.copy(alpha = 0.24f)
+    }
+    val borderWidth = if (focused) 2.5.dp else 0.9.dp
+
     Row(
         modifier = modifier
-            .tvFocusHighlight(shape, focusBorderColor = PureWhite)
-            .cinemaClickable(shape = shape, pressedScale = 0.96f, onClick = onClick)
+            .onFocusChanged { focused = it.isFocused }
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
             .background(bg, shape)
             .then(
-                if (primary) Modifier else Modifier.border(0.8.dp, Color.White.copy(alpha = 0.26f), shape)
+                if (borderColor != Color.Transparent) {
+                    Modifier.border(borderWidth, borderColor, shape)
+                } else {
+                    Modifier
+                }
             )
-            .padding(horizontal = 22.dp, vertical = 11.dp),
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = contentColor,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(19.dp)
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge.copy(
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 14.sp
+                fontSize = 13.5.sp
             ),
             color = contentColor,
             maxLines = 1
@@ -1274,20 +1351,26 @@ private fun TvCircleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var focused by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
-            .size(42.dp)
-            .tvFocusHighlight(CircleShape, PureWhite)
-            .cinemaClickable(shape = CircleShape, pressedScale = 0.92f, onClick = onClick)
-            .background(Color.White.copy(alpha = 0.13f), CircleShape)
-            .border(0.8.dp, Color.White.copy(alpha = 0.24f), CircleShape),
+            .onFocusChanged { focused = it.isFocused }
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(if (focused) Color.White else Color(0xB3121B30))
+            .border(
+                width = if (focused) 1.5.dp else 0.8.dp,
+                color = if (focused) Color.White else Color.White.copy(alpha = 0.20f),
+                shape = CircleShape
+            )
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = PureWhite,
-            modifier = Modifier.size(23.dp)
+            tint = if (focused) Color(0xFF070B16) else PureWhite,
+            modifier = Modifier.size(20.dp)
         )
     }
 }
@@ -1301,16 +1384,15 @@ private fun TvContinueWatchingRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 22.dp)
+            .padding(top = 6.dp, bottom = 20.dp)
     ) {
         TvSectionHeader(
-            title = "Continue Watching",
-            subtitle = "Resume movies & series right where you left off"
+            title = "Continue Watching"
         )
         Spacer(modifier = Modifier.height(10.dp))
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 28.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(horizontal = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             itemsIndexed(
                 history.take(15),
@@ -1337,40 +1419,71 @@ private fun TvContinueWatchingCard(
     val progress = entry.progressFraction.coerceIn(0f, 1f)
     val isSeries = entry.mediaType != MediaCategoryType.MOVIE.wireValue ||
         entry.season > 1 || entry.episode > 1
-    val resumeLabel = remember(entry) {
-        buildString {
-            if (isSeries) {
-                append("S${entry.season.coerceAtLeast(1)} E${entry.episode.coerceAtLeast(1)} • ")
-            }
-            append(formatPlayerTime(entry.positionMs))
-            if (entry.durationMs > 0L) {
-                append(" / ${formatPlayerTime(entry.durationMs)}")
+    val badgeText = remember(entry) {
+        if (isSeries) {
+            "S${entry.season.coerceAtLeast(1)} E${entry.episode.coerceAtLeast(1)}"
+        } else {
+            val remainingMs = (entry.durationMs - entry.positionMs).coerceAtLeast(0L)
+            if (entry.durationMs > 0L && remainingMs > 60_000L) {
+                "${remainingMs / 60_000L}m left"
+            } else {
+                ""
             }
         }
     }
-    val cardShape = RoundedCornerShape(14.dp)
+    val subText = remember(entry) {
+        when {
+            entry.durationMs > 0L && entry.positionMs > 5_000L -> {
+                "${formatPlayerTime(entry.positionMs)} / ${formatPlayerTime(entry.durationMs)}"
+            }
+            entry.positionMs > 5_000L -> "Resume at ${formatPlayerTime(entry.positionMs)}"
+            else -> "Watch again"
+        }
+    }
+    val cardShape = RoundedCornerShape(12.dp)
+    var isFocused by remember { mutableStateOf(false) }
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isFocused) 1.04f else 1f,
+        animationSpec = androidx.compose.animation.core.tween(durationMillis = 90),
+        label = "tv_cw_scale"
+    )
 
     Column(
         modifier = modifier
-            .width(272.dp)
-            .tvFocusableCard(cardShape, onFocused = onFocused)
-            .cinemaClickable(shape = cardShape, pressedScale = 0.96f, onClick = onClick)
-            .background(ObsidianCard, cardShape)
-            .border(0.75.dp, GlassSoftRim, cardShape)
+            .width(222.dp)
+            .onFocusChanged { state ->
+                val now = state.isFocused
+                if (now && !isFocused) onFocused?.invoke()
+                isFocused = now
+            }
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(cardShape)
+            .background(Color(0xFF0E1526), cardShape)
+            .border(
+                width = if (isFocused) 2.dp else 0.75.dp,
+                color = if (isFocused) PureWhite else Color.White.copy(alpha = 0.09f),
+                shape = cardShape
+            )
+            .clickable(onClick = onClick)
             .testTag("tv_continue_watching_card_${entry.id}")
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .background(ObsidianSurfaceVariant)
+                .background(Color(0xFF141E36))
         ) {
+            // Top-biased alignment prevents chopping character heads on vertical posters
             CinedorPosterImage(
                 primaryUrl = entry.posterUrl,
                 fallbackUrl = entry.posterUrl,
                 title = entry.title,
-                targetWidthPx = 560,
-                targetHeightPx = 315,
+                alignment = BiasAlignment(0f, -0.58f),
+                targetWidthPx = 480,
+                targetHeightPx = 270,
                 modifier = Modifier.fillMaxSize()
             )
             Box(
@@ -1378,69 +1491,76 @@ private fun TvContinueWatchingCard(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            listOf(
-                                Color.Black.copy(alpha = 0.10f),
-                                Color.Black.copy(alpha = 0.72f)
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.55f to Color.Black.copy(alpha = 0.12f),
+                                1.0f to Color(0xCC070B16)
                             )
                         )
                     )
             )
+            if (badgeText.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xBF070B16))
+                        .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = PureWhite,
+                        maxLines = 1
+                    )
+                }
+            }
+            // Subtle bottom-right play icon badge (keeps faces completely unobstructed!)
             Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(46.dp)
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 8.dp, bottom = 9.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
-                    .background(PureWhite.copy(alpha = 0.94f)),
+                    .background(if (isFocused) PureWhite else Color(0xC90A1020))
+                    .border(0.8.dp, Color.White.copy(alpha = if (isFocused) 0.9f else 0.35f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = "Resume ${entry.title}",
-                    tint = OnPureWhite,
-                    modifier = Modifier.size(26.dp)
+                    tint = if (isFocused) Color(0xFF070B16) else PureWhite,
+                    modifier = Modifier.size(17.dp)
                 )
             }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 9.dp, bottom = 10.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.Black.copy(alpha = 0.76f))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 7.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    text = resumeLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = PureWhite,
-                    maxLines = 1
-                )
-            }
+            // Crisp thin progress bar flush at bottom of thumbnail
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(4.dp)
-                    .background(Color.White.copy(alpha = 0.22f))
+                    .height(3.dp)
+                    .background(Color.White.copy(alpha = 0.18f))
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress.coerceAtLeast(0.06f))
-                        .height(4.dp)
+                        .fillMaxWidth(progress.coerceAtLeast(0.05f))
+                        .height(3.dp)
                         .background(CinemaRed)
                 )
             }
         }
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             Text(
                 text = entry.title,
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
+                    fontSize = 12.5.sp
                 ),
                 color = TextPrimary,
                 maxLines = 1,
@@ -1448,8 +1568,11 @@ private fun TvContinueWatchingCard(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = if (entry.positionMs > 5_000L) "Resume from ${formatPlayerTime(entry.positionMs)}" else "Watch again",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                text = subText,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.sp,
+                    fontFeatureSettings = "tnum"
+                ),
                 color = TextMuted,
                 maxLines = 1
             )
@@ -1466,14 +1589,14 @@ private fun TvPosterShelf(
     onOpenMedia: (MediaItem) -> Unit,
     ranked: Boolean = false,
     onSeeAll: (() -> Unit)? = null,
-    cardWidth: Dp = 148.dp,
+    cardWidth: Dp = 132.dp,
     onItemFocused: ((MediaItem) -> Unit)? = null
 ) {
     if (items.isEmpty()) return
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 22.dp)
+            .padding(bottom = 20.dp)
     ) {
         TvSectionHeader(
             title = title,
@@ -1483,7 +1606,7 @@ private fun TvPosterShelf(
         )
         Spacer(modifier = Modifier.height(10.dp))
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 28.dp),
+            contentPadding = PaddingValues(horizontal = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             itemsIndexed(
@@ -1524,7 +1647,7 @@ private fun TvSportsShelf(
         )
         Spacer(modifier = Modifier.height(10.dp))
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 28.dp),
+            contentPadding = PaddingValues(horizontal = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             itemsIndexed(
@@ -1564,7 +1687,7 @@ private fun TvUpcomingShelf(
         )
         Spacer(modifier = Modifier.height(10.dp))
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 28.dp),
+            contentPadding = PaddingValues(horizontal = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             itemsIndexed(
@@ -1599,7 +1722,7 @@ private fun TvGenreChips(
         TvSectionHeader(title = "Browse Genres")
         Spacer(modifier = Modifier.height(10.dp))
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 28.dp),
+            contentPadding = PaddingValues(horizontal = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item { TvActionChip(label = "Bangla Natok", selected = false) { onSelectTab("Natok") } }
@@ -1624,7 +1747,7 @@ private fun TvSubTabRow(
     keyPrefix: String
 ) {
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 28.dp),
+        contentPadding = PaddingValues(horizontal = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1652,7 +1775,7 @@ private fun TvPosterGridRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 28.dp, vertical = 8.dp),
+            .padding(horizontal = 24.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         items.forEach { media ->
@@ -1680,31 +1803,44 @@ private fun TvSectionHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 28.dp),
+            .padding(horizontal = 24.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 20.sp,
-                    lineHeight = 24.sp,
-                    letterSpacing = (-0.3).sp
-                ),
-                color = PureWhite,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(18.dp)
+                    .clip(CircleShape)
+                    .background(CinemaRed)
             )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                    color = TextMuted,
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp,
+                        lineHeight = 22.sp,
+                        letterSpacing = (-0.25).sp
+                    ),
+                    color = PureWhite,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(1.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
         if (actionLabel != null && onActionClick != null) {
@@ -1714,10 +1850,10 @@ private fun TvSectionHeader(
                 modifier = Modifier
                     .onFocusChanged { focused = it.isFocused }
                     .clip(shape)
-                    .background(if (focused) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                    .background(if (focused) Color.White.copy(alpha = 0.16f) else Color.Transparent)
                     .then(if (focused) Modifier.border(1.2.dp, PureWhite, shape) else Modifier)
                     .clickable(onClick = onActionClick)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
@@ -1749,13 +1885,13 @@ private fun TvHeaderBlock(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 28.dp)
+            .padding(horizontal = 24.dp)
     ) {
         Text(
             text = title,
             style = MaterialTheme.typography.headlineMedium.copy(
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 26.sp,
+                fontSize = 24.sp,
                 letterSpacing = (-0.4).sp
             ),
             color = PureWhite,
@@ -1763,10 +1899,10 @@ private fun TvHeaderBlock(
             overflow = TextOverflow.Ellipsis
         )
         if (!subtitle.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp),
                 color = TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1783,60 +1919,45 @@ private fun TvActionChip(
     showIndicator: Boolean = false,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(9.dp)
+    val shape = CircleShape
     var focused by remember { mutableStateOf(false) }
+    val bgColor = when {
+        focused -> Color(0xFFFFFFFF)
+        selected -> Color.White.copy(alpha = 0.16f)
+        else -> if (showIndicator) Color.Transparent else Color(0xFF141E35)
+    }
+    val borderColor = when {
+        focused -> Color.White
+        selected -> Color.White.copy(alpha = 0.34f)
+        else -> if (showIndicator) Color.Transparent else Color.White.copy(alpha = 0.12f)
+    }
+
     Box(
         modifier = modifier
             .onFocusChanged { focused = it.isFocused }
             .clip(shape)
-            .background(
-                when {
-                    focused -> Color(0xFFFFFFFF)
-                    selected -> Color(0xFF334775)
-                    else -> Color(0xFF202D4C)
+            .background(bgColor)
+            .then(
+                if (borderColor != Color.Transparent) {
+                    Modifier.border(if (focused) 1.4.dp else 0.8.dp, borderColor, shape)
+                } else {
+                    Modifier
                 }
             )
-            .border(
-                width = when {
-                    focused -> 1.5.dp
-                    selected -> 1.dp
-                    else -> 0.75.dp
-                },
-                brush = Brush.verticalGradient(
-                    when {
-                        focused -> listOf(Color.White, Color(0xFFC2D4FA))
-                        selected -> listOf(Color.White.copy(alpha = 0.48f), Color.White.copy(alpha = 0.10f))
-                        else -> listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.04f))
-                    }
-                ),
-                shape = shape
-            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 15.dp, vertical = 9.dp),
+            .padding(horizontal = 13.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (selected || focused) FontWeight.ExtraBold else FontWeight.Medium,
-                    fontSize = 13.sp,
-                    letterSpacing = 0.1.sp
-                ),
-                color = if (focused) Color(0xFF0A1122) else if (selected) PureWhite else PureWhite.copy(alpha = 0.80f),
-                maxLines = 1
-            )
-            if (showIndicator) {
-                Spacer(modifier = Modifier.height(3.dp))
-                Box(
-                    modifier = Modifier
-                        .width(if (selected) 18.dp else 0.dp)
-                        .height(2.dp)
-                        .clip(CircleShape)
-                        .background(if (selected) CinemaRed else Color.Transparent)
-                )
-            }
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 12.5.sp,
+                letterSpacing = 0.1.sp
+            ),
+            color = if (focused) Color(0xFF070B16) else if (selected) PureWhite else PureWhite.copy(alpha = 0.72f),
+            maxLines = 1
+        )
     }
 }
 
@@ -1914,7 +2035,7 @@ private fun TvLoadMoreButton(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 28.dp, vertical = 18.dp),
+            .padding(horizontal = 24.dp, vertical = 18.dp),
         contentAlignment = Alignment.Center
     ) {
         val shape = RoundedCornerShape(10.dp)
@@ -1993,7 +2114,7 @@ private fun TvEmptyState(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 28.dp, vertical = 52.dp),
+            .padding(horizontal = 24.dp, vertical = 52.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {

@@ -153,6 +153,7 @@ fun CinedorPosterImage(
     title: String = "",
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment = Alignment.Center,
     targetWidthPx: Int = 520,
     targetHeightPx: Int = 780,
     showTitleOnError: Boolean = true
@@ -211,6 +212,7 @@ fun CinedorPosterImage(
                 model = request,
                 contentDescription = title,
                 contentScale = contentScale,
+                alignment = alignment,
                 onState = { state ->
                     if (imageState::class != state::class) {
                         imageState = state

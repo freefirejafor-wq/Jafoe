@@ -62,24 +62,18 @@ fun TvNavRail(
     Row(
         modifier = modifier
             .fillMaxHeight()
-            .width(108.dp)
-            .background(ObsidianBackground)
+            .width(84.dp)
+            .background(Color(0xFF070B16))
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .width(1.dp)
-                .background(Color.White.copy(alpha = 0.06f))
-        )
         Column(
             modifier = Modifier
                 .fillMaxHeight()
                 .weight(1f)
-                .padding(top = 22.dp, bottom = 18.dp, start = 8.dp, end = 8.dp),
+                .padding(top = 18.dp, bottom = 16.dp, start = 7.dp, end = 7.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            CineNovaBrandMark(size = 42.dp, cornerRadius = 12.dp)
-            Spacer(modifier = Modifier.height(26.dp))
+            CineNovaBrandMark(size = 38.dp, cornerRadius = 11.dp)
+            Spacer(modifier = Modifier.height(22.dp))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -92,17 +86,23 @@ fun TvNavRail(
                 }
             }
         }
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(1.dp)
+                .background(Color.White.copy(alpha = 0.08f))
+        )
     }
 }
 
 @Composable
 private fun TvRailRow(item: TvRailItem) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(13.dp)
     var focused by remember { mutableStateOf(false) }
     val bgColor = when {
-        item.selected && focused -> Color.White.copy(alpha = 0.20f)
-        item.selected -> Color.White.copy(alpha = 0.13f)
-        focused -> Color.White.copy(alpha = 0.09f)
+        item.selected && focused -> Color(0xFF24355E)
+        item.selected -> Color(0xFF16213C)
+        focused -> Color.White.copy(alpha = 0.11f)
         else -> Color.Transparent
     }
 
@@ -115,14 +115,14 @@ private fun TvRailRow(item: TvRailItem) {
             .background(bgColor)
             .then(
                 when {
-                    focused -> Modifier.border(1.6.dp, PureWhite, shape)
-                    item.selected -> Modifier.border(0.8.dp, Color.White.copy(alpha = 0.16f), shape)
+                    focused -> Modifier.border(1.5.dp, PureWhite, shape)
+                    item.selected -> Modifier.border(0.75.dp, Color.White.copy(alpha = 0.14f), shape)
                     else -> Modifier
                 }
             )
             .clickable(onClick = item.onClick)
             .testTag(item.tag)
-            .padding(vertical = 11.dp),
+            .padding(vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         if (item.selected) {
@@ -130,7 +130,7 @@ private fun TvRailRow(item: TvRailItem) {
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .width(3.dp)
-                    .height(30.dp)
+                    .height(24.dp)
                     .clip(CircleShape)
                     .background(CinemaRed)
             )
@@ -142,19 +142,19 @@ private fun TvRailRow(item: TvRailItem) {
             Icon(
                 imageVector = if (item.selected) item.selectedIcon else item.unselectedIcon,
                 contentDescription = item.label,
-                tint = if (item.selected || focused) PureWhite else Color(0xFF9A9A9F),
-                modifier = Modifier.size(25.dp)
+                tint = if (item.selected || focused) PureWhite else Color(0xFF8C97B2),
+                modifier = Modifier.size(22.dp)
             )
-            Spacer(modifier = Modifier.height(5.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = item.label,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = 11.sp,
-                    lineHeight = 13.sp,
+                    fontSize = 10.5.sp,
+                    lineHeight = 12.sp,
                     letterSpacing = 0.1.sp
                 ),
-                color = if (item.selected || focused) PureWhite else Color(0xFF9A9A9F),
+                color = if (item.selected || focused) PureWhite else Color(0xFF8C97B2),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
