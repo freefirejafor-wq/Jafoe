@@ -24,14 +24,10 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-    // Mobile stays lean with 64-bit ARM only; Android TV ships both arm64-v8a and 32-bit
-    // armeabi-v7a so older 32-bit TVs/boxes install cleanly (x86 emulator ABIs stay excluded).
+    // Ship BOTH 64-bit arm64-v8a and 32-bit armeabi-v7a in Mobile & TV APKs so 32-bit Android TVs,
+    // Smart Projectors (HY300/Allwinner/Amlogic), and budget phones NEVER hit "App not installed."
     ndk {
-      abiFilters += if (appPlatform == "MOBILE") {
-        listOf("arm64-v8a")
-      } else {
-        listOf("arm64-v8a", "armeabi-v7a")
-      }
+      abiFilters += listOf("arm64-v8a", "armeabi-v7a")
     }
   }
 
@@ -48,12 +44,16 @@ android {
       storePassword = System.getenv("STORE_PASSWORD")
       keyAlias = "upload"
       keyPassword = System.getenv("KEY_PASSWORD")
+      enableV1Signing = true
+      enableV2Signing = true
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
       storePassword = "android"
       keyAlias = "androiddebugkey"
       keyPassword = "android"
+      enableV1Signing = true
+      enableV2Signing = true
     }
   }
 
@@ -75,8 +75,8 @@ android {
   }
   packaging {
     jniLibs {
-      // Compress FFmpeg native .so libs inside the APK for a much smaller download size (supported on minSdk 24+)
-      useLegacyPackaging = true
+      // Keep native .so libs uncompressed so Android TVs & low-storage Projectors install fast without extra /data extraction space
+      useLegacyPackaging = false
     }
     resources {
       excludes += setOf(
@@ -86,18 +86,12 @@ android {
         "/META-INF/androidx/*/LICENSE*",
         "/META-INF/NOTICE*",
         "/META-INF/*.version",
-        "/META-INF/*.txt",
-        "/META-INF/*.kotlin_module",
         "/META-INF/CHANGES",
         "/META-INF/README*",
         "/META-INF/proguard/*",
         "/META-INF/maven/**",
         "/META-INF/gradle/**",
-        "/META-INF/com/**",
-        "/META-INF/services/javax.*",
         "/META-INF/INDEX.LIST",
-        "kotlin/**",
-        "/*.properties",
         "DebugProbesKt.bin",
         "kotlin-tooling-metadata.json",
         "okhttp3/internal/publicsuffix/NOTICE"

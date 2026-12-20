@@ -571,7 +571,7 @@ fun CinedorMainShell(
     LaunchedEffect(isTvDevice, successHomeFeed) {
         if (isTvDevice && successHomeFeed != null) {
             withContext(Dispatchers.IO) {
-                TvHomeChannelManager.syncHomeChannel(shellContext, successHomeFeed)
+                runCatching { TvHomeChannelManager.syncHomeChannel(shellContext, successHomeFeed) }
             }
         }
     }
@@ -580,7 +580,7 @@ fun CinedorMainShell(
     LaunchedEffect(isTvDevice, history) {
         if (isTvDevice) {
             withContext(Dispatchers.IO) {
-                TvHomeChannelManager.syncWatchNext(shellContext, history)
+                runCatching { TvHomeChannelManager.syncWatchNext(shellContext, history) }
             }
         }
     }

@@ -1064,6 +1064,14 @@ private fun TvDynamicBackdropLayer(
         )
     }
 
+    val context = LocalContext.current
+    val isLowRamTv = remember(context) {
+        runCatching {
+            val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            am?.isLowRamDevice == true
+        }.getOrDefault(false)
+    }
+
     // Single lightweight RGB_565 image layer (no Crossfade, no graphicsLayer offscreen RenderNode)
     Box(modifier = Modifier.fillMaxSize()) {
         CinedorPosterImage(
@@ -1071,8 +1079,8 @@ private fun TvDynamicBackdropLayer(
             title = "",
             showTitleOnError = false,
             alignment = BiasAlignment(0.18f, -0.35f),
-            targetWidthPx = 640,
-            targetHeightPx = 360,
+            targetWidthPx = if (isLowRamTv) 480 else 640,
+            targetHeightPx = if (isLowRamTv) 270 else 360,
             modifier = Modifier.fillMaxSize()
         )
         Box(
