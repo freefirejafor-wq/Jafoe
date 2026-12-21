@@ -3015,6 +3015,33 @@ class CinePulseViewModel(
         }
     }
 
+    fun postComment(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val newComment = com.example.data.model.CommentItem(
+            id = "local_${System.currentTimeMillis()}",
+            author = "You",
+            avatarUrl = "",
+            text = trimmed,
+            timeText = "Just now",
+            likes = 0,
+            likesText = ""
+        )
+        _detailState.update { st ->
+            val cur = (st.detailState as? UiState.Success)?.data ?: return@update st
+            val updatedComments = listOf(newComment) + cur.comments
+            st.copy(
+                detailState = UiState.Success(
+                    cur.copy(
+                        comments = updatedComments,
+                        totalCommentsCount = maxOf(cur.totalCommentsCount + 1, updatedComments.size)
+                    )
+                )
+            )
+        }
+        emitToast("Comment posted")
+    }
+
     fun startOfflineDownload(stream: StreamOption) {
         val current = _detailState.value
         val item = current.selectedItem ?: return

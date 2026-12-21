@@ -702,6 +702,7 @@ fun CinedorMainShell(
                         viewModel.translateBestAvailableToBangla(subtitleContext)
                     },
                     onSelectDub = { viewModel.switchDubLanguage(it) },
+                    onPostComment = { viewModel.postComment(it) },
                     onDownloadStream = { viewModel.startOfflineDownload(it) },
                     onDownloadAllEpisodes = { viewModel.downloadAllSeasonEpisodes() },
                     onPlayOffline = { viewModel.openOfflineDownload(it) },

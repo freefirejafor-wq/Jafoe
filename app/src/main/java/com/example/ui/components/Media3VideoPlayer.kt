@@ -1840,8 +1840,10 @@ fun CinePulseVideoPlayer(
             } else {
                 baseSubBottomPad
             }
-            val subConfigKey = remember(banglaCaptionStyle, subBottomPad, activeSubtitleScale, liveCueOverlayActive) {
-                listOf(banglaCaptionStyle, subBottomPad, activeSubtitleScale, liveCueOverlayActive)
+            val hasExternalSubOverlay = externalSubCues.isNotEmpty()
+            val hideBuiltInSubtitleView = liveCueOverlayActive || hasExternalSubOverlay
+            val subConfigKey = remember(banglaCaptionStyle, subBottomPad, activeSubtitleScale, hideBuiltInSubtitleView) {
+                listOf(banglaCaptionStyle, subBottomPad, activeSubtitleScale, hideBuiltInSubtitleView)
             }
             var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
             LaunchedEffect(playerViewRef, isFullscreen, targetResizeMode, zoomScale, isTvDevice) {
@@ -1904,7 +1906,7 @@ fun CinePulseVideoPlayer(
                                     setStyle(banglaCaptionStyle)
                                     setBottomPaddingFraction(subBottomPad)
                                     setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * activeSubtitleScale)
-                                    visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
+                                    visibility = if (hideBuiltInSubtitleView) View.GONE else View.VISIBLE
                                 }
                                 tag = subConfigKey
                                 layoutParams = ViewGroup.LayoutParams(
@@ -1938,7 +1940,7 @@ fun CinePulseVideoPlayer(
                                     setStyle(banglaCaptionStyle)
                                     setBottomPaddingFraction(subBottomPad)
                                     setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * activeSubtitleScale)
-                                    visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
+                                    visibility = if (hideBuiltInSubtitleView) View.GONE else View.VISIBLE
                                 }
                             }
                         },

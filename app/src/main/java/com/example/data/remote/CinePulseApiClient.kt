@@ -907,8 +907,12 @@ class CinePulseApiClient(
                 if (source == ContentSource.MOVIELINKBD) {
                     runCatching { movieLinkBdDirect.search("Bangla", 1, safeMode) }.getOrDefault(emptyList())
                 } else {
-                    val mbBangla = runCatching { movieBoxDirect.filter("movies", "Bengali", "", 1, lang, safeMode) }
+                    val mbBangla = runCatching { movieBoxDirect.fetchBanglaCatalog(1, 24) }
                         .getOrDefault(emptyList())
+                        .ifEmpty {
+                            runCatching { movieBoxDirect.filter("movies", "Bengali", "", 1, lang, safeMode) }
+                                .getOrDefault(emptyList())
+                        }
                         .ifEmpty { runCatching { movieBoxDirect.search("Bengali", 1, lang, safeMode) }.getOrDefault(emptyList()) }
                     val mlbdBangla = if (source == ContentSource.ALL) {
                         runCatching { movieLinkBdDirect.search("Bangla", 1, safeMode) }.getOrDefault(emptyList())

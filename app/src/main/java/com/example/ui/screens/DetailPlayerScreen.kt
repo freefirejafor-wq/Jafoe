@@ -133,6 +133,7 @@ fun DetailPlayerScreen(
     onTranslateToLanguage: (com.example.data.remote.SubtitleTargetLanguage) -> Unit = {},
     onTranslateMovieToBangla: () -> Unit = {},
     onSelectDub: (DubOption) -> Unit = {},
+    onPostComment: (String) -> Unit = {},
     onDownloadStream: (StreamOption) -> Unit = {},
     onDownloadAllEpisodes: () -> Unit = {},
     onPlayOffline: (DownloadedMediaItem) -> Unit = {},
@@ -657,7 +658,8 @@ fun DetailPlayerScreen(
                             DetailBottomTabsHeader(
                                 selectedBottomTab = selectedBottomTab,
                                 totalCommentCount = maxOf(loadedDetail.totalCommentsCount, loadedDetail.comments.size),
-                                onSelectTab = { selectedBottomTab = it }
+                                onSelectTab = { selectedBottomTab = it },
+                                onPostComment = onPostComment
                             )
                         }
 

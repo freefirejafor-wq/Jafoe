@@ -27,7 +27,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -37,13 +39,19 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -1217,21 +1225,29 @@ internal fun DetailResourcesSection(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DetailBottomTabsHeader(
     selectedBottomTab: Int,
     totalCommentCount: Int,
-    onSelectTab: (Int) -> Unit
+    onSelectTab: (Int) -> Unit,
+    onPostComment: (String) -> Unit = {}
 ) {
+    var postSheetOpen by remember { mutableStateOf(false) }
+    var commentDraft by remember { mutableStateOf("") }
     Spacer(modifier = Modifier.height(14.dp))
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             Column(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -1299,8 +1315,88 @@ internal fun DetailBottomTabsHeader(
                         .background(if (selectedBottomTab == 1) CinemaRed else Color.Transparent)
                 )
             }
+            }
+            if (selectedBottomTab == 1) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .tvFocusHighlight(CircleShape, PureWhite)
+                        .clickable { postSheetOpen = true }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AddCircleOutline,
+                        contentDescription = "Post comment",
+                        tint = Color(0xFF4F8EFF),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Post",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = Color(0xFF82B6FF)
+                    )
+                }
+            }
         }
         HorizontalDivider(color = GlassSoftRim)
+    }
+    if (postSheetOpen) {
+        ModalBottomSheet(
+            onDismissRequest = { postSheetOpen = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = Color(0xFF101522),
+            dragHandle = null
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Text(
+                    text = "Write a comment",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = PureWhite
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = commentDraft,
+                    onValueChange = { commentDraft = it },
+                    placeholder = { Text("Share your thoughts…", color = TextMuted) },
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 4,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = PureWhite,
+                        unfocusedTextColor = PureWhite,
+                        focusedBorderColor = Color(0xFF4F8EFF),
+                        unfocusedBorderColor = Color(0xFF2B3448),
+                        cursorColor = Color(0xFF4F8EFF)
+                    )
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Surface(
+                        onClick = {
+                            if (commentDraft.isNotBlank()) {
+                                onPostComment(commentDraft)
+                                commentDraft = ""
+                                postSheetOpen = false
+                            }
+                        },
+                        shape = CircleShape,
+                        color = Color(0xFF2B5FD1)
+                    ) {
+                        Text(
+                            text = "Post",
+                            color = PureWhite,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
     Spacer(modifier = Modifier.height(10.dp))
 }
@@ -1319,7 +1415,7 @@ internal fun FloatingDownloadCta(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = CinemaRed,
-        shadowElevation = 14.dp,
+        shadowElevation = 4.dp,
         modifier = modifier
             .padding(bottom = 16.dp)
             .clip(RoundedCornerShape(14.dp))
