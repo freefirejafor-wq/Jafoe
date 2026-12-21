@@ -2338,6 +2338,69 @@ class CinePulseApiClient(
                     collectedStreams.addAll(youTubeFeed.buildStreams(ytFallback))
                 }
             }
+            // If MovieBox only returned low quality (< 1080p, e.g. 480p/360p or 720p),
+            // automatically pull & merge matching 1080p / 4K / 720p streams from Direct HDHub4u & MovieLinkBD!
+            fun streamHeightOf(opt: StreamOption): Int {
+                val t = "${opt.quality} ${opt.label}".lowercase()
+                return Regex("(\\d{3,4})").find(opt.quality)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: when {
+                        "4k" in t || "2160" in t || "uhd" in t -> 2160
+                        "1440" in t || "2k" in t -> 1440
+                        "1080" in t || "fhd" in t -> 1080
+                        "720" in t -> 720
+                        "480" in t -> 480
+                        "360" in t -> 360
+                        else -> 720
+                    }
+            }
+            fun canonicalMatchKey(raw: String): String =
+                MovieBoxDirectClient.cleanSearchTitle(raw)
+                    .lowercase()
+                    .replace(Regex("[^a-z0-9]+"), " ")
+                    .trim()
+
+            val bestMbHeight = collectedStreams.maxOfOrNull(::streamHeightOf) ?: 0
+            if (bestMbHeight in 1..999 && cleanTitle.length >= 2 && !looksMusicOrYouTubeResolvable) {
+                val targetKey = canonicalMatchKey(item.title)
+                if (targetKey.length >= 2) {
+                    val hdUpDef = async {
+                        withTimeoutOrNull(5000L) {
+                            runCatching {
+                                val hit = hdHub4uDirect.search(cleanTitle, 1, safeMode = true).firstOrNull { h ->
+                                    val hk = canonicalMatchKey(h.title)
+                                    hk == targetKey || (hk.isNotBlank() && (hk.contains(targetKey) || targetKey.contains(hk)))
+                                } ?: return@runCatching null
+                                hdHub4uDirect.getStreams(hit, isMovie, effectiveSe, effectiveEp)
+                            }.getOrNull()
+                        }
+                    }
+                    val mlUpDef = async {
+                        withTimeoutOrNull(5000L) {
+                            runCatching {
+                                val hit = movieLinkBdDirect.search(cleanTitle, 1, safeMode = true).firstOrNull { h ->
+                                    val hk = canonicalMatchKey(h.title)
+                                    hk == targetKey || (hk.isNotBlank() && (hk.contains(targetKey) || targetKey.contains(hk)))
+                                } ?: return@runCatching null
+                                movieLinkBdDirect.getStreams(hit, isMovie, effectiveSe, effectiveEp)
+                            }.getOrNull()
+                        }
+                    }
+                    hdUpDef.await()?.let { (s, c) ->
+                        val hdOnly = s.filter { streamHeightOf(it) >= 720 }.map(::decorateStream)
+                        if (hdOnly.isNotEmpty()) {
+                            collectedStreams.addAll(hdOnly)
+                            collectedCaptions.addAll(c)
+                        }
+                    }
+                    mlUpDef.await()?.let { (s, c) ->
+                        val hdOnly = s.filter { streamHeightOf(it) >= 720 }.map(::decorateStream)
+                        if (hdOnly.isNotEmpty()) {
+                            collectedStreams.addAll(hdOnly)
+                            collectedCaptions.addAll(c)
+                        }
+                    }
+                }
+            }
         }
 
         // Cinema-grade 4K -> 1080p -> 720p quality ranking (prefers true 4K 2160p & Full HD 1080p first)
