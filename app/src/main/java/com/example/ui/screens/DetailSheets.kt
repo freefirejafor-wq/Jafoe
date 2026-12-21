@@ -70,6 +70,7 @@ import com.example.data.model.SeasonInfo
 import com.example.data.model.StaffDetail
 import com.example.data.model.StreamOption
 import com.example.ui.components.CinedorPosterImage
+import com.example.ui.components.HardwareCodecCapabilities
 import com.example.ui.components.PosterCard
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.CinemaGold
@@ -153,8 +154,16 @@ internal fun StreamQualitySheet(
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                streams.forEach { opt ->
+                val orderedStreams = remember(streams) {
+                    streams.sortedWith(
+                        compareByDescending<StreamOption> { HardwareCodecCapabilities.extractStreamHeight(it) }
+                            .thenByDescending { it.label.contains("Fast", ignoreCase = true) }
+                            .thenByDescending { it.format.equals("HLS", ignoreCase = true) }
+                    )
+                }
+                orderedStreams.forEach { opt ->
                     val isSelected = selectedStream?.url == opt.url
+                    val is4kOpt = HardwareCodecCapabilities.extractStreamHeight(opt) >= 2160
                     val cleanLabel = BrandSanitizer.cleanStreamLabel(
                         raw = opt.label,
                         quality = opt.quality,
@@ -167,7 +176,11 @@ internal fun StreamQualitySheet(
                             .background(if (isSelected) ObsidianSurfaceVariant else ObsidianCard)
                             .border(
                                 width = 0.85.dp,
-                                color = if (isSelected) PureWhite.copy(alpha = 0.55f) else GlassSoftRim,
+                                color = when {
+                                    isSelected -> PureWhite.copy(alpha = 0.55f)
+                                    is4kOpt -> Color(0x88F5B82E)
+                                    else -> GlassSoftRim
+                                },
                                 shape = RoundedCornerShape(12.dp)
                             )
                             .tvFocusHighlight(RoundedCornerShape(12.dp))
@@ -187,13 +200,19 @@ internal fun StreamQualitySheet(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(7.dp))
-                                    .background(if (isSelected) PureWhite else ObsidianSurface)
+                                    .background(
+                                        when {
+                                            isSelected -> PureWhite
+                                            is4kOpt -> Color(0xFFF5B82E)
+                                            else -> ObsidianSurface
+                                        }
+                                    )
                                     .padding(horizontal = 9.dp, vertical = 5.dp)
                             ) {
                                 Text(
-                                    text = opt.quality.ifBlank { "HD" },
+                                    text = if (is4kOpt) "4K" else opt.quality.ifBlank { "HD" },
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = if (isSelected) OnPureWhite else PureWhite
+                                    color = if (isSelected || is4kOpt) Color(0xFF0B0E14) else PureWhite
                                 )
                             }
                             Column {

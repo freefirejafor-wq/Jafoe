@@ -70,6 +70,11 @@ class HdHub4uDirectClient {
         private val REGEX_HTML_TAG = Regex("""<[^>]+>""")
         private val REGEX_ANCHOR = Regex("""<a[^>]+href="(https?://[^"]+)"[^>]*>(.*?)</a>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         private val REGEX_EP_NUM = Regex("""(?i)\b(?:ep(?:isode)?)\s*[-:.#]?\s*(\d{1,3})\b""")
+        private val REGEX_ARCHIVE = Regex("""(?i)\b(?:pack|zip|rar|7z|tar|gz|iso)\b|\.(?:zip|rar|7z|tar|gz|iso)\b""")
+
+        fun isArchiveOrPackText(text: String): Boolean {
+            return REGEX_ARCHIVE.containsMatchIn(text)
+        }
 
         private val REGEX_NOISE_SUFFIX = Regex(
             """(?i)\s*(?:\||–|—)?\s*(?:DS4K|TRUE\s*WEB-DL|WEB-DL|WEBRip|BluRay|HDRip|DVDRip|IMAX|V\d+\s*HQ-HDTC|HQ-HDTC|HDTC|HDTS|HDCAM|4K|2160p|1080p|720p|480p|x264|x265|HEVC|10Bit|DD5\.1|DD2\.0|Atmos|Dual\s*Audio|Multi\s*Audio|Full\s*Movie|All\s*Episodes|Full\s*Series|Full\s*Season|ESub|HC-ESub|CLEAN|UNRATED|UNCUT|Hindi|English|Tamil|Telugu|Punjabi|Bengali|Studio-Dub|ORG|\[[^\]]*]).*$"""
@@ -534,6 +539,7 @@ class HdHub4uDirectClient {
             val url = m.groupValues[1].trim()
             if (url.isBlank() || !seenUrls.add(url)) continue
             val lowerUrl = url.lowercase(Locale.US)
+            if ("/packs/" in lowerUrl || "/pack/" in lowerUrl) continue
             val isSupportedHost = "hubdrive." in lowerUrl ||
                 "hubcloud." in lowerUrl ||
                 "hubcdn." in lowerUrl ||
@@ -544,6 +550,9 @@ class HdHub4uDirectClient {
             val rawLabel = decodeHtmlEntities(REGEX_HTML_TAG.replace(m.groupValues[2], " "))
             if (rawLabel.isBlank()) continue
             val lowerLabel = rawLabel.lowercase(Locale.US)
+            // Skip full-season .ZIP/.RAR archive packs (e.g. "1080p WEB-DL PACK [82.6GB]", "480p EP - PACK")
+            // which cannot be played by ExoPlayer and trigger UnrecognizedInputFormatException / Source error.
+            if (isArchiveOrPackText(lowerLabel) || Regex("""\.(?:zip|rar|7z|tar|gz|iso)(?:$|\?)""", RegexOption.IGNORE_CASE).containsMatchIn(lowerUrl)) continue
 
             val quality: String
             val rank: Int
@@ -742,6 +751,12 @@ class HdHub4uDirectClient {
 
         // Step 2: Fetch HubCloud page -> extract gamerxyt/hubcloud.php or direct CDN links
         val hcHtml = httpGet(hubCloudUrl, referer = "https://hubdrive.blog/")
+        val hcTitle = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .find(hcHtml)?.groupValues?.getOrNull(1).orEmpty()
+        if (hcTitle.contains(".zip", true) || hcTitle.contains(".rar", true) || hcTitle.contains(".7z", true) || hcTitle.contains(".tar", true)) {
+            Log.w(TAG, "Skipping archive file on HubCloud: ${hcTitle.trim().take(90)}")
+            return emptyList()
+        }
         val directFromHc = extractPlayableFromHtml(hcHtml)
         if (directFromHc.isNotEmpty()) return directFromHc
 
@@ -809,7 +824,7 @@ class HdHub4uDirectClient {
             val probeClient = rememberProbeClient()
             val resolvedOptions = selectedPerTier.map { cand ->
                 async {
-                    val directUrls = withTimeoutOrNull(4800L) {
+                    val directUrls = withTimeoutOrNull(7500L) {
                         runCatching { resolveDirectVideoUrls(cand.url) }.getOrDefault(emptyList())
                     }.orEmpty()
                     val sizeText = extractSizeText(cand.label)
@@ -820,8 +835,8 @@ class HdHub4uDirectClient {
                         "480p" -> "480p SD"
                         else -> cand.quality
                     }
-                    // Probe each resolved mirror (fast Range: bytes=0-0, 2.0s max) to drop HTML error pages/403/404
-                    // and accurately detect MKV vs MP4 vs HLS before handing to ExoPlayer.
+                    // Probe each resolved mirror gently (3.5s max) to drop ONLY confirmed HTML/archive/404 pages
+                    // without accidentally killing valid 4K Fast Server mirrors that dislike bare 1-byte Range probes.
                     directUrls.take(4).map { videoUrl ->
                         async {
                             val probed = probeDirectVideoUrl(probeClient, videoUrl, cand.label)
@@ -859,15 +874,15 @@ class HdHub4uDirectClient {
 
     private fun rememberProbeClient(): OkHttpClient =
         httpClient.newBuilder()
-            .connectTimeout(2, TimeUnit.SECONDS)
-            .readTimeout(2, TimeUnit.SECONDS)
-            .callTimeout(2500, TimeUnit.MILLISECONDS)
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(3, TimeUnit.SECONDS)
+            .callTimeout(3500, TimeUnit.MILLISECONDS)
             .build()
 
     /**
-     * Verifies a resolved HDHub4u mirror URL is actually playable video (not an HTML error/redirect page
-     * or expired 403/404 link) and accurately detects MKV / HLS / MP4 format.
-     * Returns null if definitively dead or non-video; falls back to URL heuristic on network timeout.
+     * Verifies a resolved HDHub4u mirror URL is actually playable video (not an HTML error/redirect page,
+     * archive .zip/.rar pack, or dead 404/410 link) and accurately detects MKV / HLS / MP4 format.
+     * Falls back leniently on timeouts or Range-picky 400/403 responses so valid 4K mirrors are never dropped.
      */
     private fun probeDirectVideoUrl(client: OkHttpClient, url: String, fallbackLabel: String): String? {
         val lowerUrl = url.lowercase(Locale.US)
@@ -885,7 +900,7 @@ class HdHub4uDirectClient {
                 .build()
             client.newCall(req).execute().use { res ->
                 val code = res.code
-                if (code in setOf(400, 401, 403, 404, 410, 451, 500, 502, 503, 504)) {
+                if (code in setOf(404, 410, 451)) {
                     Log.w(TAG, "Dropping dead HDHub4u mirror (HTTP $code): ${url.take(90)}")
                     return@use null
                 }
@@ -896,10 +911,21 @@ class HdHub4uDirectClient {
                     contentType.startsWith("text/html") ||
                     contentType.startsWith("application/xhtml") ||
                     contentType.startsWith("application/json") ||
-                    contentType.startsWith("text/plain")
+                    contentType.startsWith("text/plain") ||
+                    contentType.contains("zip") ||
+                    contentType.contains("rar") ||
+                    contentType.contains("7z") ||
+                    contentType.contains("x-tar") ||
+                    contentDisp.contains(".zip") ||
+                    contentDisp.contains(".rar") ||
+                    contentDisp.contains(".7z") ||
+                    contentDisp.contains(".tar")
                 ) {
-                    Log.w(TAG, "Dropping non-video HDHub4u mirror ($contentType): ${url.take(90)}")
+                    Log.w(TAG, "Dropping non-video/archive HDHub4u mirror ($contentType | $contentDisp): ${url.take(90)}")
                     return@use null
+                }
+                if (code in setOf(400, 401, 403, 500, 502, 503, 504)) {
+                    return@use fallbackFmt
                 }
                 when {
                     "mpegurl" in contentType || finalUrl.contains(".m3u8") || lowerUrl.contains(".m3u8") -> "HLS"

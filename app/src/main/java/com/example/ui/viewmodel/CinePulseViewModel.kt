@@ -2306,8 +2306,8 @@ class CinePulseViewModel(
                                 candidates = probeCandidates,
                                 preferredUrl = rememberedEntry?.streamUrl?.takeIf { rankedStreams.firstOrNull()?.url == it },
                                 maxProbes = 4,
-                                timeoutMs = 1_400L,
-                                qualityHoldMs = 350L
+                                timeoutMs = 2_400L,
+                                qualityHoldMs = 1_100L
                             ) ?: rankedStreams.firstOrNull()
                         } else {
                             probeCandidates.firstOrNull()?.also { top ->

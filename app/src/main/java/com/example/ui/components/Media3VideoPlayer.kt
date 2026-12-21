@@ -1383,7 +1383,18 @@ fun CinePulseVideoPlayer(
                 // This exact stream URL failed: clear it from FastLoad memory so next load re-probes
                 FastLoadCache.forgetUrl(activeProfile.url)
 
-                if ((httpCode == null || httpCode in setOf(426, 428, 429, 403, 401, 502, 503)) &&
+                // If the stream itself is unreadable/non-video (e.g. .zip archive or HTML page triggering
+                // UnrecognizedInputFormatException), skip retrying other HTTP transports and jump straight
+                // to the next mirror / cross-source fallback.
+                val isUnrecognizedContainer = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
+                    error.cause?.message?.contains("None of the available extractors", ignoreCase = true) == true
+                if (isUnrecognizedContainer && latestOnStreamExhausted(stream, httpCode)) {
+                    return
+                }
+
+                if (!isUnrecognizedContainer &&
+                    (httpCode == null || httpCode in setOf(426, 428, 429, 403, 401, 502, 503)) &&
                     profileIndex < profiles.lastIndex
                 ) {
                     profileIndex += 1
