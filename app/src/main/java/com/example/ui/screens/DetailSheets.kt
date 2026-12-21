@@ -64,6 +64,7 @@ import coil.compose.AsyncImage
 import com.example.data.model.BrandSanitizer
 import com.example.data.model.CastMember
 import com.example.data.model.DubOption
+import com.example.data.model.EpisodeInfo
 import com.example.data.model.MediaDetail
 import com.example.data.model.MediaItem
 import com.example.data.model.SeasonInfo
@@ -441,13 +442,31 @@ internal fun DownloadQualitySheet(
     isMovie: Boolean,
     season: Int,
     episode: Int,
+    episodes: List<EpisodeInfo> = emptyList(),
+    defaultSelectAll: Boolean = false,
+    isTvDevice: Boolean = false,
     isStreamLoading: Boolean,
     downloadableStreams: List<StreamOption>,
-    onDownloadStream: (StreamOption) -> Unit,
+    onDownloadStream: (StreamOption, Boolean) -> Unit,
+    onDownloadSelectedEpisodes: (Set<Int>, String, Boolean) -> Unit = { _, _, _ -> },
     onRetryStream: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var saveToGallery by remember(isTvDevice) { mutableStateOf(!isTvDevice) }
+    val showEpisodePicker = !isMovie && episodes.size > 1
+    var selectedEpisodes by remember(episodes, episode, defaultSelectAll) {
+        mutableStateOf(
+            if (showEpisodePicker && defaultSelectAll) {
+                episodes.map { it.episode }.toSet()
+            } else {
+                setOf(episode)
+            }
+        )
+    }
+    val allSelected = showEpisodePicker && selectedEpisodes.size == episodes.size
+    val isBatchMode = showEpisodePicker && (selectedEpisodes.size > 1 || (selectedEpisodes.size == 1 && !selectedEpisodes.contains(episode)))
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -466,7 +485,11 @@ internal fun DownloadQualitySheet(
                 color = TextPrimary
             )
             Spacer(modifier = Modifier.height(2.dp))
-            val epLabel = if (isMovie) "Full Movie" else "Season $season • Episode $episode"
+            val epLabel = when {
+                isMovie -> "Full Movie"
+                isBatchMode -> "Season $season • ${selectedEpisodes.size} episode(s) selected"
+                else -> "Season $season • Episode $episode"
+            }
             Text(
                 text = "$title ($epLabel)",
                 style = MaterialTheme.typography.bodySmall,
@@ -475,10 +498,127 @@ internal fun DownloadQualitySheet(
                 overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Save Location toggle: Phone + App vs In App only
+            if (!isTvDevice) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Save to:",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = TextSecondary
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (saveToGallery) PureWhite else ObsidianCard,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .border(0.8.dp, if (saveToGallery) PureWhite else ObsidianBorder, RoundedCornerShape(50))
+                            .clickable { saveToGallery = true }
+                    ) {
+                        Text(
+                            text = "Phone + App",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (saveToGallery) OnPureWhite else TextSecondary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (!saveToGallery) PureWhite else ObsidianCard,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .border(0.8.dp, if (!saveToGallery) PureWhite else ObsidianBorder, RoundedCornerShape(50))
+                            .clickable { saveToGallery = false }
+                    ) {
+                        Text(
+                            text = "In App Only",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (!saveToGallery) OnPureWhite else TextSecondary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            // Inline Episode selector + All Ep toggle for series
+            if (showEpisodePicker) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Select Episodes",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = TextSecondary
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (allSelected) PureWhite else ObsidianCard,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .border(0.8.dp, if (allSelected) PureWhite else ObsidianBorder, RoundedCornerShape(50))
+                            .clickable {
+                                selectedEpisodes = if (allSelected) {
+                                    setOf(episode)
+                                } else {
+                                    episodes.map { it.episode }.toSet()
+                                }
+                            }
+                    ) {
+                        Text(
+                            text = if (allSelected) "✓ All Ep (${episodes.size})" else "All Ep (${episodes.size})",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (allSelected) OnPureWhite else PureWhite,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    itemsIndexed(
+                        episodes,
+                        key = { _, ep -> "dl_ep_${ep.season}_${ep.episode}" }
+                    ) { _, ep ->
+                        val picked = ep.episode in selectedEpisodes
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (picked) PureWhite else ObsidianCard,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(0.8.dp, if (picked) PureWhite else ObsidianBorder, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    selectedEpisodes = if (picked) {
+                                        (selectedEpisodes - ep.episode).ifEmpty { setOf(ep.episode) }
+                                    } else {
+                                        selectedEpisodes + ep.episode
+                                    }
+                                }
+                        ) {
+                            Text(
+                                text = String.format(java.util.Locale.US, "%02d", ep.episode),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (picked) OnPureWhite else TextPrimary,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
 
             when {
-                isStreamLoading && downloadableStreams.isEmpty() -> {
+                isStreamLoading && downloadableStreams.isEmpty() && !isBatchMode -> {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -496,7 +636,7 @@ internal fun DownloadQualitySheet(
                     }
                 }
 
-                downloadableStreams.isEmpty() -> {
+                downloadableStreams.isEmpty() && !isBatchMode -> {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = ObsidianCard,
@@ -541,6 +681,57 @@ internal fun DownloadQualitySheet(
                     }
                 }
 
+                isBatchMode -> {
+                    val batchQualities = listOf("1080p", "720p", "480p", "Auto")
+                    batchQualities.forEach { q ->
+                        val desc = when (q) {
+                            "1080p" -> "Full HD • Best quality"
+                            "720p" -> "HD • Recommended"
+                            "480p" -> "Balanced • Data saver"
+                            else -> "Best available per episode"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = ObsidianCard,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .border(0.9.dp, GlassSoftRim, RoundedCornerShape(14.dp))
+                                .tvFocusHighlight(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    onDismiss()
+                                    onDownloadSelectedEpisodes(selectedEpisodes, q, saveToGallery)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Download ${selectedEpisodes.size} ep • $q",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = desc,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                                Icon(
+                                    imageVector = CinedorIcons.Download,
+                                    contentDescription = "Download selected episodes",
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                }
+
                 else -> {
                     downloadableStreams.forEach { opt ->
                         val qualityTag = when {
@@ -561,7 +752,7 @@ internal fun DownloadQualitySheet(
                                 .tvFocusHighlight(RoundedCornerShape(14.dp))
                                 .clickable {
                                     onDismiss()
-                                    onDownloadStream(opt)
+                                    onDownloadStream(opt, saveToGallery)
                                 }
                                 .testTag("download_quality_${opt.quality}")
                         ) {

@@ -2428,26 +2428,26 @@ fun CinePulseVideoPlayer(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(
-                            start = 18.dp,
-                            end = 18.dp,
+                            start = 14.dp,
+                            end = 14.dp,
                             bottom = when {
-                                playerControlsShown && isFullscreen && isTvDevice -> 114.dp
-                                playerControlsShown && isFullscreen -> 92.dp
-                                playerControlsShown -> 78.dp
-                                isFullscreen && isTvDevice -> 44.dp
-                                isFullscreen -> 28.dp
-                                else -> 16.dp
+                                playerControlsShown && isFullscreen && isTvDevice -> 86.dp
+                                playerControlsShown && isFullscreen -> 62.dp
+                                playerControlsShown -> 52.dp
+                                isFullscreen && isTvDevice -> 16.dp
+                                isFullscreen -> 6.dp
+                                else -> 4.dp
                             }
                         )
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (subtitlePillBg) Color(0xDF000000) else Color.Transparent)
-                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(if (subtitlePillBg) Color(0xCC000000) else Color.Transparent)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = activeExternalSubText,
                         style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = (14.5f * activeSubtitleScale).sp,
-                            lineHeight = (19.5f * activeSubtitleScale).sp,
+                            fontSize = (11.5f * activeSubtitleScale).sp,
+                            lineHeight = (15.0f * activeSubtitleScale).sp,
                             fontWeight = FontWeight.SemiBold
                         ),
                         color = subTextColor,
@@ -2463,12 +2463,12 @@ fun CinePulseVideoPlayer(
                         .align(Alignment.BottomCenter)
                         .padding(
                             bottom = when {
-                                playerControlsShown && isFullscreen && isTvDevice -> 114.dp
-                                playerControlsShown && isFullscreen -> 92.dp
-                                playerControlsShown -> 78.dp
-                                isFullscreen && isTvDevice -> 48.dp
-                                isFullscreen -> 32.dp
-                                else -> 16.dp
+                                playerControlsShown && isFullscreen && isTvDevice -> 86.dp
+                                playerControlsShown && isFullscreen -> 62.dp
+                                playerControlsShown -> 52.dp
+                                isFullscreen && isTvDevice -> 16.dp
+                                isFullscreen -> 6.dp
+                                else -> 4.dp
                             }
                         )
                 )

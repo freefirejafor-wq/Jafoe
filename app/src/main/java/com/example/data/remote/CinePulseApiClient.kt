@@ -980,10 +980,10 @@ class CinePulseApiClient(
         )
 
         val collected = mutableListOf<com.example.data.model.HomeSection>()
-        for (batch in specs.chunked(2)) {
+        for (batch in specs.chunked(4)) {
             val batchJobs = batch.map { spec ->
                 async {
-                    val list = withTimeoutOrNull(3200L) { spec.fetcher() }.orEmpty()
+                    val list = withTimeoutOrNull(2600L) { spec.fetcher() }.orEmpty()
                         .distinctBy { it.title.lowercase().trim() }
                     if (list.size >= 3) {
                         com.example.data.model.HomeSection(

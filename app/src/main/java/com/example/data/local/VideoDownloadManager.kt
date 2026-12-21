@@ -58,6 +58,7 @@ class VideoDownloadManager(
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val activeCalls = ConcurrentHashMap<String, Call>()
     private val pausedIds = ConcurrentHashMap.newKeySet<String>()
+    private val saveToGalleryPrefs = ConcurrentHashMap<String, Boolean>()
     private val concurrencySemaphore = Semaphore(permits = MAX_CONCURRENT_DOWNLOADS)
 
     private fun refreshForegroundService(latestTitle: String, progressPct: Int = -1, detail: String = "") {
@@ -231,7 +232,8 @@ class VideoDownloadManager(
         isMovie: Boolean,
         season: Int,
         episode: Int,
-        wifiOnly: Boolean = false
+        wifiOnly: Boolean = false,
+        saveToGallery: Boolean = true
     ): Result<String> {
         val cleanUrl = stream.url.trim()
         if (!cleanUrl.startsWith("http://", ignoreCase = true) &&
@@ -284,6 +286,7 @@ class VideoDownloadManager(
         )
 
         pausedIds.remove(downloadId)
+        saveToGalleryPrefs[downloadId] = saveToGallery
         launchDownloadJob(initialRecord, stream.headers, resetPartIfStreamChanged = true)
         refreshForegroundService(initialRecord.title, progressPct = 0, detail = "Preparing download…")
         return Result.success(downloadId)
@@ -591,9 +594,11 @@ class VideoDownloadManager(
 
                                 val finalSize = finalFile.length().coerceAtLeast(downloaded)
                                 val isTv = runCatching { appContext.isAndroidTvDevice() }.getOrDefault(false)
-                                // Auto-export to phone Gallery (Movies/CineNova) up to 4GB when free space allows
+                                val wantsGalleryExport = saveToGalleryPrefs.remove(record.id) ?: !isTv
+                                // Export to phone Gallery (Movies/CineNova) only when user selected Phone + App
                                 val freeBytesAfterDl = getAvailableDeviceBytes()
-                                val canDuplicateToGallery = !isTv &&
+                                val canDuplicateToGallery = wantsGalleryExport &&
+                                    !isTv &&
                                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
                                     finalSize <= 4_096L * 1024L * 1024L &&
                                     freeBytesAfterDl > finalSize + MIN_FREE_BYTES

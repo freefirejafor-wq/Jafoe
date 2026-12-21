@@ -58,14 +58,14 @@ fun MovieDialogueBanglaOverlay(
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = banglaText,
                         style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = if (isFullscreen) 17.sp else 14.5.sp,
-                            lineHeight = if (isFullscreen) 22.sp else 19.sp
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = if (isFullscreen) 12.5.sp else 11.sp,
+                            lineHeight = if (isFullscreen) 16.sp else 14.5.sp
                         ),
                         color = Color.White,
                         textAlign = TextAlign.Center
@@ -73,7 +73,7 @@ fun MovieDialogueBanglaOverlay(
                     if (sourceText.isNotBlank() && sourceText != banglaText) {
                         Text(
                             text = sourceText,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                             color = TextSecondary,
                             textAlign = TextAlign.Center,
                             maxLines = 1
