@@ -133,7 +133,9 @@ fun DetailPlayerScreen(
     onTranslateToLanguage: (com.example.data.remote.SubtitleTargetLanguage) -> Unit = {},
     onTranslateMovieToBangla: () -> Unit = {},
     onSelectDub: (DubOption) -> Unit = {},
-    onDownloadStream: (StreamOption) -> Unit = {},
+    onPostComment: (String) -> Unit = {},
+    onDownloadStream: (StreamOption, Boolean) -> Unit = { _, _ -> },
+    onDownloadSelectedEpisodes: (Set<Int>, String, Boolean) -> Unit = { _, _, _ -> },
     onDownloadAllEpisodes: () -> Unit = {},
     onPlayOffline: (DownloadedMediaItem) -> Unit = {},
     onViewDownloads: () -> Unit = {},
@@ -173,6 +175,7 @@ fun DetailPlayerScreen(
     var sportsChannelDropdownExpanded by remember(activeItemKey) { mutableStateOf(false) }
     var seasonSheetVisible by remember(activeItemKey) { mutableStateOf(false) }
     var downloadSheetVisible by remember(activeItemKey) { mutableStateOf(false) }
+    var downloadSheetSelectAll by remember(activeItemKey) { mutableStateOf(false) }
     var addSubtitleDialogVisible by remember(activeItemKey) { mutableStateOf(false) }
     var selectedBottomTab by remember(activeItemKey) { mutableIntStateOf(0) }
     var streamDialogueTranslateEnabled by rememberSaveable { mutableStateOf(false) }
@@ -579,7 +582,10 @@ fun DetailPlayerScreen(
                                     onPlayOffline(currentDownloadRecord)
                                 }
                                 isActive -> onViewDownloads()
-                                else -> downloadSheetVisible = true
+                                else -> {
+                                    downloadSheetSelectAll = false
+                                    downloadSheetVisible = true
+                                }
                             }
                         },
                         onViewDownloads = onViewDownloads,
@@ -623,7 +629,10 @@ fun DetailPlayerScreen(
                             onTranslateMovieToBangla()
                         },
                         onOpenAddSubtitle = { addSubtitleDialogVisible = true },
-                        onDownloadAllEpisodes = onDownloadAllEpisodes
+                        onDownloadAllEpisodes = {
+                            downloadSheetSelectAll = true
+                            downloadSheetVisible = true
+                        }
                     )
                 }
 
@@ -657,7 +666,8 @@ fun DetailPlayerScreen(
                             DetailBottomTabsHeader(
                                 selectedBottomTab = selectedBottomTab,
                                 totalCommentCount = maxOf(loadedDetail.totalCommentsCount, loadedDetail.comments.size),
-                                onSelectTab = { selectedBottomTab = it }
+                                onSelectTab = { selectedBottomTab = it },
+                                onPostComment = onPostComment
                             )
                         }
 
@@ -734,7 +744,10 @@ fun DetailPlayerScreen(
                                 isPlayingOfflineNow -> onViewDownloads()
                                 floatingIsCompleted && currentDownloadRecord != null -> onPlayOffline(currentDownloadRecord)
                                 floatingIsDownloading -> onViewDownloads()
-                                else -> downloadSheetVisible = true
+                                else -> {
+                                    downloadSheetSelectAll = false
+                                    downloadSheetVisible = true
+                                }
                             }
                         },
                         modifier = Modifier.align(Alignment.BottomCenter)
@@ -798,16 +811,26 @@ fun DetailPlayerScreen(
     }
 
     if (downloadSheetVisible) {
+        val dlDetail = (state.detailState as? UiState.Success)?.data
+        val dlSeason = dlDetail?.seasons?.firstOrNull { it.seasonNumber == state.selectedSeason }
+            ?: dlDetail?.seasons?.firstOrNull()
         DownloadQualitySheet(
             title = item.title,
             isMovie = state.isMovie,
             season = state.selectedSeason,
             episode = state.selectedEpisode,
+            episodes = dlSeason?.episodes.orEmpty(),
+            defaultSelectAll = downloadSheetSelectAll,
+            isTvDevice = isTvDevice,
             isStreamLoading = state.isStreamLoading,
             downloadableStreams = downloadableStreams,
             onDownloadStream = onDownloadStream,
+            onDownloadSelectedEpisodes = onDownloadSelectedEpisodes,
             onRetryStream = onRetryStream,
-            onDismiss = { downloadSheetVisible = false }
+            onDismiss = {
+                downloadSheetVisible = false
+                downloadSheetSelectAll = false
+            }
         )
     }
 

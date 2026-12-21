@@ -526,10 +526,10 @@ class CinePulseViewModel(
                             }
                         }
                     }
-                    // Load extra curated shelves gently AFTER visible hero & posters finish loading, batched to avoid scroll jank
+                    // Load extra curated shelves quickly right after primary feed renders
                     curatedShelvesJob?.cancel()
                     curatedShelvesJob = viewModelScope.launch {
-                        delay(800L)
+                        delay(120L)
                         val streamed = mutableListOf<com.example.data.model.HomeSection>()
                         var lastEmitMs = 0L
                         runCatching {
@@ -540,7 +540,7 @@ class CinePulseViewModel(
                                 onShelfReady = { shelf ->
                                     streamed.add(shelf)
                                     val nowMs = System.currentTimeMillis()
-                                    if (streamed.size == 1 || nowMs - lastEmitMs >= 650L) {
+                                    if (streamed.size == 1 || nowMs - lastEmitMs >= 450L) {
                                         lastEmitMs = nowMs
                                         val snapshot = streamed.toList()
                                         _homeState.update { cur -> cur.copy(curatedShelves = snapshot) }
@@ -556,7 +556,7 @@ class CinePulseViewModel(
                     // Pre-warm top Hero Banner item streams + CDN DNS silently after feed renders so tapping Play starts instantly
                     val heroCandidate = feed.banners.firstOrNull() ?: feed.trendingItems.firstOrNull()
                     if (heroCandidate != null) {
-                        schedulePrewarmMediaItem(heroCandidate, initialDelayMs = 1_400L)
+                        schedulePrewarmMediaItem(heroCandidate, initialDelayMs = 450L)
                     }
                     updatesJob.join()
                     mlbdSupplementJob.join()
@@ -3015,7 +3015,34 @@ class CinePulseViewModel(
         }
     }
 
-    fun startOfflineDownload(stream: StreamOption) {
+    fun postComment(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val newComment = com.example.data.model.CommentItem(
+            id = "local_${System.currentTimeMillis()}",
+            author = "You",
+            avatarUrl = "",
+            text = trimmed,
+            timeText = "Just now",
+            likes = 0,
+            likesText = ""
+        )
+        _detailState.update { st ->
+            val cur = (st.detailState as? UiState.Success)?.data ?: return@update st
+            val updatedComments = listOf(newComment) + cur.comments
+            st.copy(
+                detailState = UiState.Success(
+                    cur.copy(
+                        comments = updatedComments,
+                        totalCommentsCount = maxOf(cur.totalCommentsCount + 1, updatedComments.size)
+                    )
+                )
+            )
+        }
+        emitToast("Comment posted")
+    }
+
+    fun startOfflineDownload(stream: StreamOption, saveToGallery: Boolean = true) {
         val current = _detailState.value
         val item = current.selectedItem ?: return
         val result = downloadManager.startDownload(
@@ -3024,33 +3051,53 @@ class CinePulseViewModel(
             isMovie = current.isMovie,
             season = current.selectedSeason,
             episode = current.selectedEpisode,
-            wifiOnly = preferences.value.wifiOnlyDownloads
+            wifiOnly = preferences.value.wifiOnlyDownloads,
+            saveToGallery = saveToGallery
         )
         result.onSuccess {
             CineNovaAnalytics.logDownloadStarted(item.title, stream.quality)
             val epTag = if (!current.isMovie) " (S${current.selectedSeason} E${current.selectedEpisode})" else ""
-            emitToast("Downloading \"${item.title}\"$epTag in ${stream.quality.ifBlank { "HD" }}")
+            val destTag = if (saveToGallery) "Phone + App" else "App Vault"
+            emitToast("Downloading \"${item.title}\"$epTag • ${stream.quality.ifBlank { "HD" }} ($destTag)")
         }.onFailure { err ->
             emitToast(err.localizedMessage ?: "Cannot download this stream")
         }
     }
 
-    fun downloadAllSeasonEpisodes() {
+    fun downloadAllSeasonEpisodes(saveToGallery: Boolean = true) {
+        val current = _detailState.value
+        val detail = (current.detailState as? UiState.Success)?.data ?: return
+        val season = detail.seasons.firstOrNull { it.seasonNumber == current.selectedSeason }
+            ?: detail.seasons.firstOrNull()
+            ?: return
+        downloadSelectedEpisodes(
+            episodeNumbers = season.episodes.map { it.episode }.toSet(),
+            preferredQuality = preferences.value.preferredQuality,
+            saveToGallery = saveToGallery
+        )
+    }
+
+    fun downloadSelectedEpisodes(
+        episodeNumbers: Set<Int>,
+        preferredQuality: String,
+        saveToGallery: Boolean = true
+    ) {
         val current = _detailState.value
         val item = current.selectedItem ?: return
         val detail = (current.detailState as? UiState.Success)?.data ?: return
         val season = detail.seasons.firstOrNull { it.seasonNumber == current.selectedSeason }
             ?: detail.seasons.firstOrNull()
             ?: return
-        val episodes = season.episodes
+        val episodes = if (episodeNumbers.isEmpty()) season.episodes
+        else season.episodes.filter { it.episode in episodeNumbers }
         if (episodes.isEmpty()) {
-            emitToast("No episodes found to download")
+            emitToast("No episodes selected to download")
             return
         }
-        val preferredQual = preferences.value.preferredQuality
         val wifiOnly = preferences.value.wifiOnlyDownloads
         val lang = preferences.value.language.code
-        emitToast("Preparing ${episodes.size} episodes for download…")
+        val destTag = if (saveToGallery) "Phone + App" else "App Vault"
+        emitToast("Preparing ${episodes.size} episode(s) → $destTag…")
 
         viewModelScope.launch(Dispatchers.IO) {
             val existingIds = downloadsState.value
@@ -3088,7 +3135,8 @@ class CinePulseViewModel(
                         !url.contains(".mpd", true)
                 }
                 val bestStream = downloadable.firstOrNull {
-                    preferredQual != "Auto" && it.quality.contains(preferredQual, ignoreCase = true)
+                    preferredQuality != "Auto" && preferredQuality.isNotBlank() &&
+                        it.quality.contains(preferredQuality, ignoreCase = true)
                 } ?: downloadable.firstOrNull()
 
                 if (bestStream != null) {
@@ -3098,7 +3146,8 @@ class CinePulseViewModel(
                         isMovie = false,
                         season = ep.season,
                         episode = ep.episode,
-                        wifiOnly = wifiOnly
+                        wifiOnly = wifiOnly,
+                        saveToGallery = saveToGallery
                     )
                     if (res.isSuccess) queuedCount++ else failedCount++
                 } else {
@@ -3107,7 +3156,7 @@ class CinePulseViewModel(
             }
 
             val summary = buildString {
-                if (queuedCount > 0) append("Queued $queuedCount episodes")
+                if (queuedCount > 0) append("Queued $queuedCount episode(s) ($destTag)")
                 if (skippedCount > 0) {
                     if (isNotEmpty()) append(" • ")
                     append("$skippedCount already saved")

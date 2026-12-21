@@ -58,7 +58,23 @@ class VideoDownloadManager(
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val activeCalls = ConcurrentHashMap<String, Call>()
     private val pausedIds = ConcurrentHashMap.newKeySet<String>()
+    private val saveToGalleryPrefs = ConcurrentHashMap<String, Boolean>()
     private val concurrencySemaphore = Semaphore(permits = MAX_CONCURRENT_DOWNLOADS)
+
+    private fun refreshForegroundService(latestTitle: String, progressPct: Int = -1, detail: String = "") {
+        val count = activeJobs.size
+        if (count > 0) {
+            BackgroundDownloadService.startOrUpdate(
+                context = appContext,
+                title = latestTitle,
+                activeCount = count,
+                progressPct = progressPct,
+                detail = detail
+            )
+        } else {
+            BackgroundDownloadService.stop(appContext)
+        }
+    }
 
     init {
         ensureDownloadNotificationChannel()
@@ -216,7 +232,8 @@ class VideoDownloadManager(
         isMovie: Boolean,
         season: Int,
         episode: Int,
-        wifiOnly: Boolean = false
+        wifiOnly: Boolean = false,
+        saveToGallery: Boolean = true
     ): Result<String> {
         val cleanUrl = stream.url.trim()
         if (!cleanUrl.startsWith("http://", ignoreCase = true) &&
@@ -269,7 +286,9 @@ class VideoDownloadManager(
         )
 
         pausedIds.remove(downloadId)
+        saveToGalleryPrefs[downloadId] = saveToGallery
         launchDownloadJob(initialRecord, stream.headers, resetPartIfStreamChanged = true)
+        refreshForegroundService(initialRecord.title, progressPct = 0, detail = "Preparing download…")
         return Result.success(downloadId)
     }
 
@@ -301,6 +320,7 @@ class VideoDownloadManager(
         pausedIds.add(downloadId)
         activeCalls.remove(downloadId)?.cancel()
         activeJobs.remove(downloadId)?.cancel()
+        if (activeJobs.isEmpty()) BackgroundDownloadService.stop(appContext)
         scope.launch {
             val existing = repository.getDownloadById(downloadId) ?: return@launch
             if (existing.status != DownloadStatus.COMPLETED) {
@@ -321,6 +341,7 @@ class VideoDownloadManager(
         cancelDownloadNotification(downloadId)
         val oldJob = activeJobs.remove(downloadId)
         oldJob?.cancel()
+        if (activeJobs.isEmpty()) BackgroundDownloadService.stop(appContext)
         scope.launch {
             runCatching { oldJob?.join() }
             val existing = repository.getDownloadById(downloadId)
@@ -341,6 +362,7 @@ class VideoDownloadManager(
         jobs.forEach { it.cancel() }
         activeJobs.clear()
         pausedIds.clear()
+        BackgroundDownloadService.stop(appContext)
         scope.launch {
             jobs.forEach { runCatching { it.join() } }
             runCatching {
@@ -424,6 +446,9 @@ class VideoDownloadManager(
 
                 for (client in clients) {
                     if (!isActive || pausedIds.contains(record.id)) return@withPermit
+                    var clientAttempt = 0
+                    while (clientAttempt < 3 && !succeeded && isActive && !pausedIds.contains(record.id)) {
+                    clientAttempt++
                     try {
                         val resumeOffset = if (partFile.exists()) partFile.length() else 0L
                         val reqBuilder = Request.Builder()
@@ -506,9 +531,12 @@ class VideoDownloadManager(
                                 finalFile.parentFile?.mkdirs()
                                 FileOutputStream(partFile, isPartial).use { out ->
                                     body.byteStream().use { input ->
-                                        val buffer = ByteArray(64 * 1024)
+                                        val buffer = ByteArray(256 * 1024)
                                         var lastDbEmitMs = System.currentTimeMillis()
                                         var lastNotifEmitMs = 0L
+                                        var lastSpeedBytes = downloaded
+                                        var lastSpeedMs = lastDbEmitMs
+                                        var currentSpeedMbps = 0.0
                                         while (isActive && !pausedIds.contains(record.id)) {
                                             val read = input.read(buffer)
                                             if (read == -1) break
@@ -524,8 +552,22 @@ class VideoDownloadManager(
                                                     totalBytes = effTotal,
                                                     status = DownloadStatus.DOWNLOADING
                                                 )
-                                                if (now - lastNotifEmitMs >= 950L) {
+                                                if (now - lastNotifEmitMs >= 900L) {
+                                                    val dt = (now - lastSpeedMs).coerceAtLeast(1L)
+                                                    currentSpeedMbps = ((downloaded - lastSpeedBytes) / 1048576.0) / (dt / 1000.0)
+                                                    lastSpeedBytes = downloaded
+                                                    lastSpeedMs = now
                                                     lastNotifEmitMs = now
+                                                    val pct = if (effTotal > 0L) ((downloaded * 100L) / effTotal).toInt().coerceIn(0, 100) else -1
+                                                    val detailTxt = String.format(
+                                                        java.util.Locale.US,
+                                                        "%d%% • %.1f / %.1f MB • %.1f MB/s",
+                                                        pct.coerceAtLeast(0),
+                                                        downloaded / 1048576.0,
+                                                        effTotal / 1048576.0,
+                                                        currentSpeedMbps.coerceAtLeast(0.0)
+                                                    )
+                                                    refreshForegroundService(record.title, pct, detailTxt)
                                                     postDownloadProgressNotification(record.id, record.title, downloaded, effTotal)
                                                 }
                                             }
@@ -552,11 +594,13 @@ class VideoDownloadManager(
 
                                 val finalSize = finalFile.length().coerceAtLeast(downloaded)
                                 val isTv = runCatching { appContext.isAndroidTvDevice() }.getOrDefault(false)
-                                // Skip auto-duplicating huge (>1.5GB) 4K files into Gallery to avoid filling phone storage; user can still export manually
+                                val wantsGalleryExport = saveToGalleryPrefs.remove(record.id) ?: !isTv
+                                // Export to phone Gallery (Movies/CineNova) only when user selected Phone + App
                                 val freeBytesAfterDl = getAvailableDeviceBytes()
-                                val canDuplicateToGallery = !isTv &&
+                                val canDuplicateToGallery = wantsGalleryExport &&
+                                    !isTv &&
                                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                                    finalSize <= 1_536L * 1024L * 1024L &&
+                                    finalSize <= 4_096L * 1024L * 1024L &&
                                     freeBytesAfterDl > finalSize + MIN_FREE_BYTES
                                 val savedToGallery = if (canDuplicateToGallery) {
                                     saveFileToGallery(
@@ -593,7 +637,13 @@ class VideoDownloadManager(
                     } catch (e: Exception) {
                         if (pausedIds.contains(record.id) || !isActive) return@withPermit
                         lastError = e.localizedMessage ?: "Download interrupted"
-                        Log.w(TAG, "Download attempt failed for ${record.title}: $lastError")
+                        Log.w(TAG, "Download attempt $clientAttempt failed for ${record.title}: $lastError")
+                        if (clientAttempt < 3) {
+                            kotlinx.coroutines.delay(1_200L * clientAttempt)
+                            continue
+                        }
+                    }
+                    break
                     }
 
                     if (succeeded) break
@@ -613,9 +663,11 @@ class VideoDownloadManager(
                 }
             }
             activeJobs.remove(record.id)
+            if (activeJobs.isEmpty()) BackgroundDownloadService.stop(appContext)
         }
 
         activeJobs[record.id] = job
+        refreshForegroundService(record.title, progressPct = 0, detail = "Queued in background…")
     }
 
     /**
@@ -710,7 +762,7 @@ class VideoDownloadManager(
     private companion object {
         const val TAG = "VideoDownloadMgr"
         const val DOWNLOAD_CHANNEL_ID = "cinenova_downloads"
-        const val MAX_CONCURRENT_DOWNLOADS = 2
+        const val MAX_CONCURRENT_DOWNLOADS = 3
         const val MIN_FREE_BYTES = 50L * 1024L * 1024L
     }
 }

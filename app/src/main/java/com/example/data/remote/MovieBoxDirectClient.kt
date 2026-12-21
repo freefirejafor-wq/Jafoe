@@ -189,6 +189,41 @@ class MovieBoxDirectClient {
     @Volatile
     private var sessionBearerToken: String = ""
 
+    @Volatile
+    private var playV2Required: Boolean = false
+
+    private fun randomBdIp(): String {
+        val prefixes = listOf("103.106", "103.120", "103.145", "118.179", "27.147", "202.4", "103.242", "103.60")
+        val p = prefixes.random()
+        val c = kotlin.random.Random.nextInt(1, 254)
+        val d = kotlin.random.Random.nextInt(2, 254)
+        return "$p.$c.$d"
+    }
+
+    private fun randomInIp(): String {
+        val prefixes = listOf("103.21", "106.51", "49.36", "117.200", "122.161")
+        val p = prefixes.random()
+        val c = kotlin.random.Random.nextInt(1, 254)
+        val d = kotlin.random.Random.nextInt(2, 254)
+        return "$p.$c.$d"
+    }
+
+    /**
+     * BD-Safe region resolver:
+     *  - Bangladesh (Asia/Dhaka or locale BD) or unknown -> locked "BD" with rotating BD IP (avoids shared LIMIT_EXCEED!)
+     *  - India (Asia/Kolkata/Calcutta or locale IN) -> "IN" with rotating IN IP
+     *  - All other countries (SG, US, UK, UAE, MY, etc.) -> "GLOBAL" using real IP + device timezone
+     */
+    private fun resolveClientGeo(): Pair<String, String?> {
+        val tz = runCatching { java.util.TimeZone.getDefault().id }.getOrDefault("Asia/Dhaka")
+        val country = runCatching { java.util.Locale.getDefault().country.uppercase() }.getOrDefault("BD")
+        return when {
+            tz.equals("Asia/Dhaka", ignoreCase = true) || country == "BD" -> "Asia/Dhaka" to randomBdIp()
+            tz.equals("Asia/Kolkata", ignoreCase = true) || tz.equals("Asia/Calcutta", ignoreCase = true) || country == "IN" -> "Asia/Kolkata" to randomInIp()
+            else -> tz.ifBlank { "UTC" } to null
+        }
+    }
+
     private val probedSeasonsCache = ConcurrentHashMap<String, List<SeasonInfo>>()
     private val dubsCache = ConcurrentHashMap<String, List<DubOption>>()
 
@@ -234,8 +269,8 @@ class MovieBoxDirectClient {
                             .header("X-No-High-Risk-Restrict", "1")
                             .header("X-Request-Lang", lang.ifBlank { "en" })
                             .header("X-Client-Token", generateClientToken())
-                            .header("X-Forwarded-For", "103.106.238.10")
-                            .header("X-Real-IP", "103.106.238.10")
+                            .header("X-Forwarded-For", randomBdIp())
+                            .header("X-Real-IP", randomBdIp())
                             .get()
                             .build()
                         httpClient.newCall(req).execute().use { res ->
@@ -318,6 +353,7 @@ class MovieBoxDirectClient {
                 if (v.isNotBlank()) urlBuilder.addQueryParameter(k, v)
             }
 
+            val (clientTz, clientGeoIp) = resolveClientGeo()
             val reqBuilder = Request.Builder()
                 .url(urlBuilder.build())
                 .header("User-Agent", CHROME_USER_AGENT)
@@ -329,7 +365,7 @@ class MovieBoxDirectClient {
                         "${u.scheme}://${u.host}"
                     }.getOrDefault("https://moviebox01.com")
                 } else "https://moviebox01.com")
-                .header("X-Client-Info", """{"timezone":"Asia/Dhaka"}""")
+                .header("X-Client-Info", """{"timezone":"$clientTz"}""")
                 .header("X-Vip-Restrict", "0")
                 .header("X-No-High-Risk-Restrict", "1")
                 .header("X-Request-Lang", lang.ifBlank { "en" })
@@ -341,10 +377,10 @@ class MovieBoxDirectClient {
                 reqBuilder.header("X-Client-Token", generateClientToken())
             }
 
-            if (!useRealIp) {
+            if (!useRealIp && clientGeoIp != null) {
                 reqBuilder
-                    .header("X-Forwarded-For", "103.106.238.10")
-                    .header("X-Real-IP", "103.106.238.10")
+                    .header("X-Forwarded-For", clientGeoIp)
+                    .header("X-Real-IP", clientGeoIp)
             }
 
             if (method.equals("POST", ignoreCase = true)) {
@@ -372,12 +408,21 @@ class MovieBoxDirectClient {
                             val tokenRejected = !sports &&
                                 res.code in setOf(400, 401) &&
                                 body.contains("invalid token", ignoreCase = true)
+                            val limitExceeded = !sports &&
+                                res.code == 400 &&
+                                body.contains("LIMIT_EXCEED", ignoreCase = true)
                             if (tokenRejected && !retriedTokenRefresh) {
                                 retriedTokenRefresh = true
                                 sessionBearerToken = ""
                                 shouldRetryWithFreshToken = true
+                            } else if (limitExceeded && attempt < 2) {
+                                // Shared/NAT IP hit daily download quota — rotate immediately on retry
+                                lastError = IOException("Host $host hit LIMIT_EXCEED (rotating IP)")
                             } else {
-                                if (res.code == 404 && body.contains("TARGET_NOT_FOUND", ignoreCase = true)) {
+                                if (res.code == 403 && body.contains("PLAY_V2_REQUIRED", ignoreCase = true)) {
+                                    playV2Required = true
+                                    terminalNotFound.set(true)
+                                } else if (res.code == 404 && body.contains("TARGET_NOT_FOUND", ignoreCase = true)) {
                                     terminalNotFound.set(true)
                                 }
                                 lastError = IOException("Host $host returned HTTP ${res.code}")
@@ -903,8 +948,8 @@ class MovieBoxDirectClient {
                 if (bearer.isNotBlank()) header("Authorization", "Bearer $bearer")
                 else header("X-Client-Token", generateClientToken())
             }
-            .header("X-Forwarded-For", "103.106.238.10")
-            .header("X-Real-IP", "103.106.238.10")
+            .header("X-Forwarded-For", randomBdIp())
+            .header("X-Real-IP", randomBdIp())
             .get()
             .build()
         runCatching {
@@ -1369,20 +1414,24 @@ class MovieBoxDirectClient {
             "streamSignType" to "1"
         )
 
-        // Query /subject/play and /subject/download in parallel using verified upstream Referer: https://movie-box.co/
-        val playDeferred = async {
-            runCatching {
-                val (body, _) = mbRequest(
-                    path = "/wefeed-h5api-bff/subject/play",
-                    queryParams = queryParams,
-                    lang = lang,
-                    referer = detailReferer,
-                    useRealIp = false
-                )
-                val (raw, caps) = CinePulseJsonParser.parseStreams(body)
-                attachPlaybackHeaders(raw, subjectId, cleanPath, "https://movie-box.co/") to caps
-            }.getOrNull()
-        }
+        // Query /subject/play (skipped automatically once PLAY_V2_REQUIRED is detected) & /subject/download in parallel
+        // CRITICAL: useRealIp = true avoids MovieBox's shared-IP HTTP 400 LIMIT_EXCEED ("Too many downloads")
+        // which previously forced every MovieBox title to fall back to the 5-minute Official Trailer!
+        val playDeferred = if (!playV2Required) {
+            async {
+                runCatching {
+                    val (body, _) = mbRequest(
+                        path = "/wefeed-h5api-bff/subject/play",
+                        queryParams = queryParams,
+                        lang = lang,
+                        referer = detailReferer,
+                        useRealIp = true
+                    )
+                    val (raw, caps) = CinePulseJsonParser.parseStreams(body)
+                    attachPlaybackHeaders(raw, subjectId, cleanPath, "https://movie-box.co/") to caps
+                }.getOrNull()
+            }
+        } else null
 
         val downloadDeferred = async {
             runCatching {
@@ -1391,7 +1440,7 @@ class MovieBoxDirectClient {
                     queryParams = queryParams,
                     lang = lang,
                     referer = detailReferer,
-                    useRealIp = false
+                    useRealIp = true
                 )
                 val (raw, caps) = CinePulseJsonParser.parseStreams(body)
                 attachPlaybackHeaders(
@@ -1407,7 +1456,7 @@ class MovieBoxDirectClient {
         val allCaptions = mutableListOf<CaptionTrack>()
 
         // Return immediately when /subject/play already returns HD streams; cap extra /download wait at 180ms
-        val playRes = playDeferred.await()
+        val playRes = playDeferred?.await()
         if (playRes != null) {
             allStreams.addAll(playRes.first)
             allCaptions.addAll(playRes.second)
@@ -1420,6 +1469,30 @@ class MovieBoxDirectClient {
         if (downloadRes != null) {
             allStreams.addAll(downloadRes.first)
             allCaptions.addAll(downloadRes.second)
+        }
+
+        // If real IP was rate-limited / empty, retry /subject/download with a fresh rotating BD IP!
+        if (allStreams.isEmpty()) {
+            val rotatedRes = runCatching {
+                val (body, _) = mbRequest(
+                    path = "/wefeed-h5api-bff/subject/download",
+                    queryParams = queryParams,
+                    lang = lang,
+                    referer = detailReferer,
+                    useRealIp = false
+                )
+                val (raw, caps) = CinePulseJsonParser.parseStreams(body)
+                attachPlaybackHeaders(
+                    raw.map { it.copy(label = "${it.quality} • Fast CDN") },
+                    subjectId,
+                    cleanPath,
+                    "https://movie-box.co/"
+                ) to caps
+            }.getOrNull()
+            if (rotatedRes != null) {
+                allStreams.addAll(rotatedRes.first)
+                allCaptions.addAll(rotatedRes.second)
+            }
         }
 
         val streams = allStreams.distinctBy { it.url }
@@ -1557,6 +1630,30 @@ class MovieBoxDirectClient {
             if (hasMoreBeyondPages && deduped.size >= 60) 100 else 0
         )
         return deduped to finalTotal
+    }
+
+    /** Dedicated MovieBox Bangladesh / Bengali catalog via server-side subject/filter. */
+    suspend fun fetchBanglaCatalog(page: Int = 1, perPage: Int = 24): List<MediaItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = JSONObject().apply {
+                put("page", page.coerceAtLeast(1))
+                put("perPage", perPage.coerceIn(1, 40))
+                put("channelId", 1)
+                put("country", "Bangladesh")
+                put("sort", "Hottest")
+            }
+            val (body, _) = mbRequest(
+                path = "/wefeed-h5api-bff/subject/filter",
+                method = "POST",
+                jsonBody = payload,
+                requireBearer = true
+            )
+            CinePulseJsonParser.parseMediaList(body, safeMode = true, defaultSource = "moviebox")
+                .filterNot { m ->
+                    val t = m.title.lowercase()
+                    "[hindi]" in t || "[tamil]" in t || "[malayalam]" in t
+                }
+        }.getOrDefault(emptyList())
     }
 
     suspend fun ping(): ApiStatusInfo {

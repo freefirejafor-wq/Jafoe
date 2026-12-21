@@ -194,17 +194,48 @@ fun TvHomeScreen(
         }
     }
 
+    // Exact MovieBox Home operatingList sections in live MovieBox order
+    val movieBoxHomeSections = remember(successFeed?.sections) {
+        successFeed?.sections.orEmpty()
+            .filter { sec ->
+                !sec.isUpcoming &&
+                    sec.items.size >= 3 &&
+                    !sec.id.startsWith("yt_") &&
+                    !sec.id.startsWith("movielinkbd:") &&
+                    !sec.id.startsWith("hdhub4u:") &&
+                    sec.items.firstOrNull()?.source.equals("moviebox", ignoreCase = true)
+            }
+            .distinctBy { it.title.lowercase().trim() }
+    }
+
+    val extraServerSections = remember(successFeed?.sections, movieBoxHomeSections) {
+        val mbTitles = movieBoxHomeSections.map { it.title.lowercase().trim() }.toSet()
+        successFeed?.sections.orEmpty()
+            .filter { sec ->
+                !sec.isUpcoming &&
+                    sec.items.size >= 3 &&
+                    !sec.id.startsWith("yt_") &&
+                    sec.title.lowercase().trim() !in mbTitles &&
+                    (sec.id.startsWith("movielinkbd:") || sec.id.startsWith("hdhub4u:") ||
+                        !sec.items.firstOrNull()?.source.equals("moviebox", ignoreCase = true))
+            }
+            .distinctBy { it.title.lowercase().trim() }
+    }
+
     val heroBanners = remember(successFeed, homeState.updates24h, remoteConfig?.pinnedHeroItems, heroPool) {
         val pinned = remoteConfig?.pinnedHeroItems.orEmpty()
-        val rest = (successFeed?.banners.orEmpty() + homeState.updates24h + heroPool)
+        val pinnedKeys = pinned.map { it.canonicalDedupeKey() }.toSet()
+        // Keep exact MovieBox Home banner order first (after admin pinned picks)
+        val mbBanners = successFeed?.banners.orEmpty()
             .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) && !MainstreamRegionFilter.isForeignOrNicheSpam(it) }
             .filter { it.backdropUrl.isNotBlank() || it.posterUrl.isNotBlank() }
             .distinctBy { it.canonicalDedupeKey() }
-            .sortedWith(
-                compareByDescending<MediaItem> { it.backdropUrl.isNotBlank() }
-                    .thenByDescending { it.releaseDateSortKey() }
-            )
-        (pinned + rest).distinctBy { it.canonicalDedupeKey() }.take(8)
+        val fallbackPool = (homeState.updates24h + heroPool)
+            .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) && !MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+            .filter { it.backdropUrl.isNotBlank() || it.posterUrl.isNotBlank() }
+            .filterNot { it.canonicalDedupeKey() in pinnedKeys }
+            .distinctBy { it.canonicalDedupeKey() }
+        (pinned + mbBanners + fallbackPool).distinctBy { it.canonicalDedupeKey() }.take(10)
     }
 
     // Row 1: Latest Releases (strictly clean HD & OTT releases — hall/CAM prints separated into Hall Released row)
@@ -328,19 +359,22 @@ fun TvHomeScreen(
         }).deduplicateByCanonicalTitle().take(16)
     }
 
-    val curatedSections = remember(homeState.curatedShelves) {
+    val curatedSections = remember(homeState.curatedShelves, movieBoxHomeSections) {
+        val mbLowerTitles = movieBoxHomeSections.map { it.title.lowercase().trim() }.toSet()
         // TV Home uses only curated cinema shelves (no raw server dumps or YouTube Natok/Songs rows).
         homeState.curatedShelves
             .filterNot {
                 it.id == "curated_new_2026" || it.id == "curated_anime" ||
                     it.id == "curated_kdrama" || it.id == "curated_4k_uhd" ||
                     it.id == "curated_music" || it.id == "yt_music_songs" ||
-                    it.id == "yt_bangla_natok" || it.isUpcoming
+                    it.id == "yt_bangla_natok" || it.isUpcoming ||
+                    it.title.lowercase().trim() in mbLowerTitles ||
+                    (mbLowerTitles.any { t -> t.contains("bollywood") } && it.id == "curated_bollywood")
             }
             .filter { it.items.size >= 3 }
             .distinctBy { it.id }
             .distinctBy { it.title.lowercase().trim() }
-            .take(6)
+            .take(5)
     }
 
     val discoverItems = remember(homeState.discoverMoreItems) {
@@ -772,24 +806,7 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            // ROW 1: Latest Releases (clean HD & OTT 2026 releases only)
-                            if (newReleases.isNotEmpty()) {
-                                item(key = "tv_new_releases_shelf", contentType = "tv_poster_shelf") {
-                                    TvPosterShelf(
-                                        title = "Latest Releases",
-                                        subtitle = "Fresh 2026 HD & OTT releases",
-                                        keyPrefix = "tv_new",
-                                        items = newReleases,
-                                        onOpenMedia = onOpenMedia,
-                                        onItemFocused = onFocusMedia,
-                                        onSeeAll = {
-                                            onOpenSection("Latest Releases", "genre:new2026", newReleases)
-                                        }
-                                    )
-                                }
-                            }
-
-                            // ROW 2: Continue Watching
+                            // ROW 1: Continue Watching
                             if (history.isNotEmpty()) {
                                 item(key = "tv_continue_watching", contentType = "tv_continue_watching") {
                                     TvContinueWatchingRow(
@@ -800,32 +817,87 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            // ROW 3: K-Movies & Series
-                            if (kMoviesAndSeries.isNotEmpty()) {
-                                item(key = "tv_k_movies_series_shelf", contentType = "tv_poster_shelf") {
-                                    TvPosterShelf(
-                                        title = "K-Movies & Series",
-                                        subtitle = "Korean blockbusters, K-Dramas & series",
-                                        keyPrefix = "tv_kmovies",
-                                        items = kMoviesAndSeries,
+                            // MovieBox Home exact content & category order (existing TV design unchanged!)
+                            if (movieBoxHomeSections.isNotEmpty()) {
+                                movieBoxHomeSections.forEachIndexed { index, section ->
+                                    item(key = "tv_mb_home_${section.id}_$index", contentType = "tv_poster_shelf") {
+                                        TvPosterShelf(
+                                            title = section.title,
+                                            keyPrefix = "tv_mb_${section.id}",
+                                            items = section.items.take(20),
+                                            onOpenMedia = onOpenMedia,
+                                            onItemFocused = onFocusMedia,
+                                            ranked = section.isRanked,
+                                            onSeeAll = {
+                                                onOpenSection(section.title, section.categoryPath, section.items)
+                                            }
+                                        )
+                                    }
+                                }
+                            } else {
+                                if (newReleases.isNotEmpty()) {
+                                    item(key = "tv_new_releases_shelf", contentType = "tv_poster_shelf") {
+                                        TvPosterShelf(
+                                            title = "Latest Releases",
+                                            subtitle = "Fresh 2026 HD & OTT releases",
+                                            keyPrefix = "tv_new",
+                                            items = newReleases,
+                                            onOpenMedia = onOpenMedia,
+                                            onItemFocused = onFocusMedia,
+                                            onSeeAll = {
+                                                onOpenSection("Latest Releases", "genre:new2026", newReleases)
+                                            }
+                                        )
+                                    }
+                                }
+
+                                if (kMoviesAndSeries.isNotEmpty()) {
+                                    item(key = "tv_k_movies_series_shelf", contentType = "tv_poster_shelf") {
+                                        TvPosterShelf(
+                                            title = "K-Movies & Series",
+                                            subtitle = "Korean blockbusters, K-Dramas & series",
+                                            keyPrefix = "tv_kmovies",
+                                            items = kMoviesAndSeries,
+                                            onOpenMedia = onOpenMedia,
+                                            onItemFocused = onFocusMedia,
+                                            onSeeAll = {
+                                                onOpenSection("K-Movies & Series", "genre:kdrama", kMoviesAndSeries)
+                                            }
+                                        )
+                                    }
+                                }
+
+                                if (hallReleasedItems.isNotEmpty()) {
+                                    item(key = "tv_hall_released_shelf", contentType = "tv_poster_shelf") {
+                                        TvPosterShelf(
+                                            title = "Hall Released",
+                                            subtitle = "Latest theatre & hall print releases",
+                                            keyPrefix = "tv_hall",
+                                            items = hallReleasedItems,
+                                            onOpenMedia = onOpenMedia,
+                                            onItemFocused = onFocusMedia,
+                                            onSeeAll = {
+                                                onOpenSection("Hall Released", "", hallReleasedItems)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Coming Soon right after MovieBox rows
+                            if (feed.upcomingItems.isNotEmpty()) {
+                                item(key = "tv_mb_upcoming_shelf") {
+                                    TvUpcomingShelf(
+                                        items = feed.upcomingItems.take(12),
+                                        reminderIds = reminderIds,
+                                        onToggleReminder = onToggleReminder,
                                         onOpenMedia = onOpenMedia,
-                                        onItemFocused = onFocusMedia,
-                                        onSeeAll = {
-                                            onOpenSection("K-Movies & Series", "genre:kdrama", kMoviesAndSeries)
-                                        }
+                                        onSeeAll = { onSelectTab("Upcoming") }
                                     )
                                 }
                             }
 
-                            // ROW 4: Browse by OTT Platforms (all 20 MovieBox + MovieLinkBD OTTs)
-                            item(key = "tv_ott_platforms_shelf", contentType = "tv_ott_shelf") {
-                                OttPlatformsShelf(
-                                    isTvDevice = true,
-                                    onSelectPlatform = onOpenPlatform
-                                )
-                            }
-
-                            // ROW 5: 4K Ultra HD (promoted right after OTT)
+                            // Extra CineNova Bonus Shelves (4K, OTT, MovieLinkBD/HDHub4u) AFTER MovieBox content
                             if (ultraHd4kItems.isNotEmpty()) {
                                 item(key = "tv_4k_uhd_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
@@ -842,18 +914,23 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            // ROW 6: Hall Released (dedicated theatre / CAM / HDTS / HDTC hall-print releases)
-                            if (hallReleasedItems.isNotEmpty()) {
-                                item(key = "tv_hall_released_shelf", contentType = "tv_poster_shelf") {
+                            item(key = "tv_ott_platforms_shelf", contentType = "tv_ott_shelf") {
+                                OttPlatformsShelf(
+                                    isTvDevice = true,
+                                    onSelectPlatform = onOpenPlatform
+                                )
+                            }
+
+                            extraServerSections.take(4).forEachIndexed { index, section ->
+                                item(key = "tv_ext_srv_${section.id}_$index", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
-                                        title = "Hall Released",
-                                        subtitle = "Latest theatre & hall print releases",
-                                        keyPrefix = "tv_hall",
-                                        items = hallReleasedItems,
+                                        title = section.title,
+                                        keyPrefix = "tv_ext_${section.id}",
+                                        items = section.items.take(18),
                                         onOpenMedia = onOpenMedia,
                                         onItemFocused = onFocusMedia,
                                         onSeeAll = {
-                                            onOpenSection("Hall Released", "", hallReleasedItems)
+                                            onOpenSection(section.title, section.categoryPath, section.items)
                                         }
                                     )
                                 }
@@ -867,7 +944,7 @@ fun TvHomeScreen(
                                 )
                             }
 
-                            if (trendingMovies.isNotEmpty()) {
+                            if (movieBoxHomeSections.isEmpty() && trendingMovies.isNotEmpty()) {
                                 item(key = "tv_trending_movies_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
                                         title = "Trending Movies",
@@ -882,7 +959,7 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            if (recommended.isNotEmpty()) {
+                            if (movieBoxHomeSections.isEmpty() && recommended.isNotEmpty()) {
                                 item(key = "tv_recommended_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
                                         title = "Recommended For You",
@@ -898,7 +975,7 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            if (topRated.size >= 3) {
+                            if (movieBoxHomeSections.isEmpty() && topRated.size >= 3) {
                                 item(key = "tv_top_rated_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
                                         title = "Top Rated Masterpieces",
@@ -914,7 +991,7 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            if (trendingSeries.isNotEmpty()) {
+                            if (movieBoxHomeSections.isEmpty() && trendingSeries.isNotEmpty()) {
                                 item(key = "tv_trending_series_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
                                         title = "Trending Series",
@@ -929,7 +1006,7 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            if (animeItems.size >= 3) {
+                            if (movieBoxHomeSections.isEmpty() && animeItems.size >= 3) {
                                 item(key = "tv_anime_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
                                         title = "Top Anime Hits",
@@ -966,18 +1043,6 @@ fun TvHomeScreen(
                                         onSeeAll = {
                                             onOpenSection(section.title, section.categoryPath, section.items)
                                         }
-                                    )
-                                }
-                            }
-
-                            if (feed.upcomingItems.isNotEmpty()) {
-                                item(key = "tv_upcoming_shelf") {
-                                    TvUpcomingShelf(
-                                        items = feed.upcomingItems.take(12),
-                                        reminderIds = reminderIds,
-                                        onToggleReminder = onToggleReminder,
-                                        onOpenMedia = onOpenMedia,
-                                        onSeeAll = { onSelectTab("Upcoming") }
                                     )
                                 }
                             }

@@ -174,6 +174,7 @@ jobs:
           fi
 
       - name: Upload Mobile Release APK
+        continue-on-error: true
         if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') && (github.event_name != 'workflow_dispatch' || inputs.target_platform == 'all' || inputs.target_platform == 'mobile') }}
         uses: actions/upload-artifact@v4
         with:
@@ -182,6 +183,7 @@ jobs:
           retention-days: 30
 
       - name: Upload Android TV Release APK
+        continue-on-error: true
         if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') && (github.event_name != 'workflow_dispatch' || inputs.target_platform == 'all' || inputs.target_platform == 'tv') }}
         uses: actions/upload-artifact@v4
         with:
@@ -190,12 +192,37 @@ jobs:
           retention-days: 30
 
       - name: Upload Debug APKs
+        continue-on-error: true
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_type == 'debug' }}
         uses: actions/upload-artifact@v4
         with:
           name: CineNova-debug-apks
           path: CineNova-*-debug.apk
           retention-days: 30
+
+      - name: Upload Test Pre-Release APKs to Private Repo (bypasses artifact quota)
+        if: ${{ startsWith(github.ref, 'refs/heads/test/') && inputs.publish_release == false }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TEST_TAG="test-v${APP_VERSION_NAME:-1.148}"
+          FILES=()
+          [ -f "CineNova-Mobile-release.apk" ] && FILES+=("CineNova-Mobile-release.apk")
+          [ -f "CineNova-TV-release.apk" ] && FILES+=("CineNova-TV-release.apk")
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "No test APKs found"
+            exit 1
+          fi
+          if gh release view "$TEST_TAG" -R "${{ github.repository }}" > /dev/null 2>&1; then
+            gh release upload "$TEST_TAG" "${FILES[@]}" -R "${{ github.repository }}" --clobber
+          else
+            gh release create "$TEST_TAG" "${FILES[@]}" \
+              -R "${{ github.repository }}" \
+              --target "${{ github.sha }}" \
+              --title "CineNova TEST $TEST_TAG" \
+              --notes "Private test build from test/all-upgrades-v1147 (NOT pushed to main or live users)." \
+              --prerelease
+          fi
 
       - name: Publish Mobile & TV APKs to Public Releases Repo
         # Direct Main Publish Mode: pushing to main/master (or v* tags or workflow_dispatch publish_release=true)

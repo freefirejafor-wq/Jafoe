@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -37,13 +38,19 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -711,10 +718,16 @@ internal fun DetailResourcesSection(
                         )
                     }
                     if (!isYouTube) {
+                        val activeCode = state.selectedCaption?.language?.lowercase().orEmpty()
                         val ccChipLabel = when {
-                            state.isTranslatingBangla -> "CC: বাংলা হচ্ছে…"
-                            state.selectedCaption != null -> "CC: ${state.selectedCaption.label}"
-                            else -> "CC: বাংলা / Add"
+                            state.isTranslatingBangla -> "CC: …"
+                            state.selectedCaption == null -> "CC: Off"
+                            activeCode.startsWith("bn") -> "CC: বাংলা"
+                            activeCode.startsWith("en") -> "CC: EN"
+                            activeCode.startsWith("fr") -> "CC: FR"
+                            activeCode.startsWith("id") -> "CC: ID"
+                            activeCode.startsWith("ar") -> "CC: AR"
+                            else -> "CC: ${state.selectedCaption.language.uppercase().take(4).ifBlank { "ON" }}"
                         }
                         ResourceSelectorChip(
                             icon = CinedorIcons.ClosedCaption,
@@ -735,8 +748,8 @@ internal fun DetailResourcesSection(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (state.isTranslatingBangla) {
                     Row(
@@ -744,179 +757,101 @@ internal fun DetailResourcesSection(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(ObsidianCard)
-                            .border(0.75.dp, GlassHairline, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .border(0.75.dp, GlassHairline, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         CircularProgressIndicator(
                             color = PureWhite,
                             strokeWidth = 2.dp,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(12.dp)
                         )
                         Text(
-                            text = state.subtitleStatusMessage ?: "বাংলা সাবটাইটেল অনুবাদ হচ্ছে…",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = PureWhite
+                            text = state.subtitleStatusMessage ?: "Translating subtitles…",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = PureWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                } else if (!state.subtitleStatusMessage.isNullOrBlank()) {
-                    Text(
-                        text = state.subtitleStatusMessage,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
-                    )
                 }
+
+                // Clean compact subtitle selector: Off + 5 curated languages + Upload only
+                val curatedSubLangs = listOf(
+                    SubtitleTargetLanguage.BENGALI to "বাংলা",
+                    SubtitleTargetLanguage.ENGLISH to "English",
+                    SubtitleTargetLanguage.FRENCH to "Français",
+                    SubtitleTargetLanguage.INDONESIAN to "Indonesian",
+                    SubtitleTargetLanguage.ARABIC to "العربية"
+                )
+                fun findTrackForLang(lang: SubtitleTargetLanguage): CaptionTrack? =
+                    state.captions.firstOrNull { track ->
+                        val code = track.language.lowercase()
+                        val lbl = track.label.lowercase()
+                        when (lang) {
+                            SubtitleTargetLanguage.BENGALI -> code.startsWith("bn") || lbl.contains("bangla") || lbl.contains("bengali") || lbl.contains("বাংলা")
+                            SubtitleTargetLanguage.ENGLISH -> code.startsWith("en") || lbl.contains("english")
+                            SubtitleTargetLanguage.FRENCH -> code.startsWith("fr") || lbl.contains("french") || lbl.contains("français") || lbl.contains("francais")
+                            SubtitleTargetLanguage.INDONESIAN -> code.startsWith("id") || lbl.contains("indonesian") || lbl.contains("bahasa")
+                            SubtitleTargetLanguage.ARABIC -> code.startsWith("ar") || lbl.contains("arabic") || lbl.contains("العربية")
+                            else -> false
+                        }
+                    }
 
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FilterChip(
-                        selected = false,
-                        onClick = onOpenAddSubtitle,
-                        label = { Text("+ Add Subtitle", style = MaterialTheme.typography.labelMedium) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = ObsidianSurfaceVariant,
-                            labelColor = PureWhite
-                        ),
-                        modifier = Modifier.testTag("detail_add_subtitle_chip")
-                    )
-
-                    val activeTrack = state.selectedCaption
-                    if (activeTrack != null &&
-                        !BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(activeTrack) &&
-                        !state.isTranslatingBangla
-                    ) {
-                        FilterChip(
-                            selected = false,
-                            onClick = { onTranslateCaptionToBangla(activeTrack) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = CinedorIcons.Translate,
-                                    contentDescription = null,
-                                    tint = OnPureWhite,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = "বাংলা অনুবাদ করুন",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = PureWhite,
-                                labelColor = OnPureWhite
-                            ),
-                            modifier = Modifier.testTag("detail_translate_bangla_chip")
-                        )
-                    }
-
-                    FilterChip(
-                        selected = streamDialogueTranslateEnabled,
-                        onClick = onTranslateMovieToBangla,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = CinedorIcons.Translate,
-                                contentDescription = null,
-                                tint = if (streamDialogueTranslateEnabled) LiveEmerald else TextSecondary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = "সংলাপ অনুবাদ → বাংলা",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = LiveEmerald.copy(alpha = 0.18f),
-                            selectedLabelColor = LiveEmerald,
-                            containerColor = ObsidianCard,
-                            labelColor = TextSecondary
-                        ),
-                        modifier = Modifier.testTag("detail_movie_translate_bangla_chip")
-                    )
-
-                    FilterChip(
-                        selected = streamDialogueTranslateEnabled,
-                        onClick = onToggleStreamDialogueTranslate,
-                        label = {
-                            Text(
-                                text = if (streamDialogueTranslateEnabled) "অটো লাইভ বাংলা ON" else "অটো লাইভ বাংলা OFF",
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = PureWhite,
-                            selectedLabelColor = OnPureWhite,
-                            containerColor = ObsidianCard,
-                            labelColor = TextSecondary
-                        ),
-                        modifier = Modifier.testTag("detail_stream_live_bangla_chip")
-                    )
-
-                    FilterChip(
                         selected = state.selectedCaption == null,
                         onClick = { onSelectCaption(null) },
-                        label = { Text("Off", style = MaterialTheme.typography.labelMedium) },
+                        label = {
+                            Text(
+                                text = "Off",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = PureWhite,
                             selectedLabelColor = OnPureWhite,
                             containerColor = ObsidianCard,
                             labelColor = TextSecondary
                         ),
-                        modifier = Modifier.testTag("detail_subtitle_off_chip")
+                        modifier = Modifier
+                            .height(30.dp)
+                            .testTag("detail_subtitle_off_chip")
                     )
 
-                    state.captions.forEach { track ->
-                        FilterChip(
-                            selected = state.selectedCaption?.url == track.url,
-                            onClick = { onSelectCaption(track) },
-                            label = { Text(track.label, style = MaterialTheme.typography.labelMedium) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PureWhite,
-                                selectedLabelColor = OnPureWhite,
-                                containerColor = ObsidianCard,
-                                labelColor = TextSecondary
-                            )
-                        )
-                    }
-                }
+                    curatedSubLangs.forEach { (lang, chipLabel) ->
+                        val matchedTrack = findTrackForLang(lang)
+                        val isSelected = state.selectedCaption?.let { sel ->
+                            val sc = sel.language.lowercase()
+                            val sl = sel.label.lowercase()
+                            when (lang) {
+                                SubtitleTargetLanguage.BENGALI -> sc.startsWith("bn") || sl.contains("বাংলা") || sl.contains("bangla")
+                                SubtitleTargetLanguage.ENGLISH -> sc.startsWith("en") || sl.contains("english")
+                                SubtitleTargetLanguage.FRENCH -> sc.startsWith("fr") || sl.contains("french") || sl.contains("français")
+                                SubtitleTargetLanguage.INDONESIAN -> sc.startsWith("id") || sl.contains("indonesian") || sl.contains("bahasa")
+                                SubtitleTargetLanguage.ARABIC -> sc.startsWith("ar") || sl.contains("arabic") || sl.contains("العربية")
+                                else -> false
+                            }
+                        } ?: false
 
-                if (state.captions.isEmpty() && !state.isTranslatingBangla) {
-                    Text(
-                        text = "যেকোনো বিদেশি ভাষা বা এমবেডেড সাবটাইটেল বাংলা, ইংরেজি, আরবি, হিন্দিসহ যেকোনো ভাষায় অনুবাদ করুন • চাইলে + Add Subtitle দিন।",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Translate subtitles to:",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = TextSecondary
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    itemsIndexed(
-                        SubtitleTargetLanguage.entries,
-                        key = { _, lang -> "sub_lang_${lang.code}" }
-                    ) { _, lang ->
-                        val isActiveLang = state.selectedCaption?.language?.equals(lang.code, ignoreCase = true) == true
                         FilterChip(
-                            selected = isActiveLang,
-                            onClick = { onTranslateToLanguage(lang) },
+                            selected = isSelected,
                             enabled = !state.isTranslatingBangla,
+                            onClick = {
+                                if (matchedTrack != null) {
+                                    onSelectCaption(matchedTrack)
+                                } else {
+                                    onTranslateToLanguage(lang)
+                                }
+                            },
                             label = {
                                 Text(
-                                    text = lang.displayLabel,
+                                    text = chipLabel,
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
                                 )
                             },
@@ -926,9 +861,29 @@ internal fun DetailResourcesSection(
                                 containerColor = ObsidianCard,
                                 labelColor = TextPrimary
                             ),
-                            modifier = Modifier.testTag("subtitle_translate_${lang.code}")
+                            modifier = Modifier
+                                .height(30.dp)
+                                .testTag("subtitle_translate_${lang.code}")
                         )
                     }
+
+                    FilterChip(
+                        selected = false,
+                        onClick = onOpenAddSubtitle,
+                        label = {
+                            Text(
+                                text = "+ Upload",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = ObsidianSurfaceVariant,
+                            labelColor = PureWhite
+                        ),
+                        modifier = Modifier
+                            .height(30.dp)
+                            .testTag("detail_add_subtitle_chip")
+                    )
                 }
             }
         }
@@ -1217,21 +1172,29 @@ internal fun DetailResourcesSection(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DetailBottomTabsHeader(
     selectedBottomTab: Int,
     totalCommentCount: Int,
-    onSelectTab: (Int) -> Unit
+    onSelectTab: (Int) -> Unit,
+    onPostComment: (String) -> Unit = {}
 ) {
+    var postSheetOpen by remember { mutableStateOf(false) }
+    var commentDraft by remember { mutableStateOf("") }
     Spacer(modifier = Modifier.height(14.dp))
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             Column(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -1299,8 +1262,88 @@ internal fun DetailBottomTabsHeader(
                         .background(if (selectedBottomTab == 1) CinemaRed else Color.Transparent)
                 )
             }
+            }
+            if (selectedBottomTab == 1) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .tvFocusHighlight(CircleShape, PureWhite)
+                        .clickable { postSheetOpen = true }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Post comment",
+                        tint = Color(0xFF4F8EFF),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Post",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = Color(0xFF82B6FF)
+                    )
+                }
+            }
         }
         HorizontalDivider(color = GlassSoftRim)
+    }
+    if (postSheetOpen) {
+        ModalBottomSheet(
+            onDismissRequest = { postSheetOpen = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = Color(0xFF101522),
+            dragHandle = null
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Text(
+                    text = "Write a comment",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = PureWhite
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = commentDraft,
+                    onValueChange = { commentDraft = it },
+                    placeholder = { Text("Share your thoughts…", color = TextMuted) },
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 4,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = PureWhite,
+                        unfocusedTextColor = PureWhite,
+                        focusedBorderColor = Color(0xFF4F8EFF),
+                        unfocusedBorderColor = Color(0xFF2B3448),
+                        cursorColor = Color(0xFF4F8EFF)
+                    )
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Surface(
+                        onClick = {
+                            if (commentDraft.isNotBlank()) {
+                                onPostComment(commentDraft)
+                                commentDraft = ""
+                                postSheetOpen = false
+                            }
+                        },
+                        shape = CircleShape,
+                        color = Color(0xFF2B5FD1)
+                    ) {
+                        Text(
+                            text = "Post",
+                            color = PureWhite,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
     Spacer(modifier = Modifier.height(10.dp))
 }
@@ -1319,7 +1362,7 @@ internal fun FloatingDownloadCta(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = CinemaRed,
-        shadowElevation = 14.dp,
+        shadowElevation = 4.dp,
         modifier = modifier
             .padding(bottom = 16.dp)
             .clip(RoundedCornerShape(14.dp))
@@ -1594,7 +1637,7 @@ private fun PremiumActionPill(
         contentAlignment = Alignment.Center
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = if (compact) 6.dp else 8.dp),
+            modifier = Modifier.padding(horizontal = if (compact) 4.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -1602,14 +1645,14 @@ private fun PremiumActionPill(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (active) Color.Black else PureWhite,
-                modifier = Modifier.size(if (compact) 14.5.dp else 17.dp)
+                modifier = Modifier.size(if (compact) 13.5.dp else 17.dp)
             )
-            Spacer(modifier = Modifier.width(if (compact) 4.dp else 6.dp))
+            Spacer(modifier = Modifier.width(if (compact) 3.dp else 6.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = if (compact) 11.5.sp else 13.sp
+                    fontSize = if (compact) 10.5.sp else 13.sp
                 ),
                 color = if (active) Color.Black else PureWhite,
                 maxLines = 1,
