@@ -53,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -108,6 +109,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
@@ -332,6 +334,28 @@ private fun isBlockedCdnReferer(ref: String?): Boolean {
         ref.contains("moviebox.ph", ignoreCase = true)
 }
 
+/**
+ * Identifies MKV or large direct-download mirror streams (HDHub4u / R2 / FSL / Workers / PixelDrain / HubCDN)
+ * that need direct HTTP Range seeking (bypassing the 120MB disk cache) and must NOT be routed into
+ * Chromium WebView HTML5 <video> (which cannot decode MKV or raw mirror links and throws media_err_4).
+ */
+private fun isMkvOrDirectMirrorStream(url: String, format: String, streamId: String = ""): Boolean {
+    val lowerUrl = url.lowercase()
+    val pathLower = lowerUrl.substringBefore('?')
+    return format.equals("MKV", ignoreCase = true) ||
+        streamId.startsWith("hd4u_", ignoreCase = true) ||
+        pathLower.endsWith(".mkv") ||
+        lowerUrl.contains(".mkv") ||
+        pathLower.endsWith(".webm") ||
+        lowerUrl.contains("r2.cloudflarestorage.com") ||
+        lowerUrl.contains("fsl-lover") ||
+        lowerUrl.contains("fsl.gigabytes") ||
+        lowerUrl.contains("fsl.") ||
+        lowerUrl.contains("workers.dev") ||
+        lowerUrl.contains("pixeldrain") ||
+        lowerUrl.contains("hubcdn")
+}
+
 private fun buildPlaybackProfiles(stream: StreamOption): List<PlaybackProfile> {
     val trimmedUrl = stream.url.trim()
     if (stream.format.equals("YOUTUBE", ignoreCase = true) ||
@@ -388,6 +412,7 @@ private fun buildPlaybackProfiles(stream: StreamOption): List<PlaybackProfile> {
         stream.url.contains(".mpd", ignoreCase = true) ||
         stream.url.contains("/live/", ignoreCase = true)
     val isProgressiveMp4 = !isLiveOrAdaptive
+    val isDirectMirrorOrMkv = isMkvOrDirectMirrorStream(stream.url, stream.format, stream.id)
 
     val baseProfiles = buildList {
         // 1. Chrome TLS 1.2 + HTTP/1.1 + Range: bytes=0- via OkHttp (fastest & avoids Conscrypt TLS 1.3 426)
@@ -433,7 +458,9 @@ private fun buildPlaybackProfiles(stream: StreamOption): List<PlaybackProfile> {
             )
         )
         // 5. Real Chromium Blink HTML5 <video> fallback (genuine Chrome TLS/JA3/HTTP2 + Referer)
-        if (isProgressiveMp4) {
+        // Skip for MKV / large direct mirrors (HDHub4u, R2, FSL, PixelDrain, Workers) because WebView
+        // cannot decode them and only fails with cryptic media_err_4 instead of letting mirror failover run.
+        if (isProgressiveMp4 && !isDirectMirrorOrMkv) {
             add(
                 PlaybackProfile(
                     name = "Web Engine",
@@ -674,6 +701,11 @@ private fun buildConfiguredMediaItem(
                 )
             }
         }
+        stream.format.equals("MKV", ignoreCase = true) ||
+            activeProfile.url.substringBefore('?').endsWith(".mkv", ignoreCase = true) ||
+            activeProfile.url.contains(".mkv", ignoreCase = true) -> {
+            itemBuilder.setMimeType(MimeTypes.VIDEO_MATROSKA)
+        }
     }
     return itemBuilder.build()
 }
@@ -846,6 +878,9 @@ fun CinePulseVideoPlayer(
     }
     val isLowRamDevice = remember(context) { context.isLowRamHardware() }
     var preferSoftwareAudioDecoder by remember(stream.url) { mutableStateOf(false) }
+    var useTextureViewFallback by remember(stream.url) { mutableStateOf(false) }
+    var hasRenderedFirstFrame by remember(stream.url, profileIndex, retryNonce, useTextureViewFallback) { mutableStateOf(false) }
+    var blackScreenNotice by remember(stream.url) { mutableStateOf<String?>(null) }
     var isTempBoosted by remember(stream.url) { mutableStateOf(false) }
     var resizeOption by remember(isTvDevice) {
         mutableStateOf(if (isTvDevice) VideoResizeOption.ZOOM else VideoResizeOption.FIT)
@@ -876,6 +911,7 @@ fun CinePulseVideoPlayer(
         if (isWebViewMode || isYouTubeMode) {
             null
         } else {
+            lastCdnErrorDiagnostic = ""
             val isHakunaUrl = activeProfile.url.contains(".hakunaymatata.com", ignoreCase = true) ||
                 activeProfile.url.contains(".aoneroom.com", ignoreCase = true)
             val requestHeaders = LinkedHashMap<String, String>().apply {
@@ -944,7 +980,10 @@ fun CinePulseVideoPlayer(
                 !stream.format.equals("LIVE", ignoreCase = true) &&
                 !activeProfile.url.contains(".m3u8", ignoreCase = true) &&
                 !activeProfile.url.contains(".mpd", ignoreCase = true)
-            val dataSourceFactory: DataSource.Factory = if (isProgressiveRemote) {
+            val isMkvOrLargeDirect = isMkvOrDirectMirrorStream(activeProfile.url, stream.format, stream.id)
+            // Bypass the 120MB SimpleCache for MKV & large direct HDHub4u/R2/FSL/PixelDrain mirrors:
+            // CacheDataSource stalls random HTTP Range tail reads for Matroska Cues, causing 00:00 duration & broken seeking.
+            val dataSourceFactory: DataSource.Factory = if (isProgressiveRemote && !isMkvOrLargeDirect) {
                 val diskCache = Media3PlaybackCache.get(context)
                 if (diskCache != null) {
                     CacheDataSource.Factory()
@@ -958,7 +997,10 @@ fun CinePulseVideoPlayer(
                 rawDataSourceFactory
             }
 
-            val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+            val extractorsFactory = DefaultExtractorsFactory()
+                .setConstantBitrateSeekingEnabled(true)
+                .setConstantBitrateSeekingAlwaysEnabled(false)
+            val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
 
             // Stable playback buffer: quick first frame + generous cushion so quality never drops on brief network dips.
@@ -1092,14 +1134,61 @@ fun CinePulseVideoPlayer(
         }
     }
 
-    // Zero-frame startup watchdog: if a CDN POP stalls at 00:00 for >2.4s, immediately jump to next mirror/transport
+    // Zero-frame startup watchdog: if a CDN POP stalls at 00:00, jump to next mirror/transport.
+    // Give MKV / direct 4K mirrors extra time (6.5s) to fetch Matroska headers & Cues index before switching.
     LaunchedEffect(exoPlayer, profileIndex, retryNonce, isBuffering, playbackError) {
         if (exoPlayer == null || !isBuffering || playbackError != null) return@LaunchedEffect
         if (currentPositionMs > 500L || profileIndex >= profiles.lastIndex) return@LaunchedEffect
-        delay(2_400L)
+        val isSlowHeaderStream = isMkvOrDirectMirrorStream(activeProfile.url, stream.format, stream.id)
+        delay(if (isSlowHeaderStream) 6_500L else 2_400L)
         if (exoPlayer.currentPosition <= 500L && exoPlayer.playbackState == Player.STATE_BUFFERING && playbackError == null) {
             Log.w(PLAYER_TAG, "Startup stall watchdog triggered on ${activeProfile.name}; switching transport (${profileIndex + 1}/${profiles.size})")
             profileIndex += 1
+        }
+    }
+
+    // Black-screen self-healing watchdog (fixes 4K / 10-bit HEVC audio playing with black screen on phones):
+    // 1. On phones, retry once with TextureView (bypasses buggy OEM SurfaceView HDR/10-bit overlay planes)
+    // 2. If still no video frames, auto-fallback to a compatible 1080p/720p non-10bit stream.
+    LaunchedEffect(exoPlayer, isPlaying, isBuffering, hasRenderedFirstFrame, playbackError, useTextureViewFallback) {
+        if (exoPlayer == null || isWebViewMode || isYouTubeMode || playbackError != null) return@LaunchedEffect
+        if (hasRenderedFirstFrame || !isPlaying || isBuffering) return@LaunchedEffect
+        delay(3_800L)
+        if (!hasRenderedFirstFrame && playbackError == null && exoPlayer.playbackState == Player.STATE_READY && exoPlayer.isPlaying) {
+            if (!isTvDevice && !useTextureViewFallback) {
+                Log.w(PLAYER_TAG, "No video frame after 3.8s while audio playing on ${stream.label}; retrying with TextureView")
+                preservedPositionMs = exoPlayer.currentPosition.coerceAtLeast(preservedPositionMs)
+                blackScreenNotice = "Fixing blank video display..."
+                useTextureViewFallback = true
+            } else {
+                val safeFallback = streams
+                    .filter { it.url != stream.url && !it.format.equals("YOUTUBE", true) }
+                    .sortedByDescending { opt ->
+                        val is4k = HardwareCodecCapabilities.extractStreamHeight(opt) >= 2160
+                        val is10Bit = HardwareCodecCapabilities.is10BitOrHdrStream(opt)
+                        val isMp4OrHls = opt.format.equals("MP4", true) || opt.format.equals("HLS", true)
+                        (if (!is4k) 100 else 0) + (if (!is10Bit) 50 else 0) + (if (isMp4OrHls) 20 else 0)
+                    }
+                    .firstOrNull { opt ->
+                        HardwareCodecCapabilities.extractStreamHeight(opt) < HardwareCodecCapabilities.extractStreamHeight(stream) ||
+                            !HardwareCodecCapabilities.is10BitOrHdrStream(opt)
+                    }
+                if (safeFallback != null) {
+                    Log.w(PLAYER_TAG, "Persistent blank video frame; auto-switching to ${safeFallback.label}")
+                    preservedPositionMs = exoPlayer.currentPosition.coerceAtLeast(preservedPositionMs)
+                    blackScreenNotice = "4K display unsupported on this device — switched to ${safeFallback.quality.ifBlank { "HD" }}"
+                    onSelectStream(safeFallback)
+                } else if (latestOnStreamExhausted(stream, null)) {
+                    blackScreenNotice = "Switched to compatible video server"
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(blackScreenNotice) {
+        if (blackScreenNotice != null) {
+            delay(4_500L)
+            blackScreenNotice = null
         }
     }
 
@@ -1162,6 +1251,13 @@ fun CinePulseVideoPlayer(
         val listener = object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 activeAudioSessionId = audioSessionId
+            }
+
+            override fun onRenderedFirstFrame() {
+                hasRenderedFirstFrame = true
+                if (blackScreenNotice == "Fixing blank video display...") {
+                    blackScreenNotice = null
+                }
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -1773,71 +1869,77 @@ fun CinePulseVideoPlayer(
                         )
                     else -> Modifier.fillMaxSize()
                 }
-                AndroidView(
-                    factory = { ctx ->
-                        val layoutRes = if (isTvDevice) R.layout.cinedor_player_view_tv else R.layout.cinedor_player_view
-                        (LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView).apply {
-                            player = exoPlayer
-                            keepScreenOn = true
-                            useController = false
-                            isClickable = false
-                            isFocusable = false
-                            isFocusableInTouchMode = false
-                            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                            resizeMode = targetResizeMode
-                            setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                            subtitleView?.apply {
-                                setApplyEmbeddedStyles(false)
-                                setApplyEmbeddedFontSizes(false)
-                                setStyle(banglaCaptionStyle)
-                                setBottomPaddingFraction(subBottomPad)
-                                setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * activeSubtitleScale)
-                                visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
+                key(useTextureViewFallback) {
+                    AndroidView(
+                        factory = { ctx ->
+                            val layoutRes = when {
+                                isTvDevice -> R.layout.cinedor_player_view_tv
+                                useTextureViewFallback -> R.layout.cinedor_player_view_texture
+                                else -> R.layout.cinedor_player_view
                             }
-                            tag = subConfigKey
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                            playerViewRef = this
-                        }
-                    },
-                    update = { view ->
-                        if (playerViewRef !== view) {
-                            playerViewRef = view
-                        }
-                        if (view.player != exoPlayer) {
-                            view.player = exoPlayer
-                        }
-                        val wantScreenOn = isPlaying && playbackError == null
-                        if (view.keepScreenOn != wantScreenOn) {
-                            view.keepScreenOn = wantScreenOn
-                        }
-                        if (view.resizeMode != targetResizeMode) {
-                            view.resizeMode = targetResizeMode
-                            view.requestLayout()
-                            view.videoSurfaceView?.requestLayout()
-                        }
-                        if (view.tag != subConfigKey) {
-                            view.tag = subConfigKey
-                            view.subtitleView?.apply {
-                                setApplyEmbeddedStyles(false)
-                                setApplyEmbeddedFontSizes(false)
-                                setStyle(banglaCaptionStyle)
-                                setBottomPaddingFraction(subBottomPad)
-                                setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * activeSubtitleScale)
-                                visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
+                            (LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView).apply {
+                                player = exoPlayer
+                                keepScreenOn = true
+                                useController = false
+                                isClickable = false
+                                isFocusable = false
+                                isFocusableInTouchMode = false
+                                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                                resizeMode = targetResizeMode
+                                setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                                subtitleView?.apply {
+                                    setApplyEmbeddedStyles(false)
+                                    setApplyEmbeddedFontSizes(false)
+                                    setStyle(banglaCaptionStyle)
+                                    setBottomPaddingFraction(subBottomPad)
+                                    setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * activeSubtitleScale)
+                                    visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
+                                }
+                                tag = subConfigKey
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                playerViewRef = this
                             }
-                        }
-                    },
-                    onRelease = { view ->
-                        if (playerViewRef === view) {
-                            playerViewRef = null
-                        }
-                        view.player = null
-                    },
-                    modifier = videoZoomModifier
-                )
+                        },
+                        update = { view ->
+                            if (playerViewRef !== view) {
+                                playerViewRef = view
+                            }
+                            if (view.player != exoPlayer) {
+                                view.player = exoPlayer
+                            }
+                            val wantScreenOn = isPlaying && playbackError == null
+                            if (view.keepScreenOn != wantScreenOn) {
+                                view.keepScreenOn = wantScreenOn
+                            }
+                            if (view.resizeMode != targetResizeMode) {
+                                view.resizeMode = targetResizeMode
+                                view.requestLayout()
+                                view.videoSurfaceView?.requestLayout()
+                            }
+                            if (view.tag != subConfigKey) {
+                                view.tag = subConfigKey
+                                view.subtitleView?.apply {
+                                    setApplyEmbeddedStyles(false)
+                                    setApplyEmbeddedFontSizes(false)
+                                    setStyle(banglaCaptionStyle)
+                                    setBottomPaddingFraction(subBottomPad)
+                                    setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * activeSubtitleScale)
+                                    visibility = if (liveCueOverlayActive) View.GONE else View.VISIBLE
+                                }
+                            }
+                        },
+                        onRelease = { view ->
+                            if (playerViewRef === view) {
+                                playerViewRef = null
+                            }
+                            view.player = null
+                        },
+                        modifier = videoZoomModifier
+                    )
+                }
             }
         }
 
@@ -1853,6 +1955,25 @@ fun CinePulseVideoPlayer(
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = softwareDimAlpha))
             )
+        }
+
+        val noticeText = blackScreenNotice
+        if (!noticeText.isNullOrBlank() && !isInPipMode && playbackError == null) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xDC000000),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = if (isFullscreen) 18.dp else 10.dp)
+                    .border(0.75.dp, GlassHairline, CircleShape)
+            ) {
+                Text(
+                    text = noticeText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = PureWhite,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
         }
 
         var slowNetworkHint by remember(stream.url, profileIndex, retryNonce) { mutableStateOf(false) }

@@ -21,6 +21,7 @@ object HardwareCodecCapabilities {
         val maxHardwareHeight: Int,
         val maxHardwareWidth: Int,
         val supportsHevcHardware: Boolean,
+        val supportsHevcMain10Hardware: Boolean,
         val supportsVp9Hardware: Boolean,
         val supportsAv1Hardware: Boolean,
         val supportsAc3Hardware: Boolean,
@@ -34,6 +35,7 @@ object HardwareCodecCapabilities {
         var maxH = 720
         var maxW = 1280
         var hevcHw = false
+        var hevcMain10Hw = false
         var vp9Hw = false
         var av1Hw = false
         var ac3Hw = false
@@ -50,7 +52,24 @@ object HardwareCodecCapabilities {
                     when (mime) {
                         "video/avc", "video/hevc", "video/x-vnd.on2.vp9", "video/av01" -> {
                             if (isHw) {
-                                if (mime == "video/hevc") hevcHw = true
+                                if (mime == "video/hevc") {
+                                    hevcHw = true
+                                    val profileLevels = runCatching { info.getCapabilitiesForType(rawType)?.profileLevels }.getOrNull()
+                                    if (profileLevels != null) {
+                                        for (pl in profileLevels) {
+                                            val p = pl.profile
+                                            if (p == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10 ||
+                                                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                                                    p == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10) ||
+                                                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                                                    p == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus)
+                                            ) {
+                                                hevcMain10Hw = true
+                                                break
+                                            }
+                                        }
+                                    }
+                                }
                                 if (mime == "video/x-vnd.on2.vp9") vp9Hw = true
                                 if (mime == "video/av01") av1Hw = true
                                 val caps = runCatching { info.getCapabilitiesForType(rawType)?.videoCapabilities }.getOrNull()
@@ -94,6 +113,7 @@ object HardwareCodecCapabilities {
             maxHardwareHeight = maxH,
             maxHardwareWidth = maxW,
             supportsHevcHardware = hevcHw,
+            supportsHevcMain10Hardware = hevcMain10Hw,
             supportsVp9Hardware = vp9Hw,
             supportsAv1Hardware = av1Hw,
             supportsAc3Hardware = ac3Hw,
@@ -102,7 +122,7 @@ object HardwareCodecCapabilities {
         )
         Log.d(
             TAG,
-            "Hardware profile: max=${result.maxHardwareWidth}x${result.maxHardwareHeight}, HEVC=$hevcHw, VP9=$vp9Hw, AV1=$av1Hw, AC3=$ac3Hw, EAC3=$eac3Hw, DTS=$dtsHw"
+            "Hardware profile: max=${result.maxHardwareWidth}x${result.maxHardwareHeight}, HEVC=$hevcHw, HEVC10=$hevcMain10Hw, VP9=$vp9Hw, AV1=$av1Hw, AC3=$ac3Hw, EAC3=$eac3Hw, DTS=$dtsHw"
         )
         return result
     }
@@ -136,6 +156,19 @@ object HardwareCodecCapabilities {
         }
     }
 
+    /** True if the stream metadata indicates 10-bit HEVC, HDR10, Dolby Vision, or DS4K encoding. */
+    fun is10BitOrHdrStream(opt: StreamOption): Boolean {
+        val combined = "${opt.label} ${opt.quality} ${opt.format} ${opt.url}".lowercase()
+        return combined.contains("10bit") ||
+            combined.contains("10-bit") ||
+            combined.contains("hdr10") ||
+            combined.contains("hdr") ||
+            combined.contains("dovi") ||
+            combined.contains("dolby vision") ||
+            combined.contains("ds4k") ||
+            Regex("""\bmain10\b|\bdv\b""").containsMatchIn(combined)
+    }
+
     /** Checks if stream codec/resolution is smoothly supported by the device's hardware decoders. */
     fun isHardwareSmooth(opt: StreamOption): Boolean {
         val p = profile
@@ -144,6 +177,10 @@ object HardwareCodecCapabilities {
         val combined = "${opt.label} ${opt.format} ${opt.url}".lowercase()
         if ((combined.contains("av1") || combined.contains("av01")) && !p.supportsAv1Hardware) return false
         if ((combined.contains("hevc") || combined.contains("h265") || combined.contains("x265")) && !p.supportsHevcHardware && h >= 1080) {
+            return false
+        }
+        // Many phones report 4K 8-bit HEVC support but silently render a BLACK screen with audio on 10-bit/HDR/DV!
+        if (is10BitOrHdrStream(opt) && !p.supportsHevcMain10Hardware) {
             return false
         }
         return true
@@ -180,7 +217,8 @@ object HardwareCodecCapabilities {
 
         return streams.sortedByDescending { opt ->
             val h = extractStreamHeight(opt)
-            val smooth = isHardwareSmooth(opt) || (pref == "4k" && h == 2160 && p.supportsHevcHardware)
+            val is10BitHdr = is10BitOrHdrStream(opt)
+            val smooth = isHardwareSmooth(opt) || (pref == "4k" && h == 2160 && p.supportsHevcHardware && (!is10BitHdr || p.supportsHevcMain10Hardware))
             val health = ServerHealthScorer.getScore(opt.url)
             val isHlsOrDash = opt.format.equals("HLS", ignoreCase = true) ||
                 opt.format.equals("DASH", ignoreCase = true) ||
@@ -189,6 +227,7 @@ object HardwareCodecCapabilities {
 
             var score = health.toDouble()
             if (smooth) score += 85.0 else score -= 90.0
+            if (isAuto && is10BitHdr && !p.supportsHevcMain10Hardware) score -= 75.0
 
             // Strictly tiered resolution scoring up to targetHeight so 4K 2160p > 1440p > 1080p > 720p > 480p
             score += when {

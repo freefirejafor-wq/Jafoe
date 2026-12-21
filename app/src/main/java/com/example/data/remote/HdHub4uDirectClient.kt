@@ -670,11 +670,46 @@ class HdHub4uDirectClient {
             }
         }
 
+        fun isBlockedNonVideoUrl(url: String): Boolean {
+            val lu = url.lowercase(Locale.US)
+            val path = lu.substringBefore('?')
+            return path.endsWith(".html") ||
+                path.endsWith(".htm") ||
+                path.endsWith(".php") ||
+                path.endsWith(".css") ||
+                path.endsWith(".js") ||
+                path.endsWith(".json") ||
+                path.endsWith(".xml") ||
+                path.endsWith(".zip") ||
+                path.endsWith(".rar") ||
+                path.endsWith(".7z") ||
+                path.endsWith(".srt") ||
+                path.endsWith(".ass") ||
+                path.endsWith(".vtt") ||
+                path.endsWith(".jpg") ||
+                path.endsWith(".jpeg") ||
+                path.endsWith(".png") ||
+                path.endsWith(".webp") ||
+                path.endsWith(".svg") ||
+                "bootstrap" in lu ||
+                "googleapis.com/css" in lu ||
+                "jquery" in lu ||
+                "greenmotors" in lu ||
+                "t.me/" in lu ||
+                "telegram" in lu ||
+                "discord" in lu ||
+                "/login" in lu ||
+                "/signup" in lu ||
+                "favicon" in lu
+        }
+
         fun extractPlayableFromHtml(html: String): List<String> {
             val urls = LinkedHashSet<String>()
             for (m in Regex("""href="(https?://[^"]+)"""", RegexOption.IGNORE_CASE).findAll(html)) {
-                val u = m.groupValues[1].trim()
+                val u = decodeHtmlEntities(m.groupValues[1].trim())
                 val lu = u.lowercase(Locale.US)
+                if (isBlockedNonVideoUrl(u)) continue
+                val path = lu.substringBefore('?')
                 if (
                     "r2.cloudflarestorage.com" in lu ||
                     "pixeldrain.com/api/file/" in lu ||
@@ -683,13 +718,12 @@ class HdHub4uDirectClient {
                     "fsl." in lu ||
                     "10gbps" in lu ||
                     "workers.dev/" in lu ||
-                    lu.endsWith(".mp4") ||
-                    lu.endsWith(".mkv") ||
-                    lu.endsWith(".m3u8")
+                    path.endsWith(".mp4") ||
+                    path.endsWith(".mkv") ||
+                    path.endsWith(".m3u8") ||
+                    path.endsWith(".webm")
                 ) {
-                    if (!lu.contains("bootstrap") && !lu.contains("googleapis.com/css") && !lu.contains("jquery")) {
-                        urls.add(u)
-                    }
+                    urls.add(u)
                 }
             }
             return urls.sortedByDescending { mirrorSpeedScore(it) }
@@ -772,25 +806,28 @@ class HdHub4uDirectClient {
                 .sortedByDescending { it.qualityRank }
                 .take(4)
 
+            val probeClient = rememberProbeClient()
             val resolvedOptions = selectedPerTier.map { cand ->
                 async {
                     val directUrls = withTimeoutOrNull(4800L) {
                         runCatching { resolveDirectVideoUrls(cand.url) }.getOrDefault(emptyList())
                     }.orEmpty()
                     val sizeText = extractSizeText(cand.label)
-                    directUrls.take(3).mapIndexed { idx, videoUrl ->
-                        val fmt = when {
-                            videoUrl.contains(".m3u8", ignoreCase = true) -> "HLS"
-                            videoUrl.contains(".mkv", ignoreCase = true) -> "MKV"
-                            else -> "MP4"
+                    val prettyQuality = when (cand.quality) {
+                        "2160p" -> "4K UHD (2160p)"
+                        "1080p" -> "1080p Full HD"
+                        "720p" -> "720p HD"
+                        "480p" -> "480p SD"
+                        else -> cand.quality
+                    }
+                    // Probe each resolved mirror (fast Range: bytes=0-0, 2.0s max) to drop HTML error pages/403/404
+                    // and accurately detect MKV vs MP4 vs HLS before handing to ExoPlayer.
+                    directUrls.take(4).map { videoUrl ->
+                        async {
+                            val probed = probeDirectVideoUrl(probeClient, videoUrl, cand.label)
+                            if (probed == null) null else videoUrl to probed
                         }
-                        val prettyQuality = when (cand.quality) {
-                            "2160p" -> "4K UHD (2160p)"
-                            "1080p" -> "1080p Full HD"
-                            "720p" -> "720p HD"
-                            "480p" -> "480p SD"
-                            else -> cand.quality
-                        }
+                    }.awaitAll().filterNotNull().take(3).mapIndexed { idx, (videoUrl, fmt) ->
                         val mirrorTag = when {
                             videoUrl.contains("fsl", ignoreCase = true) -> "Fast FSL"
                             videoUrl.contains("workers.dev", ignoreCase = true) -> "Fast Edge"
@@ -818,5 +855,58 @@ class HdHub4uDirectClient {
             }
             resolvedOptions to emptyList()
         }
+    }
+
+    private fun rememberProbeClient(): OkHttpClient =
+        httpClient.newBuilder()
+            .connectTimeout(2, TimeUnit.SECONDS)
+            .readTimeout(2, TimeUnit.SECONDS)
+            .callTimeout(2500, TimeUnit.MILLISECONDS)
+            .build()
+
+    /**
+     * Verifies a resolved HDHub4u mirror URL is actually playable video (not an HTML error/redirect page
+     * or expired 403/404 link) and accurately detects MKV / HLS / MP4 format.
+     * Returns null if definitively dead or non-video; falls back to URL heuristic on network timeout.
+     */
+    private fun probeDirectVideoUrl(client: OkHttpClient, url: String, fallbackLabel: String): String? {
+        val lowerUrl = url.lowercase(Locale.US)
+        val fallbackFmt = when {
+            lowerUrl.contains(".m3u8") -> "HLS"
+            lowerUrl.contains(".mkv") || fallbackLabel.contains("mkv", ignoreCase = true) -> "MKV"
+            else -> "MP4"
+        }
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
+                .header("Range", "bytes=0-0")
+                .get()
+                .build()
+            client.newCall(req).execute().use { res ->
+                val code = res.code
+                if (code in setOf(400, 401, 403, 404, 410, 451, 500, 502, 503, 504)) {
+                    Log.w(TAG, "Dropping dead HDHub4u mirror (HTTP $code): ${url.take(90)}")
+                    return@use null
+                }
+                val contentType = res.header("Content-Type").orEmpty().lowercase(Locale.US)
+                val contentDisp = res.header("Content-Disposition").orEmpty().lowercase(Locale.US)
+                val finalUrl = res.request.url.toString().lowercase(Locale.US)
+                if (
+                    contentType.startsWith("text/html") ||
+                    contentType.startsWith("application/xhtml") ||
+                    contentType.startsWith("application/json") ||
+                    contentType.startsWith("text/plain")
+                ) {
+                    Log.w(TAG, "Dropping non-video HDHub4u mirror ($contentType): ${url.take(90)}")
+                    return@use null
+                }
+                when {
+                    "mpegurl" in contentType || finalUrl.contains(".m3u8") || lowerUrl.contains(".m3u8") -> "HLS"
+                    "matroska" in contentType || "webm" in contentType || ".mkv" in contentDisp || finalUrl.contains(".mkv") || lowerUrl.contains(".mkv") -> "MKV"
+                    else -> fallbackFmt
+                }
+            }
+        }.getOrElse { fallbackFmt }
     }
 }
