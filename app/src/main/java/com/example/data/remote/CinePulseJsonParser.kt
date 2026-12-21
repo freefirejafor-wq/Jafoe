@@ -1841,8 +1841,14 @@ object CinePulseJsonParser {
 
         return out.sortedWith(
             compareByDescending<StreamOption> {
-                Regex("(\\d{3,4})").find(it.quality)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                    ?: if (it.quality.contains("4k", ignoreCase = true)) 2160 else 720
+                if (it.quality.contains("trailer", ignoreCase = true) ||
+                    it.label.contains("trailer", ignoreCase = true)
+                ) {
+                    0
+                } else {
+                    Regex("(\\d{3,4})").find(it.quality)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                        ?: if (it.quality.contains("4k", ignoreCase = true)) 2160 else 720
+                }
             }.thenByDescending {
                 it.format.equals("MP4", ignoreCase = true) || it.format.equals("DASH", ignoreCase = true)
             }.thenByDescending {
