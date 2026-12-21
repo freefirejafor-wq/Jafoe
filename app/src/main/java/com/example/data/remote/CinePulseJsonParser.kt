@@ -346,7 +346,10 @@ object CinePulseJsonParser {
             }
             if (parsed.isEmpty()) return
 
-            val cleanTitle = com.example.data.model.BrandSanitizer.cleanText(title, "Featured")
+            val cleanTitle = com.example.data.model.BrandSanitizer.cleanText(
+                title.replace(Regex("""^[\p{So}\p{Cs}\p{Sk}\u200d\ufe0f\s]+"""), ""),
+                "Featured"
+            )
             val dedupKey = "${sourceHint.lowercase()}:${cleanTitle.lowercase()}"
             if (seenSectionTitles.add(dedupKey)) {
                 val lower = cleanTitle.lowercase()
@@ -356,7 +359,7 @@ object CinePulseJsonParser {
                         title = cleanTitle,
                         items = parsed,
                         categoryPath = categoryPath,
-                        isRanked = "top" in lower || "trending" in lower || "rank" in lower,
+                        isRanked = "trending now" in lower || "top " in lower || "rank" in lower,
                         isUpcoming = "coming" in lower || "upcoming" in lower
                     )
                 )
@@ -423,11 +426,27 @@ object CinePulseJsonParser {
                         continue
                     }
 
+                    if (secType == "FILTER") continue
+
+                    val lowerTitle = secTitle.lowercase()
+                    val isNonCinemaRow = lowerTitle.contains("join us") ||
+                        lowerTitle.contains("get the vip") ||
+                        lowerTitle.contains("hot tv channel") ||
+                        lowerTitle.contains("indian stars") ||
+                        lowerTitle.contains("early learning") ||
+                        lowerTitle.contains("preschool") ||
+                        lowerTitle.contains("bengali, english and numbers") ||
+                        lowerTitle.contains("viral shorts") ||
+                        lowerTitle.contains("trending music") ||
+                        lowerTitle.contains("music videos")
+                    if (isNonCinemaRow) continue
+
                     val itemsArr = sec.optJSONArray("subjects")
                         ?: sec.optJSONArray("items")
                         ?: sec.optJSONArray("list")
                         ?: sec.optJSONArray("movies")
                         ?: sec.optJSONArray("data")
+                        ?: sec.optJSONObject("customData")?.optJSONArray("items")
                     addSection(secTitle, itemsArr, sourceHint, catPath)
                 }
             }

@@ -389,31 +389,48 @@ fun HomeScreen(
             .take(18)
     }
 
-    // Hero Carousel: lead strictly with pinned picks followed by mainstream 2026 HD/OTT cinema banners
-    val heroBanners = remember(successFeed?.banners, remoteConfig?.pinnedHeroItems, newReleases2026, homeState.updates24h) {
+    // Exact MovieBox Home operatingList sections in live MovieBox order (excluding upcoming & empty rows)
+    val movieBoxHomeSections = remember(successFeed?.sections) {
+        successFeed?.sections.orEmpty()
+            .filter { sec ->
+                !sec.isUpcoming &&
+                    sec.items.size >= 3 &&
+                    !sec.id.startsWith("yt_") &&
+                    !sec.id.startsWith("movielinkbd:") &&
+                    !sec.id.startsWith("hdhub4u:") &&
+                    sec.items.firstOrNull()?.source.equals("moviebox", ignoreCase = true)
+            }
+            .distinctBy { it.title.lowercase().trim() }
+    }
+
+    // Extra server sections (MovieLinkBD / HDHub4u) displayed cleanly AFTER MovieBox Home rows
+    val extraServerSections = remember(successFeed?.sections, movieBoxHomeSections) {
+        val mbTitles = movieBoxHomeSections.map { it.title.lowercase().trim() }.toSet()
+        successFeed?.sections.orEmpty()
+            .filter { sec ->
+                !sec.isUpcoming &&
+                    sec.items.size >= 3 &&
+                    !sec.id.startsWith("yt_") &&
+                    sec.title.lowercase().trim() !in mbTitles &&
+                    (sec.id.startsWith("movielinkbd:") || sec.id.startsWith("hdhub4u:") ||
+                        !sec.items.firstOrNull()?.source.equals("moviebox", ignoreCase = true))
+            }
+            .distinctBy { it.title.lowercase().trim() }
+    }
+
+    // Hero Carousel: keep exact MovieBox Home banner order (right after any admin pinned picks)
+    val heroBanners = remember(successFeed?.banners, remoteConfig?.pinnedHeroItems, newReleases2026) {
         val pinned = remoteConfig?.pinnedHeroItems.orEmpty()
         val pinnedKeys = pinned.map { it.canonicalDedupeKey() }.toSet()
-        val fresh2026Hero = (newReleases2026 + homeState.updates24h)
-            .filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) || it.isHallPrintRelease() }
-            .filter { it.releaseYearRank() >= 2026 }
-            .filter { it.backdropUrl.isNotBlank() || it.posterUrl.isNotBlank() }
-            .deduplicateByCanonicalTitle()
-            .sortedByDescending { it.backdropUrl.isNotBlank() }
         val feedBanners = successFeed?.banners.orEmpty()
             .filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
             .filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
             .deduplicateByCanonicalTitle()
-            .sortedWith(
-                compareByDescending<MediaItem> { it.releaseYearRank() }
-                    .thenByDescending { !it.isHallPrintRelease() }
-                    .thenByDescending { it.backdropUrl.isNotBlank() }
-                    .thenByDescending { it.releaseDateSortKey() }
-            )
-        val baseCandidates = (fresh2026Hero.take(5) + feedBanners + newReleases2026)
+        val baseCandidates = (feedBanners + newReleases2026)
             .filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
             .filterNot { it.canonicalDedupeKey() in pinnedKeys }
             .deduplicateByCanonicalTitle()
-        (pinned + baseCandidates).deduplicateByCanonicalTitle().take(10)
+        (pinned + baseCandidates).deduplicateByCanonicalTitle().take(12)
     }
     val effectiveSectionOrder = remember(remoteConfig?.homeLayoutOrder, remoteConfig?.hiddenHomeSections) {
         val configured = remoteConfig?.homeLayoutOrder.orEmpty()
@@ -1141,8 +1158,85 @@ fun HomeScreen(
                                 }
                             }
 
-                            // ROW 1: Latest Releases (Clean HD & OTT 2026 releases only)
-                            if (newReleases2026.isNotEmpty()) {
+                            // ROW 1: Continue Watching (if user has watch history)
+                            if (history.isNotEmpty()) {
+                                item(key = "home_continue_watching_shelf", contentType = "continue_watching") {
+                                    ContinueWatchingDock(
+                                        history = history,
+                                        isTvDevice = isTvDevice,
+                                        onResume = onResumeHistory,
+                                        onOpenAll = { showAllContinueSheet = true }
+                                    )
+                                    Spacer(modifier = Modifier.height(20.dp))
+                                }
+                            }
+
+                            // MovieBox Home exact content & category order (existing CineNova card design unchanged!)
+                            if (movieBoxHomeSections.isNotEmpty()) {
+                                itemsIndexed(
+                                    movieBoxHomeSections,
+                                    key = { idx, section -> "mb_home_${section.id}_$idx" },
+                                    contentType = { _, _ -> "poster_shelf" }
+                                ) { _, section ->
+                                    SectionHeaderRow(
+                                        title = section.title,
+                                        actionLabel = seeAllText,
+                                        onActionClick = {
+                                            onOpenSection(section.title, section.categoryPath, section.items)
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            section.items.take(20),
+                                            key = { idx, item -> "mb_${section.id}_${item.id}_$idx" },
+                                            contentType = { _, _ -> "poster_card" }
+                                        ) { idx, item ->
+                                            PosterCard(
+                                                item = item,
+                                                rankNumber = if (section.isRanked && idx < 10) idx + 1 else null,
+                                                showNewBadge = item.year == "2026" && !section.isRanked,
+                                                onClick = { openMediaWithBackdrop(item) }
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(22.dp))
+                                }
+
+                                // Coming Soon right after MovieBox Home rows (matching MovieBox Appointment List)
+                                if (feed.upcomingItems.isNotEmpty()) {
+                                    item(key = "mb_coming_soon_shelf") {
+                                        SectionHeaderRow(
+                                            title = stringResource(R.string.coming_soon),
+                                            actionLabel = seeAllText,
+                                            onActionClick = { onSelectTab("Upcoming") }
+                                        )
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            itemsIndexed(
+                                                feed.upcomingItems.take(12),
+                                                key = { idx, item -> "mb_up_${item.id}_$idx" }
+                                            ) { _, item ->
+                                                val docId = sanitizeLocalDocId(item.id, item.title)
+                                                UpcomingReleaseCard(
+                                                    item = item,
+                                                    isReminded = reminderIds.contains(item.id) || reminderIds.contains(docId),
+                                                    onToggleReminder = { onToggleReminder(item) },
+                                                    onClick = { openMediaWithBackdrop(item) }
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(24.dp))
+                                    }
+                                }
+                            } else if (newReleases2026.isNotEmpty()) {
+                                // Fallback only if MovieBox direct sections are unavailable
                                 item(key = "home_latest_releases_shelf", contentType = "poster_shelf") {
                                     SectionHeaderRow(
                                         title = "Latest Releases",
@@ -1173,60 +1267,7 @@ fun HomeScreen(
                                 }
                             }
 
-                            // ROW 2: Continue Watching
-                            if (history.isNotEmpty()) {
-                                item(key = "home_continue_watching_shelf", contentType = "continue_watching") {
-                                    ContinueWatchingDock(
-                                        history = history,
-                                        isTvDevice = isTvDevice,
-                                        onResume = onResumeHistory,
-                                        onOpenAll = { showAllContinueSheet = true }
-                                    )
-                                    Spacer(modifier = Modifier.height(20.dp))
-                                }
-                            }
-
-                            // ROW 3: K-Movies & Series
-                            if (kMoviesAndSeries.isNotEmpty()) {
-                                item(key = "home_k_movies_series_shelf", contentType = "poster_shelf") {
-                                    SectionHeaderRow(
-                                        title = "K-Movies & Series",
-                                        subtitle = "Korean blockbusters, K-Dramas & series",
-                                        actionLabel = seeAllText,
-                                        onActionClick = {
-                                            onOpenSection("K-Movies & Series", "genre:kdrama", kMoviesAndSeries)
-                                        }
-                                    )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
-                                    ) {
-                                        itemsIndexed(
-                                            kMoviesAndSeries,
-                                            key = { idx, item -> "km_${item.source}_${item.id}_$idx" },
-                                            contentType = { _, _ -> "poster_card" }
-                                        ) { _, item ->
-                                            PosterCard(
-                                                item = item,
-                                                highlightRating = (item.rating.toDoubleOrNull() ?: 0.0) >= 7.0,
-                                                onClick = { openMediaWithBackdrop(item) }
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(22.dp))
-                                }
-                            }
-
-                            // ROW 4: Browse by OTT Platforms (compact realistic app icons)
-                            item(key = "home_ott_platforms_shelf", contentType = "ott_shelf") {
-                                OttPlatformsShelf(
-                                    isTvDevice = false,
-                                    onSelectPlatform = onOpenPlatform
-                                )
-                            }
-
-                            // ROW 5: 4K Ultra HD (promoted near the top right after OTT)
+                            // Extra CineNova Bonus Shelves (4K, OTT, MovieLinkBD/HDHub4u) AFTER MovieBox content
                             if (ultraHd4kItems.isNotEmpty()) {
                                 item(key = "home_4k_uhd_shelf", contentType = "poster_shelf") {
                                     SectionHeaderRow(
@@ -1257,8 +1298,78 @@ fun HomeScreen(
                                 }
                             }
 
-                            // ROW 6: Hall Released (dedicated theatre / CAM / HDTS / HDTC hall-print releases)
-                            if (hallReleasedItems.isNotEmpty()) {
+                            item(key = "home_ott_platforms_shelf", contentType = "ott_shelf") {
+                                OttPlatformsShelf(
+                                    isTvDevice = false,
+                                    onSelectPlatform = onOpenPlatform
+                                )
+                            }
+
+                            if (extraServerSections.isNotEmpty()) {
+                                itemsIndexed(
+                                    extraServerSections.take(4),
+                                    key = { idx, section -> "ext_srv_${section.id}_$idx" },
+                                    contentType = { _, _ -> "poster_shelf" }
+                                ) { _, section ->
+                                    SectionHeaderRow(
+                                        title = section.title,
+                                        actionLabel = seeAllText,
+                                        onActionClick = {
+                                            onOpenSection(section.title, section.categoryPath, section.items)
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            section.items.take(18),
+                                            key = { idx, item -> "ext_${section.id}_${item.id}_$idx" },
+                                            contentType = { _, _ -> "poster_card" }
+                                        ) { _, item ->
+                                            PosterCard(
+                                                item = item,
+                                                onClick = { openMediaWithBackdrop(item) }
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(22.dp))
+                                }
+                            }
+
+                            if (movieBoxHomeSections.isEmpty() && kMoviesAndSeries.isNotEmpty()) {
+                                item(key = "home_k_movies_series_shelf", contentType = "poster_shelf") {
+                                    SectionHeaderRow(
+                                        title = "K-Movies & Series",
+                                        subtitle = "Korean blockbusters, K-Dramas & series",
+                                        actionLabel = seeAllText,
+                                        onActionClick = {
+                                            onOpenSection("K-Movies & Series", "genre:kdrama", kMoviesAndSeries)
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            kMoviesAndSeries,
+                                            key = { idx, item -> "km_${item.source}_${item.id}_$idx" },
+                                            contentType = { _, _ -> "poster_card" }
+                                        ) { _, item ->
+                                            PosterCard(
+                                                item = item,
+                                                highlightRating = (item.rating.toDoubleOrNull() ?: 0.0) >= 7.0,
+                                                onClick = { openMediaWithBackdrop(item) }
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(22.dp))
+                                }
+                            }
+
+                            if (movieBoxHomeSections.isEmpty() && hallReleasedItems.isNotEmpty()) {
                                 item(key = "home_hall_released_shelf", contentType = "poster_shelf") {
                                     SectionHeaderRow(
                                         title = "Hall Released",
@@ -1289,7 +1400,19 @@ fun HomeScreen(
                                 }
                             }
 
-                            effectiveSectionOrder.forEach { sectionKey ->
+                            effectiveSectionOrder
+                                .filterNot { key ->
+                                    movieBoxHomeSections.isNotEmpty() && key in setOf(
+                                        "trending_movies",
+                                        "trending_series",
+                                        "anime",
+                                        "upcoming",
+                                        "recommended",
+                                        "top_rated",
+                                        "spotlight"
+                                    )
+                                }
+                                .forEach { sectionKey ->
                                 when (sectionKey) {
                                     "featured" -> {
                                         val pinnedShelf = remoteConfig?.pinnedShelfItems.orEmpty()
@@ -1702,17 +1825,20 @@ fun HomeScreen(
 
                                     "curated" -> {
                                         // Keep Home focused: only curated cinema shelves (never raw server dumps or YouTube Natok/Songs rows).
+                                        val mbLowerTitles = movieBoxHomeSections.map { it.title.lowercase().trim() }.toSet()
                                         val combinedHomeSections = homeState.curatedShelves
                                             .filterNot {
                                                 it.id == "curated_new_2026" || it.id == "curated_anime" ||
                                                     it.id == "curated_kdrama" || it.id == "curated_4k_uhd" ||
                                                     it.id == "curated_music" || it.id == "yt_music_songs" ||
-                                                    it.id == "yt_bangla_natok" || it.isUpcoming
+                                                    it.id == "yt_bangla_natok" || it.isUpcoming ||
+                                                    it.title.lowercase().trim() in mbLowerTitles ||
+                                                    (mbLowerTitles.any { t -> t.contains("bollywood") } && it.id == "curated_bollywood")
                                             }
                                             .filter { it.items.size >= 3 }
                                             .distinctBy { it.title.lowercase().trim() }
                                             .distinctBy { it.id }
-                                            .take(4)
+                                            .take(5)
 
                                         itemsIndexed(
                                             combinedHomeSections,

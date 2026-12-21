@@ -252,21 +252,18 @@ class CinePulseApiClient(
             .map { sec ->
                 sec.copy(items = sec.items.deduplicateByCanonicalTitle())
             }
-            .filter { sec ->
-                val lowerTitle = sec.title.lowercase()
-                sec.items.size >= 3 &&
-                    !(hasTrending && (lowerTitle == "trending" || lowerTitle == "trending now"))
-            }
+            .filter { sec -> sec.items.size >= 3 }
             .distinctBy { sec -> sec.title.lowercase().trim() }
-        val mbSecs = deduped.filterNot { it.items.firstOrNull()?.source.equals("movielinkbd", ignoreCase = true) }
-        val mlbdSecs = deduped.filter { it.items.firstOrNull()?.source.equals("movielinkbd", ignoreCase = true) }
-        return buildList {
-            val maxLen = maxOf(mbSecs.size, mlbdSecs.size)
-            for (i in 0 until maxLen) {
-                if (i < mbSecs.size) add(mbSecs[i])
-                if (i < mlbdSecs.size) add(mlbdSecs[i])
-            }
+        // Keep exact MovieBox Home operatingList order FIRST, then MovieLinkBD & HDHub4u sections cleanly after.
+        val mbSecs = deduped.filter {
+            val s = it.items.firstOrNull()?.source.orEmpty()
+            !s.equals("movielinkbd", ignoreCase = true) && !s.equals("hdhub4u", ignoreCase = true)
         }
+        val otherSecs = deduped.filterNot {
+            val s = it.items.firstOrNull()?.source.orEmpty()
+            !s.equals("movielinkbd", ignoreCase = true) && !s.equals("hdhub4u", ignoreCase = true)
+        }
+        return mbSecs + otherSecs
     }
 
     suspend fun getHome(
@@ -388,12 +385,22 @@ class CinePulseApiClient(
                 val hdHubSections = directHdHubFeed?.sections.orEmpty()
 
                 val mergedBanners = if (mergeBothSites) {
-                    val primaryMbBanners = (primary.banners + directFeed?.banners.orEmpty())
+                    val directMbBanners = directFeed?.banners.orEmpty()
+                        .filterNot { it.source.equals("movielinkbd", ignoreCase = true) || it.source.equals("hdhub4u", ignoreCase = true) }
+                    val primaryMbBanners = primary.banners
                         .filterNot { it.source.equals("movielinkbd", ignoreCase = true) || it.source.equals("hdhub4u", ignoreCase = true) }
                     val primaryMlbdBanners = primary.banners.filter { it.source.equals("movielinkbd", ignoreCase = true) }
-                    interleaveMultiSite(primaryMbBanners, primaryMlbdBanners + mlbdBanners, hdHubBanners).take(10)
+                    // Preserve exact MovieBox BD Banner order first, then fill any remaining slots from MovieLinkBD/HDHub4u
+                    val orderedMb = (directMbBanners + primaryMbBanners).deduplicateByCanonicalTitle()
+                    if (orderedMb.size >= 6) {
+                        orderedMb.take(12)
+                    } else {
+                        (orderedMb + primaryMlbdBanners + mlbdBanners + hdHubBanners)
+                            .deduplicateByCanonicalTitle()
+                            .take(12)
+                    }
                 } else {
-                    primary.banners.distinctBy { "${it.source.lowercase()}:${it.id}" }.take(10)
+                    primary.banners.distinctBy { "${it.source.lowercase()}:${it.id}" }.take(12)
                 }
 
                 val mergedTrending = if (mergeBothSites) {
@@ -411,8 +418,10 @@ class CinePulseApiClient(
                 }
 
                 val cleanedSections = if (mergeBothSites) {
+                    // Prefer live direct MovieBox section order first so Home matches MovieBox Home exactly
+                    val orderedMbSource = directFeed?.sections.orEmpty() + primary.sections
                     interleaveHomeSections(
-                        rawSections = primary.sections + directFeed?.sections.orEmpty() + mlbdSections + hdHubSections,
+                        rawSections = orderedMbSource + mlbdSections + hdHubSections,
                         hasTrending = mergedTrending.isNotEmpty()
                     )
                 } else {
