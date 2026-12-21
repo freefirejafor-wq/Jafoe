@@ -293,6 +293,20 @@ internal val h2MediaOkHttpClient: OkHttpClient by lazy {
     )
 }
 
+// Clean high-throughput client for non-Hakuna direct 4K/MKV/R2/FSL/PixelDrain streams (no Range/Accept-Encoding rewrite)
+internal val directFastOkHttpClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
+        .dns(CineNovaNetworkEngine.dohDns)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .retryOnConnectionFailure(true)
+        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+        .build()
+}
+
 private enum class TransportEngine {
     LOCAL_FILE,
     OKHTTP_CHROME_H1,
@@ -917,7 +931,8 @@ fun CinePulseVideoPlayer(
                     DefaultDataSource.Factory(context, httpFactory)
                 }
                 else -> {
-                    val httpFactory = OkHttpDataSource.Factory(sharedMediaOkHttpClient)
+                    val chosenClient = if (isHakunaUrl) sharedMediaOkHttpClient else directFastOkHttpClient
+                    val httpFactory = OkHttpDataSource.Factory(chosenClient)
                         .setUserAgent(activeProfile.userAgent)
                         .setDefaultRequestProperties(requestHeaders)
                     DefaultDataSource.Factory(context, httpFactory)

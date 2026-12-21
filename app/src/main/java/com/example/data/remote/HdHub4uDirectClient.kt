@@ -657,6 +657,19 @@ class HdHub4uDirectClient {
             }
         }.getOrDefault("")
 
+        fun mirrorSpeedScore(url: String): Int {
+            val lu = url.lowercase(Locale.US)
+            return when {
+                "fsl-lover" in lu || "fsl.gigabytes" in lu || "fsl." in lu -> 100
+                "10gbps" in lu || "workers.dev/" in lu -> 95
+                "pixeldrain.com/api/file/" in lu -> 90
+                "hubcdn." in lu -> 80
+                "r2.cloudflarestorage.com" in lu -> 65
+                lu.endsWith(".m3u8") -> 110
+                else -> 50
+            }
+        }
+
         fun extractPlayableFromHtml(html: String): List<String> {
             val urls = LinkedHashSet<String>()
             for (m in Regex("""href="(https?://[^"]+)"""", RegexOption.IGNORE_CASE).findAll(html)) {
@@ -667,6 +680,8 @@ class HdHub4uDirectClient {
                     "pixeldrain.com/api/file/" in lu ||
                     "fsl-lover" in lu ||
                     "fsl.gigabytes" in lu ||
+                    "fsl." in lu ||
+                    "10gbps" in lu ||
                     "workers.dev/" in lu ||
                     lu.endsWith(".mp4") ||
                     lu.endsWith(".mkv") ||
@@ -677,7 +692,7 @@ class HdHub4uDirectClient {
                     }
                 }
             }
-            return urls.toList()
+            return urls.sortedByDescending { mirrorSpeedScore(it) }
         }
 
         // Step 1: If HubDrive, follow the HubCloud Server button
@@ -729,15 +744,29 @@ class HdHub4uDirectClient {
                 allCandidates.filter { it.episodeNumber == 0 }.ifEmpty { allCandidates }
             }
 
-            // Pick up to 1 best candidate per quality tier (2160p, 1080p, 720p, 480p) and resolve in parallel
+            fun parseApproxGb(label: String): Float {
+                val gb = Regex("""(\d+(?:\.\d+)?)\s*gb""", RegexOption.IGNORE_CASE)
+                    .find(label)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+                if (gb != null) return gb
+                val mb = Regex("""(\d+(?:\.\d+)?)\s*mb""", RegexOption.IGNORE_CASE)
+                    .find(label)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+                return if (mb != null) mb / 1024f else 0f
+            }
+
+            fun extractSizeText(label: String): String {
+                return Regex("""(\d+(?:\.\d+)?\s*(?:GB|MB))""", RegexOption.IGNORE_CASE)
+                    .find(label)?.groupValues?.getOrNull(1)?.uppercase(Locale.US)?.replace(" ", "").orEmpty()
+            }
+
+            // Pick up to 1 fastest/lightest candidate per quality tier (preferring HEVC & reasonable file size)
             val selectedPerTier = targetCandidates
                 .groupBy { it.quality }
                 .values
                 .mapNotNull { list ->
-                    // Prefer lighter HEVC/WEB-DL links first within same quality tier for faster streaming
                     list.sortedWith(
                         compareByDescending<HdHubLinkCandidate> { it.url.contains("hubcloud", true) || it.url.contains("hubdrive", true) }
-                            .thenByDescending { it.label.contains("HEVC", true) }
+                            .thenByDescending { it.label.contains("HEVC", true) || it.label.contains("x265", true) || it.label.contains("10Bit", true) }
+                            .thenBy { val gb = parseApproxGb(it.label); if (gb > 0f) gb else 99f }
                     ).firstOrNull()
                 }
                 .sortedByDescending { it.qualityRank }
@@ -745,10 +774,11 @@ class HdHub4uDirectClient {
 
             val resolvedOptions = selectedPerTier.map { cand ->
                 async {
-                    val directUrls = withTimeoutOrNull(7500L) {
+                    val directUrls = withTimeoutOrNull(4800L) {
                         runCatching { resolveDirectVideoUrls(cand.url) }.getOrDefault(emptyList())
                     }.orEmpty()
-                    directUrls.take(2).mapIndexed { idx, videoUrl ->
+                    val sizeText = extractSizeText(cand.label)
+                    directUrls.take(3).mapIndexed { idx, videoUrl ->
                         val fmt = when {
                             videoUrl.contains(".m3u8", ignoreCase = true) -> "HLS"
                             videoUrl.contains(".mkv", ignoreCase = true) -> "MKV"
@@ -761,13 +791,22 @@ class HdHub4uDirectClient {
                             "480p" -> "480p SD"
                             else -> cand.quality
                         }
-                        val mirrorTag = if (idx == 0) "4K Server" else "4K Mirror ${idx + 1}"
+                        val mirrorTag = when {
+                            videoUrl.contains("fsl", ignoreCase = true) -> "Fast FSL"
+                            videoUrl.contains("workers.dev", ignoreCase = true) -> "Fast Edge"
+                            videoUrl.contains("pixeldrain", ignoreCase = true) -> "PixelDrain"
+                            videoUrl.contains("hubcdn", ignoreCase = true) -> "HubCDN"
+                            idx == 0 -> "Fast Server"
+                            else -> "Mirror ${idx + 1}"
+                        }
+                        val sizeSuffix = if (sizeText.isNotBlank()) " ($sizeText)" else ""
                         StreamOption(
                             id = "hd4u_${cand.quality}_$idx",
-                            label = "$prettyQuality • $mirrorTag",
+                            label = "$prettyQuality • $mirrorTag$sizeSuffix",
                             quality = cand.quality,
                             url = videoUrl,
                             format = fmt,
+                            sizeText = sizeText,
                             headers = mapOf("User-Agent" to MovieBoxDirectClient.CHROME_USER_AGENT)
                         )
                     }

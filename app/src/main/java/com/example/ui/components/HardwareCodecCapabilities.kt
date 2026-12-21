@@ -207,6 +207,23 @@ object HardwareCodecCapabilities {
             }
             // Adaptive HLS/DASH gets a light tie-breaker bonus at equal resolution (never overrides 4K over 1080p)
             if (isHlsOrDash) score += 6.0
+
+            // Smart fast-loading Auto mode: prefer light/fast 4K HEVC (<= 12 GB) over giant 20+ GB raw MKV remuxes
+            // that buffer on regular Wi-Fi/4G, while still allowing explicit manual 4K selection!
+            val sizeText = opt.sizeText.ifBlank {
+                Regex("""(\d+(?:\.\d+)?\s*(?:GB|MB))""", RegexOption.IGNORE_CASE).find(opt.label)?.groupValues?.getOrNull(1).orEmpty()
+            }
+            val sizeGb = Regex("""(\d+(?:\.\d+)?)\s*GB""", RegexOption.IGNORE_CASE)
+                .find(sizeText)?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: 0.0
+            if (isAuto && sizeGb >= 18.0) {
+                score -= 55.0
+            } else if (isAuto && sizeGb in 12.0..17.99) {
+                score -= 22.0
+            }
+            val combinedUrl = opt.url.lowercase()
+            if (combinedUrl.contains("fsl") || combinedUrl.contains("workers.dev") || combinedUrl.contains("pixeldrain")) {
+                score += 12.0
+            }
             score
         }
     }
