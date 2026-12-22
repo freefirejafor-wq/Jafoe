@@ -427,9 +427,20 @@ class CinePulseViewModel(
                     }
                     val fresh = apiClient.getHome(prefs.source, prefs.language, prefs.safeMode, forceRefresh = true)
                     _homeState.update { cur -> cur.copy(feedState = UiState.Success(fresh)) }
+                    val mbRecovered = runCatching {
+                        apiClient.enrichHomeFeedWithMovieBox(
+                            baseFeed = fresh,
+                            source = prefs.source,
+                            language = prefs.language,
+                            safeMode = prefs.safeMode
+                        )
+                    }.getOrNull() ?: fresh
+                    if (mbRecovered !== fresh) {
+                        _homeState.update { cur -> cur.copy(feedState = UiState.Success(mbRecovered)) }
+                    }
                     val enriched = runCatching {
                         apiClient.enrichHomeFeedWithMovieLinkBd(
-                            baseFeed = fresh,
+                            baseFeed = mbRecovered,
                             source = prefs.source,
                             language = prefs.language,
                             safeMode = prefs.safeMode
@@ -505,11 +516,26 @@ class CinePulseViewModel(
                             isLoadingDiscoverMore = false
                         )
                     }
-                    // If Server 2 (MovieLinkBD) timed out during cold fast load, merge it silently in background
-                    val mlbdSupplementJob = launch {
+                    // If MovieBox or Server 2 missed cold start on a slow network, recover silently in background
+                    val supplementJob = launch {
+                        val mbRecovered = runCatching {
+                            apiClient.enrichHomeFeedWithMovieBox(
+                                baseFeed = feed,
+                                source = prefs.source,
+                                language = prefs.language,
+                                safeMode = prefs.safeMode
+                            )
+                        }.getOrNull()
+                        val currentBase = mbRecovered ?: feed
+                        if (mbRecovered != null) {
+                            _homeState.update { cur ->
+                                val currentData = (cur.feedState as? UiState.Success)?.data
+                                if (currentData != null) cur.copy(feedState = UiState.Success(mbRecovered)) else cur
+                            }
+                        }
                         val enriched = runCatching {
                             apiClient.enrichHomeFeedWithMovieLinkBd(
-                                baseFeed = feed,
+                                baseFeed = currentBase,
                                 source = prefs.source,
                                 language = prefs.language,
                                 safeMode = prefs.safeMode
@@ -555,7 +581,7 @@ class CinePulseViewModel(
                         schedulePrewarmMediaItem(heroCandidate, initialDelayMs = 450L)
                     }
                     updatesJob.join()
-                    mlbdSupplementJob.join()
+                    supplementJob.join()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -617,6 +643,8 @@ class CinePulseViewModel(
                         .ifEmpty { apiClient.search("Hollywood", 1, prefs.source, prefs.safeMode, "en") }
                     "South Indian" -> apiClient.getCatalog("genre:south", 1, prefs.source, prefs.safeMode, prefs.language.code)
                         .ifEmpty { apiClient.search("South Hindi Dubbed", 1, prefs.source, prefs.safeMode, "hi") }
+                    "New Release" -> apiClient.filterCatalog(prefs.source, "movies", "", "2026", 1, prefs.safeMode, prefs.language.code)
+                        .ifEmpty { apiClient.getUpdates24h(prefs.source, prefs.safeMode) }
                     else -> emptyList()
                 }
             }.getOrDefault(emptyList())
@@ -654,13 +682,24 @@ class CinePulseViewModel(
                     "Asian Drama" -> apiClient.filterCatalog(prefs.source, "kdrama", "", "", 1, prefs.safeMode, prefs.language.code)
                     "Indian Drama" -> apiClient.filterCatalog(prefs.source, "drama", "Hindi", "", 1, prefs.safeMode, prefs.language.code)
                         .ifEmpty { apiClient.filterCatalog(prefs.source, "drama", "", "", 1, prefs.safeMode, prefs.language.code) }
+                    "Western TV" -> apiClient.filterCatalog(prefs.source, "series", "Drama", "", 1, prefs.safeMode, "en")
+                        .ifEmpty { apiClient.search("Western TV", 1, prefs.source, prefs.safeMode, "en") }
+                    "New Release" -> apiClient.filterCatalog(prefs.source, "series", "", "2026", 1, prefs.safeMode, prefs.language.code)
+                    "New Bengali" -> apiClient.search("Bengali Series", 1, prefs.source, prefs.safeMode, "bn")
+                    "Pakistan TV" -> apiClient.search("Pakistani Drama", 1, prefs.source, prefs.safeMode, "ur")
+                    "Reality-TV" -> apiClient.filterCatalog(prefs.source, "series", "Reality-TV", "", 1, prefs.safeMode, prefs.language.code)
+                        .ifEmpty { apiClient.search("Bigg Boss", 1, prefs.source, prefs.safeMode, "hi") }
+                    "Turkish Drama" -> apiClient.search("Turkish Drama", 1, prefs.source, prefs.safeMode, prefs.language.code)
                     else -> emptyList()
                 }
             }.getOrDefault(emptyList())
+            val valid = items.filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
+            val (mbItems, otherItems) = valid.partition { it.source.equals("moviebox", ignoreCase = true) }
+            val ordered = (mbItems + otherItems).deduplicateByCanonicalTitle()
             if (_homeState.value.selectedSeriesSubTab == subTab) {
                 _homeState.update {
                     it.copy(
-                        subTabSeries = items.take(15),
+                        subTabSeries = ordered.take(15),
                         isSubTabSeriesLoading = false
                     )
                 }

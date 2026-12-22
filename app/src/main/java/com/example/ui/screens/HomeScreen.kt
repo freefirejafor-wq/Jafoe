@@ -166,8 +166,8 @@ private fun buildVisibleHomeTopTabs(safeMode: Boolean): List<Pair<String, Int>> 
     }
 }
 
-private val MovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Bollywood", "Hollywood", "South Indian")
-private val SeriesSubTabs = listOf("Top Series", "Anime", "Asian Drama", "Indian Drama")
+private val MovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Bollywood", "Hollywood", "South Indian", "New Release")
+private val SeriesSubTabs = listOf("Top Series", "Anime", "Asian Drama", "Indian Drama", "Western TV", "New Release", "New Bengali", "Pakistan TV", "Reality-TV", "Turkish Drama")
 
 private val HALL_PRINT_TITLE_REGEX = Regex(
     """(?i)(\[\s*(?:cam|hdcam|camrip|hdtc|hdts|ts|tc|predvd|dvdscr|hall\s*print|theatre)\s*]|\(\s*(?:cam|hdcam|hdtc|hdts|ts|tc|predvd)\s*\)|\b(?:hdcam|hd-cam|camrip|cam-rip|hdtc|hd-tc|hdts|hd-ts|telesync|telecine|predvd|pre-dvd|dvdscr|hall\s*print|theatre\s*print|theater\s*print|cam\s*print)\b)"""
@@ -399,7 +399,7 @@ fun HomeScreen(
                     !sec.id.startsWith("yt_") &&
                     !sec.id.startsWith("movielinkbd:") &&
                     !sec.id.startsWith("hdhub4u:") &&
-                    sec.items.firstOrNull()?.source.equals("moviebox", ignoreCase = true)
+                    sec.items.any { it.source.equals("moviebox", ignoreCase = true) }
             }
             .distinctBy { it.title.lowercase().trim() }
     }
@@ -414,20 +414,29 @@ fun HomeScreen(
                     !sec.id.startsWith("yt_") &&
                     sec.title.lowercase().trim() !in mbTitles &&
                     (sec.id.startsWith("movielinkbd:") || sec.id.startsWith("hdhub4u:") ||
-                        !sec.items.firstOrNull()?.source.equals("moviebox", ignoreCase = true))
+                        sec.items.none { it.source.equals("moviebox", ignoreCase = true) })
             }
             .distinctBy { it.title.lowercase().trim() }
     }
 
-    // Hero Carousel: keep exact MovieBox Home banner order (right after any admin pinned picks)
+    // Hero Carousel: keep exact MovieBox Home BD Banner order (skipping promo banners)
     val heroBanners = remember(successFeed?.banners, remoteConfig?.pinnedHeroItems, newReleases2026) {
         val pinned = remoteConfig?.pinnedHeroItems.orEmpty()
         val pinnedKeys = pinned.map { it.canonicalDedupeKey() }.toSet()
         val feedBanners = successFeed?.banners.orEmpty()
-            .filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+            .filterNot { item ->
+                val tl = item.title.lowercase()
+                MainstreamRegionFilter.isForeignOrNicheSpam(item) ||
+                    tl.contains("join communities") ||
+                    tl.contains("join moviebox") ||
+                    tl.contains("আপনার টিভিতে ইনস্টল") ||
+                    tl.contains("install on tv")
+            }
             .filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
             .deduplicateByCanonicalTitle()
-        val baseCandidates = (feedBanners + newReleases2026)
+        val (mbFeedBanners, otherFeedBanners) = feedBanners.partition { it.source.equals("moviebox", ignoreCase = true) }
+        val orderedFeed = mbFeedBanners + otherFeedBanners
+        val baseCandidates = (orderedFeed + newReleases2026)
             .filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
             .filterNot { it.canonicalDedupeKey() in pinnedKeys }
             .deduplicateByCanonicalTitle()
@@ -612,17 +621,32 @@ fun HomeScreen(
         }
     }
 
-    val trendingSeries = remember(successFeed, heroPool, selectedSeriesSubTab, homeState.subTabSeries) {
-        if (selectedSeriesSubTab != "Top Series" && homeState.subTabSeries.isNotEmpty()) {
-            homeState.subTabSeries.deduplicateByCanonicalTitle().take(15)
-        } else {
-            val orderedTrending = successFeed?.trendingItems.orEmpty()
-            val prioritizedPool = (orderedTrending + heroPool)
+    val trendingSeries = remember(successFeed, movieBoxHomeSections, heroPool, selectedSeriesSubTab, homeState.subTabSeries) {
+        fun List<MediaItem>.movieBoxFirstValid(): List<MediaItem> {
+            val valid = filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
                 .deduplicateByCanonicalTitle()
-            val seriesOnly = prioritizedPool.filter {
-                it.mediaType == MediaCategoryType.SERIES ||
-                    it.mediaType == MediaCategoryType.ANIME ||
-                    it.mediaType == MediaCategoryType.DRAMA
+            val (mb, others) = valid.partition { it.source.equals("moviebox", ignoreCase = true) }
+            return mb + others
+        }
+        if (selectedSeriesSubTab != "Top Series" && homeState.subTabSeries.isNotEmpty()) {
+            homeState.subTabSeries.movieBoxFirstValid().take(15)
+        } else {
+            val mbTopSeriesRow = movieBoxHomeSections
+                .firstOrNull { sec ->
+                    val t = sec.title.lowercase()
+                    t.contains("top series") || t.contains("trending tv") || t == "trending now"
+                }
+                ?.items.orEmpty()
+            val orderedTrending = mbTopSeriesRow + successFeed?.trendingItems.orEmpty()
+            val prioritizedPool = (orderedTrending + heroPool).movieBoxFirstValid()
+            val seriesOnly = if (mbTopSeriesRow.isNotEmpty() && selectedSeriesSubTab == "Top Series") {
+                prioritizedPool
+            } else {
+                prioritizedPool.filter {
+                    it.mediaType == MediaCategoryType.SERIES ||
+                        it.mediaType == MediaCategoryType.ANIME ||
+                        it.mediaType == MediaCategoryType.DRAMA
+                }.ifEmpty { prioritizedPool }
             }
             when (selectedSeriesSubTab) {
                 "Anime" -> seriesOnly.filter {
@@ -639,8 +663,14 @@ fun HomeScreen(
                     it.country.contains("india", true) ||
                         it.languageBadge.contains("hindi", true)
                 }
-                else -> seriesOnly.ifEmpty { prioritizedPool.reversed() }
-            }.take(12)
+                "Western TV" -> seriesOnly.filter {
+                    it.country.contains("united states", true) ||
+                        it.country.contains("united kingdom", true) ||
+                        it.languageBadge.contains("english", true)
+                }
+                "New Release" -> seriesOnly.filter { it.year == "2026" }.ifEmpty { seriesOnly }
+                else -> seriesOnly
+            }.movieBoxFirstValid().take(15)
         }
     }
 
@@ -1278,17 +1308,18 @@ fun HomeScreen(
                                 }
                             }
 
-                            // ROW 3: Compact Cinema Category Strip (Cinema • TOP Movies • New Bengali • Bollywood • Hollywood • South Indian)
+                            // ROW 3: Trending Movies (matching MovieBox video layout + CineNova design!)
                             if (trendingMovies.isNotEmpty() || homeState.isSubTabMoviesLoading) {
                                 item(key = "home_cinema_compact_shelf", contentType = "poster_shelf") {
                                     SectionHeaderRow(
-                                        title = "Cinema",
+                                        title = "Trending Movies",
                                         actionLabel = seeAllText,
                                         onActionClick = {
                                             val catPath = when (selectedMovieSubTab) {
                                                 "New Bengali" -> "genre:bengali"
                                                 "Bollywood" -> "genre:bollywood"
                                                 "South Indian" -> "genre:south"
+                                                "New Release" -> "genre:new2026"
                                                 else -> "movies"
                                             }
                                             onOpenSection(selectedMovieSubTab, catPath, trendingMovies)
@@ -1332,11 +1363,76 @@ fun HomeScreen(
                                 }
                             }
 
-                            // MovieBox Home live categories (existing CineNova card design unchanged!)
-                            val displayMbSections = movieBoxHomeSections.filterNot { sec ->
-                                val t = sec.title.lowercase().trim()
-                                selectedMovieSubTab == "Cinema" && (t == "trending movies" || t == "cinema")
+                            // ROW 4: Trending TV Series (exact MovieBox video sub-tabs right below Trending Movies!)
+                            if (trendingSeries.isNotEmpty() || homeState.isSubTabSeriesLoading) {
+                                item(key = "home_trending_tv_series_compact", contentType = "poster_shelf") {
+                                    SectionHeaderRow(
+                                        title = stringResource(R.string.trending_series),
+                                        actionLabel = seeAllText,
+                                        onActionClick = { onSelectTab("Series") }
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    ModernSubFilterRow(
+                                        tabs = SeriesSubTabs,
+                                        selected = selectedSeriesSubTab,
+                                        onSelect = onSelectSeriesSubTab
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    if (homeState.isSubTabSeriesLoading) {
+                                        ProvideCinemaShimmer { ShimmerPosterRow() }
+                                    } else if (trendingSeries.isEmpty()) {
+                                        Text(
+                                            text = "No titles available for $selectedSeriesSubTab right now.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary,
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                        )
+                                    } else {
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            itemsIndexed(
+                                                trendingSeries,
+                                                key = { idx, item -> "tvs_${selectedSeriesSubTab}_${item.source}_${item.id}_$idx" },
+                                                contentType = { _, _ -> "poster_card" }
+                                            ) { idx, item ->
+                                                PosterCard(
+                                                    item = item,
+                                                    rankNumber = if (idx < 10) idx + 1 else null,
+                                                    onClick = { openMediaWithBackdrop(item) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(22.dp))
+                                }
                             }
+
+                            // MovieBox Home live categories in exact reference video order (existing CineNova card design unchanged!)
+                            val mbSectionOrder = listOf(
+                                "hot short tv",
+                                "trending now",
+                                "cinema",
+                                "bollywood",
+                                "south indian",
+                                "hollywood",
+                                "top anime series",
+                                "original k-drama",
+                                "original c-drama",
+                                "indian dramas",
+                                "original western tv"
+                            )
+                            val displayMbSections = movieBoxHomeSections
+                                .filterNot { sec ->
+                                    val t = sec.title.lowercase().trim()
+                                    (selectedMovieSubTab == "Cinema" && t == "trending movies") ||
+                                        (selectedSeriesSubTab == "Top Series" && t == "top series")
+                                }
+                                .sortedBy { sec ->
+                                    val idx = mbSectionOrder.indexOf(sec.title.lowercase().trim())
+                                    if (idx >= 0) idx else mbSectionOrder.size
+                                }
                             if (displayMbSections.isNotEmpty()) {
                                 itemsIndexed(
                                     displayMbSections,
@@ -1541,7 +1637,8 @@ fun HomeScreen(
                                     // Only skip exact duplicate Coming Soon & Latest Releases already placed above.
                                     (movieBoxHomeSections.isNotEmpty() && key == "upcoming") ||
                                         (newReleases2026.isNotEmpty() && key == "new2026") ||
-                                        key == "trending_movies"
+                                        key == "trending_movies" ||
+                                        key == "trending_series"
                                 }
                                 .forEach { sectionKey ->
                                 when (sectionKey) {

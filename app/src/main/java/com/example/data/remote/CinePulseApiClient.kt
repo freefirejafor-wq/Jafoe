@@ -276,7 +276,7 @@ class CinePulseApiClient(
         supervisorScope {
         // 18+ stays strictly inside the dedicated 18+ tab — Home feed ALWAYS enforces safeMode=true
         val homeSafeMode = true
-        val cacheKey = "v2_mb:${source.apiValue}:${language.code}:$homeSafeMode"
+        val cacheKey = "v3_mb:${source.apiValue}:${language.code}:$homeSafeMode"
         if (!forceRefresh) {
             homeCache.getFresh(cacheKey)?.let { return@supervisorScope it }
         }
@@ -318,8 +318,8 @@ class CinePulseApiClient(
             val upcomingDeferred = async { runCatching { getUpcoming(source, homeSafeMode, language.code) }.getOrDefault(emptyList()) }
             val trendingDeferred = async { runCatching { getTrending(source, homeSafeMode, language.code) }.getOrDefault(emptyList()) }
 
-            // Give MovieBox Direct primary priority so its live Banner & operatingList always lead Home
-            val directFeed = withTimeoutOrNull(6000L) { directDeferred.await() }
+            // Give MovieBox Direct strong primary priority so its live Banner & operatingList always lead Home
+            val directFeed = withTimeoutOrNull(10_500L) { directDeferred.await() }
             val hasFastPrimary = directFeed != null && (directFeed.sections.isNotEmpty() || directFeed.banners.isNotEmpty())
             val sharedGraceMs = if (hasFastPrimary) 600L else 3800L
             val mergeDeadlineAt = System.currentTimeMillis() + sharedGraceMs
@@ -465,12 +465,81 @@ class CinePulseApiClient(
             }
         }
 
-        if (feed.banners.isNotEmpty() || feed.sections.isNotEmpty() || feed.trendingItems.isNotEmpty()) {
+        val hasMovieBoxContent = feed.sections.any { sec ->
+            sec.items.any { it.source.equals("moviebox", ignoreCase = true) }
+        } || feed.banners.any { it.source.equals("moviebox", ignoreCase = true) }
+        val shouldCache = (source != ContentSource.ALL || hasMovieBoxContent) &&
+            (feed.banners.isNotEmpty() || feed.sections.isNotEmpty() || feed.trendingItems.isNotEmpty())
+        if (shouldCache) {
             homeCache[cacheKey] = TimedCacheEntry(feed, System.currentTimeMillis() + CACHE_TTL_MS)
             saveHomeToDiskCache(cacheKey, feed)
         }
         feed
         }
+    }
+
+    /**
+     * Background recovery if MovieBox timed out during a slow cold start on mobile/Wi-Fi.
+     * Restores MovieBox's real Hero Banner & operatingList categories without overriding user scroll.
+     */
+    suspend fun enrichHomeFeedWithMovieBox(
+        baseFeed: HomeFeed,
+        source: ContentSource,
+        language: ContentLanguage,
+        safeMode: Boolean
+    ): HomeFeed? = withContext(Dispatchers.Default) {
+        if (source == ContentSource.MOVIELINKBD || source == ContentSource.HDHUB4U) return@withContext null
+        val alreadyHasMovieBoxSections = baseFeed.sections.any { sec ->
+            !sec.id.startsWith("yt_") &&
+                !sec.id.startsWith("movielinkbd:") &&
+                !sec.id.startsWith("hdhub4u:") &&
+                sec.items.any { it.source.equals("moviebox", ignoreCase = true) }
+        }
+        if (alreadyHasMovieBoxSections) return@withContext null
+
+        val mbHome = runCatching { movieBoxDirect.getHome(language.code, safeMode = true) }.getOrNull()
+            ?: return@withContext null
+        if (mbHome.sections.isEmpty() && mbHome.banners.isEmpty()) return@withContext null
+
+        fun List<MediaItem>.stripHomeAdult(): List<MediaItem> =
+            filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+                .deduplicateByCanonicalTitle()
+
+        val mbBanners = mbHome.banners.stripHomeAdult()
+        val otherBanners = baseFeed.banners
+            .filterNot { it.source.equals("moviebox", ignoreCase = true) }
+            .stripHomeAdult()
+        val mergedBanners = (mbBanners + otherBanners).deduplicateByCanonicalTitle().take(12)
+
+        val mbTrending = mbHome.trendingItems.stripHomeAdult()
+        val otherTrending = baseFeed.trendingItems
+            .filterNot { it.source.equals("moviebox", ignoreCase = true) }
+            .stripHomeAdult()
+        val mergedTrending = (mbTrending + otherTrending).deduplicateByCanonicalTitle()
+
+        val otherSections = baseFeed.sections.filterNot { sec ->
+            sec.id.startsWith("yt_") ||
+                sec.items.firstOrNull()?.source.equals("moviebox", ignoreCase = true)
+        }
+        val mergedSections = interleaveHomeSections(
+            rawSections = mbHome.sections + otherSections,
+            hasTrending = mergedTrending.isNotEmpty()
+        ).map { sec -> sec.copy(items = sec.items.stripHomeAdult()) }
+            .filter { it.items.isNotEmpty() }
+
+        val mergedUpcoming = (mbHome.upcomingItems + baseFeed.upcomingItems)
+            .stripHomeAdult()
+
+        val enriched = baseFeed.copy(
+            banners = mergedBanners,
+            sections = mergedSections,
+            upcomingItems = mergedUpcoming,
+            trendingItems = mergedTrending
+        )
+        val cacheKey = "v3_mb:${source.apiValue}:${language.code}:true"
+        homeCache[cacheKey] = TimedCacheEntry(enriched, System.currentTimeMillis() + CACHE_TTL_MS)
+        saveHomeToDiskCache(cacheKey, enriched)
+        enriched
     }
 
     /**
@@ -495,16 +564,19 @@ class CinePulseApiClient(
         val mlbdBanners = mlbdHome.banners.map { it.copy(source = "movielinkbd") }
         val mlbdSections = normalizeMlbdSections(mlbdHome)
 
-        val mergedBanners = interleaveDualSite(
-            baseFeed.banners.filterNot { it.source.equals("movielinkbd", ignoreCase = true) },
-            baseFeed.banners.filter { it.source.equals("movielinkbd", ignoreCase = true) } + mlbdBanners
-        ).take(10)
+        // Preserve MovieBox Hero Banner order first instead of interleaving Server 2 ahead of it
+        val mbBanners = baseFeed.banners.filter { it.source.equals("moviebox", ignoreCase = true) }
+        val otherBanners = baseFeed.banners.filterNot { it.source.equals("moviebox", ignoreCase = true) }
+        val mergedBanners = if (mbBanners.isNotEmpty()) {
+            (mbBanners + otherBanners + mlbdBanners).deduplicateByCanonicalTitle().take(12)
+        } else {
+            interleaveDualSite(otherBanners, mlbdBanners).take(12)
+        }
 
-        val mergedTrending = interleaveDualSite(
-            baseFeed.trendingItems.filterNot { it.source.equals("movielinkbd", ignoreCase = true) },
-            baseFeed.trendingItems.filter { it.source.equals("movielinkbd", ignoreCase = true) } +
-                mlbdHome.trendingItems + mlbdTrendingExtra
-        )
+        val mbTrending = baseFeed.trendingItems.filter { it.source.equals("moviebox", ignoreCase = true) }
+        val nonMbTrending = baseFeed.trendingItems.filterNot { it.source.equals("moviebox", ignoreCase = true) }
+        val mergedTrending = (mbTrending + interleaveDualSite(nonMbTrending, mlbdHome.trendingItems + mlbdTrendingExtra))
+            .deduplicateByCanonicalTitle()
 
         val ytSections = baseFeed.sections.filter { it.id.startsWith("yt_") }
         val nonYtSections = baseFeed.sections.filterNot { it.id.startsWith("yt_") }
@@ -526,9 +598,12 @@ class CinePulseApiClient(
             upcomingItems = mergedUpcoming,
             trendingItems = mergedTrending
         )
-        val cacheKey = "${source.apiValue}:${language.code}:true"
-        homeCache[cacheKey] = TimedCacheEntry(enriched, System.currentTimeMillis() + CACHE_TTL_MS)
-        saveHomeToDiskCache(cacheKey, enriched)
+        val cacheKey = "v3_mb:${source.apiValue}:${language.code}:true"
+        val hasMb = enriched.sections.any { sec -> sec.items.any { it.source.equals("moviebox", ignoreCase = true) } }
+        if (hasMb) {
+            homeCache[cacheKey] = TimedCacheEntry(enriched, System.currentTimeMillis() + CACHE_TTL_MS)
+            saveHomeToDiskCache(cacheKey, enriched)
+        }
         enriched
     }
 
@@ -537,7 +612,7 @@ class CinePulseApiClient(
         language: ContentLanguage,
         safeMode: Boolean
     ): HomeFeed? = withContext(Dispatchers.IO) {
-        val cacheKey = "${source.apiValue}:${language.code}:true"
+        val cacheKey = "v3_mb:${source.apiValue}:${language.code}:true"
         homeCache.getFresh(cacheKey)?.let { return@withContext it }
         val file = homeCacheFile(cacheKey) ?: return@withContext null
         if (!file.exists()) return@withContext null
@@ -646,11 +721,11 @@ class CinePulseApiClient(
                 put("hasResource", item.hasResource)
             }
             val root = JSONObject().apply {
-                put("banners", JSONArray().apply { feed.banners.take(8).forEach { put(encodeItem(it)) } })
-                put("trendingItems", JSONArray().apply { feed.trendingItems.take(20).forEach { put(encodeItem(it)) } })
-                put("upcomingItems", JSONArray().apply { feed.upcomingItems.take(12).forEach { put(encodeItem(it)) } })
+                put("banners", JSONArray().apply { feed.banners.take(12).forEach { put(encodeItem(it)) } })
+                put("trendingItems", JSONArray().apply { feed.trendingItems.take(24).forEach { put(encodeItem(it)) } })
+                put("upcomingItems", JSONArray().apply { feed.upcomingItems.take(14).forEach { put(encodeItem(it)) } })
                 put("sections", JSONArray().apply {
-                    feed.sections.take(8).forEach { sec ->
+                    feed.sections.take(18).forEach { sec ->
                         put(
                             JSONObject().apply {
                                 put("id", sec.id)
@@ -658,7 +733,7 @@ class CinePulseApiClient(
                                 put("categoryPath", sec.categoryPath)
                                 put("isRanked", sec.isRanked)
                                 put("isUpcoming", sec.isUpcoming)
-                                put("items", JSONArray().apply { sec.items.take(14).forEach { put(encodeItem(it)) } })
+                                put("items", JSONArray().apply { sec.items.take(18).forEach { put(encodeItem(it)) } })
                             }
                         )
                     }
@@ -2043,11 +2118,12 @@ class CinePulseApiClient(
             // selected dub language (e.g. English Dub anime must never be overridden by 1080p Japanese/Hindi!).
             val bestMbHeight = collectedStreams.maxOfOrNull(::streamHeightOf) ?: 0
             val allowCrossSourceHdUpgrade = requestedDubToken.isBlank() || requestedDubToken == "dual"
-            if (bestMbHeight in 1..999 && cleanTitle.length >= 2 && !looksMusicOrYouTubeResolvable && allowCrossSourceHdUpgrade) {
+            // Only do a fast 2.4s parallel HD upgrade when MovieBox lacks 720p+ so playback never stalls 10s before opening!
+            if (bestMbHeight in 1..719 && cleanTitle.length >= 2 && !looksMusicOrYouTubeResolvable && allowCrossSourceHdUpgrade) {
                 val targetKey = canonicalMatchKey(item.title)
                 if (targetKey.length >= 2) {
                     val hdUpDef = async {
-                        withTimeoutOrNull(5000L) {
+                        withTimeoutOrNull(2400L) {
                             runCatching {
                                 val hit = hdHub4uDirect.search(cleanTitle, 1, safeMode = true).firstOrNull { h ->
                                     val hk = canonicalMatchKey(h.title)
@@ -2058,7 +2134,7 @@ class CinePulseApiClient(
                         }
                     }
                     val mlUpDef = async {
-                        withTimeoutOrNull(5000L) {
+                        withTimeoutOrNull(2400L) {
                             runCatching {
                                 val hit = movieLinkBdDirect.search(cleanTitle, 1, safeMode = true).firstOrNull { h ->
                                     val hk = canonicalMatchKey(h.title)

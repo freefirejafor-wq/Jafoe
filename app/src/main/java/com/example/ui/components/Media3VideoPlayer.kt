@@ -1033,10 +1033,10 @@ fun CinePulseVideoPlayer(
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
 
-            // Generous RAM-backed playback buffers tuned for high-bitrate 4K vs HD so fast fiber never stalls on GOP spikes.
+            // Fast startup + generous RAM-backed buffer: start playback quickly while keeping 4K/HD buffered ahead.
             val fastLoadControl = if (isLowRamDevice && !is4kStream) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15_000, 35_000, 1_200, 3_000)
+                    .setBufferDurationsMs(15_000, 35_000, 650, 2_500)
                     .setBackBuffer(6_000, false)
                     .setTargetBufferBytes(28 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
@@ -1046,30 +1046,30 @@ fun CinePulseVideoPlayer(
                     .setBufferDurationsMs(
                         /* minBufferMs = */ if (isLowRamDevice) 24_000 else 30_000,
                         /* maxBufferMs = */ if (isLowRamDevice) 45_000 else 60_000,
-                        /* bufferForPlaybackMs = */ if (isTvDevice) 2_000 else 1_800,
-                        /* bufferForPlaybackAfterRebufferMs = */ if (isTvDevice) 4_500 else 4_000
+                        /* bufferForPlaybackMs = */ if (isTvDevice) 850 else 650,
+                        /* bufferForPlaybackAfterRebufferMs = */ if (isTvDevice) 4_000 else 3_500
                     )
                     .setBackBuffer(if (isLowRamDevice) 8_000 else 15_000, true)
                     .setTargetBufferBytes((if (isLowRamDevice) 64 else 128) * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else if (isTvDevice) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(20_000, 50_000, 1_000, 2_500)
+                    .setBufferDurationsMs(20_000, 50_000, 600, 2_200)
                     .setBackBuffer(10_000, true)
                     .setTargetBufferBytes(64 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else if (!isProgressiveRemote) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(20_000, 55_000, 800, 2_000)
+                    .setBufferDurationsMs(20_000, 55_000, 450, 1_800)
                     .setBackBuffer(12_000, true)
                     .setTargetBufferBytes(64 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(20_000, 55_000, 800, 2_000)
+                    .setBufferDurationsMs(20_000, 55_000, 450, 1_800)
                     .setBackBuffer(12_000, true)
                     .setTargetBufferBytes(64 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)

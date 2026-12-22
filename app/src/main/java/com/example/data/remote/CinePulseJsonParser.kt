@@ -126,6 +126,7 @@ object CinePulseJsonParser {
                 rawSource.equals("mbox", ignoreCase = true) -> "moviebox"
             rawSource.isNotBlank() && !rawSource.equals("all", ignoreCase = true) -> rawSource.lowercase()
             defaultSource.equals("movielinkbd", ignoreCase = true) -> "movielinkbd"
+            defaultSource.equals("moviebox", ignoreCase = true) && !poster.contains("movielinkbd", ignoreCase = true) -> "moviebox"
             looksLikeMlbdPath ||
                 poster.contains("movielinkbd", ignoreCase = true) ||
                 looksLikeMlbdId -> "movielinkbd"
@@ -346,8 +347,16 @@ object CinePulseJsonParser {
             }
             if (parsed.isEmpty()) return
 
+            val strippedTitle = title.trimStart { ch ->
+                ch.isWhitespace() ||
+                    ch == '\u200D' ||
+                    ch == '\uFE0F' ||
+                    ch.isSurrogate() ||
+                    Character.getType(ch) == Character.OTHER_SYMBOL.toInt() ||
+                    Character.getType(ch) == Character.MODIFIER_SYMBOL.toInt()
+            }
             val cleanTitle = com.example.data.model.BrandSanitizer.cleanText(
-                title.replace(Regex("""^[\p{So}\p{Cs}\p{Sk}\u200d\ufe0f\s]+"""), ""),
+                strippedTitle,
                 "Featured"
             )
             val dedupKey = "${sourceHint.lowercase()}:${cleanTitle.lowercase()}"
@@ -408,6 +417,14 @@ object CinePulseJsonParser {
                             for (j in 0 until bItems.length()) {
                                 val bo = bItems.optJSONObject(j) ?: continue
                                 val subj = bo.optJSONObject("subject") ?: bo
+                                val rawBannerTitle = (bo.firstNonBlank("title", "name") + " " + subj.firstNonBlank("title", "name")).lowercase()
+                                val isPromoBanner = rawBannerTitle.contains("join moviebox") ||
+                                    rawBannerTitle.contains("আপনার টিভিতে ইনস্টল") ||
+                                    rawBannerTitle.contains("install on tv") ||
+                                    rawBannerTitle.contains("get the vip") ||
+                                    (subj.firstNonBlank("subjectId", "id").isBlank() &&
+                                        (rawBannerTitle.contains("communit") || rawBannerTitle.contains("install") || rawBannerTitle.contains("ইনস্টল")))
+                                if (isPromoBanner) continue
                                 val item = parseMediaItem(subj, sourceHint) ?: continue
                                 val img = bo.extractImageUrl("image", "cover", "banner").ifBlank { item.backdropUrl }
                                 if (!safeMode || isSafeText(item.title)) {

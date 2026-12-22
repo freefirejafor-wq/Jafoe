@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0E1730"/>
+      <stop offset="1" stop-color="#070A12"/>
+    </linearGradient>
+    <linearGradient id="pillar" x1="32" y1="26" x2="48" y2="102" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2B5FD1"/>
+      <stop offset="1" stop-color="#153278"/>
+    </linearGradient>
+    <linearGradient id="diag" x1="32" y1="26" x2="96" y2="102" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8AB4FF"/>
+      <stop offset="0.52" stop-color="#4F8EFF"/>
+      <stop offset="1" stop-color="#2B5FD1"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#bg)"/>
+  <path d="M34 98V30H50V98H34Z" fill="url(#pillar)"/>
+  <path d="M78 30H94V98H78V30Z" fill="url(#pillar)"/>
+  <path d="M34 30H49L94 98H79L34 30Z" fill="url(#diag)"/>
+  <path d="M58 58L71 64L58 70V58Z" fill="#F6F8FF"/>
+</svg>

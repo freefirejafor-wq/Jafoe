@@ -313,8 +313,8 @@ class MovieBoxDirectClient {
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
         .dns(CineNovaNetworkEngine.dohDns)
-        .connectTimeout(2500, TimeUnit.MILLISECONDS)
-        .readTimeout(4500, TimeUnit.MILLISECONDS)
+        .connectTimeout(4500, TimeUnit.MILLISECONDS)
+        .readTimeout(9000, TimeUnit.MILLISECONDS)
         .followRedirects(true)
         .build()
 
@@ -482,7 +482,7 @@ class MovieBoxDirectClient {
                     if (res != null) winner.complete(res)
                 }
                 val hedgeJob = launch(Dispatchers.IO) {
-                    delay(700L)
+                    delay(1800L)
                     if (!winner.isCompleted) {
                         val res = tryHost(hosts[1].first, hosts[1].second)
                         if (res != null) winner.complete(res)
@@ -519,7 +519,7 @@ class MovieBoxDirectClient {
 
     suspend fun getHome(lang: String, safeMode: Boolean): HomeFeed = supervisorScope {
         val homeDeferred = async {
-            runCatching {
+            val bdTry = runCatching {
                 val (body, _) = mbRequest(
                     path = "/wefeed-h5api-bff/home",
                     queryParams = mapOf("host" to "movie-box.co"),
@@ -527,10 +527,27 @@ class MovieBoxDirectClient {
                     useRealIp = false,
                     forceBdGeo = true
                 )
-                CinePulseJsonParser.parseHomeFeed(body, safeMode)
+                CinePulseJsonParser.parseHomeFeed(body, safeMode, defaultSource = "moviebox")
             }.onFailure { err ->
-                Log.w(TAG, "MovieBox direct /home failed: ${err.message}")
+                Log.w(TAG, "MovieBox direct /home (BD geo) failed: ${err.message}")
             }.getOrNull()
+            if (bdTry != null && (bdTry.banners.isNotEmpty() || bdTry.sections.isNotEmpty())) {
+                bdTry
+            } else {
+                // Retry once without spoofed X-Forwarded-For in case an ISP/WAF rejects it
+                runCatching {
+                    val (body, _) = mbRequest(
+                        path = "/wefeed-h5api-bff/home",
+                        queryParams = mapOf("host" to "movie-box.co"),
+                        lang = lang,
+                        useRealIp = true,
+                        forceBdGeo = false
+                    )
+                    CinePulseJsonParser.parseHomeFeed(body, safeMode, defaultSource = "moviebox")
+                }.onFailure { err ->
+                    Log.w(TAG, "MovieBox direct /home (real IP fallback) failed: ${err.message}")
+                }.getOrNull()
+            }
         }
         val upcomingDeferred = async { runCatching { getUpcoming(1, lang, safeMode) }.getOrDefault(emptyList()) }
         val trendingDeferred = async { runCatching { getTrending(1, lang, safeMode) }.getOrDefault(emptyList()) }
