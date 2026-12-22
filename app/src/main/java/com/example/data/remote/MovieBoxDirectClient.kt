@@ -987,41 +987,57 @@ class MovieBoxDirectClient {
     ): Boolean = withContext(Dispatchers.IO) {
         val host = PRIMARY_HOSTS.getOrElse(hostIndex) { PRIMARY_HOSTS[0] }
         val referer = buildDetailReferer(subjectId, cleanPath)
-        val url = (host + "/wefeed-h5api-bff/subject/play").toHttpUrl().newBuilder()
+        // CRITICAL: /subject/play now returns HTTP 403 PLAY_V2_REQUIRED on MovieBox!
+        // Always probe /subject/download (real IP first, fallback once to rotating BD IP on LIMIT_EXCEED)
+        // so anime & series seasons/episodes resolve cleanly even when /detail returns HTTP 404.
+        val url = (host + "/wefeed-h5api-bff/subject/download").toHttpUrl().newBuilder()
             .addQueryParameter("subjectId", subjectId)
             .addQueryParameter("se", se.toString())
             .addQueryParameter("ep", ep.toString())
             .addQueryParameter("detailPath", cleanPath)
             .addQueryParameter("streamSignType", "1")
             .build()
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", CHROME_USER_AGENT)
-            .header("Accept", "application/json")
-            .header("Referer", referer)
-            .header("Origin", "https://movie-box.co")
-            .header("X-Client-Info", """{"timezone":"Asia/Dhaka"}""")
-            .header("X-Vip-Restrict", "0")
-            .header("X-No-High-Risk-Restrict", "1")
-            .header("X-Request-Lang", lang.ifBlank { "en" })
-            .apply {
-                val bearer = sessionBearerToken
-                if (bearer.isNotBlank()) header("Authorization", "Bearer $bearer")
-                else header("X-Client-Token", generateClientToken())
-            }
-            .header("X-Forwarded-For", randomBdIp())
-            .header("X-Real-IP", randomBdIp())
-            .get()
-            .build()
-        runCatching {
-            httpClient.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@use false
-                val body = res.body?.string().orEmpty()
-                val data = JSONObject(body).optJSONObject("data") ?: return@use false
-                data.optBoolean("hasResource", false) ||
-                    (data.optJSONArray("streams")?.length() ?: 0) > 0
-            }
-        }.getOrDefault(false)
+        for (attempt in 0..1) {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", CHROME_USER_AGENT)
+                .header("Accept", "application/json")
+                .header("Referer", referer)
+                .header("Origin", "https://movie-box.co")
+                .header("X-Client-Info", """{"timezone":"Asia/Dhaka"}""")
+                .header("X-Vip-Restrict", "0")
+                .header("X-No-High-Risk-Restrict", "1")
+                .header("X-Request-Lang", lang.ifBlank { "en" })
+                .apply {
+                    val bearer = sessionBearerToken
+                    if (bearer.isNotBlank()) header("Authorization", "Bearer $bearer")
+                    else header("X-Client-Token", generateClientToken())
+                    if (attempt == 1) {
+                        val ip = randomBdIp()
+                        header("X-Forwarded-For", ip)
+                        header("X-Real-IP", ip)
+                    }
+                }
+                .get()
+                .build()
+            val (found, retryRotated) = runCatching {
+                httpClient.newCall(req).execute().use { res ->
+                    val body = res.body?.string().orEmpty()
+                    if (res.code == 400 && body.contains("LIMIT_EXCEED", ignoreCase = true) && attempt == 0) {
+                        return@use false to true
+                    }
+                    if (!res.isSuccessful) return@use false to false
+                    val data = JSONObject(body).optJSONObject("data") ?: return@use false to false
+                    val ok = data.optBoolean("hasResource", false) ||
+                        (data.optJSONArray("downloads")?.length() ?: 0) > 0 ||
+                        (data.optJSONArray("streams")?.length() ?: 0) > 0
+                    ok to false
+                }
+            }.getOrDefault(false to false)
+            if (found) return@withContext true
+            if (!retryRotated) return@withContext false
+        }
+        false
     }
 
     private fun parseSeasonRangeHint(title: String): IntRange? {
@@ -1399,9 +1415,10 @@ class MovieBoxDirectClient {
 
         val parsedDetail = detailDeferred.await()
         val baseDetail = parsedDetail ?: MediaDetail(item = item, synopsis = item.description)
+        val hasSeriesTitleHint = parseSeasonRangeHint(item.title) != null || item.maxSeasonHint > 0
         val withSeasons = if (
             item.id.isNotBlank() &&
-            item.mediaType != MediaCategoryType.MOVIE &&
+            (item.mediaType != MediaCategoryType.MOVIE || hasSeriesTitleHint) &&
             baseDetail.seasons.isEmpty()
         ) {
             val probed = runCatching {
@@ -1520,16 +1537,17 @@ class MovieBoxDirectClient {
         } ?: 0
         val downloadRes = when {
             allStreams.isEmpty() -> downloadDeferred.await()
-            bestPlayHeight < 1000 -> withTimeoutOrNull(1_600L) { downloadDeferred.await() }
-            else -> withTimeoutOrNull(450L) { downloadDeferred.await() }
+            bestPlayHeight < 1000 -> withTimeoutOrNull(4_500L) { downloadDeferred.await() }
+            else -> withTimeoutOrNull(900L) { downloadDeferred.await() }
         }
         if (downloadRes != null) {
             allStreams.addAll(downloadRes.first)
             allCaptions.addAll(downloadRes.second)
         }
 
-        // If real IP was rate-limited / empty, retry /subject/download with a fresh rotating BD IP!
-        if (allStreams.isEmpty()) {
+        // If real IP was rate-limited / empty (or only low-res streams came from /play),
+        // retry /subject/download with a fresh rotating BD IP so 1080p/720p Fast CDN options aren't lost!
+        if (allStreams.isEmpty() || downloadRes == null || downloadRes.first.isEmpty()) {
             val rotatedRes = runCatching {
                 val (body, _) = mbRequest(
                     path = "/wefeed-h5api-bff/subject/download",

@@ -2114,32 +2114,44 @@ class CinePulseApiClient(
                     .replace(Regex("[^a-z0-9]+"), " ")
                     .trim()
 
-            // Only merge cross-source HDHub4u/MovieLinkBD streams when they do NOT hijack an explicitly
-            // selected dub language (e.g. English Dub anime must never be overridden by 1080p Japanese/Hindi!).
+            // Automatically merge exact-matched 1080p / 4K / 720p mirrors from HDHub4u & MovieLinkBD
+            // whenever MovieBox returns < 1080p (e.g. 360p/480p/720p), while strictly matching title,
+            // release year (±1), movie/series type, and requested dub language!
             val bestMbHeight = collectedStreams.maxOfOrNull(::streamHeightOf) ?: 0
-            val allowCrossSourceHdUpgrade = requestedDubToken.isBlank() || requestedDubToken == "dual"
-            // Only do a fast 2.4s parallel HD upgrade when MovieBox lacks 720p+ so playback never stalls 10s before opening!
-            if (bestMbHeight in 1..719 && cleanTitle.length >= 2 && !looksMusicOrYouTubeResolvable && allowCrossSourceHdUpgrade) {
+            val targetYearNum = item.year.filter(Char::isDigit).take(4).toIntOrNull() ?: 0
+            fun matchesTargetMirror(hit: MediaItem, targetKey: String): Boolean {
+                val hk = canonicalMatchKey(hit.title)
+                if (hk != targetKey) return false
+                val hitIsMovie = hit.mediaType == MediaCategoryType.MOVIE
+                if (hitIsMovie != isMovie) return false
+                val hitYearNum = hit.year.filter(Char::isDigit).take(4).toIntOrNull() ?: 0
+                if (targetYearNum > 1900 && hitYearNum > 1900 && kotlin.math.abs(hitYearNum - targetYearNum) > 1) return false
+                if (requestedDubToken.isNotBlank() && requestedDubToken != "dual") {
+                    val hl = "${hit.title} ${hit.languageBadge}".lowercase()
+                    val isMulti = hl.contains("dual") || hl.contains("multi")
+                    if (!isMulti && !hl.contains(requestedDubToken)) return false
+                }
+                return true
+            }
+            if (bestMbHeight in 1..999 && cleanTitle.length >= 2 && !looksMusicOrYouTubeResolvable) {
                 val targetKey = canonicalMatchKey(item.title)
                 if (targetKey.length >= 2) {
                     val hdUpDef = async {
-                        withTimeoutOrNull(2400L) {
+                        withTimeoutOrNull(4200L) {
                             runCatching {
-                                val hit = hdHub4uDirect.search(cleanTitle, 1, safeMode = true).firstOrNull { h ->
-                                    val hk = canonicalMatchKey(h.title)
-                                    hk == targetKey || (hk.isNotBlank() && (hk.contains(targetKey) || targetKey.contains(hk)))
-                                } ?: return@runCatching null
+                                val hit = hdHub4uDirect.search(cleanTitle, 1, safeMode = true)
+                                    .firstOrNull { h -> matchesTargetMirror(h, targetKey) }
+                                    ?: return@runCatching null
                                 hdHub4uDirect.getStreams(hit, isMovie, effectiveSe, effectiveEp)
                             }.getOrNull()
                         }
                     }
                     val mlUpDef = async {
-                        withTimeoutOrNull(2400L) {
+                        withTimeoutOrNull(4200L) {
                             runCatching {
-                                val hit = movieLinkBdDirect.search(cleanTitle, 1, safeMode = true).firstOrNull { h ->
-                                    val hk = canonicalMatchKey(h.title)
-                                    hk == targetKey || (hk.isNotBlank() && (hk.contains(targetKey) || targetKey.contains(hk)))
-                                } ?: return@runCatching null
+                                val hit = movieLinkBdDirect.search(cleanTitle, 1, safeMode = true)
+                                    .firstOrNull { h -> matchesTargetMirror(h, targetKey) }
+                                    ?: return@runCatching null
                                 movieLinkBdDirect.getStreams(hit, isMovie, effectiveSe, effectiveEp)
                             }.getOrNull()
                         }
