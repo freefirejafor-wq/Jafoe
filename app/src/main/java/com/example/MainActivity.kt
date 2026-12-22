@@ -208,8 +208,8 @@ class MainActivity : ComponentActivity() {
                 val imageOkHttp = OkHttpClient.Builder()
                     .dispatcher(
                         Dispatcher().apply {
-                            maxRequests = if (isLowRam) 8 else if (isTv) 20 else 32
-                            maxRequestsPerHost = if (isLowRam) 4 else if (isTv) 8 else 12
+                            maxRequests = if (isLowRam) 6 else if (isTv) 12 else 24
+                            maxRequestsPerHost = if (isLowRam) 3 else if (isTv) 5 else 10
                         }
                     )
                     .connectionPool(com.example.data.remote.CineNovaNetworkEngine.sharedConnectionPool)
@@ -235,12 +235,6 @@ class MainActivity : ComponentActivity() {
                         } else if (host.contains("movielinkbd")) {
                             req.header("Referer", "https://${orig.url.host}/")
                         }
-                        if (host.contains("inepulse-edge.siamvai9474737.workers.dev")) {
-                            val activeKey = CinePulseApiClient.currentActiveApiKey
-                            if (activeKey.isNotBlank()) {
-                                req.header("x-api-key", activeKey)
-                            }
-                        }
                         chain.proceed(req.build())
                     }
                     .build()
@@ -251,7 +245,7 @@ class MainActivity : ComponentActivity() {
                     .allowHardware(!isLowRam)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            .maxSizePercent(if (isLowRam) 0.14 else if (isTv) 0.22 else 0.26)
+                            .maxSizePercent(if (isLowRam) 0.12 else if (isTv) 0.16 else 0.24)
                             .build()
                     }
                     .diskCache {
@@ -393,6 +387,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         PipPlaybackBridge.onPlaybackStateChanged = { playing ->
+            if (com.example.data.local.BackgroundPlaybackService.isServiceRunning) {
+                com.example.data.local.BackgroundPlaybackService.syncPlaybackState(playing)
+            }
             runOnUiThread {
                 if (isPipMediaPlaying != playing) {
                     isPipMediaPlaying = playing
@@ -503,6 +500,9 @@ fun CinedorMainShell(
     )
 
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    LaunchedEffect(preferences.litePerformanceMode) {
+        com.example.ui.components.CineNovaPerf.liteModeEnabled = preferences.litePerformanceMode
+    }
     val homeState by viewModel.homeState.collectAsStateWithLifecycle()
     val exploreState by viewModel.exploreState.collectAsStateWithLifecycle()
     val detailState by viewModel.detailState.collectAsStateWithLifecycle()
@@ -675,6 +675,7 @@ fun CinedorMainShell(
                     downloads = downloads,
                     staffState = staffState,
                     subtitleScale = preferences.subtitleScale,
+                    onUpdateSubtitleScale = { viewModel.updateSubtitleScale(it) },
                     autoPlayNextEpisode = preferences.autoPlayNextEpisode,
                     isInPipMode = isInPipMode,
                     onEnterPip = onEnterPip,
@@ -755,7 +756,6 @@ fun CinedorMainShell(
                 onUpdateRemoteConfigUrl = { viewModel.updateRemoteConfigUrl(it) },
                 onUpdateSource = { viewModel.updateSource(it) },
                 onFollowRemoteSource = { viewModel.followRemoteSource() },
-                onUpdateApiKey = { viewModel.updateCustomApiKey(it) },
                 onPingEngine = { viewModel.checkApiStatus() }
             )
         }
@@ -899,8 +899,9 @@ fun CinedorMainShell(
                                     it.hasActiveNotice && !remoteConfigState.noticeDismissed
                                 },
                                 onDismissNotice = { viewModel.dismissRemoteNotice() },
-                                activeSponsorConfig = remoteConfig.takeIf { it.hasActiveSponsor },
-                                remoteConfig = remoteConfig
+                                activeSponsorConfig = null,
+                                remoteConfig = remoteConfig,
+                                onSetHideTelegramWelcome = { viewModel.updateHideTelegramWelcomePopup(it) }
                             )
 
                             CinedorTab.EXPLORE -> ExploreScreen(
@@ -973,6 +974,7 @@ fun CinedorMainShell(
                                 onUpdateWifiOnlyDownloads = { viewModel.updateWifiOnlyDownloads(it) },
                                 onUpdateAutoPlayNext = { viewModel.updateAutoPlayNextEpisode(it) },
                                 onUpdateSubtitleScale = { viewModel.updateSubtitleScale(it) },
+                                onUpdateLiteMode = { viewModel.updateLitePerformanceMode(it) },
                                 supportLabel = remoteConfig.supportLabel,
                                 supportUrl = remoteConfig.supportUrl,
                                 isCheckingUpdate = remoteConfigState.isLoading,
@@ -1108,7 +1110,6 @@ fun CinedorMainShell(
             onUpdateRemoteConfigUrl = { viewModel.updateRemoteConfigUrl(it) },
             onUpdateSource = { viewModel.updateSource(it) },
             onFollowRemoteSource = { viewModel.followRemoteSource() },
-            onUpdateApiKey = { viewModel.updateCustomApiKey(it) },
             onPingEngine = { viewModel.checkApiStatus() }
         )
     }

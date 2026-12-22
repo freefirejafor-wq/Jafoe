@@ -17,14 +17,15 @@ data class UserPreferences(
     val source: ContentSource = ContentSource.ALL,
     val language: ContentLanguage = ContentLanguage.EN,
     val safeMode: Boolean = false,
-    val customApiKey: String = "",
     val remoteConfigUrl: String = "",
     val hasLocalSourceOverride: Boolean = false,
     val recentSearches: List<String> = emptyList(),
     val preferredQuality: String = "Auto",
     val wifiOnlyDownloads: Boolean = false,
     val autoPlayNextEpisode: Boolean = true,
-    val subtitleScale: Float = 1.0f
+    val subtitleScale: Float = 1.0f,
+    val litePerformanceMode: Boolean = false,
+    val hideTelegramWelcomePopup: Boolean = false
 )
 
 data class ResumeAudioHint(
@@ -45,7 +46,6 @@ class UserPreferencesRepository(context: Context) {
         val SOURCE = stringPreferencesKey("content_source")
         val LANGUAGE = stringPreferencesKey("content_language")
         val SAFE_MODE = booleanPreferencesKey("safe_mode")
-        val CUSTOM_API_KEY = stringPreferencesKey("custom_cinepulse_api_key")
         val REMOTE_CONFIG_URL = stringPreferencesKey("remote_config_url")
         val HAS_LOCAL_SOURCE_OVERRIDE = booleanPreferencesKey("has_local_source_override")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches_list")
@@ -53,6 +53,8 @@ class UserPreferencesRepository(context: Context) {
         val WIFI_ONLY_DOWNLOADS = booleanPreferencesKey("wifi_only_downloads")
         val AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next_episode")
         val SUBTITLE_SCALE = floatPreferencesKey("subtitle_scale")
+        val LITE_PERFORMANCE_MODE = booleanPreferencesKey("lite_performance_mode")
+        val HIDE_TELEGRAM_WELCOME_POPUP = booleanPreferencesKey("hide_telegram_welcome_popup")
     }
 
     val preferencesFlow: Flow<UserPreferences> = dataStore.data.map { prefs ->
@@ -66,14 +68,15 @@ class UserPreferencesRepository(context: Context) {
             source = ContentSource.ALL,
             language = ContentLanguage.fromCode(prefs[Keys.LANGUAGE]),
             safeMode = prefs[Keys.SAFE_MODE] ?: false,
-            customApiKey = prefs[Keys.CUSTOM_API_KEY].orEmpty(),
             remoteConfigUrl = prefs[Keys.REMOTE_CONFIG_URL].orEmpty(),
             hasLocalSourceOverride = prefs[Keys.HAS_LOCAL_SOURCE_OVERRIDE] ?: false,
             recentSearches = parsedRecent,
             preferredQuality = prefs[Keys.PREFERRED_QUALITY].orEmpty().ifBlank { "Auto" },
             wifiOnlyDownloads = prefs[Keys.WIFI_ONLY_DOWNLOADS] ?: false,
             autoPlayNextEpisode = prefs[Keys.AUTO_PLAY_NEXT] ?: true,
-            subtitleScale = (prefs[Keys.SUBTITLE_SCALE] ?: 1.0f).coerceIn(0.75f, 1.5f)
+            subtitleScale = (prefs[Keys.SUBTITLE_SCALE] ?: 1.0f).coerceIn(0.50f, 3.00f),
+            litePerformanceMode = prefs[Keys.LITE_PERFORMANCE_MODE] ?: false,
+            hideTelegramWelcomePopup = prefs[Keys.HIDE_TELEGRAM_WELCOME_POPUP] ?: false
         )
     }
 
@@ -109,11 +112,15 @@ class UserPreferencesRepository(context: Context) {
     }
 
     suspend fun setSubtitleScale(scale: Float) {
-        dataStore.edit { it[Keys.SUBTITLE_SCALE] = scale.coerceIn(0.75f, 1.5f) }
+        dataStore.edit { it[Keys.SUBTITLE_SCALE] = scale.coerceIn(0.50f, 3.00f) }
     }
 
-    suspend fun setCustomApiKey(apiKey: String) {
-        dataStore.edit { it[Keys.CUSTOM_API_KEY] = apiKey.trim() }
+    suspend fun setLitePerformanceMode(enabled: Boolean) {
+        dataStore.edit { it[Keys.LITE_PERFORMANCE_MODE] = enabled }
+    }
+
+    suspend fun setHideTelegramWelcomePopup(hide: Boolean) {
+        dataStore.edit { it[Keys.HIDE_TELEGRAM_WELCOME_POPUP] = hide }
     }
 
     suspend fun setRemoteConfigUrl(url: String) {

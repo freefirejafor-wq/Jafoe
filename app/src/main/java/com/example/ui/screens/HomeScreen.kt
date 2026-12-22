@@ -152,19 +152,18 @@ private val BaseHomeTopTabs = listOf(
     "Upcoming" to R.string.home_tab_upcoming
 )
 
-private fun buildVisibleHomeTopTabs(@Suppress("UNUSED_PARAMETER") safeMode: Boolean): List<Pair<String, Int>> {
-    // Always keep the 18+ tab visible next to Dramas; users can lock it with a 4-digit PIN in Settings.
-    return listOf(
-        "All" to R.string.home_tab_all,
-        "Movies" to R.string.home_tab_movies,
-        "Series" to R.string.home_tab_series,
-        "Anime" to R.string.home_tab_anime,
-        "Dramas" to R.string.home_tab_dramas,
-        "18+" to R.string.home_tab_adult,
-        "Natok" to R.string.home_tab_natok,
-        "Music" to R.string.home_tab_music,
-        "Upcoming" to R.string.home_tab_upcoming
-    )
+private fun buildVisibleHomeTopTabs(safeMode: Boolean): List<Pair<String, Int>> {
+    return buildList {
+        add("All" to R.string.home_tab_all)
+        add("Movies" to R.string.home_tab_movies)
+        add("Series" to R.string.home_tab_series)
+        add("Anime" to R.string.home_tab_anime)
+        add("Natok" to R.string.home_tab_bangla)
+        add("Upcoming" to R.string.home_tab_upcoming)
+        if (!safeMode) {
+            add("18+" to R.string.home_tab_adult)
+        }
+    }
 }
 
 private val MovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Bollywood")
@@ -221,6 +220,7 @@ fun HomeScreen(
     onDismissNotice: () -> Unit = {},
     activeSponsorConfig: RemoteAppConfig? = null,
     remoteConfig: RemoteAppConfig? = null,
+    onSetHideTelegramWelcome: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     // Separate Android TV experience: dedicated cinematic 10-foot Home, never composed with the mobile UI.
@@ -736,6 +736,11 @@ fun HomeScreen(
     val visibleTopTabs = remember(preferences.safeMode) {
         buildVisibleHomeTopTabs(preferences.safeMode)
     }
+    LaunchedEffect(preferences.safeMode, homeState.selectedTab) {
+        if (preferences.safeMode && homeState.selectedTab == "18+") {
+            onSelectTab("All")
+        }
+    }
     val canJumpDownToContent = isTvDevice && successFeed != null && isAtTopOfList && when (homeState.selectedTab) {
         "Live Sports" -> leagueTabs.size > 1 || filteredMatches.isNotEmpty()
         "Upcoming" -> successFeed.upcomingItems.isNotEmpty()
@@ -1001,6 +1006,41 @@ fun HomeScreen(
 
                         "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music" -> {
                             item(key = "filtered_header") {
+                                if (homeState.selectedTab in setOf("Natok", "Music", "Dramas")) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        listOf(
+                                            "Natok" to "Natok",
+                                            "Music" to "Music",
+                                            "Dramas" to "Dramas"
+                                        ).forEach { (key, label) ->
+                                            val isSubActive = homeState.selectedTab == key
+                                            val subShape = RoundedCornerShape(50)
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(subShape)
+                                                    .background(if (isSubActive) PureWhite else Color(0xFF1A2540))
+                                                    .border(0.8.dp, if (isSubActive) PureWhite else GlassSoftRim, subShape)
+                                                    .clickable { onSelectTab(key) }
+                                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontWeight = if (isSubActive) FontWeight.Bold else FontWeight.Medium
+                                                    ),
+                                                    color = if (isSubActive) Color(0xFF0A1122) else TextPrimary,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                }
                                 SectionHeaderRow(
                                     title = when (homeState.selectedTab) {
                                         "18+" -> "18+ Mature & Uncut"
@@ -2040,6 +2080,7 @@ fun HomeScreen(
                             }
 
                             // Tasteful Glassmorphism Telegram Channel Join Card at bottom of Home feed
+                            if (!preferences.hideTelegramWelcomePopup) {
                             item(key = "home_telegram_community_card") {
                                 val telegramUrl = remoteConfig?.supportUrl?.takeIf { it.isNotBlank() }
                                     ?: "https://t.me/cinenovaofficiall"
@@ -2142,6 +2183,7 @@ fun HomeScreen(
                                     }
                                 }
                             }
+                            }
                         }
                     }
                 }
@@ -2170,6 +2212,8 @@ fun HomeScreen(
             telegramUrl = remoteConfig?.supportUrl?.takeIf { it.isNotBlank() }
                 ?: "https://t.me/cinenovaofficiall",
             isTvDevice = isTvDevice,
+            hideForever = preferences.hideTelegramWelcomePopup,
+            onSetHideForever = onSetHideTelegramWelcome,
             modifier = Modifier.align(Alignment.BottomCenter)
         )
     }
@@ -2278,29 +2322,23 @@ private fun FloatingHomeTopBar(
                             up = FocusRequester.Cancel
                         }
                     }
-                    .shadow(
-                        elevation = 6.dp,
-                        shape = searchPillShape,
-                        ambientColor = Color.Black.copy(alpha = 0.55f),
-                        spotColor = MidnightGlowTop
-                    )
                     .tvFocusHighlight(searchPillShape, PureWhite)
-                    .cinemaClickable(shape = searchPillShape, pressedScale = 0.98f, onClick = onOpenSearch)
+                    .cinemaClickable(shape = searchPillShape, pressedScale = 0.985f, onClick = onOpenSearch)
                     .clip(searchPillShape)
                     .background(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFF28365A),
-                                Color(0xFF161F36)
+                                Color(0xFF1F2B47),
+                                Color(0xFF131B30)
                             )
                         ),
                         shape = searchPillShape
                     )
                     .border(
-                        width = 0.9.dp,
+                        width = 0.85.dp,
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.28f),
+                                Color.White.copy(alpha = 0.24f),
                                 Color.White.copy(alpha = 0.06f)
                             )
                         ),
@@ -2355,25 +2393,13 @@ private fun FloatingHomeTopBar(
                 key = { _, pair -> pair.first },
                 contentType = { _, _ -> "home_tab_chip" }
             ) { idx, (tabKey, labelRes) ->
-                val selected = selectedTab == tabKey
+                val selected = selectedTab == tabKey ||
+                    (tabKey == "Natok" && selectedTab in setOf("Music", "Dramas"))
                 val isAdultTab = tabKey == "18+"
                 val label = stringResource(labelRes)
                 val isAnchorTab = selected || (tabs.none { it.first == selectedTab } && idx == 0)
-                val chipTopBg by animateColorAsState(
-                    targetValue = if (selected) Color(0xFFFFFFFF) else Color(0xFF2D3D64),
-                    animationSpec = tween(durationMillis = 180),
-                    label = "home_chip_top_$tabKey"
-                )
-                val chipBottomBg by animateColorAsState(
-                    targetValue = if (selected) Color(0xFFD5E1FA) else Color(0xFF162038),
-                    animationSpec = tween(durationMillis = 180),
-                    label = "home_chip_bot_$tabKey"
-                )
-                val chipContent by animateColorAsState(
-                    targetValue = if (selected) Color(0xFF0A1122) else PureWhite.copy(alpha = 0.90f),
-                    animationSpec = tween(durationMillis = 180),
-                    label = "home_chip_fg_$tabKey"
-                )
+                val chipBg = if (selected) PureWhite else Color(0xFF17223B)
+                val chipContent = if (selected) Color(0xFF0A1122) else PureWhite.copy(alpha = 0.90f)
                 Row(
                     modifier = Modifier
                         .then(if (isAnchorTab) Modifier.focusRequester(categoryBarFocusRequester) else Modifier)
@@ -2382,39 +2408,18 @@ private fun FloatingHomeTopBar(
                                 down = firstContentFocusRequester
                             }
                         }
-                        .shadow(
-                            elevation = if (selected) 8.dp else 4.dp,
-                            shape = tabChipShape,
-                            ambientColor = if (selected) CinemaRed.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.5f),
-                            spotColor = if (selected) CinemaRed.copy(alpha = 0.45f) else Color.Black.copy(alpha = 0.6f)
-                        )
                         .tvFocusHighlight(tabChipShape, PureWhite)
-                        .cinemaClickable(shape = tabChipShape, pressedScale = 0.91f) {
+                        .cinemaClickable(shape = tabChipShape, pressedScale = 0.94f) {
                             onSelectTab(tabKey)
                         }
                         .clip(tabChipShape)
-                        .background(
-                            brush = Brush.verticalGradient(listOf(chipTopBg, chipBottomBg)),
-                            shape = tabChipShape
-                        )
+                        .background(color = chipBg, shape = tabChipShape)
                         .border(
-                            width = if (selected) 1.dp else 0.8.dp,
-                            brush = Brush.verticalGradient(
-                                if (selected) {
-                                    listOf(
-                                        Color.White,
-                                        Color(0xFFAEC5F7).copy(alpha = 0.72f)
-                                    )
-                                } else {
-                                    listOf(
-                                        Color.White.copy(alpha = 0.28f),
-                                        Color.White.copy(alpha = 0.04f)
-                                    )
-                                }
-                            ),
+                            width = if (selected) 1.dp else 0.75.dp,
+                            color = if (selected) PureWhite else Color.White.copy(alpha = 0.16f),
                             shape = tabChipShape
                         )
-                        .padding(horizontal = 14.dp, vertical = 6.5.dp)
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
                         .testTag("home_tab_${tabKey.lowercase().replace(" ", "_")}"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)

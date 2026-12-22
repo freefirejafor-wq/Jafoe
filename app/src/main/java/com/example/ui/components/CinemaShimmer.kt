@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,12 +28,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.ObsidianCard
 import com.example.ui.theme.ObsidianSurface
@@ -46,6 +49,14 @@ val LocalShimmerProgress = compositionLocalOf { 0.4f }
 
 @Composable
 fun ProvideCinemaShimmer(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val useStatic = remember(context, CineNovaPerf.liteModeEnabled) {
+        context.isAndroidTvDevice() || context.isLowRamHardware() || CineNovaPerf.liteModeEnabled
+    }
+    if (useStatic) {
+        CompositionLocalProvider(LocalShimmerProgress provides 0.4f, content = content)
+        return
+    }
     val transition = rememberInfiniteTransition(label = "cinema_shared_shimmer")
     val progress by transition.animateFloat(
         initialValue = 0f,
@@ -88,29 +99,37 @@ fun CinemaStaticPosterPlaceholder(modifier: Modifier = Modifier) {
 @Composable
 fun ShimmerPosterRow(modifier: Modifier = Modifier) {
     val brush = rememberCinemaShimmerBrush()
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        repeat(3) {
-            Column(modifier = Modifier.weight(1f)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(0.67f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(brush)
-                )
-                Spacer(modifier = Modifier.height(7.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.82f)
-                        .height(12.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(brush)
-                )
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val columns = when {
+            maxWidth >= 900.dp -> 6
+            maxWidth >= 600.dp -> 5
+            else -> 3
+        }
+        val gap = if (columns >= 5) 8.dp else 10.dp
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(gap)
+        ) {
+            repeat(columns) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(0.67f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(brush)
+                    )
+                    Spacer(modifier = Modifier.height(7.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.82f)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(brush)
+                    )
+                }
             }
         }
     }

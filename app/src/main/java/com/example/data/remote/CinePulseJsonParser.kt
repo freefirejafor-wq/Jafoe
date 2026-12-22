@@ -44,7 +44,7 @@ object CinePulseJsonParser {
         return ""
     }
 
-    private fun normalizeImageUrl(raw: String, workerBaseUrl: String = CinePulseApiClient.BASE_URL): String {
+    private fun normalizeImageUrl(raw: String, workerBaseUrl: String = ""): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty() || trimmed.equals("null", ignoreCase = true)) return ""
         return when {
@@ -595,8 +595,7 @@ object CinePulseJsonParser {
             lower.contains("stream") ||
             lower.contains("manifest") ||
             lower.contains("play") ||
-            lower.contains("cdn") ||
-            lower.startsWith(CinePulseApiClient.BASE_URL.lowercase())
+            lower.contains("cdn")
     }
 
     private fun detectSportsStreamFormat(url: String, explicitFormat: String = ""): String {
@@ -788,9 +787,7 @@ object CinePulseJsonParser {
             val seenStreamUrls = mutableSetOf<String>()
 
             fun addMatchStream(rawUrl: String, label: String, explicitFmt: String = "", headers: Map<String, String> = emptyMap()) {
-                val trimmed = rawUrl.trim().let { u ->
-                    if (u.startsWith("/")) CinePulseApiClient.BASE_URL.trimEnd('/') + u else u
-                }
+                val trimmed = rawUrl.trim()
                 if (!looksLikePlayableMediaUrl(trimmed) || !seenStreamUrls.add(trimmed)) return
                 val fmt = detectSportsStreamFormat(trimmed, explicitFmt)
                 matchStreams.add(
@@ -1495,7 +1492,7 @@ object CinePulseJsonParser {
             }
         }
 
-        val embeddedStreams = parseStreamsFromObject(data, CinePulseApiClient.BASE_URL).toMutableList()
+        val embeddedStreams = parseStreamsFromObject(data, "").toMutableList()
         // If no full stream is embedded, also extract the official MovieBox trailer as a playable fallback
         val trailerAddr = (subject.optJSONObject("trailer") ?: data.optJSONObject("trailer"))
             ?.optJSONObject("videoAddress")
@@ -1616,11 +1613,18 @@ object CinePulseJsonParser {
     }
 
     fun inferDubLabel(title: String, languageBadge: String): String {
-        val bracketMatches = Regex("\\[([^\\]]+)]").findAll(title)
-            .map { it.groupValues[1].trim() }
+        val bracketMatches = Regex("""\[([^\]]+)]|\(([^)]+)\)""").findAll(title)
+            .flatMap { listOf(it.groupValues[1], it.groupValues[2]) }
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
             .toList()
         for (tag in bracketMatches) {
             matchKnownDubLanguage(tag)?.let { return it }
+        }
+        val inlineMatch = Regex("""(?i)\b(english|hindi|bengali|bangla|tamil|telugu|malayalam|kannada|spanish|japanese|korean|chinese|dual|multi)\s*(?:dub(?:bed)?|audio)\b""")
+            .find(title)?.value.orEmpty()
+        if (inlineMatch.isNotBlank()) {
+            matchKnownDubLanguage(inlineMatch)?.let { return it }
         }
         matchKnownDubLanguage(languageBadge)?.let { return it }
         return "Original audio"

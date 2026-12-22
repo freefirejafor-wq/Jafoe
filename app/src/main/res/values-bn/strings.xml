@@ -15,7 +15,9 @@
     <string name="home_tab_series">সিরিজ</string>
     <string name="home_tab_anime">অ্যানিমে</string>
     <string name="home_tab_dramas">ড্রামা</string>
+    <string name="home_tab_adult">১৮+</string>
     <string name="home_tab_natok">নাটক</string>
+    <string name="home_tab_bangla">বাংলা</string>
     <string name="home_tab_music">গান</string>
     <string name="home_tab_sports">লাইভ স্পোর্টস</string>
     <string name="home_tab_upcoming">আসছে</string>
@@ -82,6 +84,11 @@
     <string name="me_offline_downloads">অফলাইন ডাউনলোড</string>
     <string name="me_settings">সেটিংস ও প্লেব্যাক</string>
     <string name="me_safe_mode">ফ্যামিলি-সেফ মোড</string>
+    <string name="me_lite_mode">লাইট / ফাস্ট মোড</string>
+    <string name="me_lite_mode_sub">TV ও কম র‍্যামের ফোনে স্মুথ স্পিডের জন্য বাড়তি ইফেক্ট কমাবে</string>
+    <string name="me_adult_category">১৮+ অ্যাডাল্ট ক্যাটাগরি</string>
+    <string name="me_adult_category_on">ড্রামার পাশে দেখাবে • বাচ্চাদের জন্য বন্ধ করুন</string>
+    <string name="me_adult_category_off">লুকানো • কিডস-সেফ মোড চালু</string>
     <string name="me_share_app">%1$s শেয়ার করুন</string>
 
     <!-- Detail & Player -->

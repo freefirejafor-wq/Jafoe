@@ -21,6 +21,7 @@ import com.example.data.model.MediaItem
 import com.example.data.model.StreamOption
 import com.example.data.remote.CinePulseApiClient
 import com.example.data.remote.MovieBoxDirectClient
+import com.example.data.remote.StreamSizeProbe
 import com.example.ui.components.edgePopMediaOkHttpClient
 import com.example.ui.components.h2MediaOkHttpClient
 import com.example.ui.components.isAndroidTvDevice
@@ -241,12 +242,8 @@ class VideoDownloadManager(
         ) {
             return Result.failure(IllegalArgumentException("Only direct HTTP/HTTPS videos can be downloaded."))
         }
-        if (stream.format.equals("HLS", ignoreCase = true) ||
-            stream.format.equals("DASH", ignoreCase = true) ||
-            cleanUrl.contains(".m3u8", ignoreCase = true) ||
-            cleanUrl.contains(".mpd", ignoreCase = true)
-        ) {
-            return Result.failure(IllegalArgumentException("Live HLS/DASH streams cannot be saved directly. Choose an MP4 quality."))
+        if (StreamSizeProbe.isDashStream(stream)) {
+            return Result.failure(IllegalArgumentException("DASH streams cannot be saved offline. Choose an MP4 or HLS quality."))
         }
         if (wifiOnly && !isOnWifi()) {
             return Result.failure(IllegalStateException("Wi-Fi only downloads enabled. Connect to Wi-Fi or update Settings."))
@@ -256,12 +253,14 @@ class VideoDownloadManager(
             return Result.failure(IllegalStateException("Not enough storage space free (${formatBytesDisplay(availableBytes)} available)."))
         }
 
+        val isHls = StreamSizeProbe.isHlsStream(stream)
         val downloadId = buildDownloadId(media.id, media.title, isMovie, season, episode)
-        val ext = detectVideoExtension(cleanUrl, stream.format)
+        val ext = if (isHls) "ts" else detectVideoExtension(cleanUrl, stream.format)
         val safeFileName = "${sanitizeLocalDocId(downloadId, "video")}.$ext"
         val finalFile = File(offlineDir, safeFileName)
         val referer = stream.headers["Referer"].orEmpty()
         val chosenQuality = stream.quality.ifBlank { "HD" }.take(32)
+        val initialBytes = StreamSizeProbe.parseSizeTextToBytes(stream.sizeText).coerceAtLeast(0L)
 
         val initialRecord = DownloadedMediaItem(
             id = downloadId,
@@ -273,11 +272,11 @@ class VideoDownloadManager(
             season = if (isMovie) 0 else season.coerceAtLeast(1),
             episode = if (isMovie) 0 else episode.coerceAtLeast(1),
             quality = chosenQuality,
-            format = stream.format.ifBlank { "MP4" }.take(16),
+            format = if (isHls) "HLS" else stream.format.ifBlank { "MP4" }.take(16),
             streamUrl = cleanUrl,
             refererHeader = referer,
             localFilePath = finalFile.absolutePath,
-            totalBytes = 0L,
+            totalBytes = initialBytes,
             downloadedBytes = 0L,
             status = DownloadStatus.QUEUED,
             errorMessage = "",
@@ -287,7 +286,11 @@ class VideoDownloadManager(
 
         pausedIds.remove(downloadId)
         saveToGalleryPrefs[downloadId] = saveToGallery
-        launchDownloadJob(initialRecord, stream.headers, resetPartIfStreamChanged = true)
+        if (isHls) {
+            launchHlsDownloadJob(initialRecord, stream.headers)
+        } else {
+            launchDownloadJob(initialRecord, stream.headers, resetPartIfStreamChanged = true)
+        }
         refreshForegroundService(initialRecord.title, progressPct = 0, detail = "Preparing download…")
         return Result.success(downloadId)
     }
@@ -304,15 +307,28 @@ class VideoDownloadManager(
         val headers = buildMap {
             if (item.refererHeader.isNotBlank()) put("Referer", item.refererHeader)
         }
-        launchDownloadJob(
-            record = item.copy(
-                status = DownloadStatus.QUEUED,
-                errorMessage = "",
-                updatedAtMillis = System.currentTimeMillis()
-            ),
-            extraHeaders = headers,
-            resetPartIfStreamChanged = false
-        )
+        val isHls = item.format.equals("HLS", ignoreCase = true) ||
+            item.streamUrl.contains(".m3u8", ignoreCase = true)
+        if (isHls) {
+            launchHlsDownloadJob(
+                record = item.copy(
+                    status = DownloadStatus.QUEUED,
+                    errorMessage = "",
+                    updatedAtMillis = System.currentTimeMillis()
+                ),
+                extraHeaders = headers
+            )
+        } else {
+            launchDownloadJob(
+                record = item.copy(
+                    status = DownloadStatus.QUEUED,
+                    errorMessage = "",
+                    updatedAtMillis = System.currentTimeMillis()
+                ),
+                extraHeaders = headers,
+                resetPartIfStreamChanged = false
+            )
+        }
         return Result.success(Unit)
     }
 
@@ -349,6 +365,7 @@ class VideoDownloadManager(
                 val target = File(existing.localFilePath)
                 runCatching { target.delete() }
                 runCatching { File("${existing.localFilePath}.part").delete() }
+                runCatching { File("${existing.localFilePath}.hls_idx").delete() }
             }
             repository.deleteDownloadRecord(downloadId)
             pausedIds.remove(downloadId)
@@ -394,6 +411,7 @@ class VideoDownloadManager(
             cleanPath.endsWith(".mkv") || fmt == "mkv" -> "mkv"
             cleanPath.endsWith(".webm") || fmt == "webm" -> "webm"
             cleanPath.endsWith(".mov") -> "mov"
+            cleanPath.endsWith(".ts") || fmt == "ts" -> "ts"
             else -> "mp4"
         }
     }
@@ -403,6 +421,7 @@ class VideoDownloadManager(
             "mkv" -> "video/x-matroska"
             "webm" -> "video/webm"
             "mov" -> "video/quicktime"
+            "ts" -> "video/mp2t"
             else -> "video/mp4"
         }
     }
@@ -468,13 +487,6 @@ class VideoDownloadManager(
                             reqBuilder.header("Referer", record.refererHeader)
                         }
 
-                        if (record.streamUrl.startsWith(CinePulseApiClient.BASE_URL, ignoreCase = true)) {
-                            val activeKey = CinePulseApiClient.currentActiveApiKey
-                            if (activeKey.isNotBlank()) {
-                                reqBuilder.header("x-api-key", activeKey)
-                            }
-                        }
-
                         extraHeaders.forEach { (k, v) ->
                             if (!k.equals("User-Agent", ignoreCase = true) &&
                                 !k.equals("Referer", ignoreCase = true) &&
@@ -512,7 +524,11 @@ class VideoDownloadManager(
                                     runCatching { partFile.delete() }
                                 }
                                 val contentLen = body.contentLength()
+                                val contentRangeHeader = response.header("Content-Range").orEmpty()
+                                val totalFromRange = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
+                                    .find(contentRangeHeader)?.groupValues?.getOrNull(1)?.toLongOrNull()
                                 val totalBytes = when {
+                                    totalFromRange != null && totalFromRange > 0L -> totalFromRange
                                     isPartial && contentLen > 0L -> resumeOffset + contentLen
                                     contentLen > 0L -> contentLen
                                     else -> record.totalBytes
@@ -668,6 +684,250 @@ class VideoDownloadManager(
 
         activeJobs[record.id] = job
         refreshForegroundService(record.title, progressPct = 0, detail = "Queued in background…")
+    }
+
+    /**
+     * Real HLS offline segment downloader for 1080p Full HD / adaptive non-DRM streams.
+     * Downloads the highest matching variant's segments sequentially into a single playable
+     * .ts (MPEG-TS) or .mp4 (fMP4 EXT-X-MAP) file with live progress, pause, and retry support.
+     */
+    private fun launchHlsDownloadJob(
+        record: DownloadedMediaItem,
+        extraHeaders: Map<String, String>
+    ) {
+        activeCalls.remove(record.id)?.cancel()
+        activeJobs.remove(record.id)?.cancel()
+
+        val job = scope.launch {
+            repository.upsertDownload(record)
+            concurrencySemaphore.withPermit {
+                if (!isActive || pausedIds.contains(record.id)) return@withPermit
+                try {
+                    val preferredHeight = Regex("(\\d{3,4})").find(record.quality)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1080
+                    val mergedHeaders = buildMap {
+                        if (record.refererHeader.isNotBlank()) put("Referer", record.refererHeader)
+                        putAll(extraHeaders)
+                    }
+                    val plan = StreamSizeProbe.resolveHlsMediaPlan(
+                        masterOrMediaUrl = record.streamUrl,
+                        headers = mergedHeaders,
+                        preferredHeight = preferredHeight,
+                        client = downloadHttpClient
+                    ) ?: throw IllegalStateException("Could not read 1080p HLS playlist from server.")
+
+                    if (plan.isEncrypted) {
+                        throw IllegalStateException("This 1080p stream is encrypted (DRM) and cannot be saved offline.")
+                    }
+                    if (plan.segmentUrls.isEmpty()) {
+                        throw IllegalStateException("No video segments found in HLS playlist.")
+                    }
+
+                    val ext = if (plan.isFmp4) "mp4" else "ts"
+                    val baseId = sanitizeLocalDocId(record.id, "video")
+                    val finalFile = File(offlineDir, "$baseId.$ext")
+                    val partFile = File("${finalFile.absolutePath}.part")
+                    val totalSegs = plan.segmentUrls.size
+                    val estTotalBytes = plan.estimatedBytes.coerceAtLeast(0L)
+
+                    val updatedRecord = record.copy(
+                        localFilePath = finalFile.absolutePath,
+                        format = if (plan.isFmp4) "MP4" else "TS",
+                        totalBytes = estTotalBytes,
+                        status = DownloadStatus.DOWNLOADING,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                    repository.upsertDownload(updatedRecord)
+
+                    // Resume cleanly from completed segment index stored in sidecar metadata if matching URL
+                    val metaFile = File("${finalFile.absolutePath}.hls_idx")
+                    var startSegIdx = 0
+                    if (partFile.exists() && metaFile.exists()) {
+                        val saved = runCatching { metaFile.readText().trim().split("|") }.getOrNull()
+                        if (saved != null && saved.size == 2 && saved[0] == plan.mediaPlaylistUrl) {
+                            startSegIdx = saved[1].toIntOrNull()?.coerceIn(0, totalSegs) ?: 0
+                        } else {
+                            runCatching { partFile.delete() }
+                            runCatching { metaFile.delete() }
+                        }
+                    }
+
+                    var downloadedBytes = if (startSegIdx > 0 && partFile.exists()) partFile.length() else 0L
+                    finalFile.parentFile?.mkdirs()
+
+                    FileOutputStream(partFile, startSegIdx > 0).use { out ->
+                        // Download fMP4 initialization segment once if starting fresh
+                        if (startSegIdx == 0 && !plan.initMapUrl.isNullOrBlank()) {
+                            val initBytes = fetchSegmentBytesWithRetry(record.id, plan.initMapUrl, mergedHeaders)
+                            out.write(initBytes)
+                            downloadedBytes += initBytes.size.toLong()
+                        }
+
+                        var lastDbEmitMs = System.currentTimeMillis()
+                        var lastNotifEmitMs = 0L
+                        var lastSpeedBytes = downloadedBytes
+                        var lastSpeedMs = lastDbEmitMs
+
+                        for (idx in startSegIdx until totalSegs) {
+                            if (!isActive || pausedIds.contains(record.id)) {
+                                out.flush()
+                                cancelDownloadNotification(record.id)
+                                return@withPermit
+                            }
+                            val segUrl = plan.segmentUrls[idx]
+                            val segBytes = fetchSegmentBytesWithRetry(record.id, segUrl, mergedHeaders)
+                            out.write(segBytes)
+                            downloadedBytes += segBytes.size.toLong()
+
+                            val completedSegs = idx + 1
+                            runCatching { metaFile.writeText("${plan.mediaPlaylistUrl}|$completedSegs") }
+
+                            val projectedTotal = if (completedSegs >= 3) {
+                                val avgSeg = downloadedBytes.toDouble() / completedSegs.toDouble()
+                                maxOf(downloadedBytes, (avgSeg * totalSegs).toLong())
+                            } else {
+                                maxOf(estTotalBytes, downloadedBytes)
+                            }
+
+                            val now = System.currentTimeMillis()
+                            if (now - lastDbEmitMs >= 450L || completedSegs == totalSegs) {
+                                lastDbEmitMs = now
+                                repository.updateDownloadProgress(
+                                    id = record.id,
+                                    downloadedBytes = downloadedBytes,
+                                    totalBytes = projectedTotal,
+                                    status = DownloadStatus.DOWNLOADING
+                                )
+                                if (now - lastNotifEmitMs >= 950L || completedSegs == totalSegs) {
+                                    val dt = (now - lastSpeedMs).coerceAtLeast(1L)
+                                    val speedMbps = ((downloadedBytes - lastSpeedBytes) / 1048576.0) / (dt / 1000.0)
+                                    lastSpeedBytes = downloadedBytes
+                                    lastSpeedMs = now
+                                    lastNotifEmitMs = now
+                                    val pct = ((completedSegs * 100L) / totalSegs).toInt().coerceIn(0, 100)
+                                    val detailTxt = String.format(
+                                        java.util.Locale.US,
+                                        "%d%% • %.1f / %.1f MB • %.1f MB/s",
+                                        pct,
+                                        downloadedBytes / 1048576.0,
+                                        projectedTotal / 1048576.0,
+                                        speedMbps.coerceAtLeast(0.0)
+                                    )
+                                    refreshForegroundService(record.title, pct, detailTxt)
+                                    postDownloadProgressNotification(record.id, record.title, downloadedBytes, projectedTotal)
+                                }
+                            }
+                        }
+                        out.flush()
+                    }
+
+                    if (!isActive || pausedIds.contains(record.id)) {
+                        cancelDownloadNotification(record.id)
+                        return@withPermit
+                    }
+
+                    if (finalFile.exists()) finalFile.delete()
+                    val renamed = partFile.renameTo(finalFile)
+                    if (!renamed) {
+                        partFile.copyTo(finalFile, overwrite = true)
+                        partFile.delete()
+                    }
+                    runCatching { metaFile.delete() }
+
+                    val finalSize = finalFile.length().coerceAtLeast(downloadedBytes)
+                    val isTv = runCatching { appContext.isAndroidTvDevice() }.getOrDefault(false)
+                    val wantsGalleryExport = saveToGalleryPrefs.remove(record.id) ?: !isTv
+                    val freeAfter = getAvailableDeviceBytes()
+                    val savedToGallery = if (
+                        wantsGalleryExport &&
+                        !isTv &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                        finalSize <= 4_096L * 1024L * 1024L &&
+                        freeAfter > finalSize + MIN_FREE_BYTES
+                    ) {
+                        saveFileToGallery(
+                            sourceFile = finalFile,
+                            title = record.title,
+                            season = record.season,
+                            episode = record.episode,
+                            quality = record.quality,
+                            format = if (plan.isFmp4) "MP4" else "TS"
+                        ).isSuccess
+                    } else {
+                        false
+                    }
+
+                    repository.updateDownloadProgress(
+                        id = record.id,
+                        downloadedBytes = finalSize,
+                        totalBytes = finalSize,
+                        status = DownloadStatus.COMPLETED,
+                        errorMessage = ""
+                    )
+                    postDownloadFinishedNotification(
+                        downloadId = record.id,
+                        title = record.title,
+                        succeeded = true,
+                        savedToGallery = savedToGallery
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (pausedIds.contains(record.id) || !isActive) return@withPermit
+                    val msg = e.localizedMessage ?: "1080p HLS download failed"
+                    Log.w(TAG, "HLS download failed for ${record.title}: $msg")
+                    val currentBase = sanitizeLocalDocId(record.id, "video")
+                    val actualPartBytes = maxOf(
+                        File(offlineDir, "$currentBase.ts.part").takeIf { it.exists() }?.length() ?: 0L,
+                        File(offlineDir, "$currentBase.mp4.part").takeIf { it.exists() }?.length() ?: 0L
+                    )
+                    repository.updateDownloadProgress(
+                        id = record.id,
+                        downloadedBytes = actualPartBytes,
+                        totalBytes = maxOf(record.totalBytes, actualPartBytes),
+                        status = DownloadStatus.FAILED,
+                        errorMessage = msg.take(140)
+                    )
+                    postDownloadFinishedNotification(record.id, record.title, succeeded = false, detail = msg.take(80))
+                }
+            }
+            activeJobs.remove(record.id)
+            if (activeJobs.isEmpty()) BackgroundDownloadService.stop(appContext)
+        }
+
+        activeJobs[record.id] = job
+        refreshForegroundService(record.title, progressPct = 0, detail = "Preparing 1080p segments…")
+    }
+
+    private suspend fun fetchSegmentBytesWithRetry(
+        downloadId: String,
+        url: String,
+        headers: Map<String, String>
+    ): ByteArray {
+        var lastErr: Exception? = null
+        repeat(3) { attempt ->
+            if (pausedIds.contains(downloadId)) throw CancellationException("Paused")
+            try {
+                val req = StreamSizeProbe.buildRequest(url, headers, method = "GET")
+                val call = downloadHttpClient.newCall(req)
+                activeCalls[downloadId] = call
+                try {
+                    call.execute().use { res ->
+                        if (!res.isSuccessful) {
+                            throw IllegalStateException("Segment HTTP ${res.code}")
+                        }
+                        return res.body?.bytes() ?: throw IllegalStateException("Empty segment body")
+                    }
+                } finally {
+                    activeCalls.remove(downloadId, call)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastErr = e
+                if (attempt < 2) kotlinx.coroutines.delay(500L * (attempt + 1))
+            }
+        }
+        throw lastErr ?: IllegalStateException("Failed to fetch video segment")
     }
 
     /**

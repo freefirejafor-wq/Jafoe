@@ -1,0 +1,360 @@
+package com.example.data.remote
+
+import com.example.data.local.formatBytesDisplay
+import com.example.data.model.StreamOption
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+data class StreamSizeInfo(
+    val bytes: Long = -1L,
+    val label: String = "",
+    val isEstimate: Boolean = false,
+    val isEncrypted: Boolean = false,
+    val isUnavailable: Boolean = false
+)
+
+data class HlsMediaPlan(
+    val mediaPlaylistUrl: String,
+    val initMapUrl: String? = null,
+    val segmentUrls: List<String> = emptyList(),
+    val totalDurationSec: Double = 0.0,
+    val bandwidthBps: Long = 0L,
+    val width: Int = 0,
+    val height: Int = 0,
+    val isFmp4: Boolean = false,
+    val isEncrypted: Boolean = false
+) {
+    val estimatedBytes: Long
+        get() = if (totalDurationSec > 0.0 && bandwidthBps > 0L) {
+            ((totalDurationSec * bandwidthBps) / 8.0).toLong()
+        } else {
+            -1L
+        }
+}
+
+/**
+ * Probes REAL file sizes from upstream CDN servers (HTTP HEAD / Range bytes=0-0 Content-Range)
+ * and parses real HLS master/media playlists for both honest size estimates and offline downloading.
+ * Zero fake/hardcoded file sizes are ever fabricated.
+ */
+object StreamSizeProbe {
+
+    private const val CACHE_TTL_MS = 10L * 60L * 1000L
+    private val cache = ConcurrentHashMap<String, Pair<StreamSizeInfo, Long>>()
+    private val contentRangeTotalRegex = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
+    private val extInfRegex = Regex("""#EXTINF:\s*([0-9.]+)""")
+    private val bandwidthRegex = Regex("""BANDWIDTH=(\d+)""", RegexOption.IGNORE_CASE)
+    private val resolutionRegex = Regex("""RESOLUTION=(\d+)x(\d+)""", RegexOption.IGNORE_CASE)
+    private val mapUriRegex = Regex("""URI="([^"]+)"""")
+
+    private val probeClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
+            .dns(CineNovaNetworkEngine.dohDns)
+            .connectTimeout(7, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    fun isHlsStream(stream: StreamOption): Boolean {
+        val url = stream.url.trim().lowercase()
+        val fmt = stream.format.trim().lowercase()
+        return fmt == "hls" ||
+            url.contains(".m3u8") ||
+            url.contains("/master.m3u8") ||
+            url.contains("playlist.m3u8")
+    }
+
+    fun isDashStream(stream: StreamOption): Boolean {
+        val url = stream.url.trim().lowercase()
+        val fmt = stream.format.trim().lowercase()
+        return fmt == "dash" || url.contains(".mpd")
+    }
+
+    fun parseSizeTextToBytes(raw: String): Long {
+        if (raw.isBlank()) return -1L
+        val m = Regex("""(\d+(?:\.\d+)?)\s*(GB|MB|KB)""", RegexOption.IGNORE_CASE).find(raw) ?: return -1L
+        val num = m.groupValues[1].toDoubleOrNull() ?: return -1L
+        return when (m.groupValues[2].uppercase()) {
+            "GB" -> (num * 1024.0 * 1024.0 * 1024.0).toLong()
+            "MB" -> (num * 1024.0 * 1024.0).toLong()
+            "KB" -> (num * 1024.0).toLong()
+            else -> -1L
+        }
+    }
+
+    fun buildRequest(url: String, headers: Map<String, String>, method: String = "GET", rangeHeader: String? = null): Request {
+        val isHakunaCdn = url.contains(".hakunaymatata.com", ignoreCase = true) ||
+            url.contains(".aoneroom.com", ignoreCase = true)
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", headers["User-Agent"] ?: MovieBoxDirectClient.CHROME_USER_AGENT)
+            .header("Accept", "*/*")
+
+        if (isHakunaCdn) {
+            MovieBoxDirectClient.CHROME_VIDEO_HEADERS.forEach { (k, v) ->
+                builder.header(k, v)
+            }
+            val ref = headers["Referer"].orEmpty().takeIf {
+                it.isNotBlank() && !it.contains("aoneroom.com", ignoreCase = true)
+            } ?: MovieBoxDirectClient.DEFAULT_REFERER
+            builder.header("Referer", ref)
+        } else if (!headers["Referer"].isNullOrBlank()) {
+            builder.header("Referer", headers["Referer"]!!)
+        }
+
+        headers.forEach { (k, v) ->
+            if (!k.equals("User-Agent", ignoreCase = true) &&
+                !k.equals("Referer", ignoreCase = true) &&
+                !k.equals("Origin", ignoreCase = true) &&
+                v.isNotBlank()
+            ) {
+                builder.header(k, v)
+            }
+        }
+        if (!rangeHeader.isNullOrBlank()) {
+            builder.header("Range", rangeHeader)
+        }
+        return when (method.uppercase()) {
+            "HEAD" -> builder.head().build()
+            else -> builder.get().build()
+        }
+    }
+
+    suspend fun probeStreamSize(stream: StreamOption): StreamSizeInfo = withContext(Dispatchers.IO) {
+        val cleanUrl = stream.url.trim()
+        if (!cleanUrl.startsWith("http", ignoreCase = true)) {
+            return@withContext StreamSizeInfo(isUnavailable = true, label = "Unavailable")
+        }
+        val cacheKey = "${stream.format}|$cleanUrl"
+        val now = System.currentTimeMillis()
+        cache[cacheKey]?.takeIf { now < it.second }?.let { return@withContext it.first }
+
+        val info = if (isHlsStream(stream)) {
+            probeHlsSize(stream)
+        } else if (isDashStream(stream)) {
+            StreamSizeInfo(isUnavailable = true, label = "DASH stream")
+        } else {
+            probeDirectFileSize(stream)
+        }
+
+        if (!info.isUnavailable || stream.sizeText.isBlank()) {
+            cache[cacheKey] = info to (now + CACHE_TTL_MS)
+        }
+        info
+    }
+
+    private fun probeDirectFileSize(stream: StreamOption): StreamSizeInfo {
+        // 1) Try HTTP HEAD
+        val headBytes = runCatching {
+            val req = buildRequest(stream.url, stream.headers, method = "HEAD")
+            probeClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use -1L
+                val cType = res.header("Content-Type").orEmpty().lowercase()
+                if (cType.contains("mpegurl") || cType.contains("text/html")) return@use -1L
+                res.header("Content-Length")?.toLongOrNull()?.takeIf { it > 1024L } ?: -1L
+            }
+        }.getOrDefault(-1L)
+
+        if (headBytes > 1024L) {
+            return StreamSizeInfo(bytes = headBytes, label = formatBytesDisplay(headBytes), isEstimate = false)
+        }
+
+        // 2) Fallback: GET Range bytes=0-0 and inspect Content-Range total length
+        val rangeBytes = runCatching {
+            val req = buildRequest(stream.url, stream.headers, method = "GET", rangeHeader = "bytes=0-0")
+            probeClient.newCall(req).execute().use { res ->
+                val cType = res.header("Content-Type").orEmpty().lowercase()
+                if (cType.contains("mpegurl") || cType.contains("text/html")) return@use -1L
+                val cr = res.header("Content-Range").orEmpty()
+                val totalFromRange = contentRangeTotalRegex.find(cr)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                if (totalFromRange != null && totalFromRange > 1024L) {
+                    return@use totalFromRange
+                }
+                if (res.code == 200) {
+                    res.header("Content-Length")?.toLongOrNull()?.takeIf { it > 1024L } ?: -1L
+                } else {
+                    -1L
+                }
+            }
+        }.getOrDefault(-1L)
+
+        if (rangeBytes > 1024L) {
+            return StreamSizeInfo(bytes = rangeBytes, label = formatBytesDisplay(rangeBytes), isEstimate = false)
+        }
+
+        // 3) Fall back ONLY to upstream-provided real sizeText if server blocked HEAD/Range
+        val upstreamBytes = parseSizeTextToBytes(stream.sizeText)
+        return if (upstreamBytes > 0L) {
+            StreamSizeInfo(bytes = upstreamBytes, label = stream.sizeText.trim(), isEstimate = false)
+        } else {
+            StreamSizeInfo(isUnavailable = true, label = "Size unavailable")
+        }
+    }
+
+    private fun probeHlsSize(stream: StreamOption): StreamSizeInfo {
+        val targetHeight = Regex("(\\d{3,4})").find(stream.quality)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1080
+        val plan = runCatching {
+            resolveHlsMediaPlan(
+                masterOrMediaUrl = stream.url,
+                headers = stream.headers,
+                preferredHeight = targetHeight,
+                client = probeClient
+            )
+        }.getOrNull() ?: return StreamSizeInfo(isUnavailable = true, label = "HLS stream")
+
+        if (plan.isEncrypted) {
+            return StreamSizeInfo(isEncrypted = true, label = "Protected stream")
+        }
+        val est = plan.estimatedBytes
+        if (est > 1024L) {
+            return StreamSizeInfo(bytes = est, label = "~${formatBytesDisplay(est)}", isEstimate = true)
+        }
+        return StreamSizeInfo(isUnavailable = true, label = "Size unavailable")
+    }
+
+    /**
+     * Resolves an HLS master playlist (or direct media playlist) into an ordered segment download plan.
+     * Supports both MPEG-TS (.ts) and fragmented MP4 (EXT-X-MAP). Rejects encrypted playlists honestly.
+     */
+    fun resolveHlsMediaPlan(
+        masterOrMediaUrl: String,
+        headers: Map<String, String>,
+        preferredHeight: Int = 1080,
+        client: OkHttpClient = probeClient
+    ): HlsMediaPlan? {
+        val firstBody = fetchText(masterOrMediaUrl, headers, client) ?: return null
+        if (!firstBody.contains("#EXTM3U")) return null
+
+        if (firstBody.contains("#EXT-X-STREAM-INF")) {
+            data class Variant(val url: String, val bandwidth: Long, val width: Int, val height: Int)
+            val variants = mutableListOf<Variant>()
+            val lines = firstBody.lines()
+            var i = 0
+            while (i < lines.size) {
+                val line = lines[i].trim()
+                if (line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) {
+                    val bw = bandwidthRegex.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+                    val res = resolutionRegex.find(line)
+                    val w = res?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                    val h = res?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+                    var j = i + 1
+                    while (j < lines.size && (lines[j].isBlank() || lines[j].trim().startsWith("#"))) {
+                        j++
+                    }
+                    if (j < lines.size) {
+                        val resolved = resolveUrl(masterOrMediaUrl, lines[j].trim())
+                        if (resolved.startsWith("http", ignoreCase = true)) {
+                            variants.add(Variant(resolved, bw, w, h))
+                        }
+                    }
+                    i = j
+                }
+                i++
+            }
+            if (variants.isEmpty()) return null
+
+            // Prefer closest variant at or below preferredHeight (for 1080p picks true 1080p, never 240p)
+            val chosen = variants.filter { it.height in 1..preferredHeight }
+                .maxWithOrNull(compareBy<Variant> { it.height }.thenBy { it.bandwidth })
+                ?: variants.maxWithOrNull(compareBy<Variant> { it.height }.thenBy { it.bandwidth })
+                ?: variants.first()
+
+            val mediaBody = fetchText(chosen.url, headers, client) ?: return null
+            return parseMediaPlaylist(
+                mediaPlaylistUrl = chosen.url,
+                body = mediaBody,
+                bandwidthBps = chosen.bandwidth,
+                width = chosen.width,
+                height = chosen.height
+            )
+        }
+
+        return parseMediaPlaylist(
+            mediaPlaylistUrl = masterOrMediaUrl,
+            body = firstBody,
+            bandwidthBps = 0L,
+            width = 0,
+            height = preferredHeight
+        )
+    }
+
+    private fun parseMediaPlaylist(
+        mediaPlaylistUrl: String,
+        body: String,
+        bandwidthBps: Long,
+        width: Int,
+        height: Int
+    ): HlsMediaPlan? {
+        if (!body.contains("#EXTM3U")) return null
+        val isEncrypted = body.lineSequence().any { line ->
+            val t = line.trim()
+            t.startsWith("#EXT-X-KEY", ignoreCase = true) && !t.contains("METHOD=NONE", ignoreCase = true)
+        }
+        var initMapUrl: String? = null
+        val segments = mutableListOf<String>()
+        var totalDuration = 0.0
+        var lastInf = 0.0
+
+        for (rawLine in body.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("#EXT-X-MAP", ignoreCase = true)) {
+                val uri = mapUriRegex.find(line)?.groupValues?.getOrNull(1)
+                if (!uri.isNullOrBlank()) {
+                    initMapUrl = resolveUrl(mediaPlaylistUrl, uri)
+                }
+                continue
+            }
+            if (line.startsWith("#EXTINF", ignoreCase = true)) {
+                lastInf = extInfRegex.find(line)?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: 0.0
+                continue
+            }
+            if (line.startsWith("#")) continue
+            val segUrl = resolveUrl(mediaPlaylistUrl, line)
+            if (segUrl.startsWith("http", ignoreCase = true)) {
+                segments.add(segUrl)
+                totalDuration += lastInf
+                lastInf = 0.0
+            }
+        }
+        if (segments.isEmpty() && !isEncrypted) return null
+        return HlsMediaPlan(
+            mediaPlaylistUrl = mediaPlaylistUrl,
+            initMapUrl = initMapUrl,
+            segmentUrls = segments,
+            totalDurationSec = totalDuration,
+            bandwidthBps = bandwidthBps,
+            width = width,
+            height = height,
+            isFmp4 = initMapUrl != null,
+            isEncrypted = isEncrypted
+        )
+    }
+
+    private fun fetchText(url: String, headers: Map<String, String>, client: OkHttpClient): String? {
+        return runCatching {
+            val req = buildRequest(url, headers, method = "GET")
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                res.body?.string()
+            }
+        }.getOrNull()
+    }
+
+    private fun resolveUrl(baseUrl: String, candidate: String): String {
+        val c = candidate.trim()
+        if (c.startsWith("http://", ignoreCase = true) || c.startsWith("https://", ignoreCase = true)) {
+            return c
+        }
+        val base = baseUrl.toHttpUrlOrNull() ?: return c
+        return base.resolve(c)?.toString() ?: c
+    }
+}

@@ -29,6 +29,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.ConnectionPool
@@ -175,8 +177,13 @@ class MovieBoxDirectClient {
         }
 
         fun cleanDubBaseTitle(rawTitle: String): String {
-            return cleanSearchTitle(rawTitle)
+            return rawTitle
+                .replace(Regex("""\[[^\]]*]"""), " ")
+                .replace(Regex("""\([^)]*\)"""), " ")
                 .replace(Regex("""(?i)\b(?:season|s)\s*\d+(?:\s*[-–to]+\s*(?:season|s)?\s*\d+)?\b"""), " ")
+                .replace(Regex("""(?i)\b(?:english|hindi|bengali|bangla|tamil|telugu|japanese|korean|dual|multi)\s*(?:dub(?:bed)?|sub(?:bed)?|audio)?\s*$"""), " ")
+                .replace(Regex("""(?i)\b(?:dubbed|subbed|dub|sub|tv)\s*$"""), " ")
+                .replace(Regex("""[^\p{L}\p{N}]+"""), " ")
                 .replace(Regex("""\s+"""), " ")
                 .trim()
                 .lowercase()
@@ -512,7 +519,7 @@ class MovieBoxDirectClient {
                     path = "/wefeed-h5api-bff/home",
                     queryParams = mapOf("host" to "movie-box.co"),
                     lang = lang,
-                    useRealIp = true
+                    useRealIp = false
                 )
                 CinePulseJsonParser.parseHomeFeed(body, safeMode)
             }.getOrNull()
@@ -634,7 +641,7 @@ class MovieBoxDirectClient {
         val payload = JSONObject().apply {
             put("keyword", keyword)
             put("page", page)
-            put("perPage", 36)
+            put("perPage", 50)
             put("subjectType", 0)
         }
         val (body, _) = mbRequest(
@@ -727,72 +734,90 @@ class MovieBoxDirectClient {
                 )
         }
 
+    private val adultCatalogCache = ConcurrentHashMap<String, Pair<List<MediaItem>, Long>>()
+    private val adultFetchSemaphore = Semaphore(3)
+
     suspend fun getAdultCatalog(page: Int = 1, lang: String = "en", safeMode: Boolean = false): List<MediaItem> =
         supervisorScope {
             if (safeMode) return@supervisorScope emptyList()
-            // 1. Trusted 100% 18+ platform: Vivamax (3 pages = 18 items per scroll page)
-            val vmxBasePage = ((page - 1) * 3) + 1
-            val vmxJobs = (0..2).map { offset ->
+            val cacheKey = "$lang:$page"
+            val now = System.currentTimeMillis()
+            adultCatalogCache[cacheKey]?.takeIf { now < it.second }?.let {
+                return@supervisorScope it.first
+            }
+
+            // 1. Trusted 100% 18+ platform: Vivamax (2 pages per scroll page, throttled)
+            val vmxBasePage = ((page - 1) * 2) + 1
+            val vmxJobs = (0..1).map { offset ->
                 async {
-                    runCatching { getPlatformCatalog("Vivamax", vmxBasePage + offset, lang, safeMode = false) }
-                        .getOrDefault(emptyList())
-                        .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = true) }
+                    adultFetchSemaphore.withPermit {
+                        runCatching { getPlatformCatalog("Vivamax", vmxBasePage + offset, lang, safeMode = false) }
+                            .getOrDefault(emptyList())
+                            .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = true) }
+                    }
                 }
             }
 
             // 2. MovieBox Erotic filter — strictly verified so fallback non-18+ movies can never slip through
             val movieFilterDef = async {
-                runCatching {
-                    val payload = JSONObject().apply {
-                        put("channelId", 1)
-                        put("page", page)
-                        put("perPage", 24)
-                        put("sort", "Latest")
-                        put("genre", "Erotic")
-                    }
-                    val (body, _) = mbRequest(
-                        path = "/wefeed-h5api-bff/subject/filter",
-                        method = "POST",
-                        jsonBody = payload,
-                        lang = lang
-                    )
-                    CinePulseJsonParser.parseMediaList(body, safeMode = false, defaultSource = "moviebox")
-                        .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = false) }
-                }.getOrDefault(emptyList())
+                adultFetchSemaphore.withPermit {
+                    runCatching {
+                        val payload = JSONObject().apply {
+                            put("channelId", 1)
+                            put("page", page)
+                            put("perPage", 24)
+                            put("sort", "Latest")
+                            put("genre", "Erotic")
+                        }
+                        val (body, _) = mbRequest(
+                            path = "/wefeed-h5api-bff/subject/filter",
+                            method = "POST",
+                            jsonBody = payload,
+                            lang = lang
+                        )
+                        CinePulseJsonParser.parseMediaList(body, safeMode = false, defaultSource = "moviebox")
+                            .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = false) }
+                    }.getOrDefault(emptyList())
+                }
             }
             val seriesFilterDef = async {
-                runCatching {
-                    val payload = JSONObject().apply {
-                        put("channelId", 2)
-                        put("page", page)
-                        put("perPage", 24)
-                        put("sort", "Latest")
-                        put("genre", "Erotic")
-                    }
-                    val (body, _) = mbRequest(
-                        path = "/wefeed-h5api-bff/subject/filter",
-                        method = "POST",
-                        jsonBody = payload,
-                        lang = lang
-                    )
-                    CinePulseJsonParser.parseMediaList(body, safeMode = false, defaultSource = "moviebox")
-                        .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = false) }
-                }.getOrDefault(emptyList())
+                adultFetchSemaphore.withPermit {
+                    runCatching {
+                        val payload = JSONObject().apply {
+                            put("channelId", 2)
+                            put("page", page)
+                            put("perPage", 24)
+                            put("sort", "Latest")
+                            put("genre", "Erotic")
+                        }
+                        val (body, _) = mbRequest(
+                            path = "/wefeed-h5api-bff/subject/filter",
+                            method = "POST",
+                            jsonBody = payload,
+                            lang = lang
+                        )
+                        CinePulseJsonParser.parseMediaList(body, safeMode = false, defaultSource = "moviebox")
+                            .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = false) }
+                    }.getOrDefault(emptyList())
+                }
             }
 
-            // 3. Strictly unambiguous 18+ searches, verified per-item through AdultContentFilter
-            val searchBatch = when ((page - 1) % 4) {
-                0 -> listOf("Vivamax", "18+", "Ullu", "Erotic")
-                1 -> listOf("Uncensored", "AltBalaji", "Kooku", "Uncut")
-                2 -> listOf("Hentai", "Ecchi", "Primeshots", "Atrangii")
-                else -> listOf("Softcore", "PrimePlay", "Moodx", "Hotshots")
+            // 3. Rotating unambiguous 18+ searches (2 per page instead of 4), verified per-item
+            val bucket = (page - 1).coerceAtLeast(0)
+            val searchBatch = when (bucket % 4) {
+                0 -> listOf("Vivamax", "18+")
+                1 -> listOf("Ullu", "Erotic")
+                2 -> listOf("Uncensored", "AltBalaji")
+                else -> listOf("Kooku", "Uncut")
             }
-            val searchPage = ((page - 1) / 4) + 1
+            val searchPage = (bucket / 4) + 1
             val searchJobs = searchBatch.map { q ->
                 async {
-                    runCatching { search(q, searchPage, lang, safeMode = false) }
-                        .getOrDefault(emptyList())
-                        .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = false) }
+                    adultFetchSemaphore.withPermit {
+                        runCatching { search(q, searchPage, lang, safeMode = false) }
+                            .getOrDefault(emptyList())
+                            .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = false) }
+                    }
                 }
             }
 
@@ -802,10 +827,14 @@ class MovieBoxDirectClient {
             merged.addAll(seriesFilterDef.await())
             searchJobs.forEach { merged.addAll(it.await()) }
 
-            merged
+            val result = merged
                 .filter { it.title.isNotBlank() && it.posterUrl.isNotBlank() && !AdultContentFilter.isBlockedKidsOrFamily(it) }
                 .deduplicateByCanonicalTitle()
                 .sortedByDescending { it.releaseDateSortKey() }
+            if (result.isNotEmpty()) {
+                adultCatalogCache[cacheKey] = result to (System.currentTimeMillis() + 180_000L)
+            }
+            result
         }
 
     suspend fun filter(
@@ -1251,8 +1280,9 @@ class MovieBoxDirectClient {
         }
         val queries = listOf(
             baseTitle,
-            "$baseTitle Hindi",
             "$baseTitle English",
+            "$baseTitle Dub",
+            "$baseTitle Hindi",
             "$baseTitle Bengali",
             "$baseTitle Tamil",
             "$baseTitle Telugu",
@@ -1262,7 +1292,7 @@ class MovieBoxDirectClient {
         )
         val allCandidates = queries.map { q ->
             async {
-                withTimeoutOrNull(3600L) {
+                withTimeoutOrNull(4200L) {
                     runCatching { search(q, 1, lang, safeMode) }.getOrDefault(emptyList())
                 }.orEmpty()
             }
@@ -1270,23 +1300,14 @@ class MovieBoxDirectClient {
             .flatten()
             .distinctBy { it.id }
 
-        val selfFromSearch = allCandidates.firstOrNull { it.id == item.id }
-        val effectiveIsAnime = itemIsAnimeKnown ||
-            (selfFromSearch?.let {
-                it.mediaType == MediaCategoryType.ANIME ||
-                    it.genres.any { g -> g.equals("anime", ignoreCase = true) }
-            } == true)
-
         val matched = allCandidates.filter { cand ->
             val candBase = cleanDubBaseTitle(cand.title)
             val candIsMovie = cand.mediaType == MediaCategoryType.MOVIE
             val candIsNetflix = cand.title.contains("netflix", ignoreCase = true)
-            val candIsAnime = cand.mediaType == MediaCategoryType.ANIME ||
-                cand.genres.any { it.equals("anime", ignoreCase = true) }
+            // Do not reject sibling dubs when MovieBox omits the "anime" genre tag on the English/Hindi dub entry.
             candBase == baseTitle &&
                 candIsMovie == itemIsMovie &&
-                candIsNetflix == itemIsNetflix &&
-                (if (effectiveIsAnime) candIsAnime else !candIsAnime)
+                candIsNetflix == itemIsNetflix
         }
 
         val byLabel = LinkedHashMap<String, DubOption>()
@@ -1382,7 +1403,7 @@ class MovieBoxDirectClient {
         val finalDubs = if (withSeasons.dubs.size > 1) {
             withSeasons.dubs
         } else {
-            val fastDubs = withTimeoutOrNull(950L) { dubsDeferred.await() }.orEmpty()
+            val fastDubs = withTimeoutOrNull(2_200L) { dubsDeferred.await() }.orEmpty()
             if (fastDubs.isEmpty()) dubsDeferred.cancel()
             fastDubs.ifEmpty { withSeasons.dubs }
         }
@@ -1465,16 +1486,20 @@ class MovieBoxDirectClient {
         val allStreams = mutableListOf<StreamOption>()
         val allCaptions = mutableListOf<CaptionTrack>()
 
-        // Return immediately when /subject/play already returns HD streams; cap extra /download wait at 180ms
+        // Return fast when /subject/play already returns >=1080p; if it only returned low-res (360p/480p/720p),
+        // wait up to 1.6s for /subject/download so HD/Full HD Fast CDN dub streams aren't discarded!
         val playRes = playDeferred?.await()
         if (playRes != null) {
             allStreams.addAll(playRes.first)
             allCaptions.addAll(playRes.second)
         }
-        val downloadRes = if (allStreams.isNotEmpty()) {
-            withTimeoutOrNull(180L) { downloadDeferred.await() }
-        } else {
-            downloadDeferred.await()
+        val bestPlayHeight = allStreams.maxOfOrNull { opt ->
+            Regex("(\\d{3,4})").find(opt.quality)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        } ?: 0
+        val downloadRes = when {
+            allStreams.isEmpty() -> downloadDeferred.await()
+            bestPlayHeight < 1000 -> withTimeoutOrNull(1_600L) { downloadDeferred.await() }
+            else -> withTimeoutOrNull(450L) { downloadDeferred.await() }
         }
         if (downloadRes != null) {
             allStreams.addAll(downloadRes.first)

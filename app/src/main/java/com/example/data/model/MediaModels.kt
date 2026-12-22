@@ -294,20 +294,41 @@ object AdultContentFilter {
  * Nollywood/African YouTube uploads and unrelated foreign-dubbed spam from MovieBox's raw feed.
  */
 object MainstreamRegionFilter {
-    private val blockedRegionTerms = listOf(
+    private val blockedCountryTerms = listOf(
         "nollywood", "nigeria", "nigerian", "yoruba", "hausa", "igbo",
         "ghana", "ghanaian", "ghallywood", "kumawood",
         "kenya", "kenyan", "tanzania", "uganda", "swahili", "bongo movie",
         "zimbabwe", "cameroon", "senegal", "ivory coast", "cote d'ivoire",
         "ethiopia", "amharic", "somalia", "congo", "angola", "rwanda",
         "south africa", "zulu", "xhosa", "afrikaans",
-        "morocco", "algeria", "tunisia", "egypt",
-        "russia", "russian", "ukraine", "ukrainian", "poland", "polish",
-        "czech", "romania", "bulgaria", "serbia", "croatia", "hungary", "greece",
+        "sudan", "libya", "mali", "niger", "benin", "togo", "malawi",
+        "zambia", "mozambique", "namibia", "botswana", "madagascar",
+        "morocco", "algeria", "tunisia", "egypt", "saudi", "iraq", "iran",
+        "syria", "jordan", "lebanon", "kuwait", "qatar", "bahrain", "oman", "yemen",
+        "israel", "hebrew", "turkey", "turkish", "turkiye",
+        "russia", "russian", "ukraine", "ukrainian", "belarus", "poland", "polish",
+        "czech", "slovakia", "slovenia", "romania", "bulgaria", "serbia",
+        "croatia", "bosnia", "albania", "hungary", "greece", "greek",
+        "georgia", "armenia", "kazakh", "uzbek", "azerbaijan",
+        "lithuania", "latvia", "estonia",
+        "france", "french", "germany", "german", "italy", "italian",
+        "spain", "spanish", "portugal", "portuguese", "netherlands", "dutch",
+        "belgium", "switzerland", "austria", "sweden", "swedish",
+        "norway", "norwegian", "denmark", "danish", "finland", "finnish",
         "brazil", "brazilian", "mexico", "mexican", "colombia", "argentina",
-        "peru", "chile", "venezuela", "iran", "iraq",
-        "vietnam", "vietnamese", "cambodia", "myanmar", "indonesia", "indonesian",
-        "malaysia", "philippines", "tagalog", "pinoy"
+        "peru", "chile", "venezuela", "ecuador", "bolivia", "uruguay", "paraguay",
+        "cuba", "dominican", "guatemala", "honduras", "nicaragua", "costa rica", "panama",
+        "vietnam", "vietnamese", "cambodia", "khmer", "myanmar", "burmese",
+        "indonesia", "indonesian", "malaysia", "malay",
+        "philippines", "filipino", "tagalog", "pinoy", "thailand", "thai"
+    )
+
+    private val blockedTitleOrGenreTerms = listOf(
+        "nollywood", "nigeria", "nigerian", "yoruba", "hausa", "igbo",
+        "ghallywood", "kumawood", "swahili", "bongo movie",
+        "afrikaans", "amharic", "tagalog", "pinoy", "telenovela",
+        "turkish drama", "thai drama", "thai lakorn", "filipino movie",
+        "indonesian movie", "vietnamese movie", "russian movie", "arabic movie"
     )
 
     private val blockedSpamChannelMarkers = listOf(
@@ -317,9 +338,12 @@ object MainstreamRegionFilter {
         "vostfr", "[french]", "(french)", "french dub", "vf hd",
         "[arabic]", "(arabic)", "arabic dub",
         "[swahili]", "(swahili)", "[yoruba]", "(yoruba)", "[hausa]", "(hausa)",
-        "[spanish]", "(spanish)", "[portuguese]", "(portuguese)",
-        "[russian]", "(russian)", "[vietnamese]", "(vietnamese)",
-        "[indonesian]", "(indonesian)", "[tagalog]", "(tagalog)"
+        "[spanish]", "(spanish)", "spanish dub", "[portuguese]", "(portuguese)", "portuguese dub",
+        "[russian]", "(russian)", "russian dub", "[german]", "(german)", "german dub",
+        "[italian]", "(italian)", "italian dub", "[turkish]", "(turkish)", "turkish dub",
+        "[thai]", "(thai)", "thai dub", "[persian]", "(persian)", "[farsi]", "(farsi)",
+        "[vietnamese]", "(vietnamese)", "[indonesian]", "(indonesian)",
+        "[malay]", "(malay)", "[tagalog]", "(tagalog)", "[filipino]", "(filipino)"
     )
 
     private val frenchTitlePrefixRegex = Regex(
@@ -327,17 +351,26 @@ object MainstreamRegionFilter {
     )
 
     private fun hasBlockedScript(text: String): Boolean {
-        // Block Cyrillic (Russian/Ukrainian) and Arabic scripts in mainstream English/South-Asian home rails
+        // Block non-South-Asian / non-English scripts that leak in raw regional feeds:
+        // Cyrillic, Arabic, Hebrew, Greek, Ethiopic, Thai, Myanmar, Khmer, Georgian, Armenian
         return text.any { ch ->
-            ch in '\u0400'..'\u04FF' || ch in '\u0600'..'\u06FF'
+            ch in '\u0400'..'\u04FF' ||
+                ch in '\u0600'..'\u06FF' ||
+                ch in '\u0590'..'\u05FF' ||
+                ch in '\u0370'..'\u03FF' ||
+                ch in '\u0530'..'\u058F' ||
+                ch in '\u0E00'..'\u0E7F' ||
+                ch in '\u1000'..'\u10FF' ||
+                ch in '\u1200'..'\u137F' ||
+                ch in '\u1780'..'\u17FF'
         }
     }
 
     fun isForeignOrNicheSpam(item: MediaItem): Boolean {
-        // MovieLinkBD is already curated specifically for Bangladesh & South Asian cinema/OTT audiences
+        // MovieLinkBD is curated specifically for Bangladesh & South Asian cinema/OTT audiences
         if (item.source.equals("movielinkbd", ignoreCase = true)) {
             val lowerTitle = item.title.lowercase(java.util.Locale.US)
-            return blockedSpamChannelMarkers.any { lowerTitle.contains(it) }
+            return blockedSpamChannelMarkers.any { lowerTitle.contains(it) } || hasBlockedScript(item.title)
         }
 
         val countryLower = item.country.trim().lowercase(java.util.Locale.US)
@@ -351,8 +384,32 @@ object MainstreamRegionFilter {
         if (frenchTitlePrefixRegex.containsMatchIn(titleLower) || hasBlockedScript(item.title)) {
             return true
         }
-        if (blockedRegionTerms.any { term ->
-                countryLower.contains(term) || genresLower.contains(term) || titleLower.contains(term)
+        // Keep dual/multi-audio or titles explicitly carrying Bangla/Hindi/English/Tamil/Telugu/Korean/Japanese
+        val hasMainstreamAudioMarker = badgeLower.contains("hindi") || badgeLower.contains("bangla") ||
+            badgeLower.contains("bengali") || badgeLower.contains("english") ||
+            badgeLower.contains("tamil") || badgeLower.contains("telugu") ||
+            badgeLower.contains("dual") || badgeLower.contains("multi") ||
+            badgeLower.contains("korean") || badgeLower.contains("japanese") ||
+            titleLower.contains("hindi") || titleLower.contains("bangla") ||
+            titleLower.contains("bengali") || titleLower.contains("english dub")
+
+        if (countryLower.isNotBlank() && !hasMainstreamAudioMarker) {
+            val isMainstreamCountry = countryLower.contains("india") ||
+                countryLower.contains("bangladesh") ||
+                countryLower.contains("united states") || countryLower.contains("usa") ||
+                countryLower.contains("united kingdom") || countryLower.contains("uk") ||
+                countryLower.contains("canada") || countryLower.contains("australia") ||
+                countryLower.contains("korea") || countryLower.contains("japan") ||
+                countryLower.contains("china") || countryLower.contains("hong kong") ||
+                countryLower.contains("taiwan") || countryLower.contains("pakistan") ||
+                countryLower.contains("nepal") || countryLower.contains("sri lanka") ||
+                countryLower.contains("new zealand") || countryLower.contains("ireland")
+            if (!isMainstreamCountry && blockedCountryTerms.any { countryLower.contains(it) }) {
+                return true
+            }
+        }
+        if (blockedTitleOrGenreTerms.any { term ->
+                genresLower.contains(term) || titleLower.contains(term) || badgeLower.contains(term)
             }
         ) {
             return true
@@ -440,26 +497,34 @@ object CategoryPurityFilter {
 }
 
 private val DEDUPE_BRACKETS_REGEX = Regex("""\[[^\]]*]|\([^)]*\)""")
+private val DEDUPE_SEASON_EXTRACT_REGEX = Regex("""(?i)\b(?:season|s)\s*0*(\d{1,2})\b""")
 private val DEDUPE_TRAILING_TAGS_REGEX = Regex(
-    """(?i)(?:\s*[-:|/•]\s*|\s+)(hindi\s*dubbed|tamil\s*dubbed|telugu\s*dubbed|bengali\s*dubbed|bangla\s*dubbed|english\s*dubbed|malayalam\s*dubbed|kannada\s*dubbed|dual\s*audio|multi\s*audio|hindi|tamil|telugu|malayalam|kannada|bengali|bangla|urdu|punjabi|marathi|gujarati|english|french|spanish|arabic|camrip|hdtc|hdts|cam|web-dl|webrip|bluray|hdrip|4k|1080p|720p|480p|uncut|unrated|extended)\s*$"""
+    """(?i)(?:\s*[-:|/•]\s*|\s+)(hindi\s*dub(?:bed)?|tamil\s*dub(?:bed)?|telugu\s*dub(?:bed)?|bengali\s*dub(?:bed)?|bangla\s*dub(?:bed)?|english\s*dub(?:bed)?|japanese\s*dub(?:bed)?|malayalam\s*dub(?:bed)?|kannada\s*dub(?:bed)?|spanish\s*dub(?:bed)?|dual\s*audio|multi\s*audio|eng\s*dub|hin\s*dub|jpn\s*dub|subbed|dubbed|english\s*sub|eng\s*sub|hindi|tamil|telugu|malayalam|kannada|bengali|bangla|urdu|punjabi|marathi|gujarati|english|japanese|korean|chinese|french|spanish|arabic|camrip|hdtc|hdts|cam|web-dl|webrip|bluray|hdrip|4k|1080p|720p|480p|uncut|unrated|extended|dub|sub)\s*$"""
 )
 private val DEDUPE_NON_ALNUM_REGEX = Regex("""[^\p{L}\p{N}]+""")
 
 /**
  * Canonical title key that strips dub/language/quality/year brackets & suffixes so
- * "Unaccustomed Earth", "Unaccustomed Earth [Hindi]", "Unaccustomed Earth [Tamil]",
- * and "Unaccustomed Earth (2026)" all resolve to the exact same key.
+ * "Unaccustomed Earth", "Unaccustomed Earth [Hindi]", "Unaccustomed Earth [English Dub]",
+ * and "Unaccustomed Earth (2026)" all resolve to the exact same key — while preserving
+ * distinct seasons (e.g. "Demon Slayer S1" vs "Demon Slayer S2").
  */
 fun MediaItem.canonicalDedupeKey(): String {
+    val seasonMatch = DEDUPE_SEASON_EXTRACT_REGEX.find(title)?.groupValues?.getOrNull(1)
     var cleaned = title.trim()
     cleaned = DEDUPE_BRACKETS_REGEX.replace(cleaned, " ").trim()
-    repeat(3) {
+    repeat(4) {
         val next = DEDUPE_TRAILING_TAGS_REGEX.replace(cleaned, "").trim()
         if (next == cleaned) return@repeat
         cleaned = next
     }
-    val normalized = DEDUPE_NON_ALNUM_REGEX.replace(cleaned.lowercase(java.util.Locale.US), " ").trim()
-    return normalized.ifBlank {
+    val base = DEDUPE_NON_ALNUM_REGEX.replace(cleaned.lowercase(java.util.Locale.US), " ").trim()
+    val withSeason = if (!seasonMatch.isNullOrBlank() && !Regex("""\bs\s*$seasonMatch\b""").containsMatchIn(base) && !Regex("""\bseason\s*$seasonMatch\b""").containsMatchIn(base)) {
+        "$base s$seasonMatch"
+    } else {
+        base
+    }
+    return withSeason.ifBlank {
         title.lowercase(java.util.Locale.US).trim().ifBlank { id.lowercase(java.util.Locale.US).trim() }
     }
 }
@@ -471,22 +536,24 @@ private fun MediaItem.dedupePreferenceScore(): Int {
     var score = 0
     if (!t.contains("[cam]") && !t.contains("camrip") && !t.contains("hdtc") && !t.contains("hdts")) score += 40
     if (q.contains("4K") || q.contains("2160") || q.contains("UHD")) score += 16
+    if (q.contains("1080")) score += 10
     if (backdropUrl.isNotBlank()) score += 8
     if (rating.isNotBlank()) score += 5
-    // Prefer original / clean title or Hindi/Bengali/English over South/foreign dub variants on Home cards
+    // Prefer original / clean unbracketed title as the single card (dubs appear cleanly inside Details)
     val hasBracketDub = t.contains('[')
-    if (!hasBracketDub) {
-        score += 30
-    } else if (t.contains("[hindi]") || t.contains("[bengali]") || t.contains("[bangla]") || t.contains("[dual")) {
+    val hasInlineDubTag = Regex("""\b(dub|dubbed|subbed|english dub|hindi dub|japanese dub)\b""").containsMatchIn(t)
+    if (!hasBracketDub && !hasInlineDubTag) {
+        score += 34
+    } else if (t.contains("[english]") || t.contains("english dub")) {
         score += 22
-    } else if (t.contains("[english]")) {
-        score += 18
+    } else if (t.contains("[hindi]") || t.contains("[bengali]") || t.contains("[bangla]") || t.contains("[dual")) {
+        score += 20
     } else if (t.contains("[tamil]") || t.contains("[telugu]") || t.contains("[malayalam]") || t.contains("[kannada]")) {
         score += 2
     } else {
         score += 4
     }
-    if (badge.contains("hindi") || badge.contains("bengali") || badge.contains("bangla") || badge.contains("dual")) {
+    if (badge.contains("hindi") || badge.contains("bengali") || badge.contains("bangla") || badge.contains("dual") || badge.contains("english")) {
         score += 6
     }
     return score

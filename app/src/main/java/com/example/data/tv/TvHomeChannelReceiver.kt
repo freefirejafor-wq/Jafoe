@@ -22,7 +22,7 @@ class TvHomeChannelReceiver : BroadcastReceiver() {
         if (!TvHomeChannelManager.isSupportedOnDevice(appCtx)) return
 
         val pendingResult = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        receiverScope.launch {
             try {
                 when (action) {
                     TvContractCompat.ACTION_INITIALIZE_PROGRAMS -> {
@@ -40,10 +40,17 @@ class TvHomeChannelReceiver : BroadcastReceiver() {
                             TvHomeChannelManager.recordDismissedWatchNextProgram(appCtx, programId)
                         }
                     }
+                    TvContractCompat.ACTION_PREVIEW_PROGRAM_ADDED_TO_WATCH_NEXT -> {
+                        // Acknowledged: user added a preview card to Android TV Watch Next.
+                    }
                 }
             } finally {
                 pendingResult.finish()
             }
         }
+    }
+
+    companion object {
+        private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

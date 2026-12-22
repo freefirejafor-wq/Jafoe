@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "CineDrop"
+rootProject.name = "CineNova"
 
 include(":app")

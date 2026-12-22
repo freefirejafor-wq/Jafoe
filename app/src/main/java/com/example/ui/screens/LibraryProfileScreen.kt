@@ -152,6 +152,7 @@ fun LibraryProfileScreen(
     onUpdateWifiOnlyDownloads: (Boolean) -> Unit = {},
     onUpdateAutoPlayNext: (Boolean) -> Unit = {},
     onUpdateSubtitleScale: (Float) -> Unit = {},
+    onUpdateLiteMode: (Boolean) -> Unit = {},
     supportLabel: String = "",
     supportUrl: String = "",
     isCheckingUpdate: Boolean = false,
@@ -1173,8 +1174,9 @@ fun LibraryProfileScreen(
 
                         HorizontalDivider(color = GlassSoftRim)
 
-                        // Subtitle Scale
-                        Column {
+                        // Subtitle Scale (Free 50%–300% + Fine Steppers + Live Preview)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val clampedSubScale = preferences.subtitleScale.coerceIn(0.50f, 3.00f)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1186,21 +1188,70 @@ fun LibraryProfileScreen(
                                     color = TextPrimary
                                 )
                                 Text(
-                                    text = "${(preferences.subtitleScale * 100f).roundToInt()}%",
+                                    text = "${(clampedSubScale * 100f).roundToInt()}%",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = PureWhite
                                 )
                             }
                             Slider(
-                                value = preferences.subtitleScale,
-                                onValueChange = onUpdateSubtitleScale,
-                                valueRange = 0.75f..1.5f,
+                                value = clampedSubScale,
+                                onValueChange = { onUpdateSubtitleScale(it.coerceIn(0.50f, 3.00f)) },
+                                valueRange = 0.50f..3.00f,
                                 colors = SliderDefaults.colors(
                                     thumbColor = PureWhite,
                                     activeTrackColor = CinemaRed,
                                     inactiveTrackColor = ObsidianSurfaceVariant
                                 )
                             )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(
+                                    "−15%" to (clampedSubScale - 0.15f).coerceIn(0.50f, 3.00f),
+                                    "100%" to 1.0f,
+                                    "+15%" to (clampedSubScale + 0.15f).coerceIn(0.50f, 3.00f)
+                                ).forEach { (label, target) ->
+                                    val isResetActive = label == "100%" && kotlin.math.abs(clampedSubScale - 1.0f) < 0.03f
+                                    Surface(
+                                        onClick = { onUpdateSubtitleScale(target) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (isResetActive) CinemaRed.copy(alpha = 0.22f) else ObsidianSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(vertical = 12.dp)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = if (isResetActive) PureWhite else TextPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            // Live Subtitle Preview Box
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF0A0F1C))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = "বাংলা সাবটাইটেল প্রিভিউ",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = (11.5f * clampedSubScale).sp,
+                                        lineHeight = (15.0f * clampedSubScale).sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = PureWhite,
+                                    maxLines = 2
+                                )
+                            }
                         }
 
                         HorizontalDivider(color = GlassSoftRim)
@@ -1224,11 +1275,20 @@ fun LibraryProfileScreen(
                         HorizontalDivider(color = GlassSoftRim)
 
                         SettingsToggleRow(
+                            title = stringResource(R.string.me_lite_mode),
+                            subtitle = stringResource(R.string.me_lite_mode_sub),
+                            checked = preferences.litePerformanceMode,
+                            onCheckedChange = onUpdateLiteMode
+                        )
+
+                        HorizontalDivider(color = GlassSoftRim)
+
+                        SettingsToggleRow(
                             title = stringResource(R.string.me_adult_category),
                             subtitle = if (!preferences.safeMode) {
-                                "18+ tab is visible next to Dramas. Mature items also show in feeds."
+                                stringResource(R.string.me_adult_category_on)
                             } else {
-                                "18+ tab stays visible; mature items are hidden from main feeds."
+                                stringResource(R.string.me_adult_category_off)
                             },
                             checked = !preferences.safeMode,
                             onCheckedChange = { allowAdult -> onUpdateSafeMode(!allowAdult) }

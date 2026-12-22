@@ -32,34 +32,38 @@ class BackgroundDownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                stopForegroundSafely()
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            else -> {
-                val activeCount = intent?.getIntExtra(EXTRA_ACTIVE_COUNT, 1)?.coerceAtLeast(1) ?: 1
-                val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Downloading video…" }
-                val progressPct = intent?.getIntExtra(EXTRA_PROGRESS_PCT, -1) ?: -1
-                val detail = intent?.getStringExtra(EXTRA_DETAIL).orEmpty()
-                val notif = buildNotification(title, activeCount, progressPct, detail)
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        startForeground(
-                            NOTIFICATION_ID,
-                            notif,
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                        )
-                    } else {
-                        startForeground(NOTIFICATION_ID, notif)
-                    }
-                }.onFailure { err ->
-                    Log.w(TAG, "startForeground failed: ${err.message}")
-                }
-            }
+        if (intent == null || intent.action == ACTION_STOP) {
+            stopForegroundSafely()
+            stopSelf()
+            return START_NOT_STICKY
         }
-        return START_STICKY
+        val activeCount = intent.getIntExtra(EXTRA_ACTIVE_COUNT, 1).coerceAtLeast(1)
+        val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Downloading video…" }
+        val progressPct = intent.getIntExtra(EXTRA_PROGRESS_PCT, -1)
+        val detail = intent.getStringExtra(EXTRA_DETAIL).orEmpty()
+        val notif = buildNotification(title, activeCount, progressPct, detail)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notif,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notif)
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "startForeground failed: ${err.message}")
+            stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground service timeout reached (type=$fgsType), stopping gracefully.")
+        releaseWakeLock()
+        stopForegroundSafely()
+        stopSelf(startId)
     }
 
     override fun onDestroy() {

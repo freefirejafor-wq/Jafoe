@@ -599,12 +599,6 @@ object BanglaSubtitleEngine {
             .url(url)
             .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
             .header("Referer", MovieBoxDirectClient.DEFAULT_REFERER)
-        if (url.startsWith(CinePulseApiClient.BASE_URL, ignoreCase = true)) {
-            val activeKey = CinePulseApiClient.currentActiveApiKey
-            if (activeKey.isNotBlank()) {
-                reqBuilder.header("x-api-key", activeKey)
-            }
-        }
         client.newCall(reqBuilder.build()).execute().use { res ->
             if (!res.isSuccessful) {
                 Log.w(TAG, "Subtitle download failed HTTP ${res.code} for $url")
@@ -641,7 +635,8 @@ object BanglaSubtitleEngine {
         imdbIdHint: String = "",
         subdlApiKey: String = ""
     ): List<CaptionTrack> = withContext(Dispatchers.IO) {
-        val cleanTitle = MovieBoxDirectClient.cleanSearchTitle(title).trim()
+        val cleanTitle = MovieBoxDirectClient.cleanDubBaseTitle(title)
+            .ifBlank { MovieBoxDirectClient.cleanSearchTitle(title).trim() }
         if (cleanTitle.length < 2 && imdbIdHint.isBlank()) return@withContext emptyList()
 
         val cacheKey = "${cleanTitle.lowercase()}|$year|$isMovie|$season|$episode|$imdbIdHint"
@@ -687,17 +682,16 @@ object BanglaSubtitleEngine {
                             val id = "osv3_${obj.optString("id", i.toString())}"
                             out.add(CaptionTrack(id = id, language = normLang, label = label, url = url))
                         }
-                        // Keep top 2 per language to keep menu snappy
-                        out.groupBy { it.language }.values.flatMap { it.take(2) }
+                        out.groupBy { it.language }.values.flatMap { it.take(3) }
                     }
                 }.getOrDefault(emptyList())
             }
 
             val restBnJob = async {
-                fetchOpenSubtitlesRest(cleanTitle, "ben", "bn", "বাংলা (OpenSubtitles)")
+                fetchOpenSubtitlesRest(cleanTitle, "ben", "bn", "বাংলা (OpenSubtitles)", isMovie, season, episode)
             }
             val restEnJob = async {
-                fetchOpenSubtitlesRest(cleanTitle, "eng", "en", "English (OpenSubtitles)")
+                fetchOpenSubtitlesRest(cleanTitle, "eng", "en", "English (OpenSubtitles)", isMovie, season, episode)
             }
             val subdlJob = async {
                 if (subdlApiKey.isBlank()) return@async emptyList<CaptionTrack>()
@@ -710,7 +704,7 @@ object BanglaSubtitleEngine {
             collected.addAll(subdlJob.await())
         }
 
-        val ordered = orderCaptionsWithBengaliFirst(collected).take(8)
+        val ordered = orderCaptionsWithBengaliFirst(collected).take(10)
         if (ordered.isNotEmpty()) {
             onlineSubCache[cacheKey] = ordered
         }
@@ -732,7 +726,7 @@ object BanglaSubtitleEngine {
                 if (!res.isSuccessful) return@use ""
                 val metas = JSONObject(res.body?.string().orEmpty()).optJSONArray("metas") ?: return@use ""
                 var bestId = ""
-                for (i in 0 until minOf(metas.length(), 6)) {
+                for (i in 0 until minOf(metas.length(), 8)) {
                     val m = metas.optJSONObject(i) ?: continue
                     val id = m.optString("imdb_id").ifBlank { m.optString("id") }.trim()
                     if (!id.startsWith("tt")) continue
@@ -754,13 +748,17 @@ object BanglaSubtitleEngine {
         cleanTitle: String,
         apiLang: String,
         isoLang: String,
-        label: String
+        label: String,
+        isMovie: Boolean = true,
+        season: Int = 1,
+        episode: Int = 1
     ): List<CaptionTrack> {
         if (cleanTitle.length < 2) return emptyList()
         val encoded = URLEncoder.encode(cleanTitle, "UTF-8").replace("+", "%20")
+        val epPath = if (!isMovie && season >= 1 && episode >= 1) "/season-$season/episode-$episode" else ""
         return runCatching {
             val req = Request.Builder()
-                .url("https://rest.opensubtitles.org/search/query-$encoded/sublanguageid-$apiLang")
+                .url("https://rest.opensubtitles.org/search/query-$encoded$epPath/sublanguageid-$apiLang")
                 .header("User-Agent", "CineNova v1.0")
                 .get()
                 .build()
@@ -770,7 +768,7 @@ object BanglaSubtitleEngine {
                 if (!raw.startsWith("[")) return@use emptyList()
                 val arr = JSONArray(raw)
                 val out = mutableListOf<CaptionTrack>()
-                for (i in 0 until minOf(arr.length(), 4)) {
+                for (i in 0 until minOf(arr.length(), 6)) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val dl = obj.optString("SubDownloadLink").trim()
                     if (!dl.startsWith("https://")) continue
@@ -784,7 +782,7 @@ object BanglaSubtitleEngine {
                             url = dl
                         )
                     )
-                    if (out.size >= 2) break
+                    if (out.size >= 3) break
                 }
                 out
             }
@@ -980,7 +978,7 @@ object BanglaSubtitleEngine {
         for (idx in pendingIndices) {
             val cue = cues[idx]
             val itemCost = cue.text.length + 14
-            if (current.isNotEmpty() && (current.size >= 10 || charBudget + itemCost > 850)) {
+            if (current.isNotEmpty() && (current.size >= 28 || charBudget + itemCost > 1800)) {
                 batches.add(current)
                 current = mutableListOf()
                 charBudget = 0
@@ -990,7 +988,7 @@ object BanglaSubtitleEngine {
         }
         if (current.isNotEmpty()) batches.add(current)
 
-        val semaphore = Semaphore(2)
+        val semaphore = Semaphore(3)
         batches.map { batch ->
             async(Dispatchers.IO) {
                 semaphore.withPermit {
@@ -1097,7 +1095,7 @@ object BanglaSubtitleEngine {
         for (idx in pendingIndices) {
             val cue = cues[idx]
             val itemCost = cue.text.length + 14
-            if (current.isNotEmpty() && (current.size >= 10 || charBudget + itemCost > 850)) {
+            if (current.isNotEmpty() && (current.size >= 28 || charBudget + itemCost > 1800)) {
                 batches.add(current)
                 current = mutableListOf()
                 charBudget = 0
@@ -1107,7 +1105,7 @@ object BanglaSubtitleEngine {
         }
         if (current.isNotEmpty()) batches.add(current)
 
-        val semaphore = Semaphore(2)
+        val semaphore = Semaphore(3)
         batches.map { batch ->
             async(Dispatchers.IO) {
                 semaphore.withPermit {

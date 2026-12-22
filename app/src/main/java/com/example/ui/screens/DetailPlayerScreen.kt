@@ -118,6 +118,7 @@ fun DetailPlayerScreen(
     downloads: List<DownloadedMediaItem> = emptyList(),
     staffState: UiState<StaffDetail>? = null,
     subtitleScale: Float = 1.0f,
+    onUpdateSubtitleScale: (Float) -> Unit = {},
     autoPlayNextEpisode: Boolean = true,
     isInPipMode: Boolean = false,
     onEnterPip: (() -> Unit)? = null,
@@ -294,9 +295,12 @@ fun DetailPlayerScreen(
         state.streams.filter { opt ->
             val u = opt.url.trim()
             u.startsWith("http", ignoreCase = true) &&
-                !u.contains(".m3u8", ignoreCase = true) &&
-                !u.contains(".mpd", ignoreCase = true)
-        }
+                !com.example.data.remote.StreamSizeProbe.isDashStream(opt)
+        }.sortedWith(
+            compareByDescending<StreamOption> {
+                com.example.ui.components.HardwareCodecCapabilities.extractStreamHeight(it)
+            }.thenByDescending { !com.example.data.remote.StreamSizeProbe.isHlsStream(it) }
+        )
     }
     val isLandscapeInline = !isFullscreen && !isInPipMode &&
         configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -424,6 +428,7 @@ fun DetailPlayerScreen(
                         }
                     },
                     subtitleScale = subtitleScale,
+                    onUpdateSubtitleScale = onUpdateSubtitleScale,
                     autoPlayNextEpisode = autoPlayNextEpisode,
                     isInPipMode = isInPipMode,
                     onEnterPip = onEnterPip,

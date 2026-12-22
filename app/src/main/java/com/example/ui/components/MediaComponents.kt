@@ -120,6 +120,11 @@ fun formatShortPosterBadge(rawBadge: String): String {
     }
 }
 
+object CineNovaPerf {
+    @Volatile
+    var liteModeEnabled: Boolean = false
+}
+
 private val POSTER_YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
 
 private fun formatCompactFooterCode(rawBadge: String): String {
@@ -161,18 +166,19 @@ fun CinedorPosterImage(
     val context = LocalContext.current
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
     val isLowRam = remember(context) { context.isLowRamHardware() }
-    val effWidthPx = remember(targetWidthPx, isTvDevice, isLowRam) {
+    val isLiteMode = isLowRam || CineNovaPerf.liteModeEnabled
+    val effWidthPx = remember(targetWidthPx, isTvDevice, isLiteMode) {
         if (isTvDevice) {
-            if (targetWidthPx <= 600) minOf(targetWidthPx, if (isLowRam) 220 else 260) else minOf(targetWidthPx, if (isLowRam) 720 else 920)
+            if (targetWidthPx <= 600) minOf(targetWidthPx, if (isLiteMode) 200 else 260) else minOf(targetWidthPx, if (isLiteMode) 680 else 920)
         } else {
-            if (targetWidthPx <= 600) minOf(targetWidthPx, 320) else minOf(targetWidthPx, 1080)
+            if (targetWidthPx <= 600) minOf(targetWidthPx, if (isLiteMode) 240 else 320) else minOf(targetWidthPx, if (isLiteMode) 820 else 1080)
         }
     }
-    val effHeightPx = remember(targetHeightPx, isTvDevice, isLowRam) {
+    val effHeightPx = remember(targetHeightPx, isTvDevice, isLiteMode) {
         if (isTvDevice) {
-            if (targetHeightPx <= 800) minOf(targetHeightPx, if (isLowRam) 330 else 390) else minOf(targetHeightPx, if (isLowRam) 405 else 520)
+            if (targetHeightPx <= 800) minOf(targetHeightPx, if (isLiteMode) 300 else 390) else minOf(targetHeightPx, if (isLiteMode) 380 else 520)
         } else {
-            if (targetHeightPx <= 800) minOf(targetHeightPx, 480) else minOf(targetHeightPx, 640)
+            if (targetHeightPx <= 800) minOf(targetHeightPx, if (isLiteMode) 360 else 480) else minOf(targetHeightPx, if (isLiteMode) 480 else 640)
         }
     }
     val candidates = remember(primaryUrl, fallbackUrl) {
@@ -296,8 +302,15 @@ private val PosterGlassBadgeRimBrush = Brush.verticalGradient(
         Color.White.copy(alpha = 0.10f)
     )
 )
+private val ULTRA_HD_REGEX = Regex("""(?i)\b(4k|2160p|ds4k|uhd)\b""")
 private val PosterBottomVignetteBrush = Brush.verticalGradient(
     listOf(Color.Transparent, ObsidianBackground.copy(alpha = 0.90f))
+)
+private val PosterBottomFadeBrush = Brush.verticalGradient(
+    listOf(
+        Color.Transparent,
+        Color(0xFF121A30).copy(alpha = 0.88f)
+    )
 )
 private val TvFocusRimBrush = Brush.verticalGradient(
     listOf(PureWhite, PureWhite.copy(alpha = 0.72f))
@@ -353,7 +366,7 @@ fun PosterCard(
     val is4kBadge = remember(item.qualityBadge, item.title) {
         val q = item.qualityBadge.uppercase(Locale.US)
         q.contains("4K") || q.contains("2160") || q.contains("UHD") || q.contains("DS4K") ||
-            Regex("""(?i)\b(4k|2160p|ds4k|uhd)\b""").containsMatchIn(item.title)
+            ULTRA_HD_REGEX.containsMatchIn(item.title)
     }
     val footerCode = remember(item.languageBadge, item.qualityBadge, is4kBadge) {
         val lang = formatCompactFooterCode(item.languageBadge)
@@ -366,12 +379,13 @@ fun PosterCard(
             ?: ""
     }
     val isUltraHd = is4kBadge || footerCode == "4K"
+    val isLightweight = isTvDevice || isLowRam || CineNovaPerf.liteModeEnabled
     val sizeMod = if (effectiveCardWidth != null) modifier.width(effectiveCardWidth) else modifier
 
     Box(
         modifier = sizeMod
             .then(
-                if (!isTvDevice && !isLowRam) {
+                if (!isLightweight) {
                     Modifier.shadow(
                         elevation = 6.dp,
                         shape = PosterCardShape,
@@ -383,7 +397,7 @@ fun PosterCard(
                 }
             )
             .tvFocusableCard(PosterCardShape, onFocused = onFocused)
-            .cinemaClickable(shape = PosterCardShape, pressedScale = if (isTvDevice) 1f else 0.96f, onClick = onClick)
+            .cinemaClickable(shape = PosterCardShape, pressedScale = if (isLightweight) 1f else 0.96f, onClick = onClick)
             .clip(PosterCardShape)
             .background(PosterCardSurfaceBrush)
             .border(
@@ -405,17 +419,19 @@ fun PosterCard(
                     primaryUrl = item.posterUrl,
                     fallbackUrl = item.backdropUrl,
                     title = item.title,
-                    targetWidthPx = if (isTvDevice) (if (isLowRam) 180 else 220) else (if (isLowRam) 220 else 300),
-                    targetHeightPx = if (isTvDevice) (if (isLowRam) 270 else 330) else (if (isLowRam) 330 else 440),
+                    targetWidthPx = if (isTvDevice) (if (isLowRam || CineNovaPerf.liteModeEnabled) 180 else 220) else (if (isLowRam || CineNovaPerf.liteModeEnabled) 200 else 300),
+                    targetHeightPx = if (isTvDevice) (if (isLowRam || CineNovaPerf.liteModeEnabled) 270 else 330) else (if (isLowRam || CineNovaPerf.liteModeEnabled) 300 else 440),
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Lightweight GPU-friendly diagonal crystal glass reflection sheen (zero RenderEffect lag)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(PosterGlassSheenBrush)
-                )
+                // Skip extra diagonal sheen overdraw on TV, low-RAM & Lite Mode for higher FPS
+                if (!isLightweight) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(PosterGlassSheenBrush)
+                    )
+                }
 
                 // Soft blend into dark glass card footer so artwork melts seamlessly
                 Box(
@@ -423,14 +439,7 @@ fun PosterCard(
                         .fillMaxWidth()
                         .height(34.dp)
                         .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    Color(0xFF121A30).copy(alpha = 0.88f)
-                                )
-                            )
-                        )
+                        .background(PosterBottomFadeBrush)
                 )
 
                 // Frosted Midnight Sapphire glass NEW pill top-start on fresh releases
@@ -610,7 +619,7 @@ fun PosterCard(
                                     fontSize = if (isWideCard) 11.5.sp else 10.sp,
                                     letterSpacing = 0.2.sp
                                 ),
-                                color = ElectricCyan,
+                                color = com.example.ui.theme.TextSecondary,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -1067,24 +1076,17 @@ fun SectionHeaderRow(
                 .padding(end = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Glowing sculpted 3D Sapphire-to-Platinum vertical accent bar
+            // Crisp sculpted Sapphire-to-Platinum vertical accent bar (zero shadow overdraw)
             Box(
                 modifier = Modifier
-                    .width(3.5.dp)
-                    .height(if (!subtitle.isNullOrBlank()) 34.dp else 22.dp)
-                    .shadow(
-                        elevation = 6.dp,
-                        shape = CircleShape,
-                        ambientColor = CinemaRed,
-                        spotColor = CinemaRed
-                    )
+                    .width(3.dp)
+                    .height(if (!subtitle.isNullOrBlank()) 32.dp else 20.dp)
                     .clip(CircleShape)
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                PureWhite.copy(alpha = 0.90f),
-                                CinemaRed,
-                                CinemaRedDark
+                                PureWhite,
+                                CinemaRed
                             )
                         )
                     )
@@ -1094,15 +1096,11 @@ fun SectionHeaderRow(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge.copy(
+                        fontFamily = SoraFontFamily,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 20.sp,
-                        lineHeight = 24.sp,
-                        letterSpacing = (-0.4).sp,
-                        shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.65f),
-                            offset = Offset(0f, 2f),
-                            blurRadius = 6f
-                        )
+                        fontSize = 19.sp,
+                        lineHeight = 23.sp,
+                        letterSpacing = (-0.45).sp
                     ),
                     color = PureWhite,
                     maxLines = 1,

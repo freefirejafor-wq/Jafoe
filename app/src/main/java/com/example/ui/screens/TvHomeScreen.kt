@@ -112,11 +112,12 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.HomeUiState
 import com.example.ui.viewmodel.UiState
 
-private val TvTabsSafe = listOf("All", "Movies", "Series", "Anime", "Dramas", "Natok", "Music", "Upcoming")
-private val TvTabsFull = listOf("All", "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music", "Upcoming")
+private val TvTabsSafe = listOf("All", "Movies", "Series", "Anime", "Natok", "Upcoming")
+private val TvTabsFull = listOf("All", "Movies", "Series", "Anime", "Natok", "Upcoming", "18+")
+private val TvBanglaSubTabs = listOf("Natok", "Music", "Dramas")
 private val TvMovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Bollywood")
 private val TvSeriesSubTabs = listOf("Top Series", "Anime", "Asian Drama", "Indian Drama")
-private val TvGridColumns = 7
+private val TvGridColumns = 5
 private val TvFocusCyan = Color(0xFF00E5FF)
 
 @Stable
@@ -720,6 +721,14 @@ fun TvHomeScreen(
                                             keyPrefix = "tv_series_sub"
                                         )
                                         Spacer(modifier = Modifier.height(10.dp))
+                                    } else if (homeState.selectedTab in TvBanglaSubTabs) {
+                                        TvSubTabRow(
+                                            tabs = TvBanglaSubTabs,
+                                            selected = homeState.selectedTab,
+                                            onSelect = onSelectTab,
+                                            keyPrefix = "tv_bangla_sub"
+                                        )
+                                        Spacer(modifier = Modifier.height(10.dp))
                                     }
                                     TvHeaderBlock(
                                         title = when (homeState.selectedTab) {
@@ -1178,8 +1187,8 @@ private fun TvTopBar(
                 contentType = { _, _ -> "tv_top_tab" }
             ) { _, tab ->
                 TvActionChip(
-                    label = tab,
-                    selected = selectedTab == tab,
+                    label = if (tab == "Natok") "Bangla" else tab,
+                    selected = selectedTab == tab || (tab == "Natok" && selectedTab in TvBanglaSubTabs),
                     onClick = { onSelectTab(tab) },
                     showIndicator = true,
                     modifier = Modifier.testTag("tv_home_tab_${tab.lowercase().replace(" ", "_").replace("+", "plus")}")
@@ -1213,15 +1222,17 @@ private fun TvDynamicBackdropLayer(
     val rawUrl = remember(activeItem?.id, activeItem?.backdropUrl, activeItem?.posterUrl) {
         activeItem?.let { it.backdropUrl.ifBlank { it.posterUrl } }.orEmpty().trim()
     }
+    val context = LocalContext.current
+    val isLowRamTv = remember(context) { context.isLowRamHardware() }
     var settledUrl by remember { mutableStateOf("") }
-    LaunchedEffect(rawUrl) {
+    LaunchedEffect(rawUrl, isLowRamTv) {
         if (rawUrl.isBlank()) return@LaunchedEffect
         if (settledUrl.isBlank()) {
             settledUrl = rawUrl
             return@LaunchedEffect
         }
         if (rawUrl != settledUrl) {
-            delay(180L)
+            delay(if (isLowRamTv) 550L else 420L)
             settledUrl = rawUrl
         }
     }
@@ -1252,8 +1263,6 @@ private fun TvDynamicBackdropLayer(
         )
     }
 
-    val context = LocalContext.current
-    val isLowRamTv = remember(context) { context.isLowRamHardware() }
     val reqW = if (isLowRamTv) 480 else 640
     val reqH = if (isLowRamTv) 270 else 360
     val backdropRequest = remember(displayUrl, reqW, reqH, isLowRamTv) {
@@ -1271,14 +1280,20 @@ private fun TvDynamicBackdropLayer(
             .build()
     }
 
-    // Single lightweight RGB_565 AsyncImage (no Crossfade, no placeholder flicker, no offscreen GPU layer)
-    Box(modifier = Modifier.fillMaxSize()) {
+    // Single lightweight RGB_565 AsyncImage (ContentScale.Fit keeps the entire poster/backdrop uncropped on TV)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(tvDeepCanvas)
+    ) {
         AsyncImage(
             model = backdropRequest,
             contentDescription = null,
-            contentScale = ContentScale.Crop,
-            alignment = BiasAlignment(0.18f, -0.35f),
-            modifier = Modifier.fillMaxSize()
+            contentScale = ContentScale.Fit,
+            alignment = Alignment.CenterEnd,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(end = 20.dp, top = 8.dp)
         )
         Box(
             modifier = Modifier

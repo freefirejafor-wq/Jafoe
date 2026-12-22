@@ -262,6 +262,8 @@ internal fun CinedorPlayerControlsOverlay(
     onSelectSubtitleScale: (Float) -> Unit = {},
     onSelectSubtitleColor: (String) -> Unit = {},
     onToggleSubtitleBg: (Boolean) -> Unit = {},
+    subtitleOffsetMs: Long = 0L,
+    onAdjustSubtitleOffset: (Long) -> Unit = {},
     backgroundAudioEnabled: Boolean = false,
     onToggleBackgroundAudio: (Boolean) -> Unit = {},
     audioBoostLevel: AudioBoostLevel = AudioBoostLevel.OFF,
@@ -2244,8 +2246,9 @@ internal fun CinedorPlayerControlsOverlay(
             subtitleColorKey = subtitleColorKey,
             subtitlePillBg = subtitlePillBg,
             onSelectSubtitleScale = { nextScale ->
-                onSelectSubtitleScale(nextScale)
-                statusToastText = "Subtitle Size Updated"
+                val clamped = nextScale.coerceIn(0.50f, 3.00f)
+                onSelectSubtitleScale(clamped)
+                statusToastText = "Subtitle Size: ${kotlin.math.round(clamped * 100f).toInt()}%"
                 statusToastTick++
             },
             onSelectSubtitleColor = { nextColor ->
@@ -2256,6 +2259,14 @@ internal fun CinedorPlayerControlsOverlay(
             onToggleSubtitleBg = { nextBg ->
                 onToggleSubtitleBg(nextBg)
                 statusToastText = if (nextBg) "Subtitle Box: Dark" else "Subtitle Box: Clear"
+                statusToastTick++
+            },
+            subtitleOffsetMs = subtitleOffsetMs,
+            onAdjustSubtitleOffset = { deltaMs ->
+                val nextMs = if (deltaMs == 0L) 0L else (subtitleOffsetMs + deltaMs).coerceIn(-15_000L, 15_000L)
+                onAdjustSubtitleOffset(deltaMs)
+                val secLabel = String.format(java.util.Locale.US, "%+.1fs", nextMs / 1000f)
+                statusToastText = if (nextMs == 0L) "Subtitle Sync: 0.0s" else "Subtitle Sync: $secLabel"
                 statusToastTick++
             },
             backgroundAudioEnabled = backgroundAudioEnabled,

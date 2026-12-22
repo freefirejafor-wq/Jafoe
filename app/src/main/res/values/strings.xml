@@ -17,6 +17,7 @@
     <string name="home_tab_dramas">Dramas</string>
     <string name="home_tab_adult">18+</string>
     <string name="home_tab_natok">Natok</string>
+    <string name="home_tab_bangla">Bangla</string>
     <string name="home_tab_music">Music</string>
     <string name="home_tab_sports">Sports</string>
     <string name="home_tab_upcoming">Upcoming</string>
@@ -83,6 +84,8 @@
     <string name="me_offline_downloads">Offline Downloads</string>
     <string name="me_settings">Settings &amp; Playback</string>
     <string name="me_safe_mode">Family-Safe Mode</string>
+    <string name="me_lite_mode">Lite / Fast Mode</string>
+    <string name="me_lite_mode_sub">Reduce shadows &amp; extra effects for smoother TV and budget phone speed</string>
     <string name="me_adult_category">18+ Adult Category</string>
     <string name="me_adult_category_on">Visible next to Dramas • Turn OFF for kids</string>
     <string name="me_adult_category_off">Hidden • Kids-Safe Mode active</string>

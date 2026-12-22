@@ -32,8 +32,10 @@ fun MovieDialogueBanglaOverlay(
     banglaText: String,
     sourceText: String,
     isFullscreen: Boolean,
+    subtitleScale: Float = 1.0f,
     modifier: Modifier = Modifier
 ) {
+    val safeScale = subtitleScale.coerceIn(0.50f, 3.00f)
     AnimatedVisibility(
         visible = banglaText.isNotBlank(),
         enter = fadeIn(),
@@ -44,7 +46,7 @@ fun MovieDialogueBanglaOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
-                .widthIn(max = if (isFullscreen) 560.dp else 330.dp)
+                .widthIn(max = if (isFullscreen) 680.dp else 360.dp)
                 .padding(horizontal = 14.dp)
         ) {
             Surface(
@@ -64,8 +66,8 @@ fun MovieDialogueBanglaOverlay(
                         text = banglaText,
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = if (isFullscreen) 12.5.sp else 11.sp,
-                            lineHeight = if (isFullscreen) 16.sp else 14.5.sp
+                            fontSize = ((if (isFullscreen) 12.5f else 11.0f) * safeScale).sp,
+                            lineHeight = ((if (isFullscreen) 16.0f else 14.5f) * safeScale).sp
                         ),
                         color = Color.White,
                         textAlign = TextAlign.Center
@@ -73,7 +75,9 @@ fun MovieDialogueBanglaOverlay(
                     if (sourceText.isNotBlank() && sourceText != banglaText) {
                         Text(
                             text = sourceText,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = (9.0f * safeScale.coerceAtMost(1.8f)).sp
+                            ),
                             color = TextSecondary,
                             textAlign = TextAlign.Center,
                             maxLines = 1

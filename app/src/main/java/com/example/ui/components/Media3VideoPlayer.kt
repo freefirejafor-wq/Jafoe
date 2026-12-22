@@ -356,7 +356,7 @@ private fun isMkvOrDirectMirrorStream(url: String, format: String, streamId: Str
         lowerUrl.contains("hubcdn")
 }
 
-private fun buildPlaybackProfiles(stream: StreamOption): List<PlaybackProfile> {
+private fun buildPlaybackProfiles(stream: StreamOption, isTvDevice: Boolean = false): List<PlaybackProfile> {
     val trimmedUrl = stream.url.trim()
     if (stream.format.equals("YOUTUBE", ignoreCase = true) ||
         trimmedUrl.contains("youtube.com/embed/", ignoreCase = true) ||
@@ -458,9 +458,9 @@ private fun buildPlaybackProfiles(stream: StreamOption): List<PlaybackProfile> {
             )
         )
         // 5. Real Chromium Blink HTML5 <video> fallback (genuine Chrome TLS/JA3/HTTP2 + Referer)
-        // Skip for MKV / large direct mirrors (HDHub4u, R2, FSL, PixelDrain, Workers) because WebView
-        // cannot decode them and only fails with cryptic media_err_4 instead of letting mirror failover run.
-        if (isProgressiveMp4 && !isDirectMirrorOrMkv) {
+        // Skip on Android TV (causes WebView stalls & media_err_4 on stripped TV WebViews) and skip for
+        // MKV / large direct mirrors because WebView cannot decode them and blocks mirror failover.
+        if (isProgressiveMp4 && !isDirectMirrorOrMkv && !isTvDevice) {
             add(
                 PlaybackProfile(
                     name = "Web Engine",
@@ -612,15 +612,13 @@ private suspend fun loadExternalSubtitleCues(context: Context, captionUrl: Strin
         val trimmed = captionUrl.trim()
         if (trimmed.isBlank()) return@withContext emptyList()
         val rawText = runCatching {
-            when {
+            val bytes = when {
                 trimmed.startsWith("file://", ignoreCase = true) -> {
                     val path = Uri.parse(trimmed).path ?: return@runCatching ""
-                    File(path).takeIf { it.exists() }?.readText(Charsets.UTF_8).orEmpty()
+                    File(path).takeIf { it.exists() }?.readBytes() ?: ByteArray(0)
                 }
                 trimmed.startsWith("content://", ignoreCase = true) -> {
-                    context.contentResolver.openInputStream(Uri.parse(trimmed))?.bufferedReader(Charsets.UTF_8)?.use {
-                        it.readText()
-                    }.orEmpty()
+                    context.contentResolver.openInputStream(Uri.parse(trimmed))?.use { it.readBytes() } ?: ByteArray(0)
                 }
                 trimmed.startsWith("http", ignoreCase = true) -> {
                     val req = Request.Builder()
@@ -629,13 +627,32 @@ private suspend fun loadExternalSubtitleCues(context: Context, captionUrl: Strin
                         .get()
                         .build()
                     sharedMediaOkHttpClient.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+                        if (resp.isSuccessful) resp.body?.bytes() ?: ByteArray(0) else ByteArray(0)
                     }
                 }
-                else -> ""
+                else -> ByteArray(0)
+            }
+            if (bytes.isEmpty()) return@runCatching ""
+            val isGzip = trimmed.endsWith(".gz", ignoreCase = true) ||
+                (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte())
+            if (isGzip) {
+                java.util.zip.GZIPInputStream(bytes.inputStream()).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } else {
+                bytes.toString(Charsets.UTF_8)
             }
         }.getOrDefault("")
-        parseSrtOrVttCues(rawText)
+        val parsed = parseSrtOrVttCues(rawText)
+        if (parsed.isNotEmpty()) {
+            parsed
+        } else {
+            // Support ASS/SSA anime subtitle formats via BanglaSubtitleEngine parser
+            val assCues = BanglaSubtitleEngine.parseSubtitleCues(rawText)
+            if (assCues.isNotEmpty()) {
+                parseSrtOrVttCues(BanglaSubtitleEngine.buildWebVtt(assCues))
+            } else {
+                emptyList()
+            }
+        }
     }
 
 private fun findActiveCueText(cues: List<ParsedSubtitleCue>, positionMs: Long): String {
@@ -766,6 +783,7 @@ fun CinePulseVideoPlayer(
     hasNextEpisode: Boolean = false,
     onNextEpisode: () -> Unit = {},
     subtitleScale: Float = 1.0f,
+    onUpdateSubtitleScale: (Float) -> Unit = {},
     autoPlayNextEpisode: Boolean = true,
     isInPipMode: Boolean = false,
     onEnterPip: (() -> Unit)? = null,
@@ -783,7 +801,7 @@ fun CinePulseVideoPlayer(
     val latestIsInPipMode by rememberUpdatedState(isInPipMode)
     val latestStreamDialogueTranslateEnabled by rememberUpdatedState(streamDialogueTranslateEnabled)
 
-    val profiles = remember(stream.url, stream.headers) { buildPlaybackProfiles(stream) }
+    val profiles = remember(stream.url, stream.headers, isTvDevice) { buildPlaybackProfiles(stream, isTvDevice) }
 
     var profileIndex by remember(stream.url, stream.headers) { mutableIntStateOf(0) }
     var captionBypassed by remember(stream.url, caption?.url) { mutableStateOf(false) }
@@ -799,9 +817,27 @@ fun CinePulseVideoPlayer(
         mutableStateOf<Triple<String, String, Int?>?>(null)
     }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
-    var activeSubtitleScale by remember(subtitleScale) { mutableFloatStateOf(subtitleScale) }
+    val latestOnUpdateSubtitleScale by rememberUpdatedState(onUpdateSubtitleScale)
+    var activeSubtitleScale by remember { mutableFloatStateOf(subtitleScale.coerceIn(0.50f, 3.00f)) }
+    var lastPersistedScale by remember { mutableFloatStateOf(subtitleScale.coerceIn(0.50f, 3.00f)) }
+    LaunchedEffect(subtitleScale) {
+        val incoming = subtitleScale.coerceIn(0.50f, 3.00f)
+        if (kotlin.math.abs(incoming - lastPersistedScale) > 0.01f) {
+            lastPersistedScale = incoming
+            activeSubtitleScale = incoming
+        }
+    }
+    LaunchedEffect(activeSubtitleScale) {
+        val pending = activeSubtitleScale.coerceIn(0.50f, 3.00f)
+        if (kotlin.math.abs(pending - lastPersistedScale) > 0.005f) {
+            delay(180L)
+            lastPersistedScale = pending
+            latestOnUpdateSubtitleScale(pending)
+        }
+    }
     var subtitleColorKey by remember { mutableStateOf("WHITE") }
     var subtitlePillBg by remember { mutableStateOf(true) }
+    var subtitleOffsetMs by remember(stream.url) { mutableStateOf(0L) }
     val playerPrefs = remember(context) {
         context.applicationContext.getSharedPreferences("cinepulse_player_prefs", Context.MODE_PRIVATE)
     }
@@ -921,12 +957,6 @@ fun CinePulseVideoPlayer(
                 if (!activeProfile.referer.isNullOrBlank()) {
                     put("Referer", activeProfile.referer)
                 }
-                if (activeProfile.url.startsWith(CinePulseApiClient.BASE_URL, ignoreCase = true)) {
-                    val activeKey = CinePulseApiClient.currentActiveApiKey
-                    if (activeKey.isNotBlank()) {
-                        put("x-api-key", activeKey)
-                    }
-                }
                 stream.headers.forEach { (k, v) ->
                     val skipOrigin = isHakunaUrl && k.equals("Origin", ignoreCase = true)
                     if (!k.equals("User-Agent", ignoreCase = true) &&
@@ -1003,31 +1033,31 @@ fun CinePulseVideoPlayer(
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
 
-            // Stable playback buffer: quick first frame + generous cushion so quality never drops on brief network dips.
+            // Fast-start playback buffer: triggers frame 1 in ~0.4-0.6s with ample cushion to prevent stalls.
             val fastLoadControl = if (isLowRamDevice) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(14_000, 28_000, 800, 2_500)
+                    .setBufferDurationsMs(12_000, 26_000, 550, 1_800)
                     .setBackBuffer(5_000, false)
                     .setTargetBufferBytes(18 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else if (isTvDevice) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(22_000, 45_000, 900, 2_800)
-                    .setBackBuffer(10_000, true)
-                    .setTargetBufferBytes(36 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .setBufferDurationsMs(16_000, 38_000, 550, 1_800)
+                    .setBackBuffer(8_000, true)
+                    .setTargetBufferBytes(32 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else if (!isProgressiveRemote) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(22_000, 55_000, 700, 2_600)
-                    .setBackBuffer(12_000, true)
+                    .setBufferDurationsMs(15_000, 45_000, 400, 1_500)
+                    .setBackBuffer(10_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(24_000, 55_000, 750, 2_600)
-                    .setBackBuffer(15_000, true)
+                    .setBufferDurationsMs(16_000, 45_000, 450, 1_600)
+                    .setBackBuffer(12_000, true)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             }
@@ -1062,21 +1092,20 @@ fun CinePulseVideoPlayer(
                 .setEnableDecoderFallback(true)
                 .setMediaCodecSelector(hwPreferredSelector)
 
-            // Unlock full 4K 2160p hardware resolution + high initial bitrate (25 Mbps TV / 14 Mbps Mobile)
-            // so adaptive HLS/DASH & 4K HEVC streams start razor-sharp immediately instead of dropping to 480p/720p.
+            // Balanced fast-start bitrate estimate (8 Mbps TV / 4.5 Mbps Mobile) so frame 1 launches
+            // immediately without stalling on oversized 4K chunks, then upgrades seamlessly.
             val hwProfile = HardwareCodecCapabilities.profile
             val maxW = if (isTvDevice && hwProfile.supportsHevcHardware) maxOf(hwProfile.maxHardwareWidth, 3840) else hwProfile.maxHardwareWidth
             val maxH = if (isTvDevice && hwProfile.supportsHevcHardware) maxOf(hwProfile.maxHardwareHeight, 2160) else hwProfile.maxHardwareHeight
             val highQualityBandwidthMeter = DefaultBandwidthMeter.Builder(context)
-                .setInitialBitrateEstimate(if (isTvDevice) 25_000_000L else 14_000_000L)
+                .setInitialBitrateEstimate(if (isTvDevice) 8_000_000L else 4_500_000L)
                 .build()
-            // Anti-quality-drop AdaptiveTrackSelection: quick upgrade (3.5s) and heavily resists
-            // downgrading (90s) so movies stay rock-solid stable at 4K / 1080p during temporary speed dips.
+            // Responsive adaptive selection: quick upgrade (2.5s) and timely step-down (15s) instead of 90s stalls.
             val stableTrackFactory = AdaptiveTrackSelection.Factory(
-                /* minDurationForQualityIncreaseMs = */ 3_500,
-                /* maxDurationForQualityDecreaseMs = */ 90_000,
-                /* minDurationToRetainAfterDiscardMs = */ 30_000,
-                /* bandwidthFraction = */ 0.88f
+                /* minDurationForQualityIncreaseMs = */ 2_500,
+                /* maxDurationForQualityDecreaseMs = */ 15_000,
+                /* minDurationToRetainAfterDiscardMs = */ 15_000,
+                /* bandwidthFraction = */ 0.78f
             )
             val trackSelector = DefaultTrackSelector(context, stableTrackFactory).apply {
                 setParameters(
@@ -1085,7 +1114,7 @@ fun CinePulseVideoPlayer(
                         .setMaxVideoSize(maxW, maxH)
                         .setViewportSize(maxW, maxH, true)
                         .setMaxVideoBitrate(Int.MAX_VALUE)
-                        .setForceHighestSupportedBitrate(!isLowRamDevice)
+                        .setForceHighestSupportedBitrate(false)
                         .setAllowVideoMixedMimeTypeAdaptiveness(true)
                         .setAllowAudioMixedMimeTypeAdaptiveness(true)
                         .setExceedRendererCapabilitiesIfNecessary(false)
@@ -1781,7 +1810,12 @@ fun CinePulseVideoPlayer(
                     val code = if (isCdn426) 426 else null
                     if (!latestOnStreamExhausted(stream, code)) {
                         isBuffering = false
-                        val diagLine = lastCdnErrorDiagnostic.ifBlank { "Player error: $errDetail" }
+                        val diagLine = when {
+                            lastCdnErrorDiagnostic.isNotBlank() -> lastCdnErrorDiagnostic
+                            errDetail.contains("media_err_4", ignoreCase = true) ->
+                                "Video format unsupported by this mirror — try switching server or quality."
+                            else -> "Player error: $errDetail"
+                        }
                         playbackError = if (isCdn426) {
                             Triple(
                                 "CDN Mirror Rejected Link (HTTP 426)",
@@ -2199,9 +2233,13 @@ fun CinePulseVideoPlayer(
                 subtitleScale = activeSubtitleScale,
                 subtitleColorKey = subtitleColorKey,
                 subtitlePillBg = subtitlePillBg,
-                onSelectSubtitleScale = { activeSubtitleScale = it },
+                onSelectSubtitleScale = { activeSubtitleScale = it.coerceIn(0.50f, 3.00f) },
                 onSelectSubtitleColor = { subtitleColorKey = it },
                 onToggleSubtitleBg = { subtitlePillBg = it },
+                subtitleOffsetMs = subtitleOffsetMs,
+                onAdjustSubtitleOffset = { deltaMs ->
+                    subtitleOffsetMs = if (deltaMs == 0L) 0L else (subtitleOffsetMs + deltaMs).coerceIn(-15_000L, 15_000L)
+                },
                 backgroundAudioEnabled = backgroundAudioEnabled,
                 onToggleBackgroundAudio = persistBackgroundAudio,
                 audioBoostLevel = audioBoostLevel,
@@ -2334,9 +2372,13 @@ fun CinePulseVideoPlayer(
                 subtitleScale = activeSubtitleScale,
                 subtitleColorKey = subtitleColorKey,
                 subtitlePillBg = subtitlePillBg,
-                onSelectSubtitleScale = { activeSubtitleScale = it },
+                onSelectSubtitleScale = { activeSubtitleScale = it.coerceIn(0.50f, 3.00f) },
                 onSelectSubtitleColor = { subtitleColorKey = it },
                 onToggleSubtitleBg = { subtitlePillBg = it },
+                subtitleOffsetMs = subtitleOffsetMs,
+                onAdjustSubtitleOffset = { deltaMs ->
+                    subtitleOffsetMs = if (deltaMs == 0L) 0L else (subtitleOffsetMs + deltaMs).coerceIn(-15_000L, 15_000L)
+                },
                 onEnterPip = onEnterPip,
                 onControlsVisibilityChanged = { playerControlsShown = it },
                 backgroundAudioEnabled = backgroundAudioEnabled,
@@ -2415,8 +2457,8 @@ fun CinePulseVideoPlayer(
             }
         }
 
-            val activeExternalSubText = remember(externalSubCues, currentPositionMs) {
-                findActiveCueText(externalSubCues, currentPositionMs)
+            val activeExternalSubText = remember(externalSubCues, currentPositionMs, subtitleOffsetMs) {
+                findActiveCueText(externalSubCues, (currentPositionMs + subtitleOffsetMs).coerceAtLeast(0L))
             }
             if (!isInPipMode && playbackError == null && activeExternalSubText.isNotBlank()) {
                 val subTextColor = when (subtitleColorKey) {
@@ -2459,6 +2501,7 @@ fun CinePulseVideoPlayer(
                     banglaText = liveStreamCueBangla,
                     sourceText = liveStreamCueRaw,
                     isFullscreen = isFullscreen,
+                    subtitleScale = activeSubtitleScale,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(

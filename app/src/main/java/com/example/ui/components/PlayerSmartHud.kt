@@ -521,6 +521,8 @@ internal fun SmartPlayerSettingsDrawer(
     onSelectSubtitleScale: (Float) -> Unit = {},
     onSelectSubtitleColor: (String) -> Unit = {},
     onToggleSubtitleBg: (Boolean) -> Unit = {},
+    subtitleOffsetMs: Long = 0L,
+    onAdjustSubtitleOffset: (Long) -> Unit = {},
     backgroundAudioEnabled: Boolean = false,
     onToggleBackgroundAudio: (Boolean) -> Unit = {},
     tvTimeMovieInfoEnabled: Boolean = true,
@@ -1001,24 +1003,51 @@ internal fun SmartPlayerSettingsDrawer(
                             }
                         }
 
-                        // Subtitle Pro Appearance (Size • Color • Background)
-                        val sizeChoices = remember { listOf("S" to 0.85f, "M" to 1.0f, "L" to 1.22f, "XL" to 1.45f) }
+                        // Subtitle Pro Appearance (Free Size 50%–300% • Color • Background)
+                        val clampedScale = subtitleScale.coerceIn(0.50f, 3.00f)
+                        val sizePercent = kotlin.math.round(clampedScale * 100f).toInt()
                         val colorChoices = remember { listOf("WHITE" to "White", "GOLD" to "Yellow", "CYAN" to "Cyan") }
-                        val activeSizeLabel = sizeChoices.minByOrNull { kotlin.math.abs(it.second - subtitleScale) }?.first ?: "M"
                         SettingsSectionHeader(
                             icon = CinedorIcons.Tune,
-                            title = "Subtitle Style",
-                            badge = "$activeSizeLabel • ${if (subtitlePillBg) "Dark Box" else "Clear"}"
+                            title = "Subtitle Size",
+                            badge = "$sizePercent% • ${if (subtitlePillBg) "Dark Box" else "Clear"}"
+                        )
+                        Slider(
+                            value = clampedScale,
+                            onValueChange = { raw ->
+                                onSelectSubtitleScale(raw.coerceIn(0.50f, 3.00f))
+                            },
+                            valueRange = 0.50f..3.00f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = PureWhite,
+                                activeTrackColor = CinemaRed,
+                                inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            sizeChoices.forEach { (label, scaleVal) ->
-                                SmartSettingPill(
-                                    text = label,
-                                    selected = kotlin.math.abs(subtitleScale - scaleVal) < 0.08f,
-                                    onClick = { onSelectSubtitleScale(scaleVal) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
+                            SmartSettingPill(
+                                text = "−15%",
+                                selected = false,
+                                onClick = {
+                                    onSelectSubtitleScale((clampedScale - 0.15f).coerceIn(0.50f, 3.00f))
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SmartSettingPill(
+                                text = "100%",
+                                selected = kotlin.math.abs(clampedScale - 1.0f) < 0.03f,
+                                onClick = { onSelectSubtitleScale(1.0f) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SmartSettingPill(
+                                text = "+15%",
+                                selected = false,
+                                onClick = {
+                                    onSelectSubtitleScale((clampedScale + 0.15f).coerceIn(0.50f, 3.00f))
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1038,6 +1067,32 @@ internal fun SmartPlayerSettingsDrawer(
                                     onClick = { onToggleSubtitleBg(!subtitlePillBg) }
                                 )
                             }
+                        }
+                        val syncBadge = if (subtitleOffsetMs == 0L) "0.0s" else String.format(java.util.Locale.US, "%+.1fs", subtitleOffsetMs / 1000f)
+                        SettingsSectionHeader(
+                            icon = CinedorIcons.Tune,
+                            title = "Subtitle Sync",
+                            badge = syncBadge
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SmartSettingPill(
+                                text = "-0.5s",
+                                selected = subtitleOffsetMs < 0L,
+                                onClick = { onAdjustSubtitleOffset(-500L) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SmartSettingPill(
+                                text = "Reset",
+                                selected = subtitleOffsetMs == 0L,
+                                onClick = { onAdjustSubtitleOffset(0L) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SmartSettingPill(
+                                text = "+0.5s",
+                                selected = subtitleOffsetMs > 0L,
+                                onClick = { onAdjustSubtitleOffset(500L) },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
 
                         // Movie Dialogue / Embedded Stream Language -> Bangla

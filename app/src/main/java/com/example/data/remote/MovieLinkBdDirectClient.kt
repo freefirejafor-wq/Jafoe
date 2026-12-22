@@ -17,6 +17,8 @@ import com.example.data.model.releaseDateSortKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -313,6 +315,84 @@ class MovieLinkBdDirectClient {
         }
     }
 
+    private fun parseSingleMovieCard(
+        html: String,
+        start: Int,
+        end: Int,
+        openTag: String,
+        baseHost: String,
+        safeMode: Boolean
+    ): MediaItem? {
+        if (safeMode && openTag.contains("""data-18="1"""")) return null
+        val cardHtml = html.substring(start, end)
+
+        val hrefRaw = HREF_REGEX.find(cardHtml)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        if (hrefRaw.isBlank()) return null
+        val normalizedPath = if (hrefRaw.startsWith("http", ignoreCase = true)) {
+            hrefRaw.toHttpUrlOrNull()?.encodedPath ?: hrefRaw
+        } else {
+            hrefRaw
+        }
+        if (!normalizedPath.contains("/series/") &&
+            !normalizedPath.contains("/movie/") &&
+            !normalizedPath.contains("/movies/") &&
+            !normalizedPath.contains("/anime/") &&
+            !normalizedPath.contains("/drama/")
+        ) {
+            return null
+        }
+
+        val rawTitle = TITLE_ATTR_REGEX.find(cardHtml)?.groupValues?.getOrNull(1)
+            ?: ALT_ATTR_REGEX.find(cardHtml)?.groupValues?.getOrNull(1)
+            ?: ""
+        val title = unescapeHtml(rawTitle)
+        if (title.isBlank()) return null
+        if (safeMode && !CinePulseJsonParser.isSafeText(title)) return null
+
+        val slugId = normalizedPath.substringAfterLast('/').substringBefore('?').trim()
+            .ifBlank { title }
+
+        val rawPoster = DATA_SRC_REGEX.find(cardHtml)?.groupValues?.getOrNull(1)
+            ?: IMG_SRC_REGEX.find(cardHtml)?.groupValues?.getOrNull(1)
+            ?: ""
+        val posterUrl = normalizePosterUrl(rawPoster, baseHost)
+
+        val quality = QUALITY_REGEX.find(cardHtml)?.groupValues?.getOrNull(1)?.let(::stripTags).orEmpty().take(16)
+        val language = LANGUAGE_REGEX.find(cardHtml)?.groupValues?.getOrNull(1)?.let(::stripTags).orEmpty().take(28)
+        val rawType = TYPE_REGEX.find(cardHtml)?.groupValues?.getOrNull(1)?.let(::stripTags).orEmpty()
+        val year = YEAR_REGEX.find(title)?.groupValues?.getOrNull(1).orEmpty()
+
+        // Optional rank badge immediately preceding this movie-card
+        val prefixStart = (start - 140).coerceAtLeast(0)
+        val rankPrefix = html.substring(prefixStart, start)
+        val rankVal = RANK_REGEX.find(rankPrefix)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+        val lowerPath = normalizedPath.lowercase()
+        val mediaType = when {
+            rawType.contains("anime", ignoreCase = true) || lowerPath.contains("/anime/") -> MediaCategoryType.ANIME
+            rawType.contains("drama", ignoreCase = true) || lowerPath.contains("/drama/") -> MediaCategoryType.DRAMA
+            rawType.contains("series", ignoreCase = true) ||
+                rawType.contains("tv", ignoreCase = true) ||
+                lowerPath.contains("/series/") -> MediaCategoryType.SERIES
+            else -> MediaCategoryType.MOVIE
+        }
+
+        return MediaItem(
+            id = slugId,
+            title = title,
+            posterUrl = posterUrl,
+            backdropUrl = posterUrl,
+            mediaType = mediaType,
+            source = "movielinkbd",
+            year = year,
+            rating = "",
+            languageBadge = language,
+            qualityBadge = quality,
+            rank = rankVal,
+            detailPath = normalizedPath
+        )
+    }
+
     private fun parseMovieCards(html: String, baseHost: String, safeMode: Boolean, maxItems: Int = 80): List<MediaItem> {
         val matches = CARD_START_REGEX.findAll(html).toList()
         if (matches.isEmpty()) return emptyList()
@@ -325,79 +405,17 @@ class MovieLinkBdDirectClient {
             val start = matches[idx].range.first
             val nextStart = if (idx + 1 < matches.size) matches[idx + 1].range.first else html.length
             val end = minOf(nextStart, start + 2400)
-            val cardHtml = html.substring(start, end)
-
-            val openTag = matches[idx].value
-            if (safeMode && openTag.contains("""data-18="1"""")) continue
-
-            val hrefRaw = HREF_REGEX.find(cardHtml)?.groupValues?.getOrNull(1)?.trim().orEmpty()
-            if (hrefRaw.isBlank()) continue
-            val normalizedPath = if (hrefRaw.startsWith("http", ignoreCase = true)) {
-                hrefRaw.toHttpUrlOrNull()?.encodedPath ?: hrefRaw
-            } else {
-                hrefRaw
+            val parsed = parseSingleMovieCard(
+                html = html,
+                start = start,
+                end = end,
+                openTag = matches[idx].value,
+                baseHost = baseHost,
+                safeMode = safeMode
+            ) ?: continue
+            if (seenIds.add(parsed.id.lowercase())) {
+                items.add(parsed)
             }
-            if (!normalizedPath.contains("/series/") &&
-                !normalizedPath.contains("/movie/") &&
-                !normalizedPath.contains("/movies/") &&
-                !normalizedPath.contains("/anime/") &&
-                !normalizedPath.contains("/drama/")
-            ) {
-                continue
-            }
-
-            val rawTitle = TITLE_ATTR_REGEX.find(cardHtml)?.groupValues?.getOrNull(1)
-                ?: ALT_ATTR_REGEX.find(cardHtml)?.groupValues?.getOrNull(1)
-                ?: ""
-            val title = unescapeHtml(rawTitle)
-            if (title.isBlank()) continue
-            if (safeMode && !CinePulseJsonParser.isSafeText(title)) continue
-
-            val slugId = normalizedPath.substringAfterLast('/').substringBefore('?').trim()
-                .ifBlank { title }
-            if (!seenIds.add(slugId.lowercase())) continue
-
-            val rawPoster = DATA_SRC_REGEX.find(cardHtml)?.groupValues?.getOrNull(1)
-                ?: IMG_SRC_REGEX.find(cardHtml)?.groupValues?.getOrNull(1)
-                ?: ""
-            val posterUrl = normalizePosterUrl(rawPoster, baseHost)
-
-            val quality = QUALITY_REGEX.find(cardHtml)?.groupValues?.getOrNull(1)?.let(::stripTags).orEmpty().take(16)
-            val language = LANGUAGE_REGEX.find(cardHtml)?.groupValues?.getOrNull(1)?.let(::stripTags).orEmpty().take(28)
-            val rawType = TYPE_REGEX.find(cardHtml)?.groupValues?.getOrNull(1)?.let(::stripTags).orEmpty()
-            val year = YEAR_REGEX.find(title)?.groupValues?.getOrNull(1).orEmpty()
-
-            // Optional rank badge immediately preceding this movie-card
-            val prefixStart = (start - 140).coerceAtLeast(0)
-            val rankPrefix = html.substring(prefixStart, start)
-            val rankVal = RANK_REGEX.find(rankPrefix)?.groupValues?.getOrNull(1)?.toIntOrNull()
-
-            val lowerPath = normalizedPath.lowercase()
-            val mediaType = when {
-                rawType.contains("anime", ignoreCase = true) || lowerPath.contains("/anime/") -> MediaCategoryType.ANIME
-                rawType.contains("drama", ignoreCase = true) || lowerPath.contains("/drama/") -> MediaCategoryType.DRAMA
-                rawType.contains("series", ignoreCase = true) ||
-                    rawType.contains("tv", ignoreCase = true) ||
-                    lowerPath.contains("/series/") -> MediaCategoryType.SERIES
-                else -> MediaCategoryType.MOVIE
-            }
-
-            items.add(
-                MediaItem(
-                    id = slugId,
-                    title = title,
-                    posterUrl = posterUrl,
-                    backdropUrl = posterUrl,
-                    mediaType = mediaType,
-                    source = "movielinkbd",
-                    year = year,
-                    rating = "",
-                    languageBadge = language,
-                    qualityBadge = quality,
-                    rank = rankVal,
-                    detailPath = normalizedPath
-                )
-            )
         }
         return items
     }
@@ -634,16 +652,18 @@ class MovieLinkBdDirectClient {
             }
         }
 
+    private val adultCatalogCache = ConcurrentHashMap<Int, MlbdTimedCache<List<MediaItem>>>()
+    private val adultFetchSemaphore = Semaphore(4)
+
     /**
      * Strictly extracts ONLY genuine 18+ cards from a MovieLinkBD HTML page.
-     * Even if an upstream category/OTT URL redirects to the normal homepage (containing Gopal Bhar
-     * or family cartoons), every card without `data-18="1"` AND without strict 18+ signals is dropped.
+     * Single-pass parsing avoids re-running CARD_START_REGEX per card.
      */
     private fun parseStrictAdultCards(
         html: String,
         baseHost: String,
         requireData18Only: Boolean = false,
-        maxItems: Int = 80
+        maxItems: Int = 48
     ): List<MediaItem> {
         val matches = CARD_START_REGEX.findAll(html).toList()
         if (matches.isEmpty()) return emptyList()
@@ -652,15 +672,20 @@ class MovieLinkBdDirectClient {
         for (idx in matches.indices) {
             if (verified.size >= maxItems) break
             val openTag = matches[idx].value
-            val start = matches[idx].range.first
-            val nextStart = if (idx + 1 < matches.size) matches[idx + 1].range.first else html.length
-            val end = minOf(nextStart, start + 2400)
-            val cardHtml = html.substring(start, end)
             val hasData18 = openTag.contains("""data-18="1"""") || openTag.contains("""data-18='1'""")
             if (requireData18Only && !hasData18) continue
 
-            val parsed = parseMovieCards(cardHtml, baseHost, safeMode = false, maxItems = 1)
-                .firstOrNull() ?: continue
+            val start = matches[idx].range.first
+            val nextStart = if (idx + 1 < matches.size) matches[idx + 1].range.first else html.length
+            val end = minOf(nextStart, start + 2400)
+            val parsed = parseSingleMovieCard(
+                html = html,
+                start = start,
+                end = end,
+                openTag = openTag,
+                baseHost = baseHost,
+                safeMode = false
+            ) ?: continue
             if (AdultContentFilter.isBlockedKidsOrFamily(parsed)) continue
 
             val isGenuineAdult = hasData18 || AdultContentFilter.isStrictlyAdultItem(parsed, trustedAdultSource = false)
@@ -675,8 +700,8 @@ class MovieLinkBdDirectClient {
         path: String,
         page: Int = 1,
         requireData18Only: Boolean = false,
-        maxItems: Int = 60
-    ): List<MediaItem> {
+        maxItems: Int = 40
+    ): List<MediaItem> = adultFetchSemaphore.withPermit {
         val paged = if (page > 1) {
             val sep = if (path.contains("?")) "&" else "?"
             "$path${sep}page=$page"
@@ -684,21 +709,25 @@ class MovieLinkBdDirectClient {
             path
         }
         val (html, baseHost) = fetchHtml(paged)
-        return parseStrictAdultCards(html, baseHost, requireData18Only = requireData18Only, maxItems = maxItems)
+        parseStrictAdultCards(html, baseHost, requireData18Only = requireData18Only, maxItems = maxItems)
     }
 
     suspend fun getAdultCatalog(page: Int = 1, safeMode: Boolean = false): List<MediaItem> =
         withContext(Dispatchers.Default) {
             if (safeMode) return@withContext emptyList()
+            val now = System.currentTimeMillis()
+            adultCatalogCache[page]?.takeIf { now < it.expiresAtMs }?.let {
+                return@withContext it.value
+            }
             supervisorScope {
-                val primaryPaths = listOf(
+                val allPrimaryPaths = listOf(
                     "/category/18+",
                     "/category/adult",
                     "/genre/adult",
                     "/genre/erotic",
                     "/category/uncut"
                 )
-                val ottPaths = listOf(
+                val allOttPaths = listOf(
                     "/ott/ullu",
                     "/ott/altbalaji",
                     "/ott/kooku",
@@ -710,12 +739,20 @@ class MovieLinkBdDirectClient {
                     "/ott/primeplay",
                     "/ott/hunters"
                 )
-                // Strictly unambiguous 18+ search queries (never generic words like "Hot"/"Desi"/"Bold")
-                val searchQueries = when ((page - 1) % 4) {
-                    0 -> listOf("18+", "Ullu", "Vivamax", "Uncut")
-                    1 -> listOf("Kooku", "AltBalaji", "Erotic", "Uncensored")
-                    2 -> listOf("Primeshots", "Atrangii", "PrimePlay", "Moodx")
-                    else -> listOf("Hunters", "Hotshots", "Hentai", "Ecchi")
+                val bucket = (page - 1).coerceAtLeast(0)
+                val primaryPaths = List(2) { offset -> allPrimaryPaths[(bucket * 2 + offset) % allPrimaryPaths.size] }.distinct()
+                val ottPaths = List(3) { offset -> allOttPaths[(bucket * 3 + offset) % allOttPaths.size] }.distinct()
+                val scanPath = when {
+                    page == 1 -> "/"
+                    page % 2 == 0 -> "/category/movies"
+                    else -> "/category/series"
+                }
+                // Strictly unambiguous 18+ search queries (rotating 2 per page to avoid request storms)
+                val searchQueries = when (bucket % 4) {
+                    0 -> listOf("18+", "Ullu")
+                    1 -> listOf("Vivamax", "Uncut")
+                    2 -> listOf("Kooku", "AltBalaji")
+                    else -> listOf("Erotic", "Uncensored")
                 }
 
                 val catJobs = primaryPaths.map { path ->
@@ -730,45 +767,38 @@ class MovieLinkBdDirectClient {
                             .getOrDefault(emptyList())
                     }
                 }
-                // Harvest every server-tagged data-18="1" card across homepage, movies & series listings
-                val data18ScanJobs = buildList {
-                    if (page == 1) {
-                        add(async {
-                            runCatching { fetchStrictAdultPage("/", 1, requireData18Only = true, maxItems = 80) }
-                                .getOrDefault(emptyList())
-                        })
-                    }
-                    add(async {
-                        runCatching { fetchStrictAdultPage("/category/movies", page, requireData18Only = true, maxItems = 60) }
-                            .getOrDefault(emptyList())
-                    })
-                    add(async {
-                        runCatching { fetchStrictAdultPage("/category/series", page, requireData18Only = true, maxItems = 60) }
-                            .getOrDefault(emptyList())
-                    })
+                val data18ScanJob = async {
+                    runCatching { fetchStrictAdultPage(scanPath, if (scanPath == "/") 1 else page, requireData18Only = true, maxItems = 48) }
+                        .getOrDefault(emptyList())
                 }
                 val searchJobs = searchQueries.map { q ->
                     async {
-                        val searchPage = ((page - 1) / 4) + 1
-                        val encoded = URLEncoder.encode(q, "UTF-8")
-                        val pageSuffix = if (searchPage > 1) "&page=$searchPage" else ""
-                        runCatching {
-                            val (html, baseHost) = fetchHtml("/search?q=$encoded$pageSuffix")
-                            parseStrictAdultCards(html, baseHost, requireData18Only = false, maxItems = 40)
-                        }.getOrDefault(emptyList())
+                        adultFetchSemaphore.withPermit {
+                            val searchPage = (bucket / 4) + 1
+                            val encoded = URLEncoder.encode(q, "UTF-8")
+                            val pageSuffix = if (searchPage > 1) "&page=$searchPage" else ""
+                            runCatching {
+                                val (html, baseHost) = fetchHtml("/search?q=$encoded$pageSuffix")
+                                parseStrictAdultCards(html, baseHost, requireData18Only = false, maxItems = 30)
+                            }.getOrDefault(emptyList())
+                        }
                     }
                 }
 
                 val collected = mutableListOf<MediaItem>()
                 catJobs.forEach { collected.addAll(it.await()) }
-                data18ScanJobs.forEach { collected.addAll(it.await()) }
+                collected.addAll(data18ScanJob.await())
                 ottJobs.forEach { collected.addAll(it.await()) }
                 searchJobs.forEach { collected.addAll(it.await()) }
 
-                collected
+                val result = collected
                     .filter { it.title.isNotBlank() && it.posterUrl.isNotBlank() && !AdultContentFilter.isBlockedKidsOrFamily(it) }
                     .deduplicateByCanonicalTitle()
                     .sortedByDescending { it.releaseDateSortKey() }
+                if (result.isNotEmpty()) {
+                    adultCatalogCache[page] = MlbdTimedCache(result, System.currentTimeMillis() + CACHE_TTL_MS)
+                }
+                result
             }
         }
 

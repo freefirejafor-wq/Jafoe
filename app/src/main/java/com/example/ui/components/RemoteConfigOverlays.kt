@@ -913,16 +913,11 @@ fun SecretControlBottomSheet(
     onUpdateRemoteConfigUrl: (String) -> Unit,
     onUpdateSource: (ContentSource) -> Unit,
     onFollowRemoteSource: () -> Unit,
-    onUpdateApiKey: (String) -> Unit,
     onPingEngine: () -> Unit
 ) {
     var configUrlDraft by remember {
         mutableStateOf(preferences.remoteConfigUrl.ifBlank { RemoteConfigRepository.DEFAULT_CONFIG_URL })
     }
-    var apiKeyDraft by remember {
-        mutableStateOf(preferences.customApiKey)
-    }
-    var revealKey by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1217,97 +1212,6 @@ fun SecretControlBottomSheet(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(stringResource(R.string.ping_engine), color = PureWhite)
-                        }
-                    }
-                }
-            }
-
-            // 3. Optional Local API Key Override (Owner Device Only)
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = ObsidianCard,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, ObsidianBorder, RoundedCornerShape(16.dp))
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = CinedorIcons.Key,
-                            contentDescription = null,
-                            tint = CinemaGold,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Local API Key Override",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = TextPrimary
-                        )
-                    }
-                    Text(
-                        text = "Optional device-only override for cloud API. Build key from Secrets is used automatically when empty.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                    OutlinedTextField(
-                        value = apiKeyDraft,
-                        onValueChange = { apiKeyDraft = it },
-                        singleLine = true,
-                        label = { Text("CINEPULSE_API_KEY (optional)") },
-                        visualTransformation = if (revealKey) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { revealKey = !revealKey }) {
-                                Icon(
-                                    imageVector = if (revealKey) CinedorIcons.VisibilityOff else CinedorIcons.Visibility,
-                                    contentDescription = if (revealKey) "Hide key" else "Show key",
-                                    tint = TextSecondary
-                                )
-                            }
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PureWhite,
-                            unfocusedBorderColor = ObsidianBorder,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("secret_api_key_input")
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { onUpdateApiKey(apiKeyDraft) },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = PureWhite,
-                                contentColor = OnPureWhite
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp)
-                                .testTag("save_secret_api_key_button")
-                        ) {
-                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Apply Key", fontWeight = FontWeight.Bold)
-                        }
-                        if (preferences.customApiKey.isNotBlank() || apiKeyDraft.isNotBlank()) {
-                            OutlinedButton(
-                                onClick = {
-                                    apiKeyDraft = ""
-                                    onUpdateApiKey("")
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.height(46.dp)
-                            ) {
-                                Text("Clear", color = ErrorRed)
-                            }
                         }
                     }
                 }

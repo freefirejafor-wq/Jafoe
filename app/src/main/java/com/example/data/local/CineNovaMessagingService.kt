@@ -18,6 +18,13 @@ import com.google.firebase.messaging.RemoteMessage
  */
 class CineNovaMessagingService : FirebaseMessagingService() {
 
+    override fun onNewToken(token: String) {
+        super.onNewToken(token)
+        if (token.isNotBlank()) {
+            Log.d(TAG, "FCM registration token refreshed (len=${token.length})")
+        }
+    }
+
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
         val appCtx = applicationContext

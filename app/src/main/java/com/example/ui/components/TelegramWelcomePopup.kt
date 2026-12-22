@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,10 +59,10 @@ import com.example.ui.theme.SoraFontFamily
 import kotlinx.coroutines.delay
 
 private const val POPUP_ENTER_DELAY_MS = 850L
-private const val POPUP_DISPLAY_DURATION_MS = 3000
+private const val POPUP_DISPLAY_DURATION_MS = 4500
 
-// In-memory per-launch flag: shows once every time the user opens the app fresh,
-// and never repeats while navigating tabs/screens during that same visit.
+// In-memory per-launch flag: shows once every time the user opens the app fresh
+// (unless the user checked "Don't show again").
 private var hasShownTelegramWelcomeInSession = false
 
 /**
@@ -110,24 +112,37 @@ fun TelegramPaperPlaneIcon(
 fun TelegramWelcomePopup(
     telegramUrl: String,
     isTvDevice: Boolean,
+    hideForever: Boolean = false,
+    onSetHideForever: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
 
     var visible by remember { mutableStateOf(false) }
     var activeRun by remember { mutableStateOf(false) }
+    var dontShowAgainChecked by remember { mutableStateOf(hideForever) }
     val timerProgress = remember { Animatable(1f) }
 
-    LaunchedEffect(Unit) {
-        if (!hasShownTelegramWelcomeInSession) {
+    LaunchedEffect(hideForever) {
+        if (hideForever && !activeRun) {
+            return@LaunchedEffect
+        }
+        if (!hasShownTelegramWelcomeInSession && !hideForever) {
             delay(POPUP_ENTER_DELAY_MS)
+            if (hideForever) return@LaunchedEffect
             hasShownTelegramWelcomeInSession = true
             activeRun = true
             visible = true
+        }
+    }
+
+    LaunchedEffect(visible, dontShowAgainChecked) {
+        if (visible && !dontShowAgainChecked) {
+            val remainingMs = (POPUP_DISPLAY_DURATION_MS * timerProgress.value).toInt().coerceAtLeast(300)
             timerProgress.animateTo(
                 targetValue = 0f,
                 animationSpec = tween(
-                    durationMillis = POPUP_DISPLAY_DURATION_MS,
+                    durationMillis = remainingMs,
                     easing = LinearEasing
                 )
             )
@@ -366,7 +381,44 @@ fun TelegramWelcomePopup(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .clip(ctaShape)
+                                .clickable {
+                                    val next = !dontShowAgainChecked
+                                    dontShowAgainChecked = next
+                                    onSetHideForever(next)
+                                }
+                                .padding(horizontal = 4.dp)
+                                .testTag("telegram_welcome_popup_dont_show_again"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Checkbox(
+                                checked = dontShowAgainChecked,
+                                onCheckedChange = { checked ->
+                                    dontShowAgainChecked = checked
+                                    onSetHideForever(checked)
+                                },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = telegramBlue,
+                                    uncheckedColor = Color(0xFF7F93B5),
+                                    checkmarkColor = PureWhite
+                                )
+                            )
+                            Text(
+                                text = "Don't show again",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.sp
+                                ),
+                                color = if (dontShowAgainChecked) PureWhite else Color(0xFFB4C3DC)
+                            )
+                        }
 
                         TextButton(
                             onClick = { visible = false },
@@ -374,14 +426,15 @@ fun TelegramWelcomePopup(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
+                                .testTag("telegram_welcome_popup_dismiss_button")
                         ) {
                             Text(
-                                text = "Maybe Later",
+                                text = if (dontShowAgainChecked) "Done" else "Maybe Later",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 13.sp
                                 ),
-                                color = Color(0xFFA2B2CD)
+                                color = if (dontShowAgainChecked) Color(0xFF62CEFF) else Color(0xFFA2B2CD)
                             )
                         }
                     }

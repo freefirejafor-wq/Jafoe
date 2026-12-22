@@ -55,6 +55,7 @@ class BackgroundPlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = java.lang.ref.WeakReference(this)
         ensureChannel()
         initMediaSession()
     }
@@ -92,11 +93,7 @@ class BackgroundPlaybackService : Service() {
             }
             ACTION_TOGGLE_PLAY -> {
                 val bridge = PipPlaybackBridge.onTogglePlayPause
-                if (bridge != null) {
-                    bridge.invoke()
-                    currentIsPlaying = !currentIsPlaying
-                    updateSessionAndNotification()
-                }
+                bridge?.invoke()
                 return START_NOT_STICKY
             }
             ACTION_REWIND -> {
@@ -452,6 +449,7 @@ class BackgroundPlaybackService : Service() {
 
     override fun onDestroy() {
         isServiceRunning = false
+        if (activeInstance?.get() === this) activeInstance = null
         updateWakeLock(false)
         runCatching {
             mediaSession?.isActive = false
@@ -484,8 +482,21 @@ class BackgroundPlaybackService : Service() {
         const val EXTRA_DURATION_MS = "extra_duration_ms"
 
         @Volatile
+        private var activeInstance: java.lang.ref.WeakReference<BackgroundPlaybackService>? = null
+
+        @Volatile
         var isServiceRunning: Boolean = false
             private set
+
+        fun syncPlaybackState(isPlaying: Boolean) {
+            val svc = activeInstance?.get() ?: return
+            svc.mainHandler.post {
+                if (svc.isForegroundActive && svc.currentIsPlaying != isPlaying) {
+                    svc.currentIsPlaying = isPlaying
+                    svc.updateSessionAndNotification()
+                }
+            }
+        }
 
         fun startOrUpdate(
             context: Context,

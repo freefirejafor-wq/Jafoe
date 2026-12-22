@@ -42,11 +42,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import android.os.Environment
+import android.os.StatFs
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,10 +82,15 @@ import com.example.ui.components.CinedorPosterImage
 import com.example.ui.components.HardwareCodecCapabilities
 import com.example.ui.components.PosterCard
 import com.example.ui.components.tvFocusHighlight
+import com.example.data.local.formatBytesDisplay
+import com.example.data.remote.StreamSizeInfo
+import com.example.data.remote.StreamSizeProbe
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
+import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.GlassSoftRim
+import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianCard
@@ -453,6 +466,7 @@ internal fun DownloadQualitySheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
     var saveToGallery by remember(isTvDevice) { mutableStateOf(!isTvDevice) }
     val showEpisodePicker = !isMovie && episodes.size > 1
     var selectedEpisodes by remember(episodes, episode, defaultSelectAll) {
@@ -467,83 +481,210 @@ internal fun DownloadQualitySheet(
     val allSelected = showEpisodePicker && selectedEpisodes.size == episodes.size
     val isBatchMode = showEpisodePicker && (selectedEpisodes.size > 1 || (selectedEpisodes.size == 1 && !selectedEpisodes.contains(episode)))
 
+    // Real device free storage (zero fake values)
+    val freeStorageBytes = remember(context) {
+        runCatching {
+            val base = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
+            StatFs(base.absolutePath).availableBytes
+        }.getOrDefault(-1L)
+    }
+    val freeStorageLabel = remember(freeStorageBytes) {
+        if (freeStorageBytes >= 0L) formatBytesDisplay(freeStorageBytes) else ""
+    }
+    val freeStorageColor = when {
+        freeStorageBytes < 0L -> TextSecondary
+        freeStorageBytes < 500L * 1024L * 1024L -> Color(0xFFE0626E)
+        freeStorageBytes < 3L * 1024L * 1024L * 1024L -> CinemaGold
+        else -> LiveEmerald
+    }
+
+    // Real HTTP HEAD / Content-Range & HLS playlist size probing
+    val probedSizes = remember { mutableStateMapOf<String, StreamSizeInfo>() }
+    val probingUrls = remember { mutableStateMapOf<String, Boolean>() }
+    LaunchedEffect(downloadableStreams) {
+        downloadableStreams.forEach { opt ->
+            val key = opt.url.trim()
+            if (key.isNotBlank() && !probedSizes.containsKey(key) && probingUrls[key] != true) {
+                probingUrls[key] = true
+                launch {
+                    val info = withContext(Dispatchers.IO) {
+                        runCatching { StreamSizeProbe.probeStreamSize(opt) }
+                            .getOrElse { StreamSizeInfo(isUnavailable = true, label = "Size N/A") }
+                    }
+                    probedSizes[key] = info
+                    probingUrls[key] = false
+                }
+            }
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = ObsidianSurface,
-        contentColor = TextPrimary
+        containerColor = Color(0xFF0A1020),
+        contentColor = TextPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 8.dp)
+                    .width(40.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.22f))
+            )
+        }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 6.dp)
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 14.dp)
         ) {
-            Text(
-                text = "Download for Offline",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                color = TextPrimary
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            val epLabel = when {
-                isMovie -> "Full Movie"
-                isBatchMode -> "Season $season • ${selectedEpisodes.size} episode(s) selected"
-                else -> "Season $season • Episode $episode"
-            }
-            Text(
-                text = "$title ($epLabel)",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Save Location toggle: Phone + App vs In App only
-            if (!isTvDevice) {
+            // Flagship Header with Color-Coded Real Storage Pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Text(
-                        text = "Save to:",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = TextSecondary
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (saveToGallery) PureWhite else ObsidianCard,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .border(0.8.dp, if (saveToGallery) PureWhite else ObsidianBorder, RoundedCornerShape(50))
-                            .clickable { saveToGallery = true }
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF203768), Color(0xFF13203E))
+                                )
+                            )
+                            .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(13.dp))
                     ) {
-                        Text(
-                            text = "Phone + App",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (saveToGallery) OnPureWhite else TextSecondary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        Icon(
+                            imageVector = CinedorIcons.Download,
+                            contentDescription = null,
+                            tint = PureWhite,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (!saveToGallery) PureWhite else ObsidianCard,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .border(0.8.dp, if (!saveToGallery) PureWhite else ObsidianBorder, RoundedCornerShape(50))
-                            .clickable { saveToGallery = false }
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
-                            text = "In App Only",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (!saveToGallery) OnPureWhite else TextSecondary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            text = "Download for Offline",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 16.5.sp,
+                                letterSpacing = (-0.2).sp
+                            ),
+                            color = TextPrimary
+                        )
+                        val epLabel = when {
+                            isMovie -> "Full Movie"
+                            isBatchMode -> "Season $season • ${selectedEpisodes.size} ep"
+                            else -> "Season $season • Episode $episode"
+                        }
+                        Text(
+                            text = "$title • $epLabel",
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                if (freeStorageLabel.isNotBlank()) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = freeStorageColor.copy(alpha = 0.10f),
+                        modifier = Modifier.border(
+                            0.7.dp,
+                            freeStorageColor.copy(alpha = 0.30f),
+                            RoundedCornerShape(50)
+                        )
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(freeStorageColor)
+                            )
+                            Text(
+                                text = "$freeStorageLabel free",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.5.sp
+                                ),
+                                color = freeStorageColor
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Compact Save Location Switcher (concise 2x / Best cue without extra paragraph)
+            if (!isTvDevice) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF10192E),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            Triple(true, "Phone + App", "Gallery + Vault • 2×"),
+                            Triple(false, "In App Only", "Single copy • Best")
+                        ).forEach { (isGalleryOption, mainTitle, subHint) ->
+                            val selected = saveToGallery == isGalleryOption
+                            Surface(
+                                onClick = { saveToGallery = isGalleryOption },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) PureWhite else Color.Transparent,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp)
+                                ) {
+                                    Text(
+                                        text = mainTitle,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        ),
+                                        color = if (selected) OnPureWhite else TextPrimary
+                                    )
+                                    Text(
+                                        text = subHint,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 9.5.sp,
+                                            letterSpacing = 0.1.sp
+                                        ),
+                                        color = if (selected) OnPureWhite.copy(alpha = 0.68f) else TextMuted
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
             }
 
             // Inline Episode selector + All Ep toggle for series
@@ -554,16 +695,24 @@ internal fun DownloadQualitySheet(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Select Episodes",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = TextSecondary
+                        text = "SELECT EPISODES",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            fontSize = 10.5.sp
+                        ),
+                        color = TextMuted
                     )
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = if (allSelected) PureWhite else ObsidianCard,
+                        color = if (allSelected) PureWhite else Color(0xFF131D33),
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .border(0.8.dp, if (allSelected) PureWhite else ObsidianBorder, RoundedCornerShape(50))
+                            .border(
+                                0.7.dp,
+                                if (allSelected) PureWhite else Color.White.copy(alpha = 0.10f),
+                                RoundedCornerShape(50)
+                            )
                             .clickable {
                                 selectedEpisodes = if (allSelected) {
                                     setOf(episode)
@@ -580,7 +729,7 @@ internal fun DownloadQualitySheet(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(7.dp))
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = PaddingValues(vertical = 2.dp),
@@ -592,11 +741,15 @@ internal fun DownloadQualitySheet(
                     ) { _, ep ->
                         val picked = ep.episode in selectedEpisodes
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (picked) PureWhite else ObsidianCard,
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (picked) PureWhite else Color(0xFF131D33),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .border(0.8.dp, if (picked) PureWhite else ObsidianBorder, RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(9.dp))
+                                .border(
+                                    0.7.dp,
+                                    if (picked) PureWhite else Color.White.copy(alpha = 0.08f),
+                                    RoundedCornerShape(9.dp)
+                                )
                                 .clickable {
                                     selectedEpisodes = if (picked) {
                                         (selectedEpisodes - ep.episode).ifEmpty { setOf(ep.episode) }
@@ -614,7 +767,7 @@ internal fun DownloadQualitySheet(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
             }
 
             when {
@@ -622,7 +775,7 @@ internal fun DownloadQualitySheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 22.dp),
+                            .padding(vertical = 28.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -638,38 +791,38 @@ internal fun DownloadQualitySheet(
 
                 downloadableStreams.isEmpty() && !isBatchMode -> {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = ObsidianCard,
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF131D33),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 16.dp)
-                            .border(1.dp, ObsidianBorder, RoundedCornerShape(14.dp))
+                            .padding(bottom = 8.dp)
+                            .border(0.8.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(18.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "No direct MP4 stream loaded yet",
-                                style = MaterialTheme.typography.titleSmall,
+                                text = "No downloadable stream loaded yet",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = TextPrimary
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Tap Refresh Stream to fetch downloadable MP4 resolutions.",
+                                text = "Tap Refresh Stream to fetch available MP4 / HLS resolutions.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(14.dp))
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(11.dp))
                                     .background(PureWhite)
                                     .clickable {
                                         onDismiss()
                                         onRetryStream()
                                     }
-                                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                                    .padding(horizontal = 20.dp, vertical = 10.dp)
                             ) {
                                 Text(
                                     text = "Refresh Stream",
@@ -683,138 +836,418 @@ internal fun DownloadQualitySheet(
 
                 isBatchMode -> {
                     val batchQualities = listOf("1080p", "720p", "480p", "Auto")
-                    batchQualities.forEach { q ->
-                        val desc = when (q) {
-                            "1080p" -> "Full HD • Best quality"
-                            "720p" -> "HD • Recommended"
-                            "480p" -> "Balanced • Data saver"
-                            else -> "Best available per episode"
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = ObsidianCard,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp)
-                                .border(0.9.dp, GlassSoftRim, RoundedCornerShape(14.dp))
-                                .tvFocusHighlight(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    onDismiss()
-                                    onDownloadSelectedEpisodes(selectedEpisodes, q, saveToGallery)
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Download ${selectedEpisodes.size} ep • $q",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = TextPrimary
-                                    )
-                                    Text(
-                                        text = desc,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TextSecondary
-                                    )
-                                }
-                                Icon(
-                                    imageVector = CinedorIcons.Download,
-                                    contentDescription = "Download selected episodes",
-                                    tint = PureWhite,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        batchQualities.forEach { q ->
+                            val desc = when (q) {
+                                "1080p" -> "Full HD • Best quality"
+                                "720p" -> "HD • Recommended"
+                                "480p" -> "Balanced • Data saver"
+                                else -> "Best available per episode"
                             }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(14.dp))
-                }
-
-                else -> {
-                    downloadableStreams.forEach { opt ->
-                        val qualityTag = when {
-                            opt.quality.contains("2160", ignoreCase = true) || opt.quality.contains("4k", ignoreCase = true) -> "4K Ultra HD • Sharpest"
-                            opt.quality.contains("1080", ignoreCase = true) -> "Full HD • Sharp"
-                            opt.quality.contains("720", ignoreCase = true) -> "HD • Recommended"
-                            opt.quality.contains("480", ignoreCase = true) -> "Balanced • Fast"
-                            opt.quality.contains("360", ignoreCase = true) -> "Data Saver"
-                            else -> "Direct MP4"
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = ObsidianCard,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 5.dp)
-                                .border(0.9.dp, GlassSoftRim, RoundedCornerShape(14.dp))
-                                .tvFocusHighlight(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    onDismiss()
-                                    onDownloadStream(opt, saveToGallery)
-                                }
-                                .testTag("download_quality_${opt.quality}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFF131D33),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(0.7.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(16.dp))
+                                    .tvFocusHighlight(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        onDismiss()
+                                        onDownloadSelectedEpisodes(selectedEpisodes, q, saveToGallery)
+                                    }
                             ) {
                                 Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.weight(1f)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(7.dp))
-                                            .background(ObsidianSurfaceVariant)
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = opt.quality.ifBlank { "HD" },
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = PureWhite
-                                        )
-                                    }
-                                    Column {
-                                        val cleanDownloadLabel = BrandSanitizer.cleanStreamLabel(
-                                            raw = opt.label,
-                                            quality = opt.quality,
-                                            format = opt.format
+                                            text = "Download ${selectedEpisodes.size} ep • $q",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = TextPrimary
                                         )
                                         Text(
-                                            text = cleanDownloadLabel,
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = TextPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = buildString {
-                                                append(qualityTag)
-                                                if (opt.sizeText.isNotBlank()) append(" • ${opt.sizeText}")
-                                            },
+                                            text = desc,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = TextSecondary
                                         )
                                     }
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.09f))
+                                            .border(0.7.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                    ) {
+                                        Icon(
+                                            imageVector = CinedorIcons.Download,
+                                            contentDescription = "Download selected episodes",
+                                            tint = PureWhite,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
                                 }
-                                Icon(
-                                    imageVector = CinedorIcons.Download,
-                                    contentDescription = "Download ${opt.quality}",
-                                    tint = PureWhite,
-                                    modifier = Modifier.size(22.dp)
-                                )
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(14.dp))
+                }
+
+                else -> {
+                    val highResStreams = remember(downloadableStreams) {
+                        downloadableStreams.filter { opt ->
+                            val q = opt.quality.lowercase()
+                            "2160" in q || "4k" in q || "1080" in q
+                        }
+                    }
+                    val standardStreams = remember(downloadableStreams) {
+                        downloadableStreams.filterNot { opt ->
+                            val q = opt.quality.lowercase()
+                            "2160" in q || "4k" in q || "1080" in q
+                        }
+                    }
+                    val has4k = remember(highResStreams) {
+                        highResStreams.any { "2160" in it.quality.lowercase() || "4k" in it.quality.lowercase() }
+                    }
+                    val has720 = remember(standardStreams) {
+                        standardStreams.any { "720" in it.quality.lowercase() }
+                    }
+
+                    @Composable
+                    fun SectionLabel(text: String, count: Int) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = text,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.9.sp,
+                                    fontSize = 10.sp
+                                ),
+                                color = TextMuted
+                            )
+                            Text(
+                                text = "$count",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                ),
+                                color = TextMuted.copy(alpha = 0.7f)
+                            )
+                        }
+                    }
+
+                    @Composable
+                    fun DownloadStreamCard(opt: StreamOption) {
+                        val urlKey = opt.url.trim()
+                        val sizeInfo = probedSizes[urlKey]
+                        val isProbing = probingUrls[urlKey] == true || sizeInfo == null
+                        val isHls = StreamSizeProbe.isHlsStream(opt)
+                        val isProtected = sizeInfo?.isEncrypted == true
+                        val realBytes = sizeInfo?.bytes ?: -1L
+                        val isLargeFile = realBytes >= 1_800L * 1024L * 1024L
+                        val qLower = opt.quality.lowercase()
+                        val is4k = "2160" in qLower || "4k" in qLower
+                        val is1080 = "1080" in qLower
+                        val is720 = "720" in qLower
+
+                        val badgeBrush = when {
+                            is4k -> Brush.linearGradient(listOf(Color(0xFF3E3012), Color(0xFF281F0C)))
+                            is1080 -> Brush.linearGradient(listOf(Color(0xFF1F4287), Color(0xFF142A57)))
+                            is720 -> Brush.linearGradient(listOf(Color(0xFF103E34), Color(0xFF0B2A23)))
+                            else -> Brush.linearGradient(listOf(Color(0xFF1E2942), Color(0xFF161F34)))
+                        }
+                        val badgeRim = when {
+                            is4k -> CinemaGold.copy(alpha = 0.55f)
+                            is1080 -> Color(0xFF5D95FF).copy(alpha = 0.45f)
+                            is720 -> LiveEmerald.copy(alpha = 0.45f)
+                            else -> Color.White.copy(alpha = 0.12f)
+                        }
+                        val badgeFg = when {
+                            is4k -> CinemaGold
+                            is1080 -> Color(0xFFEAF2FF)
+                            is720 -> LiveEmerald
+                            else -> Color(0xFFD0D9EA)
+                        }
+
+                        val display = remember(opt.label, opt.quality, opt.format, opt.audioLanguage) {
+                            formatDownloadRowCopy(opt)
+                        }
+
+                        val formatLabel = when {
+                            isHls -> "HLS"
+                            opt.format.isNotBlank() -> opt.format.uppercase()
+                            else -> "MP4"
+                        }
+
+                        val sizeBadgeText = when {
+                            isProbing || sizeInfo == null -> "Checking…"
+                            isProtected -> "Protected"
+                            sizeInfo.isUnavailable -> if (opt.sizeText.isNotBlank()) opt.sizeText else "Size N/A"
+                            sizeInfo.isEstimate -> "${sizeInfo.label} est."
+                            else -> sizeInfo.label
+                        }
+
+                        val sizeBadgeColor = when {
+                            isProtected -> Color(0xFFE0626E)
+                            isLargeFile -> CinemaGold
+                            (sizeInfo?.bytes ?: -1L) > 0L -> LiveEmerald
+                            else -> TextSecondary
+                        }
+
+                        val metaTail = buildList {
+                            if (display.audioTag.isNotBlank()) add(display.audioTag)
+                            add(formatLabel)
+                            when {
+                                isProtected -> add("DRM")
+                                isLargeFile -> add("Large")
+                            }
+                        }.joinToString(" · ")
+
+                        val cardRim = when {
+                            isProtected -> Color(0x44E0626E)
+                            is4k -> CinemaGold.copy(alpha = 0.24f)
+                            is1080 -> Color(0xFF4A78D0).copy(alpha = 0.26f)
+                            else -> Color.White.copy(alpha = 0.08f)
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(0xFF121C31),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(0.75.dp, cardRim, RoundedCornerShape(16.dp))
+                                .tvFocusHighlight(RoundedCornerShape(16.dp))
+                                .clickable(enabled = !isProtected) {
+                                    val enriched = if (realBytes > 0L && sizeInfo?.isEstimate == false) {
+                                        opt.copy(sizeText = sizeInfo.label)
+                                    } else {
+                                        opt
+                                    }
+                                    onDismiss()
+                                    onDownloadStream(enriched, saveToGallery)
+                                }
+                                .testTag("download_quality_${opt.quality}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                if (is1080 || is4k) Color(0xFF1B2B4B).copy(alpha = 0.55f)
+                                                else Color.Transparent,
+                                                Color.Transparent
+                                            )
+                                        )
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                // Refined Metallic Resolution Badge
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .width(56.dp)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(badgeBrush)
+                                        .border(0.75.dp, badgeRim, RoundedCornerShape(10.dp))
+                                ) {
+                                    Text(
+                                        text = if (is4k) "4K" else opt.quality.ifBlank { "HD" },
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 11.5.sp,
+                                            letterSpacing = 0.2.sp
+                                        ),
+                                        color = badgeFg,
+                                        maxLines = 1
+                                    )
+                                }
+
+                                // Clean non-truncated title + Real size pill + compact meta
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = display.title,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.5.sp,
+                                            letterSpacing = (-0.1).sp
+                                        ),
+                                        color = if (isProtected) TextMuted else TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = sizeBadgeColor.copy(alpha = 0.13f),
+                                            modifier = Modifier.border(
+                                                0.5.dp,
+                                                sizeBadgeColor.copy(alpha = 0.25f),
+                                                RoundedCornerShape(6.dp)
+                                            )
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            ) {
+                                                if (isProbing) {
+                                                    CircularProgressIndicator(
+                                                        color = TextSecondary,
+                                                        strokeWidth = 1.5.dp,
+                                                        modifier = Modifier.size(9.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = sizeBadgeText,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 10.sp
+                                                    ),
+                                                    color = sizeBadgeColor
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = metaTail,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                // Sleek Circular Download Trigger
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isProtected) Color.White.copy(alpha = 0.04f)
+                                            else if (is1080 || is4k) Color(0xFF233B6B)
+                                            else Color.White.copy(alpha = 0.09f)
+                                        )
+                                        .border(
+                                            0.75.dp,
+                                            if (isProtected) Color.Transparent
+                                            else if (is1080 || is4k) Color(0xFF5D95FF).copy(alpha = 0.35f)
+                                            else Color.White.copy(alpha = 0.14f),
+                                            CircleShape
+                                        )
+                                ) {
+                                    Icon(
+                                        imageVector = if (isProtected) Icons.Rounded.Close else CinedorIcons.Download,
+                                        contentDescription = "Download ${opt.quality}",
+                                        tint = if (isProtected) TextMuted else PureWhite,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 380.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (highResStreams.isNotEmpty()) {
+                            SectionLabel(
+                                text = if (has4k) "ULTRA & FULL HD • STREAM TO FILE" else "FULL HD • ADAPTIVE STREAM",
+                                count = highResStreams.size
+                            )
+                            highResStreams.forEach { opt -> DownloadStreamCard(opt) }
+                        }
+                        if (highResStreams.isNotEmpty() && standardStreams.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+                        if (standardStreams.isNotEmpty()) {
+                            SectionLabel(
+                                text = if (has720) "HD & SD • FAST DIRECT SAVE" else "DATA SAVER • DIRECT MP4",
+                                count = standardStreams.size
+                            )
+                            standardStreams.forEach { opt -> DownloadStreamCard(opt) }
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+private data class DownloadRowCopy(
+    val title: String,
+    val audioTag: String
+)
+
+/**
+ * Strips noisy bracketed language/audio suffixes from stream labels so download
+ * rows stay crisp and never clip mid-bracket (e.g. "[H...").
+ */
+private fun formatDownloadRowCopy(opt: StreamOption): DownloadRowCopy {
+    val rawClean = BrandSanitizer.cleanStreamLabel(
+        raw = opt.label,
+        quality = opt.quality,
+        format = opt.format
+    )
+    // Extract compact audio tag if present in audioLanguage or raw label
+    val combinedLower = "${opt.audioLanguage} $rawClean".lowercase()
+    val audioTag = when {
+        opt.audioLanguage.isNotBlank() && opt.audioLanguage.length <= 14 -> opt.audioLanguage.trim()
+        "dual" in combinedLower -> "Dual"
+        "multi" in combinedLower -> "Multi"
+        "hindi" in combinedLower -> "Hindi"
+        "bangla" in combinedLower || "bengali" in combinedLower -> "Bangla"
+        "tamil" in combinedLower -> "Tamil"
+        "telugu" in combinedLower -> "Telugu"
+        "english" in combinedLower -> "Eng"
+        else -> ""
+    }
+
+    // Remove bracketed fragments, trailing audio tokens, and collapse separators
+    val strippedParts = rawClean
+        .replace(Regex("""\[[^\]]*\]?"""), "")
+        .replace(Regex("""\([^)]*\)?"""), "")
+        .split("•", "|", "·")
+        .map { it.trim() }
+        .filter { part ->
+            part.isNotBlank() &&
+                !part.equals("dual", ignoreCase = true) &&
+                !part.equals("multi", ignoreCase = true) &&
+                !part.equals("dual audio", ignoreCase = true) &&
+                !part.equals("hindi", ignoreCase = true) &&
+                !part.equals("english", ignoreCase = true) &&
+                !part.equals("bangla", ignoreCase = true) &&
+                !part.equals("bengali", ignoreCase = true)
+        }
+
+    val title = if (strippedParts.isNotEmpty()) {
+        strippedParts.take(2).joinToString(" • ")
+    } else {
+        val q = opt.quality.ifBlank { "HD" }
+        "$q Stream"
+    }
+    return DownloadRowCopy(title = title, audioTag = audioTag)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

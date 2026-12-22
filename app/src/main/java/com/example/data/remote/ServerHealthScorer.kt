@@ -390,10 +390,6 @@ object ServerHealthScorer {
             if (!ref.isNullOrBlank()) {
                 reqBuilder.header("Referer", ref)
             }
-            if (url.startsWith(CinePulseApiClient.BASE_URL, ignoreCase = true)) {
-                val key = CinePulseApiClient.currentActiveApiKey
-                if (key.isNotBlank()) reqBuilder.header("x-api-key", key)
-            }
             stream.headers.forEach { (k, v) ->
                 if (!k.equals("User-Agent", ignoreCase = true) &&
                     !k.equals("Referer", ignoreCase = true) &&

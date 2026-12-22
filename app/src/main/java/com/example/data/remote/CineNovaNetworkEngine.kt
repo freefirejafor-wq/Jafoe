@@ -34,7 +34,9 @@ object CineNovaNetworkEngine {
 
     private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
     private val ipv4LiteralRegex = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
-    private val dohRaceExecutor = Executors.newCachedThreadPool()
+    private val dohRaceExecutor = Executors.newFixedThreadPool(6) { runnable ->
+        Thread(runnable, "CineNova-DoH").apply { isDaemon = true }
+    }
 
     /** Shared warm HTTP/2 + HTTP/1.1 connection pool reused across clients to minimize TCP/TLS handshakes. */
     val sharedConnectionPool: ConnectionPool by lazy {

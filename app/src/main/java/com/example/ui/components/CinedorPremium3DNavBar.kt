@@ -66,36 +66,36 @@ private val FloatingDockShape = RoundedCornerShape(30.dp)
 private val ActiveTabCapsuleShape = RoundedCornerShape(22.dp)
 private val DockGlassFillBrush = Brush.verticalGradient(
     colors = listOf(
-        Color(0xF2151515),
-        Color(0xFA060606)
+        Color(0xF018223A),
+        Color(0xF80B1120)
     )
 )
 private val DockSpecularRimBrush = Brush.verticalGradient(
     colors = listOf(
-        Color.White.copy(alpha = 0.24f),
-        Color.White.copy(alpha = 0.06f)
+        Color(0x66DCE6FF),
+        Color(0x188EA8E6)
     )
 )
 private val ActiveCapsuleFillBrush = Brush.verticalGradient(
     colors = listOf(
-        Color.White.copy(alpha = 0.19f),
-        Color.White.copy(alpha = 0.08f)
+        Color(0x38FFFFFF),
+        Color(0x145E8CFF)
     )
 )
 private val ActiveCapsuleRimBrush = Brush.verticalGradient(
     colors = listOf(
-        Color.White.copy(alpha = 0.34f),
-        Color.White.copy(alpha = 0.07f)
+        Color(0x70E8EEFF),
+        Color(0x1E6C96FF)
     )
 )
 private val DockBottomAmbientScrim = Brush.verticalGradient(
     colorStops = arrayOf(
         0.0f to Color.Transparent,
-        0.45f to Color(0xCC000000),
-        1.0f to Color(0xFA000000)
+        0.48f to Color(0xBA090E1A),
+        1.0f to Color(0xF5080D18)
     )
 )
-private val UnselectedNavSilver = Color(0xFF8E8E93)
+private val UnselectedNavSilver = Color(0xFF8C9BB8)
 
 /**
  * Modern Floating Liquid-Glass Obsidian Bottom Navigation Dock:
@@ -247,9 +247,17 @@ private fun ModernFloatingNavItem(
                     .align(Alignment.TopCenter)
                     .padding(top = 3.dp)
                     .width(beamWidth)
-                    .height(2.dp)
+                    .height(2.5.dp)
                     .clip(CircleShape)
-                    .background(PureWhite.copy(alpha = 0.92f))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(0xFF7EA9FF),
+                                PureWhite,
+                                Color(0xFF7EA9FF)
+                            )
+                        )
+                    )
             )
         }
 

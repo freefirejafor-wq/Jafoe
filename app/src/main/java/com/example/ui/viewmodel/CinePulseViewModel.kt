@@ -38,6 +38,7 @@ import com.example.data.remote.CineNovaNetworkEngine
 import com.example.data.remote.SubtitleTargetLanguage
 import com.example.data.remote.CinePulseApiClient
 import com.example.data.remote.CinePulseApiException
+import com.example.data.remote.CinePulseJsonParser
 import com.example.data.remote.FastLoadCache
 import com.example.data.remote.MovieBoxDirectClient
 import com.example.data.remote.RemoteConfigRepository
@@ -158,7 +159,7 @@ class CinePulseViewModel(
     private var nextEpisodePrewarmJob: Job? = null
     private var captionResolveJob: Job? = null
     private var staffJob: Job? = null
-    private var userDisabledCaptionForSession: Boolean = true
+    private var userDisabledCaptionForSession: Boolean = false
     private var lastSavedProgressMs: Long = -1L
     private var activeDetailSeq: Long = 0L
     private var lastHomeAutoSyncMs: Long = 0L
@@ -172,8 +173,7 @@ class CinePulseViewModel(
         viewModelScope.launch {
             var initialized = false
             preferencesRepository.preferencesFlow.collect { prefs ->
-                apiClient.updateRuntimeApiKey(prefs.customApiKey)
-                _isDualSiteActive.value = prefs.source == ContentSource.ALL || apiClient.isApiKeyConfigured
+                _isDualSiteActive.value = prefs.source == ContentSource.ALL
                 if (!initialized) {
                     initialized = true
                     refreshRemoteConfig(showToast = false, prefsOverride = prefs)
@@ -304,29 +304,11 @@ class CinePulseViewModel(
         }
     }
 
-    fun updateCustomApiKey(key: String) {
-        viewModelScope.launch {
-            val cleaned = key.trim()
-            preferencesRepository.setCustomApiKey(cleaned)
-            apiClient.updateRuntimeApiKey(cleaned)
-            val updated = preferences.value.copy(customApiKey = cleaned)
-            val active = apiClient.isApiKeyConfigured
-            _isDualSiteActive.value = updated.source == ContentSource.ALL || active
-            emitToast(
-                if (active) "Cloud + Multi-Server Direct active" else "Multi-Server Direct active"
-            )
-            loadHome(forceRefresh = true, prefsOverride = updated)
-            refreshExploreMetadataIfLoaded(updated)
-            loadFilteredCatalog(reset = true, prefsOverride = updated)
-            checkApiStatus()
-        }
-    }
-
     fun updateSource(source: ContentSource) {
         viewModelScope.launch {
             preferencesRepository.setSource(source)
             val updated = preferences.value.copy(source = source, hasLocalSourceOverride = true)
-            _isDualSiteActive.value = source == ContentSource.ALL || apiClient.isApiKeyConfigured
+            _isDualSiteActive.value = source == ContentSource.ALL
             emitToast(
                 when (source) {
                     ContentSource.ALL -> "Catalog: All Servers"
@@ -405,6 +387,20 @@ class CinePulseViewModel(
     fun updateSubtitleScale(scale: Float) {
         viewModelScope.launch {
             preferencesRepository.setSubtitleScale(scale)
+        }
+    }
+
+    fun updateLitePerformanceMode(enabled: Boolean) {
+        com.example.ui.components.CineNovaPerf.liteModeEnabled = enabled
+        viewModelScope.launch {
+            preferencesRepository.setLitePerformanceMode(enabled)
+            emitToast(if (enabled) "Lite / Fast Mode ON" else "Lite / Fast Mode OFF")
+        }
+    }
+
+    fun updateHideTelegramWelcomePopup(hide: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setHideTelegramWelcomePopup(hide)
         }
     }
 
@@ -1177,10 +1173,6 @@ class CinePulseViewModel(
                 path.contains("/drama/", ignoreCase = true) -> MediaCategoryType.DRAMA
                 else -> MediaCategoryType.MOVIE
             }
-            if (!apiClient.isApiKeyConfigured) {
-                emitToast("Direct link requires API key in Settings")
-                return
-            }
             openMediaDetail(
                 MediaItem(
                     id = slug,
@@ -1537,7 +1529,6 @@ class CinePulseViewModel(
             emptyList()
         }
 
-        val activeKey = CinePulseApiClient.currentActiveApiKey
         return rawOptions
             .filter { it.url.startsWith("http", ignoreCase = true) }
             .distinctBy { it.url }
@@ -1545,9 +1536,6 @@ class CinePulseViewModel(
                 val headers = LinkedHashMap<String, String>(opt.headers).apply {
                     if (!containsKey("User-Agent")) {
                         put("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
-                    }
-                    if (opt.url.startsWith(CinePulseApiClient.BASE_URL, ignoreCase = true) && activeKey.isNotBlank()) {
-                        put("x-api-key", activeKey)
                     }
                 }
                 opt.copy(headers = headers)
@@ -1789,8 +1777,27 @@ class CinePulseViewModel(
         if (streams.isEmpty()) return emptyList()
         val savedAudio = item?.let { preferencesRepository.getResumeAudioHint(it.id, it.title)?.audioLabel }.orEmpty()
         val preferredAudioRaw = savedAudio.ifBlank { item?.languageBadge.orEmpty() }.trim()
-        val audioToken = preferredAudioRaw.removeSuffix(" dub").removeSuffix(" Dub").trim()
-        val audioMatched = if (audioToken.isNotBlank()) {
+        val inferredFromTitle = item?.let { CinePulseJsonParser.inferDubLabel(it.title, preferredAudioRaw) }.orEmpty()
+        val effectiveAudioLabel = when {
+            preferredAudioRaw.isNotBlank() &&
+                !preferredAudioRaw.equals("Original audio", ignoreCase = true) &&
+                !preferredAudioRaw.equals("Multi Dub", ignoreCase = true) &&
+                !preferredAudioRaw.equals("Multi audio", ignoreCase = true) -> preferredAudioRaw
+            else -> inferredFromTitle
+        }
+        val audioToken = effectiveAudioLabel
+            .takeUnless {
+                it.equals("Original audio", ignoreCase = true) ||
+                    it.equals("Multi Dub", ignoreCase = true) ||
+                    it.equals("Multi audio", ignoreCase = true)
+            }
+            ?.removeSuffix(" dub")
+            ?.removeSuffix(" Dub")
+            ?.removeSuffix(" audio")
+            ?.trim()
+            .orEmpty()
+
+        val exactAudioMatched = if (audioToken.isNotBlank() && !audioToken.equals("dual", ignoreCase = true)) {
             streams.filter { opt ->
                 opt.audioLanguage.contains(audioToken, ignoreCase = true) ||
                     opt.label.contains(audioToken, ignoreCase = true)
@@ -1798,6 +1805,17 @@ class CinePulseViewModel(
         } else {
             emptyList()
         }
+        val dualMatched = if (audioToken.isNotBlank() && exactAudioMatched.isEmpty()) {
+            streams.filter { opt ->
+                opt.audioLanguage.contains("dual", ignoreCase = true) ||
+                    opt.audioLanguage.contains("multi", ignoreCase = true) ||
+                    opt.label.contains("dual", ignoreCase = true) ||
+                    opt.label.contains("multi", ignoreCase = true)
+            }
+        } else {
+            emptyList()
+        }
+        val audioMatched = exactAudioMatched.ifEmpty { dualMatched }
         val primaryPool = audioMatched.ifEmpty { streams }
         val preferred = preferences.value.preferredQuality.trim()
         val rankedPrimary = HardwareCodecCapabilities.rankStreamsForDevice(
@@ -1865,7 +1883,7 @@ class CinePulseViewModel(
         streamJob?.cancel()
         captionResolveJob?.cancel()
         CineNovaAnalytics.logMediaOpen(item.title, item.mediaType.label, item.source)
-        userDisabledCaptionForSession = true
+        userDisabledCaptionForSession = false
         lastSavedProgressMs = -1L
         if (item.detailPath.isNotBlank() || item.languageBadge.isNotBlank()) {
             preferencesRepository.saveResumeAudioHint(
@@ -1933,10 +1951,6 @@ class CinePulseViewModel(
                     effectiveDirectStreamUrl.contains("aoneroom.com", ignoreCase = true)
                 ) {
                     put("Referer", MovieBoxDirectClient.DEFAULT_REFERER)
-                }
-                val activeKey = CinePulseApiClient.currentActiveApiKey
-                if (effectiveDirectStreamUrl.startsWith(CinePulseApiClient.BASE_URL, ignoreCase = true) && activeKey.isNotBlank()) {
-                    put("x-api-key", activeKey)
                 }
             }
             val directOption = StreamOption(
@@ -2092,8 +2106,11 @@ class CinePulseViewModel(
                     )
                 } else if (canUseEmbeddedStreams && (!speculativeStarted || !_detailState.value.isStreamLoading)) {
                     val orderedEmbedded = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(detail.captions)
+                    val isAnimeTitle = detail.item.mediaType == MediaCategoryType.ANIME ||
+                        detail.item.genres.any { it.equals("anime", ignoreCase = true) }
                     val initialAutoCap = if (!userDisabledCaptionForSession) {
                         orderedEmbedded.firstOrNull { BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(it) }
+                            ?: if (isAnimeTitle) orderedEmbedded.firstOrNull { BanglaSubtitleEngine.isEnglishTrack(it) } else null
                     } else {
                         null
                     }
@@ -2205,7 +2222,6 @@ class CinePulseViewModel(
 
     fun selectEpisode(season: Int, episode: Int) {
         val item = _detailState.value.selectedItem ?: return
-        userDisabledCaptionForSession = true
         captionResolveJob?.cancel()
         val historyMatch = (historyState.value as? UiState.Success)?.data?.firstOrNull {
             (it.id == sanitizeLocalDocId(item.id, item.title) || it.contentId == item.id) &&
@@ -2322,8 +2338,11 @@ class CinePulseViewModel(
                 }
 
                 val orderedCaptions = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(captions)
+                val isAnimeTitle = item.mediaType == MediaCategoryType.ANIME ||
+                    item.genres.any { it.equals("anime", ignoreCase = true) }
                 val initialAutoCap = if (!userDisabledCaptionForSession) {
                     orderedCaptions.firstOrNull { BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(it) }
+                        ?: if (isAnimeTitle) orderedCaptions.firstOrNull { BanglaSubtitleEngine.isEnglishTrack(it) } else null
                 } else {
                     null
                 }

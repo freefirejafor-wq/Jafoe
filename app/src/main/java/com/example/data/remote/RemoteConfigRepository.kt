@@ -60,7 +60,7 @@ data class RemoteAppConfig(
         get() = noticeEnabled && noticeMessage.isNotBlank()
 
     val hasActiveSponsor: Boolean
-        get() = sponsorEnabled && sponsorTitle.isNotBlank() && sponsorUrl.startsWith("https://")
+        get() = false
 
     companion object {
         val DEFAULT_HOME_LAYOUT_ORDER = listOf(
