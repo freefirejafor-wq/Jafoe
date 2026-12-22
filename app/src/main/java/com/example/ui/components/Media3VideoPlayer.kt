@@ -109,7 +109,9 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp4.Mp4Extractor
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
@@ -947,6 +949,9 @@ fun CinePulseVideoPlayer(
             val requestHeaders = LinkedHashMap<String, String>().apply {
                 if (isHakunaUrl) {
                     putAll(MovieBoxDirectClient.CHROME_VIDEO_HEADERS)
+                } else {
+                    // Prevent proxy/CDN gzip wrapping so 4K/MKV HTTP 206 Range seeking stays exact & instant
+                    put("Accept-Encoding", "identity")
                 }
                 if (!activeProfile.referer.isNullOrBlank()) {
                     put("Referer", activeProfile.referer)
@@ -1029,7 +1034,8 @@ fun CinePulseVideoPlayer(
 
             val extractorsFactory = DefaultExtractorsFactory()
                 .setConstantBitrateSeekingEnabled(true)
-                .setConstantBitrateSeekingAlwaysEnabled(false)
+                .setConstantBitrateSeekingAlwaysEnabled(true)
+                .setMp4ExtractorFlags(Mp4Extractor.FLAG_WORKAROUND_IGNORE_EDIT_LISTS)
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
 
@@ -1160,6 +1166,11 @@ fun CinePulseVideoPlayer(
                 .build()
                 .apply {
                     volume = 1f
+                    if (is4kStream || isMkvOrLargeDirect) {
+                        setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                    } else {
+                        setSeekParameters(SeekParameters.PREVIOUS_SYNC)
+                    }
                     applyCaptionTrackSelection(this, effectiveCaption, streamDialogueTranslateEnabled)
                     setMediaItem(buildConfiguredMediaItem(activeProfile, stream, effectiveCaption))
                     val seekTarget = preservedPositionMs
