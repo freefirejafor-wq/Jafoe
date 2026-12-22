@@ -613,13 +613,20 @@ class CinePulseViewModel(
                         .ifEmpty { apiClient.search("Bengali", 1, prefs.source, prefs.safeMode, "bn") }
                     "Bollywood" -> apiClient.filterCatalog(prefs.source, "movies", "Bollywood", "", 1, prefs.safeMode, prefs.language.code)
                         .ifEmpty { apiClient.search("Hindi", 1, prefs.source, prefs.safeMode, "hi") }
+                    "Hollywood" -> apiClient.filterCatalog(prefs.source, "movies", "Action", "", 1, prefs.safeMode, prefs.language.code)
+                        .ifEmpty { apiClient.search("Hollywood", 1, prefs.source, prefs.safeMode, "en") }
+                    "South Indian" -> apiClient.getCatalog("genre:south", 1, prefs.source, prefs.safeMode, prefs.language.code)
+                        .ifEmpty { apiClient.search("South Hindi Dubbed", 1, prefs.source, prefs.safeMode, "hi") }
                     else -> emptyList()
                 }
             }.getOrDefault(emptyList())
+            val valid = items.filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
+            val (mbItems, otherItems) = valid.partition { it.source.equals("moviebox", ignoreCase = true) }
+            val ordered = (mbItems + otherItems).deduplicateByCanonicalTitle()
             if (_homeState.value.selectedMovieSubTab == subTab) {
                 _homeState.update {
                     it.copy(
-                        subTabMovies = items.take(15),
+                        subTabMovies = ordered.take(15),
                         isSubTabMoviesLoading = false
                     )
                 }

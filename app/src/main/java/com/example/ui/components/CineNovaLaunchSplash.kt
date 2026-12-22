@@ -147,10 +147,10 @@ fun CineNovaLaunchSplash(
         }
     }
 
-    // Hard failsafe timer: guarantees splash always exits cleanly
+    // Hard failsafe timer: guarantees splash always exits cleanly without cutting off the 2.25s ident
     LaunchedEffect(isTvDevice) {
         runCatching { splashFocusRequester.requestFocus() }
-        delay(if (isTvDevice) 1150L else 1950L)
+        delay(if (isTvDevice) 2900L else 3800L)
         triggerFinished()
     }
 
@@ -159,17 +159,17 @@ fun CineNovaLaunchSplash(
             progress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
-                    durationMillis = if (isTvDevice) 720 else 1150,
+                    durationMillis = if (isTvDevice) 1600 else 2200,
                     easing = FastOutSlowInEasing
                 )
             )
-            delay(if (isTvDevice) 110L else 200L)
+            delay(if (isTvDevice) 300L else 450L)
             isExiting = true
         } else {
             exitFade.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
-                    durationMillis = if (isTvDevice) 180 else 240,
+                    durationMillis = if (isTvDevice) 260 else 350,
                     easing = CrispEase
                 )
             )

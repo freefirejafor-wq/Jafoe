@@ -113,9 +113,9 @@ import com.example.ui.viewmodel.HomeUiState
 import com.example.ui.viewmodel.UiState
 
 private val TvTabsSafe = listOf("All", "Movies", "Series", "Anime", "Natok", "Upcoming")
-private val TvTabsFull = listOf("All", "Movies", "Series", "Anime", "Natok", "Upcoming", "18+")
+private val TvTabsFull = listOf("All", "Movies", "Series", "Anime", "18+", "Natok", "Upcoming")
 private val TvBanglaSubTabs = listOf("Natok", "Music", "Dramas")
-private val TvMovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Bollywood")
+private val TvMovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Bollywood", "Hollywood", "South Indian")
 private val TvSeriesSubTabs = listOf("Top Series", "Anime", "Asian Drama", "Indian Drama")
 private val TvGridColumns = 5
 private val TvFocusCyan = Color(0xFF00E5FF)
@@ -815,18 +815,7 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            // ROW 1: Continue Watching
-                            if (history.isNotEmpty()) {
-                                item(key = "tv_continue_watching", contentType = "tv_continue_watching") {
-                                    TvContinueWatchingRow(
-                                        history = history,
-                                        onResumeHistory = onResumeHistory,
-                                        onItemFocused = onFocusHistory
-                                    )
-                                }
-                            }
-
-                            // ROW 2: Latest Releases (always right after Continue Watching!)
+                            // ROW 1: Latest Releases (matches mobile order!)
                             if (newReleases.isNotEmpty()) {
                                 item(key = "tv_new_releases_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
@@ -839,6 +828,17 @@ fun TvHomeScreen(
                                         onSeeAll = {
                                             onOpenSection("Latest Releases", "genre:new2026", newReleases)
                                         }
+                                    )
+                                }
+                            }
+
+                            // ROW 2: Continue Watching
+                            if (history.isNotEmpty()) {
+                                item(key = "tv_continue_watching", contentType = "tv_continue_watching") {
+                                    TvContinueWatchingRow(
+                                        history = history,
+                                        onResumeHistory = onResumeHistory,
+                                        onItemFocused = onFocusHistory
                                     )
                                 }
                             }

@@ -19,10 +19,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.URLEncoder
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
+import java.util.zip.ZipInputStream
 
 data class BanglaSubtitleResult(
     val captions: List<CaptionTrack>,
@@ -137,7 +141,8 @@ object BanglaSubtitleEngine {
         val pool = if (letterCues.isNotEmpty()) letterCues else cues
         val bnCount = pool.count { hasBengaliScript(it.text) }
         val ratio = bnCount.toFloat() / pool.size.toFloat()
-        return bnCount >= 3 && ratio >= 0.80f
+        // Real human Bangla B-Sub files often mix English credits, names, and song lyrics
+        return bnCount >= 3 && ratio >= 0.50f
     }
 
     suspend fun ensureBanglaSubtitle(
@@ -589,11 +594,152 @@ object BanglaSubtitleEngine {
         }.getOrDefault(false)
     }
 
+    /**
+     * Decodes subtitle bytes in any encoding commonly used by MovieLinkBD / Subscene / MX Player:
+     * ZIP archives, GZIP streams, UTF-8 (with/without BOM), UTF-16LE/BE (with/without BOM),
+     * UTF-32LE/BE, mixed UTF-8 Bengali with stray legacy bytes, and Windows-1252 / ISO-8859-1.
+     */
+    internal fun decodeSubtitleBytes(bytes: ByteArray, hintNameOrUrl: String = "", depth: Int = 0): String {
+        if (bytes.isEmpty() || depth > 2) return ""
+
+        // 1. GZIP magic (1F 8B) or .gz extension
+        val isGzip = hintNameOrUrl.endsWith(".gz", ignoreCase = true) ||
+            (bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte())
+        if (isGzip) {
+            val inflated = runCatching {
+                GZIPInputStream(bytes.inputStream()).use { it.readBytes() }
+            }.getOrNull()
+            if (inflated != null && inflated.isNotEmpty()) {
+                return decodeSubtitleBytes(inflated, hintNameOrUrl.removeSuffix(".gz"), depth + 1)
+            }
+        }
+
+        // 2. ZIP magic (50 4B 03 04) — extract first subtitle file inside archive
+        val isZip = bytes.size >= 4 &&
+            bytes[0] == 0x50.toByte() &&
+            bytes[1] == 0x4B.toByte() &&
+            bytes[2] == 0x03.toByte() &&
+            bytes[3] == 0x04.toByte()
+        if (isZip) {
+            val subEntryBytes = runCatching {
+                ZipInputStream(bytes.inputStream()).use { zis ->
+                    val wantedExt = setOf("srt", "vtt", "ass", "ssa", "sbv", "sub", "txt")
+                    var fallback: ByteArray? = null
+                    while (true) {
+                        val entry = zis.nextEntry ?: break
+                        if (!entry.isDirectory) {
+                            val name = entry.name.lowercase()
+                            val ext = name.substringAfterLast('.', "")
+                            val data = zis.readBytes()
+                            if (ext in wantedExt && data.isNotEmpty()) {
+                                return@use data
+                            }
+                            if (fallback == null && data.isNotEmpty()) {
+                                fallback = data
+                            }
+                        }
+                    }
+                    fallback
+                }
+            }.getOrNull()
+            if (subEntryBytes != null && subEntryBytes.isNotEmpty()) {
+                return decodeSubtitleBytes(subEntryBytes, "", depth + 1)
+            }
+        }
+
+        // 3. Explicit BOM detection
+        if (bytes.size >= 4) {
+            if (bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() &&
+                bytes[2] == 0x00.toByte() && bytes[3] == 0x00.toByte()
+            ) {
+                return runCatching { String(bytes, 4, bytes.size - 4, Charset.forName("UTF-32LE")) }
+                    .getOrElse { String(bytes, Charsets.UTF_8) }
+            }
+            if (bytes[0] == 0x00.toByte() && bytes[1] == 0x00.toByte() &&
+                bytes[2] == 0xFE.toByte() && bytes[3] == 0xFF.toByte()
+            ) {
+                return runCatching { String(bytes, 4, bytes.size - 4, Charset.forName("UTF-32BE")) }
+                    .getOrElse { String(bytes, Charsets.UTF_8) }
+            }
+        }
+        if (bytes.size >= 3 &&
+            bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()
+        ) {
+            return String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+        }
+
+        // 4. Heuristic BOM-less UTF-16LE / UTF-16BE detection (common in Windows subtitle tools)
+        val sampleLen = minOf(bytes.size, 512)
+        if (sampleLen >= 16) {
+            var evenZeros = 0
+            var oddZeros = 0
+            var pairs = 0
+            var i = 0
+            while (i + 1 < sampleLen) {
+                if (bytes[i] == 0.toByte()) evenZeros++
+                if (bytes[i + 1] == 0.toByte()) oddZeros++
+                pairs++
+                i += 2
+            }
+            if (pairs > 0) {
+                val evenRatio = evenZeros.toFloat() / pairs
+                val oddRatio = oddZeros.toFloat() / pairs
+                if (oddRatio >= 0.30f && evenRatio < 0.08f) {
+                    return String(bytes, Charsets.UTF_16LE)
+                }
+                if (evenRatio >= 0.30f && oddRatio < 0.08f) {
+                    return String(bytes, Charsets.UTF_16BE)
+                }
+            }
+        }
+
+        // 5. Strict UTF-8 first
+        val strictUtf8 = runCatching {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString()
+        }.getOrNull()
+        if (strictUtf8 != null) return strictUtf8
+
+        // 6. If the file contains UTF-8 Bengali byte sequences (E0 A6/A7 80..BF) plus a few stray legacy bytes,
+        // keep lenient UTF-8 so Bengali glyphs are never garbled as Windows-1252.
+        var bnUtf8Seq = 0
+        var j = 0
+        val scanLimit = minOf(bytes.size - 2, 16_384)
+        while (j < scanLimit) {
+            val b0 = bytes[j].toInt() and 0xFF
+            val b1 = bytes[j + 1].toInt() and 0xFF
+            val b2 = bytes[j + 2].toInt() and 0xFF
+            if (b0 == 0xE0 && (b1 == 0xA6 || b1 == 0xA7) && b2 in 0x80..0xBF) {
+                bnUtf8Seq++
+                j += 3
+            } else {
+                j++
+            }
+        }
+        if (bnUtf8Seq >= 8) {
+            return String(bytes, Charsets.UTF_8)
+        }
+
+        // 7. Fallback to Windows-1252 / ISO-8859-1 for legacy ANSI English/European subtitles
+        return runCatching { String(bytes, Charset.forName("windows-1252")) }
+            .getOrElse { String(bytes, Charsets.ISO_8859_1) }
+    }
+
     private fun downloadText(url: String): String {
         if (url.startsWith("file://", ignoreCase = true)) {
             val path = Uri.parse(url).path ?: return ""
             val file = File(path)
-            return if (file.exists()) file.readText(Charsets.UTF_8) else ""
+            if (!file.exists()) return ""
+            return runCatching { decodeSubtitleBytes(file.readBytes(), url) }.getOrDefault("")
         }
         val reqBuilder = Request.Builder()
             .url(url)
@@ -605,16 +751,7 @@ object BanglaSubtitleEngine {
                 return ""
             }
             val bytes = res.body?.bytes() ?: return ""
-            if (bytes.isEmpty()) return ""
-            val isGzip = url.endsWith(".gz", ignoreCase = true) ||
-                (bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte())
-            return if (isGzip) {
-                runCatching {
-                    GZIPInputStream(bytes.inputStream()).bufferedReader(Charsets.UTF_8).use { it.readText() }
-                }.getOrElse { String(bytes, Charsets.UTF_8) }
-            } else {
-                String(bytes, Charsets.UTF_8)
-            }
+            return decodeSubtitleBytes(bytes, url)
         }
     }
 
@@ -842,52 +979,164 @@ object BanglaSubtitleEngine {
     }
 
     internal fun parseSubtitleCues(raw: String): List<SubtitleCue> {
-        val normalized = raw.removePrefix("\uFEFF")
+        val normalized = raw
+            .replace("\u0000", "")
+            .replace("\uFEFF", "")
             .replace("\r\n", "\n")
             .replace('\r', '\n')
 
-        // Detect ASS / SSA format
+        // 1. Detect ASS / SSA format
         if (normalized.contains("\nDialogue:", ignoreCase = true) ||
-            normalized.trimStart().startsWith("[Script Info]", ignoreCase = true)
+            normalized.trimStart().startsWith("[Script Info]", ignoreCase = true) ||
+            normalized.trimStart().startsWith("Dialogue:", ignoreCase = true)
         ) {
             val assCues = parseAssCues(normalized)
             if (assCues.isNotEmpty()) return assCues
         }
 
-        val blocks = normalized.split(Regex("\\n[ \\t]*\\n+"))
-        val cues = ArrayList<SubtitleCue>(blocks.size)
+        val lines = normalized.split('\n')
+        val cues = ArrayList<SubtitleCue>(maxOf(64, lines.size / 4))
+        // Resilient SRT/VTT timestamp regex: handles optional hours, 1-3 digit ms or missing ms,
+        // comma/dot/colon before ms, "-->" or "->" or "—>", invisible BiDi/space marks, trailing settings.
         val timeRegex = Regex(
-            "^((?:\\d{1,2}:)?\\d{1,2}:\\d{2}[.,]\\d{2,3})\\s*-->\\s*((?:\\d{1,2}:)?\\d{1,2}:\\d{2}[.,]\\d{2,3})"
+            "^((?:\\d{1,2}:)?\\d{1,2}:\\d{2}(?:[.,:]\\d{1,3})?)\\s*(?:-->|—>|->)\\s*((?:\\d{1,2}:)?\\d{1,2}:\\d{2}(?:[.,:]\\d{1,3})?)"
         )
+        // YouTube SBV format: 0:00:01.000,0:00:04.500
+        val sbvTimeRegex = Regex(
+            "^((?:\\d{1,2}:)?\\d{1,2}:\\d{2}\\.\\d{1,3})\\s*,\\s*((?:\\d{1,2}:)?\\d{1,2}:\\d{2}\\.\\d{1,3})\\s*$"
+        )
+        val seqNumberRegex = Regex("^\\d{1,7}$")
 
-        for (block in blocks) {
-            val lines = block.lines().map { it.trimEnd() }.filter { it.isNotBlank() }
-            if (lines.isEmpty()) continue
-            val firstUpper = lines.first().uppercase()
-            if (firstUpper.startsWith("WEBVTT") || firstUpper.startsWith("NOTE") || firstUpper.startsWith("STYLE")) {
+        fun stripMatchNoise(s: String): String = s
+            .replace("\u200B", "")
+            .replace("\u200E", "")
+            .replace("\u200F", "")
+            .replace("\u2060", "")
+            .replace('\u00A0', ' ')
+            .trim()
+
+        // 2. Stateful line-by-line SRT / VTT / SBV parser (handles missing blank lines between cues!)
+        var i = 0
+        while (i < lines.size) {
+            val probe = stripMatchNoise(lines[i])
+            if (probe.isEmpty()) {
+                i++
                 continue
             }
-
-            var timeIdx = -1
-            var match: MatchResult? = null
-            for (i in lines.indices) {
-                val m = timeRegex.find(lines[i].trim())
-                if (m != null) {
-                    timeIdx = i
-                    match = m
-                    break
-                }
+            val upper = probe.uppercase()
+            if (upper.startsWith("WEBVTT") || upper.startsWith("NOTE") || upper.startsWith("STYLE") || upper.startsWith("REGION")) {
+                i++
+                while (i < lines.size && stripMatchNoise(lines[i]).isNotEmpty()) i++
+                continue
             }
-            if (match == null || timeIdx + 1 >= lines.size) continue
+            val m = timeRegex.find(probe) ?: sbvTimeRegex.find(probe)
+            if (m != null) {
+                val startRaw = m.groupValues[1]
+                val endRaw = m.groupValues[2]
+                val startMs = parseAnyTimestampToMs(startRaw)
+                val endMsRaw = parseAnyTimestampToMs(endRaw)
+                val fixedEndVtt = if (startMs != null && (endMsRaw == null || endMsRaw <= startMs)) {
+                    formatMsAsVtt(startMs + 1_200L)
+                } else {
+                    normalizeVttTimestamp(endRaw)
+                }
+                val startVtt = normalizeVttTimestamp(startRaw)
+                i++
+                val textLines = ArrayList<String>(3)
+                while (i < lines.size) {
+                    val rawLine = lines[i]
+                    val cleanProbe = stripMatchNoise(rawLine)
+                    if (cleanProbe.isEmpty()) break
+                    // Next cue starts immediately without blank line
+                    if (timeRegex.containsMatchIn(cleanProbe) || sbvTimeRegex.containsMatchIn(cleanProbe)) break
+                    // Sequence index line immediately preceding next cue timestamp
+                    if (seqNumberRegex.matches(cleanProbe) && i + 1 < lines.size) {
+                        val nextProbe = stripMatchNoise(lines[i + 1])
+                        if (timeRegex.containsMatchIn(nextProbe) || sbvTimeRegex.containsMatchIn(nextProbe)) break
+                    }
+                    val cleaned = cleanCueText(rawLine)
+                    if (cleaned.isNotBlank()) textLines.add(cleaned)
+                    i++
+                }
+                if (textLines.isNotEmpty()) {
+                    cues.add(
+                        SubtitleCue(
+                            startVtt = startVtt,
+                            endVtt = fixedEndVtt,
+                            text = textLines.joinToString("\n")
+                        )
+                    )
+                }
+            } else {
+                i++
+            }
+        }
+        if (cues.isNotEmpty()) return cues
 
-            val startVtt = normalizeVttTimestamp(match.groupValues[1])
-            val endVtt = normalizeVttTimestamp(match.groupValues[2])
-            val text = cleanCueText(lines.subList(timeIdx + 1, lines.size).joinToString("\n"))
+        // 3. Fallback: MicroDVD .sub format ({startFrame}{endFrame}text, default 23.976 fps)
+        val microDvdRegex = Regex("^\\{(\\d+)}\\{(\\d+)}(.+)$")
+        var fps = 23.976
+        for (rawLine in lines) {
+            val probe = stripMatchNoise(rawLine)
+            val m = microDvdRegex.find(probe) ?: continue
+            val startF = m.groupValues[1].toLongOrNull() ?: continue
+            val endF = m.groupValues[2].toLongOrNull() ?: continue
+            val body = m.groupValues[3]
+            if (startF == 1L && endF == 1L) {
+                body.toDoubleOrNull()?.takeIf { it in 15.0..60.0 }?.let { fps = it }
+                continue
+            }
+            val startMs = ((startF * 1000.0) / fps).toLong().coerceAtLeast(0L)
+            val endMs = ((endF * 1000.0) / fps).toLong().coerceAtLeast(startMs + 900L)
+            val text = cleanCueText(body.replace('|', '\n'))
             if (text.isNotBlank()) {
-                cues.add(SubtitleCue(startVtt = startVtt, endVtt = endVtt, text = text))
+                cues.add(
+                    SubtitleCue(
+                        startVtt = formatMsAsVtt(startMs),
+                        endVtt = formatMsAsVtt(endMs),
+                        text = text
+                    )
+                )
             }
         }
         return cues
+    }
+
+    private fun parseAnyTimestampToMs(raw: String): Long? {
+        val clean = raw.trim().replace(',', '.')
+        // Handle HH:MM:SS:mmm (colon before milliseconds)
+        val normalized = if (clean.count { it == ':' } == 3) {
+            val lastColon = clean.lastIndexOf(':')
+            clean.substring(0, lastColon) + "." + clean.substring(lastColon + 1)
+        } else {
+            clean
+        }
+        val dotParts = normalized.split('.', limit = 2)
+        val ms = dotParts.getOrNull(1)?.filter { it.isDigit() }?.padEnd(3, '0')?.take(3)?.toLongOrNull() ?: 0L
+        val hms = dotParts[0].split(':')
+        return when (hms.size) {
+            3 -> {
+                val h = hms[0].toLongOrNull() ?: return null
+                val m = hms[1].toLongOrNull() ?: return null
+                val s = hms[2].toLongOrNull() ?: return null
+                ((h * 3600L) + (m * 60L) + s) * 1000L + ms
+            }
+            2 -> {
+                val m = hms[0].toLongOrNull() ?: return null
+                val s = hms[1].toLongOrNull() ?: return null
+                ((m * 60L) + s) * 1000L + ms
+            }
+            else -> null
+        }
+    }
+
+    private fun formatMsAsVtt(totalMs: Long): String {
+        val clamped = totalMs.coerceAtLeast(0L)
+        val h = clamped / 3_600_000L
+        val m = (clamped % 3_600_000L) / 60_000L
+        val s = (clamped % 60_000L) / 1_000L
+        val ms = clamped % 1_000L
+        return String.format(java.util.Locale.US, "%02d:%02d:%02d.%03d", h, m, s, ms)
     }
 
     private fun parseAssCues(normalized: String): List<SubtitleCue> {
@@ -934,6 +1183,8 @@ object BanglaSubtitleEngine {
     }
 
     private fun normalizeVttTimestamp(raw: String): String {
+        val ms = parseAnyTimestampToMs(raw)
+        if (ms != null) return formatMsAsVtt(ms)
         val dotted = raw.replace(',', '.')
         val mainAndMs = dotted.split('.')
         val msPart = (mainAndMs.getOrNull(1) ?: "000").padEnd(3, '0').take(3)

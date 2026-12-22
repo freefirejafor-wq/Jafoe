@@ -348,7 +348,8 @@ class MovieBoxDirectClient {
         sports: Boolean = false,
         useRealIp: Boolean = false,
         requireBearer: Boolean = false,
-        customHosts: List<String>? = null
+        customHosts: List<String>? = null,
+        forceBdGeo: Boolean = false
     ): Pair<String, Long> = withContext(Dispatchers.IO) {
         if (requireBearer && !sports && sessionBearerToken.isBlank()) {
             bootstrapSessionToken(lang)
@@ -369,7 +370,11 @@ class MovieBoxDirectClient {
                 if (v.isNotBlank()) urlBuilder.addQueryParameter(k, v)
             }
 
-            val (clientTz, clientGeoIp) = resolveClientGeo()
+            val (clientTz, clientGeoIp) = if (forceBdGeo) {
+                "Asia/Dhaka" to randomBdIp()
+            } else {
+                resolveClientGeo()
+            }
             val reqBuilder = Request.Builder()
                 .url(urlBuilder.build())
                 .header("User-Agent", CHROME_USER_AGENT)
@@ -519,43 +524,41 @@ class MovieBoxDirectClient {
                     path = "/wefeed-h5api-bff/home",
                     queryParams = mapOf("host" to "movie-box.co"),
                     lang = lang,
-                    useRealIp = false
+                    useRealIp = false,
+                    forceBdGeo = true
                 )
                 CinePulseJsonParser.parseHomeFeed(body, safeMode)
+            }.onFailure { err ->
+                Log.w(TAG, "MovieBox direct /home failed: ${err.message}")
             }.getOrNull()
         }
-        val sportsDeferred = async { runCatching { getSportsMatches() }.getOrDefault(emptyList()) }
         val upcomingDeferred = async { runCatching { getUpcoming(1, lang, safeMode) }.getOrDefault(emptyList()) }
         val trendingDeferred = async { runCatching { getTrending(1, lang, safeMode) }.getOrDefault(emptyList()) }
 
         val parsed = homeDeferred.await()
         val hasPrimaryHome = parsed != null && (parsed.banners.isNotEmpty() || parsed.sections.isNotEmpty())
-        // Allow enough parallel window so Trending, Sports, and Upcoming land reliably on 4G
-        val sharedDeadlineAt = System.currentTimeMillis() + if (hasPrimaryHome) 1350L else 2600L
-        fun remainingMs(minMs: Long = 120L): Long =
+        val sharedDeadlineAt = System.currentTimeMillis() + if (hasPrimaryHome) 750L else 2800L
+        fun remainingMs(minMs: Long = 100L): Long =
             (sharedDeadlineAt - System.currentTimeMillis()).coerceAtLeast(minMs)
 
-        val trending = withTimeoutOrNull(remainingMs(320L)) { trendingDeferred.await() }.orEmpty()
+        val trending = withTimeoutOrNull(remainingMs(if (hasPrimaryHome) 350L else 1200L)) { trendingDeferred.await() }.orEmpty()
             .ifEmpty {
-                runCatching { withTimeoutOrNull(1200L) { getRanking(1, lang, safeMode) }.orEmpty() }.getOrDefault(emptyList())
+                runCatching { withTimeoutOrNull(1400L) { getRanking(1, lang, safeMode) }.orEmpty() }.getOrDefault(emptyList())
             }
-        val sports = parsed?.sportsMatches.orEmpty().ifEmpty {
-            withTimeoutOrNull(remainingMs(60L)) { sportsDeferred.await() }.orEmpty()
-        }
         val upcoming = parsed?.upcomingItems.orEmpty().ifEmpty {
-            withTimeoutOrNull(remainingMs(60L)) { upcomingDeferred.await() }.orEmpty()
+            withTimeoutOrNull(remainingMs(120L)) { upcomingDeferred.await() }.orEmpty()
         }
 
         if (parsed != null && (parsed.banners.isNotEmpty() || parsed.sections.isNotEmpty())) {
             parsed.copy(
-                sportsMatches = sports,
+                sportsMatches = emptyList(),
                 upcomingItems = upcoming,
                 trendingItems = trending
             )
         } else if (trending.isNotEmpty()) {
             HomeFeed(
                 banners = trending.take(6),
-                sportsMatches = sports,
+                sportsMatches = emptyList(),
                 upcomingItems = upcoming,
                 trendingItems = trending
             )
@@ -568,7 +571,8 @@ class MovieBoxDirectClient {
         val (body, _) = mbRequest(
             path = "/wefeed-h5api-bff/subject/trending",
             queryParams = mapOf("page" to page.toString(), "perPage" to "28"),
-            lang = lang
+            lang = lang,
+            forceBdGeo = true
         )
         return CinePulseJsonParser.parseMediaList(body, safeMode = true, "moviebox")
             .filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
@@ -579,7 +583,8 @@ class MovieBoxDirectClient {
         val (body, _) = mbRequest(
             path = "/wefeed-h5api-bff/ranking-list/content",
             queryParams = mapOf("id" to "872031290915189720", "page" to page.toString(), "perPage" to "20"),
-            lang = lang
+            lang = lang,
+            forceBdGeo = true
         )
         return CinePulseJsonParser.parseMediaList(body, safeMode = true, "moviebox")
             .filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }

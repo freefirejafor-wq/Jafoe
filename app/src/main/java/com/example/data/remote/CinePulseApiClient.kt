@@ -276,7 +276,7 @@ class CinePulseApiClient(
         supervisorScope {
         // 18+ stays strictly inside the dedicated 18+ tab — Home feed ALWAYS enforces safeMode=true
         val homeSafeMode = true
-        val cacheKey = "${source.apiValue}:${language.code}:$homeSafeMode"
+        val cacheKey = "v2_mb:${source.apiValue}:${language.code}:$homeSafeMode"
         if (!forceRefresh) {
             homeCache.getFresh(cacheKey)?.let { return@supervisorScope it }
         }
@@ -318,10 +318,10 @@ class CinePulseApiClient(
             val upcomingDeferred = async { runCatching { getUpcoming(source, homeSafeMode, language.code) }.getOrDefault(emptyList()) }
             val trendingDeferred = async { runCatching { getTrending(source, homeSafeMode, language.code) }.getOrDefault(emptyList()) }
 
-            // Wait for fast MovieBox Direct first, then keep cold wait ultra-snappy
-            val directFeed = withTimeoutOrNull(2600L) { directDeferred.await() }
+            // Give MovieBox Direct primary priority so its live Banner & operatingList always lead Home
+            val directFeed = withTimeoutOrNull(6000L) { directDeferred.await() }
             val hasFastPrimary = directFeed != null && (directFeed.sections.isNotEmpty() || directFeed.banners.isNotEmpty())
-            val sharedGraceMs = if (hasFastPrimary) 550L else 3800L
+            val sharedGraceMs = if (hasFastPrimary) 600L else 3800L
             val mergeDeadlineAt = System.currentTimeMillis() + sharedGraceMs
             fun remainingMs(minMs: Long = 100L): Long =
                 (mergeDeadlineAt - System.currentTimeMillis()).coerceAtLeast(minMs)
@@ -383,11 +383,11 @@ class CinePulseApiClient(
                     val combinedRaw = (fetchedTrending + primary.trendingItems + directFeed?.trendingItems.orEmpty() +
                         mlbdFeed?.trendingItems.orEmpty() + directHdHubFeed?.trendingItems.orEmpty())
                         .ifEmpty { runCatching { getRanking(ContentSource.MOVIEBOX, safeMode, language.code) }.getOrDefault(emptyList()) }
-                    interleaveMultiSite(
-                        combinedRaw.filter { it.source.equals("moviebox", ignoreCase = true) },
-                        combinedRaw.filter { it.source.equals("movielinkbd", ignoreCase = true) },
-                        combinedRaw.filter { it.source.equals("hdhub4u", ignoreCase = true) }
-                    )
+                    val mbTrending = combinedRaw.filter { it.source.equals("moviebox", ignoreCase = true) }
+                    val mlbdTrending = combinedRaw.filter { it.source.equals("movielinkbd", ignoreCase = true) }
+                    val hdHubTrending = combinedRaw.filter { it.source.equals("hdhub4u", ignoreCase = true) }
+                    (mbTrending + interleaveDualSite(mlbdTrending, hdHubTrending))
+                        .deduplicateByCanonicalTitle()
                 } else {
                     primary.trendingItems.ifEmpty { withTimeoutOrNull(remainingMs(450L)) { trendingDeferred.await() }.orEmpty() }
                 }

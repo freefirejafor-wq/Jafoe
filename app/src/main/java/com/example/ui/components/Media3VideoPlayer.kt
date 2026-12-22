@@ -252,8 +252,8 @@ private fun buildMediaOkHttpClient(
 ): OkHttpClient {
     return OkHttpClient.Builder()
         .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .retryOnConnectionFailure(true)
@@ -633,25 +633,19 @@ private suspend fun loadExternalSubtitleCues(context: Context, captionUrl: Strin
                 else -> ByteArray(0)
             }
             if (bytes.isEmpty()) return@runCatching ""
-            val isGzip = trimmed.endsWith(".gz", ignoreCase = true) ||
-                (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte())
-            if (isGzip) {
-                java.util.zip.GZIPInputStream(bytes.inputStream()).bufferedReader(Charsets.UTF_8).use { it.readText() }
-            } else {
-                bytes.toString(Charsets.UTF_8)
-            }
+            BanglaSubtitleEngine.decodeSubtitleBytes(bytes, trimmed)
         }.getOrDefault("")
-        val parsed = parseSrtOrVttCues(rawText)
-        if (parsed.isNotEmpty()) {
-            parsed
+        if (rawText.isBlank()) return@withContext emptyList()
+        val parsedEngineCues = BanglaSubtitleEngine.parseSubtitleCues(rawText)
+        if (parsedEngineCues.isNotEmpty()) {
+            parsedEngineCues.mapNotNull { cue ->
+                val startMs = parseSubtitleTimestampMs(cue.startVtt) ?: return@mapNotNull null
+                val endMs = (parseSubtitleTimestampMs(cue.endVtt) ?: (startMs + 1_200L))
+                    .coerceAtLeast(startMs + 800L)
+                ParsedSubtitleCue(startMs, endMs, cue.text)
+            }.sortedBy { it.startMs }
         } else {
-            // Support ASS/SSA anime subtitle formats via BanglaSubtitleEngine parser
-            val assCues = BanglaSubtitleEngine.parseSubtitleCues(rawText)
-            if (assCues.isNotEmpty()) {
-                parseSrtOrVttCues(BanglaSubtitleEngine.buildWebVtt(assCues))
-            } else {
-                emptyList()
-            }
+            parseSrtOrVttCues(rawText)
         }
     }
 
@@ -1011,9 +1005,15 @@ fun CinePulseVideoPlayer(
                 !activeProfile.url.contains(".m3u8", ignoreCase = true) &&
                 !activeProfile.url.contains(".mpd", ignoreCase = true)
             val isMkvOrLargeDirect = isMkvOrDirectMirrorStream(activeProfile.url, stream.format, stream.id)
-            // Bypass the 120MB SimpleCache for MKV & large direct HDHub4u/R2/FSL/PixelDrain mirrors:
-            // CacheDataSource stalls random HTTP Range tail reads for Matroska Cues, causing 00:00 duration & broken seeking.
-            val dataSourceFactory: DataSource.Factory = if (isProgressiveRemote && !isMkvOrLargeDirect) {
+            val streamHeight = HardwareCodecCapabilities.extractStreamHeight(stream)
+            val is4kStream = streamHeight >= 2160 ||
+                stream.quality.contains("4k", ignoreCase = true) ||
+                stream.quality.contains("2160", ignoreCase = true) ||
+                stream.label.contains("4k", ignoreCase = true) ||
+                stream.label.contains("2160", ignoreCase = true)
+            // Bypass the 120MB SimpleCache for 4K, MKV, and large direct mirrors:
+            // On TV eMMC flash and high-bitrate 4K streams, simultaneous disk write+read stalls playback.
+            val dataSourceFactory: DataSource.Factory = if (isProgressiveRemote && !isMkvOrLargeDirect && !is4kStream) {
                 val diskCache = Media3PlaybackCache.get(context)
                 if (diskCache != null) {
                     CacheDataSource.Factory()
@@ -1033,31 +1033,45 @@ fun CinePulseVideoPlayer(
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
 
-            // Fast-start playback buffer: triggers frame 1 in ~0.4-0.6s with ample cushion to prevent stalls.
-            val fastLoadControl = if (isLowRamDevice) {
+            // Generous RAM-backed playback buffers tuned for high-bitrate 4K vs HD so fast fiber never stalls on GOP spikes.
+            val fastLoadControl = if (isLowRamDevice && !is4kStream) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(12_000, 26_000, 550, 1_800)
-                    .setBackBuffer(5_000, false)
-                    .setTargetBufferBytes(18 * 1024 * 1024)
+                    .setBufferDurationsMs(15_000, 35_000, 1_200, 3_000)
+                    .setBackBuffer(6_000, false)
+                    .setTargetBufferBytes(28 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
+                    .build()
+            } else if (is4kStream) {
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        /* minBufferMs = */ if (isLowRamDevice) 24_000 else 30_000,
+                        /* maxBufferMs = */ if (isLowRamDevice) 45_000 else 60_000,
+                        /* bufferForPlaybackMs = */ if (isTvDevice) 2_000 else 1_800,
+                        /* bufferForPlaybackAfterRebufferMs = */ if (isTvDevice) 4_500 else 4_000
+                    )
+                    .setBackBuffer(if (isLowRamDevice) 8_000 else 15_000, true)
+                    .setTargetBufferBytes((if (isLowRamDevice) 64 else 128) * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(false)
                     .build()
             } else if (isTvDevice) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(16_000, 38_000, 550, 1_800)
-                    .setBackBuffer(8_000, true)
-                    .setTargetBufferBytes(32 * 1024 * 1024)
+                    .setBufferDurationsMs(20_000, 50_000, 1_000, 2_500)
+                    .setBackBuffer(10_000, true)
+                    .setTargetBufferBytes(64 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else if (!isProgressiveRemote) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15_000, 45_000, 400, 1_500)
-                    .setBackBuffer(10_000, true)
+                    .setBufferDurationsMs(20_000, 55_000, 800, 2_000)
+                    .setBackBuffer(12_000, true)
+                    .setTargetBufferBytes(64 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(16_000, 45_000, 450, 1_600)
+                    .setBufferDurationsMs(20_000, 55_000, 800, 2_000)
                     .setBackBuffer(12_000, true)
+                    .setTargetBufferBytes(64 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             }
@@ -1098,14 +1112,21 @@ fun CinePulseVideoPlayer(
             val maxW = if (isTvDevice && hwProfile.supportsHevcHardware) maxOf(hwProfile.maxHardwareWidth, 3840) else hwProfile.maxHardwareWidth
             val maxH = if (isTvDevice && hwProfile.supportsHevcHardware) maxOf(hwProfile.maxHardwareHeight, 2160) else hwProfile.maxHardwareHeight
             val highQualityBandwidthMeter = DefaultBandwidthMeter.Builder(context)
-                .setInitialBitrateEstimate(if (isTvDevice) 8_000_000L else 4_500_000L)
+                .setInitialBitrateEstimate(
+                    when {
+                        is4kStream && isTvDevice -> 16_000_000L
+                        is4kStream -> 12_000_000L
+                        isTvDevice -> 8_000_000L
+                        else -> 4_500_000L
+                    }
+                )
                 .build()
-            // Responsive adaptive selection: quick upgrade (2.5s) and timely step-down (15s) instead of 90s stalls.
+            // Responsive adaptive selection: hold 4K smoothly on fast links while still stepping down gracefully if congested.
             val stableTrackFactory = AdaptiveTrackSelection.Factory(
                 /* minDurationForQualityIncreaseMs = */ 2_500,
-                /* maxDurationForQualityDecreaseMs = */ 15_000,
-                /* minDurationToRetainAfterDiscardMs = */ 15_000,
-                /* bandwidthFraction = */ 0.78f
+                /* maxDurationForQualityDecreaseMs = */ if (is4kStream) 25_000 else 15_000,
+                /* minDurationToRetainAfterDiscardMs = */ if (is4kStream) 20_000 else 15_000,
+                /* bandwidthFraction = */ if (is4kStream) 0.85f else 0.78f
             )
             val trackSelector = DefaultTrackSelector(context, stableTrackFactory).apply {
                 setParameters(
@@ -1169,7 +1190,10 @@ fun CinePulseVideoPlayer(
         if (exoPlayer == null || !isBuffering || playbackError != null) return@LaunchedEffect
         if (currentPositionMs > 500L || profileIndex >= profiles.lastIndex) return@LaunchedEffect
         val isSlowHeaderStream = isMkvOrDirectMirrorStream(activeProfile.url, stream.format, stream.id)
-        delay(if (isSlowHeaderStream) 6_500L else 2_400L)
+        val is4kWatchdog = HardwareCodecCapabilities.extractStreamHeight(stream) >= 2160 ||
+            stream.quality.contains("4k", ignoreCase = true) ||
+            stream.quality.contains("2160", ignoreCase = true)
+        delay(if (isSlowHeaderStream || is4kWatchdog) 8_500L else 3_000L)
         if (exoPlayer.currentPosition <= 500L && exoPlayer.playbackState == Player.STATE_BUFFERING && playbackError == null) {
             Log.w(PLAYER_TAG, "Startup stall watchdog triggered on ${activeProfile.name}; switching transport (${profileIndex + 1}/${profiles.size})")
             profileIndex += 1
