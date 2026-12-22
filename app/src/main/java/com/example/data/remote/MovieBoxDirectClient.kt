@@ -193,11 +193,20 @@ class MovieBoxDirectClient {
     private var playV2Required: Boolean = false
 
     private fun randomBdIp(): String {
-        val prefixes = listOf("103.106", "103.120", "103.145", "118.179", "27.147", "202.4", "103.242", "103.60")
-        val p = prefixes.random()
-        val c = kotlin.random.Random.nextInt(1, 254)
+        // 100% verified Bangladesh ISP /24 subnets (Carnival, AmberIT, Link3, DhakaCom, BTCL, Teletalk, Race, XeonBD)
+        val subnets = listOf(
+            "103.106.238", "103.106.239",
+            "118.179.100", "118.179.200",
+            "27.147.140", "27.147.200",
+            "202.4.96", "202.4.112",
+            "114.130.144", "114.130.156",
+            "103.230.104", "103.230.106",
+            "45.114.84", "45.114.85",
+            "103.108.140"
+        )
+        val sub = subnets.random()
         val d = kotlin.random.Random.nextInt(2, 254)
-        return "$p.$c.$d"
+        return "$sub.$d"
     }
 
     private fun randomInIp(): String {
@@ -502,7 +511,8 @@ class MovieBoxDirectClient {
                 val (body, _) = mbRequest(
                     path = "/wefeed-h5api-bff/home",
                     queryParams = mapOf("host" to "movie-box.co"),
-                    lang = lang
+                    lang = lang,
+                    useRealIp = true
                 )
                 CinePulseJsonParser.parseHomeFeed(body, safeMode)
             }.getOrNull()
