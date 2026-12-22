@@ -1171,7 +1171,39 @@ fun HomeScreen(
                                 }
                             }
 
-                            // MovieBox Home exact content & category order (existing CineNova card design unchanged!)
+                            // ROW 2: Latest Releases (always right after Continue Watching!)
+                            if (newReleases2026.isNotEmpty()) {
+                                item(key = "home_latest_releases_shelf", contentType = "poster_shelf") {
+                                    SectionHeaderRow(
+                                        title = "Latest Releases",
+                                        subtitle = "Fresh 2026 HD & OTT releases",
+                                        actionLabel = seeAllText,
+                                        onActionClick = {
+                                            onOpenSection("Latest Releases", "genre:new2026", newReleases2026)
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                    ) {
+                                        itemsIndexed(
+                                            newReleases2026,
+                                            key = { idx, item -> "nr26_${item.source}_${item.id}_$idx" },
+                                            contentType = { _, _ -> "poster_card" }
+                                        ) { _, item ->
+                                            PosterCard(
+                                                item = item,
+                                                showNewBadge = item.year == "2026" || homeState.updates24h.any { it.id == item.id },
+                                                onClick = { openMediaWithBackdrop(item) }
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(22.dp))
+                                }
+                            }
+
+                            // MovieBox Home live categories (existing CineNova card design unchanged!)
                             if (movieBoxHomeSections.isNotEmpty()) {
                                 itemsIndexed(
                                     movieBoxHomeSections,
@@ -1234,36 +1266,6 @@ fun HomeScreen(
                                         }
                                         Spacer(modifier = Modifier.height(24.dp))
                                     }
-                                }
-                            } else if (newReleases2026.isNotEmpty()) {
-                                // Fallback only if MovieBox direct sections are unavailable
-                                item(key = "home_latest_releases_shelf", contentType = "poster_shelf") {
-                                    SectionHeaderRow(
-                                        title = "Latest Releases",
-                                        subtitle = "Fresh 2026 HD & OTT releases",
-                                        actionLabel = seeAllText,
-                                        onActionClick = {
-                                            onOpenSection("Latest Releases", "genre:new2026", newReleases2026)
-                                        }
-                                    )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
-                                    ) {
-                                        itemsIndexed(
-                                            newReleases2026,
-                                            key = { idx, item -> "nr26_${item.source}_${item.id}_$idx" },
-                                            contentType = { _, _ -> "poster_card" }
-                                        ) { _, item ->
-                                            PosterCard(
-                                                item = item,
-                                                showNewBadge = item.year == "2026" || homeState.updates24h.any { it.id == item.id },
-                                                onClick = { openMediaWithBackdrop(item) }
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(22.dp))
                                 }
                             }
 
@@ -1338,7 +1340,7 @@ fun HomeScreen(
                                 }
                             }
 
-                            if (movieBoxHomeSections.isEmpty() && kMoviesAndSeries.isNotEmpty()) {
+                            if (kMoviesAndSeries.isNotEmpty()) {
                                 item(key = "home_k_movies_series_shelf", contentType = "poster_shelf") {
                                     SectionHeaderRow(
                                         title = "K-Movies & Series",
@@ -1369,7 +1371,7 @@ fun HomeScreen(
                                 }
                             }
 
-                            if (movieBoxHomeSections.isEmpty() && hallReleasedItems.isNotEmpty()) {
+                            if (hallReleasedItems.isNotEmpty()) {
                                 item(key = "home_hall_released_shelf", contentType = "poster_shelf") {
                                     SectionHeaderRow(
                                         title = "Hall Released",
@@ -1402,15 +1404,10 @@ fun HomeScreen(
 
                             effectiveSectionOrder
                                 .filterNot { key ->
-                                    movieBoxHomeSections.isNotEmpty() && key in setOf(
-                                        "trending_movies",
-                                        "trending_series",
-                                        "anime",
-                                        "upcoming",
-                                        "recommended",
-                                        "top_rated",
-                                        "spotlight"
-                                    )
+                                    // Keep ALL previous CineNova shelves (Recommended, Top Rated, Spotlight, Anime, Trending, Genres, Curated, Popular)!
+                                    // Only skip exact duplicate Coming Soon & Latest Releases already placed above.
+                                    (movieBoxHomeSections.isNotEmpty() && key == "upcoming") ||
+                                        (newReleases2026.isNotEmpty() && key == "new2026")
                                 }
                                 .forEach { sectionKey ->
                                 when (sectionKey) {

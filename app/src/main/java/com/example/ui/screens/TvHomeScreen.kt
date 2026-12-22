@@ -817,7 +817,24 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            // MovieBox Home exact content & category order (existing TV design unchanged!)
+                            // ROW 2: Latest Releases (always right after Continue Watching!)
+                            if (newReleases.isNotEmpty()) {
+                                item(key = "tv_new_releases_shelf", contentType = "tv_poster_shelf") {
+                                    TvPosterShelf(
+                                        title = "Latest Releases",
+                                        subtitle = "Fresh 2026 HD & OTT releases",
+                                        keyPrefix = "tv_new",
+                                        items = newReleases,
+                                        onOpenMedia = onOpenMedia,
+                                        onItemFocused = onFocusMedia,
+                                        onSeeAll = {
+                                            onOpenSection("Latest Releases", "genre:new2026", newReleases)
+                                        }
+                                    )
+                                }
+                            }
+
+                            // MovieBox Home live categories (existing TV design unchanged!)
                             if (movieBoxHomeSections.isNotEmpty()) {
                                 movieBoxHomeSections.forEachIndexed { index, section ->
                                     item(key = "tv_mb_home_${section.id}_$index", contentType = "tv_poster_shelf") {
@@ -830,54 +847,6 @@ fun TvHomeScreen(
                                             ranked = section.isRanked,
                                             onSeeAll = {
                                                 onOpenSection(section.title, section.categoryPath, section.items)
-                                            }
-                                        )
-                                    }
-                                }
-                            } else {
-                                if (newReleases.isNotEmpty()) {
-                                    item(key = "tv_new_releases_shelf", contentType = "tv_poster_shelf") {
-                                        TvPosterShelf(
-                                            title = "Latest Releases",
-                                            subtitle = "Fresh 2026 HD & OTT releases",
-                                            keyPrefix = "tv_new",
-                                            items = newReleases,
-                                            onOpenMedia = onOpenMedia,
-                                            onItemFocused = onFocusMedia,
-                                            onSeeAll = {
-                                                onOpenSection("Latest Releases", "genre:new2026", newReleases)
-                                            }
-                                        )
-                                    }
-                                }
-
-                                if (kMoviesAndSeries.isNotEmpty()) {
-                                    item(key = "tv_k_movies_series_shelf", contentType = "tv_poster_shelf") {
-                                        TvPosterShelf(
-                                            title = "K-Movies & Series",
-                                            subtitle = "Korean blockbusters, K-Dramas & series",
-                                            keyPrefix = "tv_kmovies",
-                                            items = kMoviesAndSeries,
-                                            onOpenMedia = onOpenMedia,
-                                            onItemFocused = onFocusMedia,
-                                            onSeeAll = {
-                                                onOpenSection("K-Movies & Series", "genre:kdrama", kMoviesAndSeries)
-                                            }
-                                        )
-                                    }
-                                }
-
-                                if (hallReleasedItems.isNotEmpty()) {
-                                    item(key = "tv_hall_released_shelf", contentType = "tv_poster_shelf") {
-                                        TvPosterShelf(
-                                            title = "Hall Released",
-                                            subtitle = "Latest theatre & hall print releases",
-                                            keyPrefix = "tv_hall",
-                                            items = hallReleasedItems,
-                                            onOpenMedia = onOpenMedia,
-                                            onItemFocused = onFocusMedia,
-                                            onSeeAll = {
-                                                onOpenSection("Hall Released", "", hallReleasedItems)
                                             }
                                         )
                                     }
@@ -897,7 +866,7 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            // Extra CineNova Bonus Shelves (4K, OTT, MovieLinkBD/HDHub4u) AFTER MovieBox content
+                            // Extra CineNova Bonus & Classic Shelves (4K, OTT, K-Movies, Hall Released, Extra Servers)
                             if (ultraHd4kItems.isNotEmpty()) {
                                 item(key = "tv_4k_uhd_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
@@ -919,6 +888,38 @@ fun TvHomeScreen(
                                     isTvDevice = true,
                                     onSelectPlatform = onOpenPlatform
                                 )
+                            }
+
+                            if (kMoviesAndSeries.isNotEmpty()) {
+                                item(key = "tv_k_movies_series_shelf", contentType = "tv_poster_shelf") {
+                                    TvPosterShelf(
+                                        title = "K-Movies & Series",
+                                        subtitle = "Korean blockbusters, K-Dramas & series",
+                                        keyPrefix = "tv_kmovies",
+                                        items = kMoviesAndSeries,
+                                        onOpenMedia = onOpenMedia,
+                                        onItemFocused = onFocusMedia,
+                                        onSeeAll = {
+                                            onOpenSection("K-Movies & Series", "genre:kdrama", kMoviesAndSeries)
+                                        }
+                                    )
+                                }
+                            }
+
+                            if (hallReleasedItems.isNotEmpty()) {
+                                item(key = "tv_hall_released_shelf", contentType = "tv_poster_shelf") {
+                                    TvPosterShelf(
+                                        title = "Hall Released",
+                                        subtitle = "Latest theatre & hall print releases",
+                                        keyPrefix = "tv_hall",
+                                        items = hallReleasedItems,
+                                        onOpenMedia = onOpenMedia,
+                                        onItemFocused = onFocusMedia,
+                                        onSeeAll = {
+                                            onOpenSection("Hall Released", "", hallReleasedItems)
+                                        }
+                                    )
+                                }
                             }
 
                             extraServerSections.take(4).forEachIndexed { index, section ->
@@ -944,7 +945,7 @@ fun TvHomeScreen(
                                 )
                             }
 
-                            if (movieBoxHomeSections.isEmpty() && trendingMovies.isNotEmpty()) {
+                            if (trendingMovies.isNotEmpty()) {
                                 item(key = "tv_trending_movies_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
                                         title = "Trending Movies",
@@ -959,7 +960,7 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            if (movieBoxHomeSections.isEmpty() && recommended.isNotEmpty()) {
+                            if (recommended.isNotEmpty()) {
                                 item(key = "tv_recommended_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
                                         title = "Recommended For You",
@@ -975,7 +976,7 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            if (movieBoxHomeSections.isEmpty() && topRated.size >= 3) {
+                            if (topRated.size >= 3) {
                                 item(key = "tv_top_rated_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
                                         title = "Top Rated Masterpieces",
@@ -991,7 +992,7 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            if (movieBoxHomeSections.isEmpty() && trendingSeries.isNotEmpty()) {
+                            if (trendingSeries.isNotEmpty()) {
                                 item(key = "tv_trending_series_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
                                         title = "Trending Series",
@@ -1006,7 +1007,7 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            if (movieBoxHomeSections.isEmpty() && animeItems.size >= 3) {
+                            if (animeItems.size >= 3) {
                                 item(key = "tv_anime_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
                                         title = "Top Anime Hits",
