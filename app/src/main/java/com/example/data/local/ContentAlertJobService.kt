@@ -16,9 +16,17 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import android.view.View
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -70,8 +78,10 @@ class ContentAlertJobService : JobService() {
         jobScope.launch {
             try {
                 if (isFirstShot) {
-                    ContentAlertScheduler.markFirstAutoDone(appCtx)
-                    ContentAlertScheduler.postNextFromPoolOrRemote(appCtx, fromDismiss = false)
+                    val posted = ContentAlertScheduler.postNextFromPoolOrRemote(appCtx, fromDismiss = false)
+                    if (posted) {
+                        ContentAlertScheduler.markFirstAutoDone(appCtx)
+                    }
                 } else {
                     ContentAlertScheduler.checkAndNotifyNow(appCtx, respectCooldown = true)
                 }
@@ -122,6 +132,24 @@ class PushDismissReceiver : BroadcastReceiver() {
             } finally {
                 pendingResult.finish()
             }
+        }
+    }
+}
+
+/**
+ * Automatically restores scheduled auto-notifications after a phone reboot or app update
+ * so all users continue receiving trending movie poster alerts reliably.
+ */
+class PushBootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val action = intent?.action ?: return
+        if (action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+            action == "android.intent.action.QUICKBOOT_POWERON"
+        ) {
+            val appCtx = context.applicationContext
+            ContentAlertScheduler.ensureNotificationChannel(appCtx)
+            ContentAlertScheduler.schedule(appCtx)
         }
     }
 }
@@ -372,28 +400,47 @@ object ContentAlertScheduler {
             val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
             val component = ComponentName(context, ContentAlertJobService::class.java)
 
-            // 1. One-shot first auto push after 10 minutes
+            // 1. One-shot first auto push after 10 minutes (persists across reboots)
             if (!prefs.getBoolean(KEY_FIRST_AUTO_DONE, false) && scheduler.getPendingJob(FIRST_JOB_ID) == null) {
                 val firstInfo = JobInfo.Builder(FIRST_JOB_ID, component)
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setMinimumLatency(firstDelayMs)
                     .setOverrideDeadline(firstDelayMs + 2 * 60_000L)
-                    .setPersisted(false)
+                    .setPersisted(true)
                     .build()
                 scheduler.schedule(firstInfo)
             }
 
-            // 2. Repeating auto push every 3 hours (default 180 min)
+            // 2. Repeating auto push every 3 hours (default 180 min, persists across reboots)
             if (scheduler.getPendingJob(JOB_ID) == null) {
                 val periodicInfo = JobInfo.Builder(JOB_ID, component)
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setPeriodic(intervalMs)
-                    .setPersisted(false)
+                    .setPersisted(true)
                     .build()
                 scheduler.schedule(periodicInfo)
             }
         }.onFailure {
             Log.w(TAG, "Unable to schedule ContentAlertJobService: ${it.message}")
+        }
+    }
+
+    /**
+     * Resilient catch-up check triggered when the app starts/resumes so phones with aggressive
+     * battery savers (e.g. ColorOS/MIUI) still deliver due movie alerts and re-arm the job.
+     */
+    suspend fun catchUpIfDue(context: Context) {
+        if (!isAlertsEnabled(context) || !isRemotePushEnabled(context)) return
+        ensureNotificationChannel(context)
+        schedule(context)
+        if (!canPostNotifications(context)) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val intervalMs = prefs.getInt(KEY_REMOTE_INTERVAL_MIN, DEFAULT_INTERVAL_MIN)
+            .coerceIn(15, 1440) * 60_000L
+        val lastAuto = prefs.getLong(KEY_LAST_AUTO_ALERT_MS, 0L)
+        if (lastAuto > 0L && now - lastAuto >= intervalMs) {
+            checkAndNotifyNow(context, respectCooldown = true)
         }
     }
 
@@ -537,8 +584,18 @@ object ContentAlertScheduler {
         val pickIndex = cursor % pool.size
         val item = pool[pickIndex]
 
-        val (headline, bodyText) = buildMovieBoxStyleCopy(item, pickIndex)
-        val artworkUrl = item.posterUrl.ifBlank { item.backdropUrl }
+        val enrichedItem = if (item.description.isBlank() &&
+            item.source.equals("moviebox", ignoreCase = true) &&
+            item.id.all(Char::isDigit)
+        ) {
+            val liveDesc = fetchMovieBoxSynopsis(item.id)
+            if (liveDesc.isNotBlank()) item.copy(description = liveDesc) else item
+        } else {
+            item
+        }
+
+        val (headline, bodyText, metaBadge) = buildMovieBoxStyleCopy(enrichedItem, pickIndex)
+        val artworkUrl = enrichedItem.posterUrl.ifBlank { enrichedItem.backdropUrl }
 
         prefs.edit()
             .putInt(KEY_POOL_CURSOR, (pickIndex + 1) % pool.size)
@@ -554,17 +611,18 @@ object ContentAlertScheduler {
             body = bodyText,
             imageUrl = artworkUrl,
             actionLabel = "Watch Now",
-            deepLinkIntent = buildWatchIntent(context, item),
+            deepLinkIntent = buildWatchIntent(context, enrichedItem),
             enableSwipeNext = true,
-            preferSynopsisExpand = item.description.isNotBlank() || !fromDismiss
+            preferSynopsisExpand = enrichedItem.description.isNotBlank() || !fromDismiss,
+            metaText = metaBadge
         )
         return true
     }
 
     /**
-     * 5 catchy MovieBox-style headline templates + clean movie synopsis when expanded.
+     * 5 catchy MovieBox-style headline templates + real synopsis + clean meta badge.
      */
-    private fun buildMovieBoxStyleCopy(item: MediaItem, index: Int): Pair<String, String> {
+    private fun buildMovieBoxStyleCopy(item: MediaItem, index: Int): Triple<String, String, String> {
         val t = item.title.trim()
         val headline = when (index % 5) {
             0 -> "Your friends are watching $t—join them!"
@@ -588,11 +646,39 @@ object ContentAlertScheduler {
         }.joinToString(" • ")
 
         val body = when {
-            cleanDesc.isNotBlank() -> "$t: ${cleanDesc.take(190)}"
-            meta.isNotBlank() -> "$meta — tap to watch in HD on CineNova."
-            else -> "Tap to watch in HD on CineNova."
+            cleanDesc.isNotBlank() && cleanDesc.startsWith(t, ignoreCase = true) -> cleanDesc.take(220)
+            cleanDesc.isNotBlank() -> "$t: ${cleanDesc.take(210)}"
+            meta.isNotBlank() -> "$meta • Tap to stream in crisp HD & 4K."
+            else -> "Tap to stream in crisp HD & 4K."
         }
-        return headline to body
+        val badge = if (meta.isNotBlank()) "$meta  •  Watch Now" else "Watch Now"
+        return Triple(headline, body, badge)
+    }
+
+    private fun fetchMovieBoxSynopsis(subjectId: String): String {
+        if (subjectId.isBlank() || !subjectId.all(Char::isDigit)) return ""
+        var conn: HttpURLConnection? = null
+        return runCatching {
+            val url = URL("https://movieboxhd.net/wefeed-h5api-bff/detail?subjectId=$subjectId")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4000
+                readTimeout = 4000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
+                setRequestProperty("Referer", MovieBoxDirectClient.DEFAULT_REFERER)
+                setRequestProperty("Accept", "application/json")
+            }
+            if (conn?.responseCode !in 200..299) return@runCatching ""
+            val txt = conn?.inputStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            JSONObject(txt)
+                .optJSONObject("data")
+                ?.optJSONObject("subject")
+                ?.optString("description")
+                .orEmpty()
+                .trim()
+        }.getOrDefault("").also {
+            runCatching { conn?.disconnect() }
+        }
     }
 
     internal fun buildWatchIntent(
@@ -663,6 +749,94 @@ object ContentAlertScheduler {
         }
     }
 
+    internal fun roundCornersCenterCrop(src: Bitmap, targetW: Int, targetH: Int, radiusPx: Float): Bitmap {
+        val out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val rect = RectF(0f, 0f, targetW.toFloat(), targetH.toFloat())
+        canvas.drawRoundRect(rect, radiusPx, radiusPx, paint)
+        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+
+        val scale = maxOf(
+            targetW.toFloat() / src.width.coerceAtLeast(1),
+            targetH.toFloat() / src.height.coerceAtLeast(1)
+        )
+        val dx = (targetW - src.width * scale) / 2f
+        val dy = (targetH - src.height * scale) / 2f
+        val matrix = Matrix().apply {
+            setScale(scale, scale)
+            postTranslate(dx, dy)
+        }
+        canvas.drawBitmap(src, matrix, paint)
+        return out
+    }
+
+    internal fun applyMovieBoxNotificationStyle(
+        context: Context,
+        builder: NotificationCompat.Builder,
+        title: String,
+        body: String,
+        metaText: String,
+        rawPoster: Bitmap?
+    ) {
+        val density = context.resources.displayMetrics.density
+        val collapsedPoster = rawPoster?.let {
+            runCatching {
+                roundCornersCenterCrop(
+                    src = it,
+                    targetW = (48 * density).toInt().coerceAtLeast(96),
+                    targetH = (60 * density).toInt().coerceAtLeast(120),
+                    radiusPx = 9f * density
+                )
+            }.getOrNull()
+        }
+        val expandedPoster = rawPoster?.let {
+            runCatching {
+                roundCornersCenterCrop(
+                    src = it,
+                    targetW = (74 * density).toInt().coerceAtLeast(148),
+                    targetH = (104 * density).toInt().coerceAtLeast(208),
+                    radiusPx = 11f * density
+                )
+            }.getOrNull()
+        }
+
+        val subtitle = metaText.substringBefore("  •  Watch Now").trim().ifBlank { body }
+
+        val collapsedView = RemoteViews(context.packageName, R.layout.cn_notif_collapsed).apply {
+            setTextViewText(R.id.cn_notif_title, title)
+            setTextViewText(R.id.cn_notif_subtitle, subtitle)
+            if (collapsedPoster != null) {
+                setImageViewBitmap(R.id.cn_notif_poster, collapsedPoster)
+                setViewVisibility(R.id.cn_notif_poster, View.VISIBLE)
+            } else {
+                setViewVisibility(R.id.cn_notif_poster, View.GONE)
+            }
+        }
+
+        val expandedView = RemoteViews(context.packageName, R.layout.cn_notif_expanded).apply {
+            setTextViewText(R.id.cn_notif_exp_title, title)
+            setTextViewText(R.id.cn_notif_exp_body, body)
+            if (metaText.isNotBlank()) {
+                setTextViewText(R.id.cn_notif_exp_meta, metaText)
+                setViewVisibility(R.id.cn_notif_exp_meta, View.VISIBLE)
+            } else {
+                setViewVisibility(R.id.cn_notif_exp_meta, View.GONE)
+            }
+            if (expandedPoster != null) {
+                setImageViewBitmap(R.id.cn_notif_exp_poster, expandedPoster)
+                setViewVisibility(R.id.cn_notif_exp_poster, View.VISIBLE)
+            } else {
+                setViewVisibility(R.id.cn_notif_exp_poster, View.GONE)
+            }
+        }
+
+        builder
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(collapsedView)
+            .setCustomBigContentView(expandedView)
+    }
+
     private fun postContentNotification(
         context: Context,
         channelId: String,
@@ -673,7 +847,8 @@ object ContentAlertScheduler {
         actionLabel: String,
         deepLinkIntent: Intent,
         enableSwipeNext: Boolean = false,
-        preferSynopsisExpand: Boolean = false
+        preferSynopsisExpand: Boolean = false,
+        metaText: String = ""
     ) {
         if (!canPostNotifications(context)) return
         val bitmap = if (imageUrl.isNotBlank()) loadNotificationBitmap(imageUrl) else null
@@ -686,7 +861,7 @@ object ContentAlertScheduler {
             )
             val builder = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_stat_cinenova)
-                .setColor(0xFFE50914.toInt())
+                .setColor(0xFF3B7BF8.toInt())
                 .setContentTitle(title)
                 .setContentText(body)
                 .setContentIntent(pi)
@@ -695,7 +870,6 @@ object ContentAlertScheduler {
                     if (channelId == CHANNEL_RELEASES_ID) NotificationCompat.PRIORITY_HIGH
                     else NotificationCompat.PRIORITY_DEFAULT
                 )
-                .addAction(0, actionLabel, pi)
 
             if (enableSwipeNext) {
                 val deleteIntent = Intent(context, PushDismissReceiver::class.java).apply {
@@ -710,22 +884,19 @@ object ContentAlertScheduler {
                 builder.setDeleteIntent(deletePi)
             }
 
-            if (bitmap != null) {
-                // Always show crisp right-side poster thumbnail like MovieBox
-                builder.setLargeIcon(bitmap)
-                if (preferSynopsisExpand) {
-                    // Clean expandable synopsis while keeping right-side poster thumbnail visible
-                    builder.setStyle(NotificationCompat.BigTextStyle().bigText(body).setBigContentTitle(title))
-                } else {
-                    builder.setStyle(
-                        NotificationCompat.BigPictureStyle()
-                            .bigPicture(bitmap)
-                            .bigLargeIcon(null as Bitmap?)
-                            .setSummaryText(body)
-                    )
-                }
+            if (bitmap != null || preferSynopsisExpand) {
+                applyMovieBoxNotificationStyle(
+                    context = context,
+                    builder = builder,
+                    title = title,
+                    body = body,
+                    metaText = metaText.ifBlank { actionLabel },
+                    rawPoster = bitmap
+                )
             } else {
-                builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                builder
+                    .addAction(0, actionLabel, pi)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             }
 
             NotificationManagerCompat.from(context).notify(notifId, builder.build())

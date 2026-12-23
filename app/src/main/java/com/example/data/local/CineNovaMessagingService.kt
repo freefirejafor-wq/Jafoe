@@ -87,7 +87,7 @@ class CineNovaMessagingService : FirebaseMessagingService() {
         runCatching {
             val builder = NotificationCompat.Builder(appCtx, ContentAlertScheduler.CHANNEL_RELEASES_ID)
                 .setSmallIcon(R.drawable.ic_stat_cinenova)
-                .setColor(0xFFE50914.toInt())
+                .setColor(0xFF3B7BF8.toInt())
                 .setContentTitle(title)
                 .setContentText(body)
                 .setContentIntent(pendingIntent)
@@ -95,14 +95,14 @@ class CineNovaMessagingService : FirebaseMessagingService() {
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
 
             if (bitmap != null) {
-                builder
-                    .setLargeIcon(bitmap)
-                    .setStyle(
-                        NotificationCompat.BigPictureStyle()
-                            .bigPicture(bitmap)
-                            .bigLargeIcon(null as Bitmap?)
-                            .setSummaryText(body)
-                    )
+                ContentAlertScheduler.applyMovieBoxNotificationStyle(
+                    context = appCtx,
+                    builder = builder,
+                    title = title,
+                    body = body,
+                    metaText = "CineNova • New Update",
+                    rawPoster = bitmap
+                )
             } else {
                 builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
             }

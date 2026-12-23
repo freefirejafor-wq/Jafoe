@@ -408,6 +408,7 @@ class MainActivity : ComponentActivity() {
             CineNovaAnalytics.initialize(applicationContext)
             ContentAlertScheduler.ensureNotificationChannel(applicationContext)
             ContentAlertScheduler.schedule(applicationContext)
+            ContentAlertScheduler.catchUpIfDue(applicationContext)
         }
 
         pendingTvDeepLink = TvHomeChannelManager.parseWatchDeepLink(intent)

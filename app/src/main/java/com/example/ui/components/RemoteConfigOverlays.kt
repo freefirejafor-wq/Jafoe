@@ -915,8 +915,30 @@ fun SecretControlBottomSheet(
     onFollowRemoteSource: () -> Unit,
     onPingEngine: () -> Unit
 ) {
+    val context = LocalContext.current
     var configUrlDraft by remember {
         mutableStateOf(preferences.remoteConfigUrl.ifBlank { RemoteConfigRepository.DEFAULT_CONFIG_URL })
+    }
+    var testingNotif by remember { mutableStateOf(false) }
+    val cfg = remoteState.config
+    val notifAllowed = remember(context) {
+        com.example.data.local.ContentAlertScheduler.canPostNotifications(context)
+    }
+
+    LaunchedEffect(testingNotif) {
+        if (!testingNotif) return@LaunchedEffect
+        val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                com.example.data.local.ContentAlertScheduler.ensureNotificationChannel(context)
+                com.example.data.local.ContentAlertScheduler.postNextFromPoolOrRemote(context, fromDismiss = false)
+            }.getOrDefault(false)
+        }
+        Toast.makeText(
+            context,
+            if (ok) "Test notification sent!" else "Enable notification permission or open Home once first.",
+            Toast.LENGTH_SHORT
+        ).show()
+        testingNotif = false
     }
 
     ModalBottomSheet(
@@ -930,9 +952,9 @@ fun SecretControlBottomSheet(
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 18.dp)
-                .padding(bottom = 24.dp)
+                .padding(bottom = 26.dp)
                 .testTag("secret_control_sheet"),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Header
             Row(
@@ -944,27 +966,37 @@ fun SecretControlBottomSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(ObsidianCard)
-                            .border(0.75.dp, GlassHairline, RoundedCornerShape(10.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = CinedorIcons.Tune,
-                            contentDescription = null,
-                            tint = PureWhite,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                    CineNovaBrandMark(size = 40.dp, cornerRadius = 11.dp)
                     Column {
-                        Text(
-                            text = stringResource(R.string.secret_control_title),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                            color = TextPrimary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.secret_control_title),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = SoraFontFamily,
+                                    fontWeight = FontWeight.ExtraBold
+                                ),
+                                color = TextPrimary
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(ElectricCyan.copy(alpha = 0.16f))
+                                    .border(0.6.dp, ElectricCyan.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "PRO",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 9.sp
+                                    ),
+                                    color = ElectricCyan
+                                )
+                            }
+                        }
                         Text(
                             text = "${stringResource(R.string.secret_control_subtitle)} • v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                             style = MaterialTheme.typography.labelSmall,
@@ -977,6 +1009,11 @@ fun SecretControlBottomSheet(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (isDualSiteActive) LiveEmerald.copy(alpha = 0.16f) else ObsidianCard)
+                        .border(
+                            0.75.dp,
+                            if (isDualSiteActive) LiveEmerald.copy(alpha = 0.35f) else ObsidianBorder,
+                            RoundedCornerShape(8.dp)
+                        )
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
@@ -987,7 +1024,7 @@ fun SecretControlBottomSheet(
                 }
             }
 
-            // 1. GitHub Remote Config Card
+            // 1. Live System Snapshot Grid
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = ObsidianCard,
@@ -995,43 +1032,30 @@ fun SecretControlBottomSheet(
                     .fillMaxWidth()
                     .border(1.dp, ObsidianBorder, RoundedCornerShape(16.dp))
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (remoteState.isLiveSynced) CinedorIcons.CloudDone else CinedorIcons.CloudOff,
-                                contentDescription = null,
-                                tint = if (remoteState.isLiveSynced) LiveEmerald else CinemaGold,
-                                modifier = Modifier.size(19.dp)
-                            )
-                            Text(
-                                text = "GitHub Remote Config",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = TextPrimary
-                            )
-                        }
+                        Text(
+                            text = "Live Status Overview",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = TextPrimary
+                        )
                         Text(
                             text = when {
                                 remoteState.isLoading -> "Syncing…"
-                                remoteState.isLiveSynced -> "Synced"
-                                else -> remoteState.lastError ?: "Default"
+                                remoteState.isLiveSynced -> "● Live Synced"
+                                else -> "● ${remoteState.lastError ?: "Local Default"}"
                             },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (remoteState.isLiveSynced) LiveEmerald else TextSecondary,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (remoteState.isLiveSynced) LiveEmerald else CinemaGold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    // Active flags readout
-                    val cfg = remoteState.config
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1052,15 +1076,182 @@ fun SecretControlBottomSheet(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StatusMiniPill(
+                            label = "Hero Pins: ${cfg.pinnedHeroItems.size}",
+                            active = cfg.pinnedHeroItems.isNotEmpty(),
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatusMiniPill(
+                            label = "Shelf Pins: ${cfg.pinnedShelfItems.size}",
+                            active = cfg.pinnedShelfItems.isNotEmpty(),
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatusMiniPill(
+                            label = "Hidden: ${cfg.hiddenHomeSections.size}",
+                            active = cfg.hiddenHomeSections.isNotEmpty(),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     StatusMiniPill(
                         label = if (cfg.autoPushEnabled) {
-                            "Auto-Push: ON • ${cfg.autoPushDailyCap}/day • ${cfg.autoPushIntervalMinutes}m"
+                            "Auto-Push: ON • ${cfg.autoPushDailyCap}/day • ${cfg.autoPushIntervalMinutes}m • Perm: ${if (notifAllowed) "OK" else "OFF"}"
                         } else {
-                            "Auto-Push: OFF"
+                            "Auto-Push: OFF • Perm: ${if (notifAllowed) "OK" else "OFF"}"
                         },
-                        active = cfg.autoPushEnabled,
+                        active = cfg.autoPushEnabled && notifAllowed,
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+            }
+
+            // 2. Owner Quick Tools (Web Admin, Test Push, Copy Diagnostics)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ObsidianCard,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, ObsidianBorder, RoundedCornerShape(16.dp))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Quick Admin Actions",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = TextPrimary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                openExternalHttpsUrl(
+                                    context,
+                                    "https://adriyanmimu-tech.github.io/CineNova-Releases/admin.html"
+                                )
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ElectricCyan,
+                                contentColor = Color(0xFF06111F)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("open_web_admin_button")
+                        ) {
+                            Icon(
+                                imageVector = CinedorIcons.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Web Admin", fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { if (!testingNotif) testingNotif = true },
+                            enabled = !testingNotif,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("test_push_notif_button")
+                        ) {
+                            if (testingNotif) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = PureWhite
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = CinedorIcons.Campaign,
+                                    contentDescription = null,
+                                    tint = PureWhite,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Test Push", color = PureWhite, maxLines = 1)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val report = buildString {
+                                    appendLine("CineNova v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                                    appendLine("Android API: ${android.os.Build.VERSION.SDK_INT} (${android.os.Build.MODEL})")
+                                    appendLine("Source: ${preferences.source.name} | DualSite=$isDualSiteActive")
+                                    appendLine("NotifPerm: $notifAllowed | AutoPush=${cfg.autoPushEnabled} (${cfg.autoPushDailyCap}/d, ${cfg.autoPushIntervalMinutes}m)")
+                                    appendLine("Synced: ${remoteState.isLiveSynced} | RemoteVer=${cfg.latestVersionName}")
+                                    appendLine("Engine: ${apiStatus?.statusText ?: "Unchecked"}")
+                                    appendLine("ConfigURL: ${remoteState.activeUrl}")
+                                }
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("CineNova Diagnostics", report))
+                                Toast.makeText(context, "Diagnostics copied!", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("copy_diagnostics_button")
+                        ) {
+                            Text("Copy Diagnostics", color = TextSecondary, fontSize = 12.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                cm?.setPrimaryClip(
+                                    android.content.ClipData.newPlainText("CineNova Config URL", remoteState.activeUrl)
+                                )
+                                Toast.makeText(context, "Config URL copied!", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("copy_config_url_button")
+                        ) {
+                            Text("Copy Config URL", color = TextSecondary, fontSize = 12.sp, maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            // 3. GitHub Remote Config Card
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ObsidianCard,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, ObsidianBorder, RoundedCornerShape(16.dp))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (remoteState.isLiveSynced) CinedorIcons.CloudDone else CinedorIcons.CloudOff,
+                            contentDescription = null,
+                            tint = if (remoteState.isLiveSynced) LiveEmerald else CinemaGold,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Text(
+                            text = "Remote Config Endpoint",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = TextPrimary
+                        )
+                    }
 
                     OutlinedTextField(
                         value = configUrlDraft,
@@ -1068,11 +1259,11 @@ fun SecretControlBottomSheet(
                         singleLine = true,
                         label = { Text("Raw config.json URL (https://)") },
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = PureWhite,
+                            focusedBorderColor = ElectricCyan,
                             unfocusedBorderColor = ObsidianBorder,
                             focusedTextColor = TextPrimary,
                             unfocusedTextColor = TextPrimary,
-                            focusedLabelColor = PureWhite,
+                            focusedLabelColor = ElectricCyan,
                             unfocusedLabelColor = TextSecondary
                         ),
                         modifier = Modifier
@@ -1093,7 +1284,7 @@ fun SecretControlBottomSheet(
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .height(48.dp)
                                 .testTag("save_remote_url_button")
                         ) {
                             Text("Save & Sync", fontWeight = FontWeight.Bold)
@@ -1103,14 +1294,13 @@ fun SecretControlBottomSheet(
                                 configUrlDraft = RemoteConfigRepository.DEFAULT_CONFIG_URL
                             },
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.height(46.dp)
+                            modifier = Modifier.height(48.dp)
                         ) {
                             Text("Default", color = TextSecondary)
                         }
                         IconButton(
                             onClick = onSyncRemoteConfig,
                             modifier = Modifier
-                                .size(46.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(ObsidianSurface)
                                 .testTag("sync_remote_config_button")
@@ -1119,7 +1309,7 @@ fun SecretControlBottomSheet(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp,
-                                    color = PureWhite
+                                    color = ElectricCyan
                                 )
                             } else {
                                 Icon(
@@ -1133,7 +1323,7 @@ fun SecretControlBottomSheet(
                 }
             }
 
-            // 2. Streaming Source & Engine Health Card
+            // 4. Streaming Source & Engine Health Card
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = ObsidianCard,
@@ -1154,7 +1344,7 @@ fun SecretControlBottomSheet(
                         )
                         if (preferences.hasLocalSourceOverride) {
                             TextButton(onClick = onFollowRemoteSource) {
-                                Text("Follow Remote", color = PureWhite, fontSize = 12.sp)
+                                Text("Follow Remote", color = ElectricCyan, fontSize = 12.sp)
                             }
                         }
                     }
@@ -1210,7 +1400,7 @@ fun SecretControlBottomSheet(
                             onClick = onPingEngine,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
-                                .height(46.dp)
+                                .height(48.dp)
                                 .testTag("ping_engine_button")
                         ) {
                             Icon(
@@ -1238,10 +1428,10 @@ private fun StatusMiniPill(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(if (active) ObsidianSurfaceVariant else ObsidianSurface)
+            .background(if (active) ElectricCyan.copy(alpha = 0.12f) else ObsidianSurface)
             .border(
                 width = 0.75.dp,
-                color = if (active) PureWhite.copy(alpha = 0.45f) else ObsidianBorder,
+                color = if (active) ElectricCyan.copy(alpha = 0.45f) else ObsidianBorder,
                 shape = RoundedCornerShape(8.dp)
             )
             .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -1251,9 +1441,9 @@ private fun StatusMiniPill(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 10.5.sp
+                fontSize = 10.sp
             ),
-            color = if (active) PureWhite else TextSecondary,
+            color = if (active) ElectricCyan else TextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

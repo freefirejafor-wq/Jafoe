@@ -1139,10 +1139,12 @@ fun CinePulseVideoPlayer(
                     }
                 }
             }
+            // Default to platform MediaCodec to avoid native FFmpeg JNI/ABI crashes on HLS/Anime streams.
+            // Enable FFmpeg extension only on fallback retry (preferSoftwareAudioDecoder = true).
             val extensionMode = if (preferSoftwareAudioDecoder) {
-                DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
-            } else {
                 DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+            } else {
+                DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
             }
             val renderersFactory = DefaultRenderersFactory(context)
                 .setExtensionRendererMode(extensionMode)
@@ -1421,20 +1423,22 @@ fun CinePulseVideoPlayer(
             override fun onTracksChanged(tracks: Tracks) {
                 val activeCap = latestEffectiveCaption ?: return
                 val expectedId = "cinedor_sub_${activeCap.id}"
-                for (group in tracks.groups) {
-                    if (group.type != C.TRACK_TYPE_TEXT) continue
-                    for (idx in 0 until group.length) {
-                        val fmt = group.getTrackFormat(idx)
-                        val isTargetExternal = fmt.id?.contains(expectedId) == true ||
-                            (fmt.label == activeCap.label && fmt.language == activeCap.language.ifBlank { "bn" })
-                        if (isTargetExternal) {
-                            if (!group.isTrackSelected(idx)) {
-                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, idx))
-                                    .build()
+                runCatching {
+                    for (group in tracks.groups) {
+                        if (group.type != C.TRACK_TYPE_TEXT) continue
+                        for (idx in 0 until group.length) {
+                            val fmt = group.getTrackFormat(idx)
+                            val isTargetExternal = fmt.id?.contains(expectedId) == true ||
+                                (fmt.label == activeCap.label && fmt.language == activeCap.language.ifBlank { "bn" })
+                            if (isTargetExternal) {
+                                if (!group.isTrackSelected(idx)) {
+                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, idx))
+                                        .build()
+                                }
+                                return
                             }
-                            return
                         }
                     }
                 }
@@ -1630,11 +1634,11 @@ fun CinePulseVideoPlayer(
         if (exoPlayer == null) return@LaunchedEffect
         var lastSavedAtMs = System.currentTimeMillis()
         // Never mute at start: audio must begin immediately for every source/server.
-        exoPlayer.volume = 1f
+        runCatching { exoPlayer.volume = 1f }
         while (true) {
-            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val buf = exoPlayer.bufferedPosition.coerceAtLeast(0L)
-            val dur = exoPlayer.duration
+            val pos = runCatching { exoPlayer.currentPosition.coerceAtLeast(0L) }.getOrDefault(currentPositionMs)
+            val buf = runCatching { exoPlayer.bufferedPosition.coerceAtLeast(0L) }.getOrDefault(bufferedPositionMs)
+            val dur = runCatching { exoPlayer.duration }.getOrDefault(durationMs)
             val needsFineTicks = latestPlayerControlsShown || latestHasExternalSubs || latestLiveCueActive
             if (needsFineTicks) {
                 currentPositionMs = pos
@@ -1745,8 +1749,10 @@ fun CinePulseVideoPlayer(
             }
             return@LaunchedEffect
         }
-        if (isPlaying || BackgroundPlaybackService.isServiceRunning) {
-            BackgroundPlaybackService.startOrUpdate(
+        // Keep updates flowing when BackgroundPlaybackService is already active (started on ON_STOP).
+        // Avoid calling startForegroundService() prematurely while user is still watching in foreground.
+        if (BackgroundPlaybackService.isServiceRunning) {
+            BackgroundPlaybackService.updateIfRunning(
                 context = context,
                 title = latestTitle,
                 subtitle = latestSubtitle,
@@ -1759,15 +1765,17 @@ fun CinePulseVideoPlayer(
         if (isPlaying) {
             while (true) {
                 delay(2500L)
-                BackgroundPlaybackService.updateIfRunning(
-                    context = context,
-                    title = latestTitle,
-                    subtitle = latestSubtitle,
-                    isPlaying = true,
-                    artworkUrl = latestArtworkUrl,
-                    positionMs = currentPositionMs,
-                    durationMs = durationMs
-                )
+                if (BackgroundPlaybackService.isServiceRunning) {
+                    BackgroundPlaybackService.updateIfRunning(
+                        context = context,
+                        title = latestTitle,
+                        subtitle = latestSubtitle,
+                        isPlaying = true,
+                        artworkUrl = latestArtworkUrl,
+                        positionMs = currentPositionMs,
+                        durationMs = durationMs
+                    )
+                }
             }
         }
     }

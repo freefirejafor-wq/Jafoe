@@ -31,18 +31,28 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.Call
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Zero-permission, Play-policy compliant offline video download manager.
@@ -57,10 +67,33 @@ class VideoDownloadManager(
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeJobs = ConcurrentHashMap<String, Job>()
-    private val activeCalls = ConcurrentHashMap<String, Call>()
+    private val activeCalls = ConcurrentHashMap<String, MutableSet<Call>>()
     private val pausedIds = ConcurrentHashMap.newKeySet<String>()
     private val saveToGalleryPrefs = ConcurrentHashMap<String, Boolean>()
     private val concurrencySemaphore = Semaphore(permits = MAX_CONCURRENT_DOWNLOADS)
+
+    private fun registerCall(downloadId: String, call: Call) {
+        val set = activeCalls.computeIfAbsent(downloadId) {
+            Collections.newSetFromMap(ConcurrentHashMap<Call, Boolean>())
+        }
+        set.add(call)
+    }
+
+    private fun unregisterCall(downloadId: String, call: Call) {
+        val set = activeCalls[downloadId] ?: return
+        set.remove(call)
+        if (set.isEmpty()) activeCalls.remove(downloadId, set)
+    }
+
+    private fun cancelAllCalls(downloadId: String) {
+        val set = activeCalls.remove(downloadId) ?: return
+        set.forEach { runCatching { it.cancel() } }
+    }
+
+    private fun clearAllCalls() {
+        val keys = activeCalls.keys.toList()
+        keys.forEach { cancelAllCalls(it) }
+    }
 
     private fun refreshForegroundService(latestTitle: String, progressPct: Int = -1, detail: String = "") {
         val count = activeJobs.size
@@ -334,7 +367,7 @@ class VideoDownloadManager(
 
     fun pauseDownload(downloadId: String) {
         pausedIds.add(downloadId)
-        activeCalls.remove(downloadId)?.cancel()
+        cancelAllCalls(downloadId)
         activeJobs.remove(downloadId)?.cancel()
         if (activeJobs.isEmpty()) BackgroundDownloadService.stop(appContext)
         scope.launch {
@@ -353,7 +386,7 @@ class VideoDownloadManager(
 
     fun deleteDownload(downloadId: String) {
         pausedIds.add(downloadId)
-        activeCalls.remove(downloadId)?.cancel()
+        cancelAllCalls(downloadId)
         cancelDownloadNotification(downloadId)
         val oldJob = activeJobs.remove(downloadId)
         oldJob?.cancel()
@@ -366,6 +399,7 @@ class VideoDownloadManager(
                 runCatching { target.delete() }
                 runCatching { File("${existing.localFilePath}.part").delete() }
                 runCatching { File("${existing.localFilePath}.hls_idx").delete() }
+                runCatching { File("${existing.localFilePath}.ranges").delete() }
             }
             repository.deleteDownloadRecord(downloadId)
             pausedIds.remove(downloadId)
@@ -374,8 +408,7 @@ class VideoDownloadManager(
 
     fun deleteAllDownloads() {
         val jobs = activeJobs.values.toList()
-        activeCalls.values.forEach { it.cancel() }
-        activeCalls.clear()
+        clearAllCalls()
         jobs.forEach { it.cancel() }
         activeJobs.clear()
         pausedIds.clear()
@@ -391,17 +424,38 @@ class VideoDownloadManager(
         }
     }
 
+    private val downloadDispatcher: Dispatcher by lazy {
+        Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 16
+        }
+    }
+
     private val downloadHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectionPool(com.example.data.remote.CineNovaNetworkEngine.sharedConnectionPool)
+            .dispatcher(downloadDispatcher)
+            .connectionPool(ConnectionPool(20, 5, TimeUnit.MINUTES))
             .dns(com.example.data.remote.CineNovaNetworkEngine.dohDns)
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
             .build()
+    }
+
+    private fun parallelClientFor(base: OkHttpClient): OkHttpClient {
+        return if (base === downloadHttpClient) {
+            base
+        } else {
+            base.newBuilder()
+                .dispatcher(downloadDispatcher)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(45, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .build()
+        }
     }
 
     private fun detectVideoExtension(url: String, format: String): String {
@@ -431,17 +485,19 @@ class VideoDownloadManager(
         extraHeaders: Map<String, String>,
         resetPartIfStreamChanged: Boolean
     ) {
-        activeCalls.remove(record.id)?.cancel()
+        cancelAllCalls(record.id)
         activeJobs.remove(record.id)?.cancel()
 
         val job = scope.launch {
             val previous = repository.getDownloadById(record.id)
             val partFile = File("${record.localFilePath}.part")
+            val rangesFile = File("${record.localFilePath}.ranges")
             val finalFile = File(record.localFilePath)
             if (resetPartIfStreamChanged && previous != null &&
                 (previous.streamUrl != record.streamUrl || previous.quality != record.quality)
             ) {
                 runCatching { partFile.delete() }
+                runCatching { rangesFile.delete() }
                 runCatching { finalFile.delete() }
             }
 
@@ -450,7 +506,6 @@ class VideoDownloadManager(
             concurrencySemaphore.withPermit {
                 if (!isActive || pausedIds.contains(record.id)) return@withPermit
 
-                val existingPartBytes = if (partFile.exists()) partFile.length() else 0L
                 val isHakunaCdn = record.streamUrl.contains(".hakunaymatata.com", ignoreCase = true) ||
                     record.streamUrl.contains(".aoneroom.com", ignoreCase = true)
 
@@ -463,8 +518,48 @@ class VideoDownloadManager(
                 var lastError = "Unable to connect to video server"
                 var succeeded = false
 
+                // Try high-speed parallel HTTP Range downloading first (when fresh or resuming a .ranges file)
+                val canTryParallel = !partFile.exists() || rangesFile.exists()
+                if (canTryParallel) {
+                    val workerCount = if (isHakunaCdn) PARALLEL_CHUNKS_HAKUNA else PARALLEL_CHUNKS_DEFAULT
+                    for (rawClient in clients.take(2)) {
+                        if (!isActive || pausedIds.contains(record.id)) return@withPermit
+                        val fastClient = parallelClientFor(rawClient)
+                        val parallelOutcome = tryParallelRangeDownload(
+                            client = fastClient,
+                            record = record,
+                            partFile = partFile,
+                            rangesFile = rangesFile,
+                            finalFile = finalFile,
+                            extraHeaders = extraHeaders,
+                            isHakunaCdn = isHakunaCdn,
+                            workerCount = workerCount
+                        )
+                        if (parallelOutcome == ParallelResult.SUCCESS) {
+                            succeeded = true
+                            break
+                        } else if (parallelOutcome == ParallelResult.PAUSED) {
+                            cancelDownloadNotification(record.id)
+                            return@withPermit
+                        } else if (parallelOutcome == ParallelResult.UNSUPPORTED) {
+                            // Server does not support Range — fall straight through to single-stream
+                            runCatching { rangesFile.delete() }
+                            break
+                        }
+                    }
+                    if (!succeeded && !rangesFile.exists() && partFile.exists() && partFile.length() == 0L) {
+                        runCatching { partFile.delete() }
+                    }
+                }
+
+                if (!succeeded && rangesFile.exists()) {
+                    // Clean up partial parallel state before falling back to single-stream if needed
+                    runCatching { rangesFile.delete() }
+                    runCatching { partFile.delete() }
+                }
+
                 for (client in clients) {
-                    if (!isActive || pausedIds.contains(record.id)) return@withPermit
+                    if (succeeded || !isActive || pausedIds.contains(record.id)) break
                     var clientAttempt = 0
                     while (clientAttempt < 3 && !succeeded && isActive && !pausedIds.contains(record.id)) {
                     clientAttempt++
@@ -505,7 +600,7 @@ class VideoDownloadManager(
                         }
 
                         val call = client.newCall(reqBuilder.build())
-                        activeCalls[record.id] = call
+                        registerCall(record.id, call)
                         try {
                             call.execute().use { response ->
                                 if (!response.isSuccessful && response.code != 206) {
@@ -550,7 +645,7 @@ class VideoDownloadManager(
                                 finalFile.parentFile?.mkdirs()
                                 FileOutputStream(partFile, isPartial).use { out ->
                                     body.byteStream().use { input ->
-                                        val buffer = ByteArray(256 * 1024)
+                                        val buffer = ByteArray(512 * 1024)
                                         var lastDbEmitMs = System.currentTimeMillis()
                                         var lastNotifEmitMs = 0L
                                         var lastSpeedBytes = downloaded
@@ -649,7 +744,7 @@ class VideoDownloadManager(
                                 succeeded = true
                             }
                         } finally {
-                            activeCalls.remove(record.id, call)
+                            unregisterCall(record.id, call)
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -669,7 +764,7 @@ class VideoDownloadManager(
                 }
 
                 if (!succeeded && isActive && !pausedIds.contains(record.id)) {
-                    val partialBytes = if (partFile.exists()) partFile.length() else existingPartBytes
+                    val partialBytes = if (partFile.exists()) partFile.length() else 0L
                     val safeTotal = maxOf(record.totalBytes, partialBytes)
                     repository.updateDownloadProgress(
                         id = record.id,
@@ -698,7 +793,7 @@ class VideoDownloadManager(
         record: DownloadedMediaItem,
         extraHeaders: Map<String, String>
     ) {
-        activeCalls.remove(record.id)?.cancel()
+        cancelAllCalls(record.id)
         activeJobs.remove(record.id)?.cancel()
 
         val job = scope.launch {
@@ -770,18 +865,35 @@ class VideoDownloadManager(
                         var lastSpeedBytes = downloadedBytes
                         var lastSpeedMs = lastDbEmitMs
 
-                        for (idx in startSegIdx until totalSegs) {
+                        var nextIdx = startSegIdx
+                        while (nextIdx < totalSegs) {
                             if (!isActive || pausedIds.contains(record.id)) {
                                 out.flush()
                                 cancelDownloadNotification(record.id)
                                 return@withPermit
                             }
-                            val segUrl = plan.segmentUrls[idx]
-                            val segBytes = fetchSegmentBytesWithRetry(record.id, segUrl, mergedHeaders)
-                            out.write(segBytes)
-                            downloadedBytes += segBytes.size.toLong()
+                            val batchEnd = (nextIdx + HLS_PARALLEL_SEGMENTS).coerceAtMost(totalSegs)
+                            val batchResults = coroutineScope {
+                                (nextIdx until batchEnd).map { idx ->
+                                    async {
+                                        idx to fetchSegmentBytesWithRetry(record.id, plan.segmentUrls[idx], mergedHeaders)
+                                    }
+                                }.awaitAll()
+                            }.sortedBy { it.first }
 
-                            val completedSegs = idx + 1
+                            if (!isActive || pausedIds.contains(record.id)) {
+                                out.flush()
+                                cancelDownloadNotification(record.id)
+                                return@withPermit
+                            }
+
+                            for ((_, segBytes) in batchResults) {
+                                out.write(segBytes)
+                                downloadedBytes += segBytes.size.toLong()
+                            }
+
+                            nextIdx = batchEnd
+                            val completedSegs = nextIdx
                             runCatching { metaFile.writeText("${plan.mediaPlaylistUrl}|$completedSegs") }
 
                             val projectedTotal = if (completedSegs >= 3) {
@@ -792,7 +904,7 @@ class VideoDownloadManager(
                             }
 
                             val now = System.currentTimeMillis()
-                            if (now - lastDbEmitMs >= 450L || completedSegs == totalSegs) {
+                            if (now - lastDbEmitMs >= 380L || completedSegs == totalSegs) {
                                 lastDbEmitMs = now
                                 repository.updateDownloadProgress(
                                     id = record.id,
@@ -800,7 +912,7 @@ class VideoDownloadManager(
                                     totalBytes = projectedTotal,
                                     status = DownloadStatus.DOWNLOADING
                                 )
-                                if (now - lastNotifEmitMs >= 950L || completedSegs == totalSegs) {
+                                if (now - lastNotifEmitMs >= 850L || completedSegs == totalSegs) {
                                     val dt = (now - lastSpeedMs).coerceAtLeast(1L)
                                     val speedMbps = ((downloadedBytes - lastSpeedBytes) / 1048576.0) / (dt / 1000.0)
                                     lastSpeedBytes = downloadedBytes
@@ -912,7 +1024,7 @@ class VideoDownloadManager(
             try {
                 val req = StreamSizeProbe.buildRequest(url, headers, method = "GET")
                 val call = downloadHttpClient.newCall(req)
-                activeCalls[downloadId] = call
+                registerCall(downloadId, call)
                 try {
                     call.execute().use { res ->
                         if (!res.isSuccessful) {
@@ -921,16 +1033,314 @@ class VideoDownloadManager(
                         return res.body?.bytes() ?: throw IllegalStateException("Empty segment body")
                     }
                 } finally {
-                    activeCalls.remove(downloadId, call)
+                    unregisterCall(downloadId, call)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 lastErr = e
-                if (attempt < 2) kotlinx.coroutines.delay(500L * (attempt + 1))
+                if (attempt < 2) kotlinx.coroutines.delay(400L * (attempt + 1))
             }
         }
         throw lastErr ?: IllegalStateException("Failed to fetch video segment")
+    }
+
+    private enum class ParallelResult { SUCCESS, PAUSED, UNSUPPORTED, FAILED }
+
+    private fun buildMediaRequestBuilder(
+        url: String,
+        refererHeader: String,
+        extraHeaders: Map<String, String>,
+        isHakunaCdn: Boolean
+    ): Request.Builder {
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("User-Agent", extraHeaders["User-Agent"] ?: MovieBoxDirectClient.CHROME_USER_AGENT)
+            .header("Accept", "*/*")
+        if (isHakunaCdn) {
+            MovieBoxDirectClient.CHROME_VIDEO_HEADERS.forEach { (k, v) ->
+                reqBuilder.header(k, v)
+            }
+            val ref = refererHeader.takeIf {
+                it.isNotBlank() &&
+                    !it.contains("aoneroom.com", ignoreCase = true) &&
+                    !it.contains("movie-box.co", ignoreCase = true) &&
+                    !it.contains("moviebox.ph", ignoreCase = true)
+            } ?: MovieBoxDirectClient.DEFAULT_REFERER
+            reqBuilder.header("Referer", ref)
+        } else if (refererHeader.isNotBlank()) {
+            reqBuilder.header("Referer", refererHeader)
+        }
+        extraHeaders.forEach { (k, v) ->
+            if (!k.equals("User-Agent", ignoreCase = true) &&
+                !k.equals("Referer", ignoreCase = true) &&
+                !k.equals("Origin", ignoreCase = true) &&
+                v.isNotBlank()
+            ) {
+                reqBuilder.header(k, v)
+            }
+        }
+        return reqBuilder
+    }
+
+    /**
+     * Multi-connection parallel HTTP Range download writing directly into a single `.part` file
+     * via `FileChannel.write(buffer, offset)` (zero duplicate disk space, zero merge delay).
+     */
+    private suspend fun tryParallelRangeDownload(
+        client: OkHttpClient,
+        record: DownloadedMediaItem,
+        partFile: File,
+        rangesFile: File,
+        finalFile: File,
+        extraHeaders: Map<String, String>,
+        isHakunaCdn: Boolean,
+        workerCount: Int
+    ): ParallelResult {
+        // Probe total size & verify 206 Range support
+        val totalBytes: Long = try {
+            val probeReq = buildMediaRequestBuilder(record.streamUrl, record.refererHeader, extraHeaders, isHakunaCdn)
+                .header("Range", "bytes=0-0")
+                .build()
+            val probeCall = client.newCall(probeReq)
+            registerCall(record.id, probeCall)
+            try {
+                probeCall.execute().use { res ->
+                    if (res.code != 206) return ParallelResult.UNSUPPORTED
+                    val rangeHdr = res.header("Content-Range").orEmpty()
+                    val parsed = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
+                        .find(rangeHdr)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: -1L
+                    if (parsed < PARALLEL_MIN_BYTES) return ParallelResult.UNSUPPORTED
+                    parsed
+                }
+            } finally {
+                unregisterCall(record.id, probeCall)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return ParallelResult.FAILED
+        }
+
+        if (pausedIds.contains(record.id)) return ParallelResult.PAUSED
+
+        val chunks = workerCount.coerceIn(2, 6)
+        val chunkSize = (totalBytes + chunks - 1L) / chunks
+        val starts = LongArray(chunks) { i -> i * chunkSize }
+        val ends = LongArray(chunks) { i -> minOf(totalBytes - 1L, (i + 1L) * chunkSize - 1L) }
+        val done = LongArray(chunks) { 0L }
+
+        // Restore exact per-chunk progress if resuming a previous parallel download
+        if (partFile.exists() && rangesFile.exists()) {
+            val saved = runCatching { rangesFile.readText().trim().split("|") }.getOrNull()
+            if (saved != null && saved.size == 3 && saved[0] == record.streamUrl &&
+                saved[1].toLongOrNull() == totalBytes
+            ) {
+                val parsedDone = saved[2].split(",").mapNotNull { it.toLongOrNull() }
+                if (parsedDone.size == chunks) {
+                    for (i in 0 until chunks) {
+                        val maxLen = (ends[i] - starts[i] + 1L).coerceAtLeast(0L)
+                        done[i] = parsedDone[i].coerceIn(0L, maxLen)
+                    }
+                }
+            } else {
+                runCatching { partFile.delete() }
+                runCatching { rangesFile.delete() }
+            }
+        }
+
+        val initialDownloaded = done.sum()
+        val totalDownloaded = AtomicLong(initialDownloaded)
+        val rangeRejected = AtomicBoolean(false)
+
+        fun saveRanges() {
+            runCatching {
+                rangesFile.writeText("${record.streamUrl}|$totalBytes|${done.joinToString(",")}")
+            }
+        }
+
+        finalFile.parentFile?.mkdirs()
+        saveRanges()
+
+        val progressLock = Any()
+        var lastDbEmitMs = System.currentTimeMillis()
+        var lastNotifEmitMs = 0L
+        var lastSpeedBytes = initialDownloaded
+        var lastSpeedMs = lastDbEmitMs
+
+        try {
+            RandomAccessFile(partFile, "rw").use { raf ->
+                if (raf.length() != totalBytes) {
+                    raf.setLength(totalBytes)
+                }
+                val channel = raf.channel
+
+                coroutineScope {
+                    (0 until chunks).map { i ->
+                        async(Dispatchers.IO) {
+                            val chunkLen = ends[i] - starts[i] + 1L
+                            if (done[i] >= chunkLen) return@async
+                            var attempt = 0
+                            while (attempt < 3 && isActive && !pausedIds.contains(record.id) && !rangeRejected.get()) {
+                                attempt++
+                                val reqStart = starts[i] + done[i]
+                                if (reqStart > ends[i]) return@async
+                                val req = buildMediaRequestBuilder(
+                                    record.streamUrl,
+                                    record.refererHeader,
+                                    extraHeaders,
+                                    isHakunaCdn
+                                )
+                                    .header("Range", "bytes=$reqStart-${ends[i]}")
+                                    .build()
+                                val call = client.newCall(req)
+                                registerCall(record.id, call)
+                                try {
+                                    call.execute().use { res ->
+                                        if (res.code == 403 || res.code == 416 || res.code == 426 || res.code == 429 || res.code != 206) {
+                                            rangeRejected.set(true)
+                                            throw IllegalStateException("Range HTTP ${res.code}")
+                                        }
+                                        val body = res.body ?: throw IllegalStateException("Empty chunk body")
+                                        var writeOffset = reqStart
+                                        val buf = ByteArray(256 * 1024)
+                                        body.byteStream().use { input ->
+                                            while (isActive && !pausedIds.contains(record.id) && !rangeRejected.get()) {
+                                                val read = input.read(buf)
+                                                if (read == -1) break
+                                                val bb = ByteBuffer.wrap(buf, 0, read)
+                                                var written = 0
+                                                while (bb.hasRemaining()) {
+                                                    written += channel.write(bb, writeOffset + written)
+                                                }
+                                                writeOffset += read
+                                                done[i] += read
+                                                val overall = totalDownloaded.addAndGet(read.toLong())
+                                                val now = System.currentTimeMillis()
+                                                val shouldEmit = synchronized(progressLock) {
+                                                    if (now - lastDbEmitMs >= 320L) {
+                                                        lastDbEmitMs = now
+                                                        true
+                                                    } else false
+                                                }
+                                                if (shouldEmit && !pausedIds.contains(record.id)) {
+                                                    saveRanges()
+                                                    repository.updateDownloadProgress(
+                                                        id = record.id,
+                                                        downloadedBytes = overall,
+                                                        totalBytes = totalBytes,
+                                                        status = DownloadStatus.DOWNLOADING
+                                                    )
+                                                    val shouldNotif = synchronized(progressLock) {
+                                                        if (now - lastNotifEmitMs >= 850L) {
+                                                            lastNotifEmitMs = now
+                                                            true
+                                                        } else false
+                                                    }
+                                                    if (shouldNotif) {
+                                                        val dt = (now - lastSpeedMs).coerceAtLeast(1L)
+                                                        val speedMbps = ((overall - lastSpeedBytes) / 1048576.0) / (dt / 1000.0)
+                                                        lastSpeedBytes = overall
+                                                        lastSpeedMs = now
+                                                        val pct = ((overall * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                                        val detailTxt = String.format(
+                                                            java.util.Locale.US,
+                                                            "%d%% • %.1f / %.1f MB • %.1f MB/s",
+                                                            pct,
+                                                            overall / 1048576.0,
+                                                            totalBytes / 1048576.0,
+                                                            speedMbps.coerceAtLeast(0.0)
+                                                        )
+                                                        refreshForegroundService(record.title, pct, detailTxt)
+                                                        postDownloadProgressNotification(record.id, record.title, overall, totalBytes)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    return@async
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    if (rangeRejected.get() || pausedIds.contains(record.id) || attempt >= 3) {
+                                        throw e
+                                    }
+                                    kotlinx.coroutines.delay(500L * attempt)
+                                } finally {
+                                    unregisterCall(record.id, call)
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+                channel.force(false)
+            }
+        } catch (e: CancellationException) {
+            saveRanges()
+            if (pausedIds.contains(record.id)) return ParallelResult.PAUSED
+            throw e
+        } catch (e: Exception) {
+            saveRanges()
+            Log.w(TAG, "Parallel download fell back for ${record.title}: ${e.message}")
+            return if (pausedIds.contains(record.id)) ParallelResult.PAUSED
+            else if (rangeRejected.get()) ParallelResult.UNSUPPORTED
+            else ParallelResult.FAILED
+        }
+
+        if (pausedIds.contains(record.id)) {
+            saveRanges()
+            return ParallelResult.PAUSED
+        }
+
+        val finalDownloaded = totalDownloaded.get()
+        if (finalDownloaded < totalBytes) {
+            saveRanges()
+            return ParallelResult.FAILED
+        }
+
+        if (finalFile.exists()) finalFile.delete()
+        val renamed = partFile.renameTo(finalFile)
+        if (!renamed) {
+            partFile.copyTo(finalFile, overwrite = true)
+            partFile.delete()
+        }
+        runCatching { rangesFile.delete() }
+
+        val finalSize = finalFile.length().coerceAtLeast(totalBytes)
+        val isTv = runCatching { appContext.isAndroidTvDevice() }.getOrDefault(false)
+        val wantsGalleryExport = saveToGalleryPrefs.remove(record.id) ?: !isTv
+        val freeBytesAfterDl = getAvailableDeviceBytes()
+        val canDuplicateToGallery = wantsGalleryExport &&
+            !isTv &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            finalSize <= 4_096L * 1024L * 1024L &&
+            freeBytesAfterDl > finalSize + MIN_FREE_BYTES
+        val savedToGallery = if (canDuplicateToGallery) {
+            saveFileToGallery(
+                sourceFile = finalFile,
+                title = record.title,
+                season = record.season,
+                episode = record.episode,
+                quality = record.quality,
+                format = record.format
+            ).isSuccess
+        } else {
+            false
+        }
+        repository.updateDownloadProgress(
+            id = record.id,
+            downloadedBytes = finalSize,
+            totalBytes = finalSize,
+            status = DownloadStatus.COMPLETED,
+            errorMessage = ""
+        )
+        postDownloadFinishedNotification(
+            downloadId = record.id,
+            title = record.title,
+            succeeded = true,
+            savedToGallery = savedToGallery
+        )
+        return ParallelResult.SUCCESS
     }
 
     /**
@@ -1027,5 +1437,9 @@ class VideoDownloadManager(
         const val DOWNLOAD_CHANNEL_ID = "cinenova_downloads"
         const val MAX_CONCURRENT_DOWNLOADS = 3
         const val MIN_FREE_BYTES = 50L * 1024L * 1024L
+        const val HLS_PARALLEL_SEGMENTS = 6
+        const val PARALLEL_MIN_BYTES = 8L * 1024L * 1024L
+        const val PARALLEL_CHUNKS_HAKUNA = 4
+        const val PARALLEL_CHUNKS_DEFAULT = 6
     }
 }

@@ -4,8 +4,20 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- Monochrome CineNova architectural 'N' logo matching the launcher icon -->
+    <!-- Left vertical pillar -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.72"
+        android:pathData="M4.2,20.2 C4.2,21.0 4.8,21.6 5.6,21.6 L8.1,21.6 C8.9,21.6 9.5,21.0 9.5,20.2 L9.5,10.6 L4.2,3.8 Z" />
+    <!-- Right vertical pillar -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.72"
+        android:pathData="M14.5,3.8 C14.5,3.0 15.1,2.4 15.9,2.4 L18.4,2.4 C19.2,2.4 19.8,3.0 19.8,3.8 L19.8,20.2 L14.5,13.4 Z" />
+    <!-- Crisp diagonal ribbon with micro play cutout -->
     <path
         android:fillColor="#FFFFFFFF"
         android:fillType="evenOdd"
-        android:pathData="M4,3h16a1,1 0 0,1 1,1v16a1,1 0 0,1 -1,1H4a1,1 0 0,1 -1,-1V4a1,1 0 0,1 1,-1zM9,7.5v9l7.5,-4.5z" />
+        android:pathData="M4.2,3.8 C4.2,3.0 4.8,2.4 5.6,2.4 L8.4,2.4 C9.0,2.4 9.6,2.7 9.9,3.2 L19.8,20.2 C19.8,21.0 19.2,21.6 18.4,21.6 L15.6,21.6 C15.0,21.6 14.4,21.3 14.1,20.8 Z M11.4,10.6 L14.0,12.0 L11.4,13.4 Z" />
 </vector>

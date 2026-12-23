@@ -123,12 +123,7 @@ class BackgroundPlaybackService : Service() {
                 currentPositionMs = posMs
                 currentDurationMs = durMs
                 currentIsPlaying = nextPlaying
-                if (artUrl.isNotBlank() && artUrl != currentArtworkUrl) {
-                    loadArtworkAsync(artUrl)
-                }
 
-                updateWakeLock(currentIsPlaying)
-                updateMediaSessionState()
                 if (!isForegroundActive) {
                     if (!promoteToForegroundIfNeeded()) {
                         stopSelfSafely()
@@ -138,6 +133,11 @@ class BackgroundPlaybackService : Service() {
                     val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                     runCatching { mgr?.notify(NOTIFICATION_ID, buildMediaNotification()) }
                 }
+                if (artUrl.isNotBlank() && artUrl != currentArtworkUrl) {
+                    loadArtworkAsync(artUrl)
+                }
+                updateWakeLock(currentIsPlaying)
+                updateMediaSessionState()
                 return START_NOT_STICKY
             }
             else -> {
@@ -149,14 +149,15 @@ class BackgroundPlaybackService : Service() {
                 currentPositionMs = intent.getLongExtra(EXTRA_POSITION_MS, 0L).coerceAtLeast(0L)
                 currentDurationMs = intent.getLongExtra(EXTRA_DURATION_MS, 0L).coerceAtLeast(0L)
                 currentIsPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, true)
-                if (artUrl.isNotBlank() && artUrl != currentArtworkUrl) {
-                    loadArtworkAsync(artUrl)
-                }
-                updateWakeLock(currentIsPlaying)
+                // Always call startForeground() first on Android 12+ to satisfy FGS start deadline
                 if (!promoteToForegroundIfNeeded()) {
                     stopSelfSafely()
                     return START_NOT_STICKY
                 }
+                if (artUrl.isNotBlank() && artUrl != currentArtworkUrl) {
+                    loadArtworkAsync(artUrl)
+                }
+                updateWakeLock(currentIsPlaying)
                 updateMediaSessionState()
                 return START_NOT_STICKY
             }
@@ -341,7 +342,7 @@ class BackgroundPlaybackService : Service() {
 
         return builder
             .setSmallIcon(R.drawable.ic_stat_cinenova)
-            .setColor(0xFFE50914.toInt())
+            .setColor(0xFF3B7BF8.toInt())
             .setContentTitle(currentTitle)
             .setContentText(currentSubtitle)
             .apply {

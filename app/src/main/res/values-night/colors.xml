@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cinenova_notif_accent">#FF4F8EFF</color>
+    <color name="cinenova_notif_title">#FFF8FAFC</color>
+    <color name="cinenova_notif_body">#FFCBD5E1</color>
+    <color name="cinenova_notif_meta">#FF93C5FD</color>
+    <color name="cinenova_notif_badge_bg">#334F8EFF</color>
+</resources>

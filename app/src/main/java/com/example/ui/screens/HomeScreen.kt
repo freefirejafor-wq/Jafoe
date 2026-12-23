@@ -158,10 +158,12 @@ private fun buildVisibleHomeTopTabs(safeMode: Boolean): List<Pair<String, Int>> 
         add("Movies" to R.string.home_tab_movies)
         add("Series" to R.string.home_tab_series)
         add("Anime" to R.string.home_tab_anime)
+        add("Dramas" to R.string.home_tab_dramas)
+        add("Natok" to R.string.home_tab_natok)
+        add("Music" to R.string.home_tab_music)
         if (!safeMode) {
             add("18+" to R.string.home_tab_adult)
         }
-        add("Natok" to R.string.home_tab_bangla)
         add("Upcoming" to R.string.home_tab_upcoming)
     }
 }
@@ -2593,8 +2595,7 @@ private fun FloatingHomeTopBar(
                 key = { _, pair -> pair.first },
                 contentType = { _, _ -> "home_tab_chip" }
             ) { idx, (tabKey, labelRes) ->
-                val selected = selectedTab == tabKey ||
-                    (tabKey == "Natok" && selectedTab in setOf("Music", "Dramas"))
+                val selected = selectedTab == tabKey
                 val isAdultTab = tabKey == "18+"
                 val label = stringResource(labelRes)
                 val isAnchorTab = selected || (tabs.none { it.first == selectedTab } && idx == 0)
