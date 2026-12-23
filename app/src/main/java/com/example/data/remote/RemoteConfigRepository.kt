@@ -134,36 +134,76 @@ class RemoteConfigRepository {
             var resolvedUrl = baseUrl
             var lastError = "Could not reach remote config"
 
-            for (candidate in candidates) {
-                val cacheBustedUrl = appendCacheBuster(candidate)
+            // Fast zero-CDN path: GitHub Contents API with ETag (304 responses don't burn rate limit and updates arrive in <1s!)
+            if (baseUrl.equals(DEFAULT_CONFIG_URL, ignoreCase = true)) {
                 try {
-                    val request = Request.Builder()
-                        .url(cacheBustedUrl)
-                        .header("Accept", "application/json")
+                    val reqBuilder = Request.Builder()
+                        .url(DEFAULT_CONFIG_API_URL)
+                        .header("Accept", "application/vnd.github.raw+json")
                         .header("Cache-Control", "no-cache, no-store, must-revalidate")
-                        .header("Pragma", "no-cache")
                         .header("User-Agent", "CineNova-Android/${BuildConfig.VERSION_NAME}")
                         .cacheControl(CacheControl.FORCE_NETWORK)
                         .get()
-                        .build()
-
-                    httpClient.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) {
-                            lastError = "HTTP ${response.code}"
-                            return@use
-                        }
-                        val body = response.body?.string()?.trim().orEmpty()
-                        if (body.isBlank() || !body.startsWith("{")) {
-                            lastError = "Invalid JSON response"
-                            return@use
-                        }
-                        parsedConfig = parseConfig(body, isTvDevice)
-                        resolvedUrl = candidate
+                    val prevEtag = cachedConfigEtag
+                    if (prevEtag.isNotBlank() && cachedApiConfig != null) {
+                        reqBuilder.header("If-None-Match", prevEtag)
                     }
-                    if (parsedConfig != null) break
+                    httpClient.newCall(reqBuilder.build()).execute().use { response ->
+                        when (response.code) {
+                            304 -> {
+                                parsedConfig = cachedApiConfig
+                                resolvedUrl = DEFAULT_CONFIG_API_URL
+                            }
+                            in 200..299 -> {
+                                val body = response.body?.string()?.trim().orEmpty()
+                                if (body.isNotBlank() && body.startsWith("{")) {
+                                    parsedConfig = parseConfig(body, isTvDevice)
+                                    cachedApiConfig = parsedConfig
+                                    cachedConfigEtag = response.header("ETag").orEmpty().trim()
+                                    resolvedUrl = DEFAULT_CONFIG_API_URL
+                                }
+                            }
+                            else -> lastError = "HTTP ${response.code}"
+                        }
+                    }
                 } catch (e: Exception) {
-                    Log.w(TAG, "Remote config fetch failed for $candidate: ${e.message}")
+                    Log.w(TAG, "GitHub API config fetch fallback to raw CDN: ${e.message}")
                     lastError = e.localizedMessage ?: "Network unavailable"
+                }
+            }
+
+            if (parsedConfig == null) {
+                for (candidate in candidates) {
+                    val cacheBustedUrl = appendCacheBuster(candidate)
+                    try {
+                        val request = Request.Builder()
+                            .url(cacheBustedUrl)
+                            .header("Accept", "application/json")
+                            .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                            .header("Pragma", "no-cache")
+                            .header("User-Agent", "CineNova-Android/${BuildConfig.VERSION_NAME}")
+                            .cacheControl(CacheControl.FORCE_NETWORK)
+                            .get()
+                            .build()
+
+                        httpClient.newCall(request).execute().use { response ->
+                            if (!response.isSuccessful) {
+                                lastError = "HTTP ${response.code}"
+                                return@use
+                            }
+                            val body = response.body?.string()?.trim().orEmpty()
+                            if (body.isBlank() || !body.startsWith("{")) {
+                                lastError = "Invalid JSON response"
+                                return@use
+                            }
+                            parsedConfig = parseConfig(body, isTvDevice)
+                            resolvedUrl = candidate
+                        }
+                        if (parsedConfig != null) break
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Remote config fetch failed for $candidate: ${e.message}")
+                        lastError = e.localizedMessage ?: "Network unavailable"
+                    }
                 }
             }
 
@@ -642,7 +682,11 @@ class RemoteConfigRepository {
 
     companion object {
         private const val TAG = "RemoteConfigRepo"
+        @Volatile private var cachedConfigEtag: String = ""
+        @Volatile private var cachedApiConfig: RemoteAppConfig? = null
         const val DEFAULT_TELEGRAM_URL = "https://t.me/cinenovaofficiall"
+        const val DEFAULT_CONFIG_API_URL =
+            "https://api.github.com/repos/adriyanmimu-tech/CineNova-Releases/contents/config.json"
         const val DEFAULT_CONFIG_URL =
             "https://raw.githubusercontent.com/adriyanmimu-tech/CineNova-Releases/main/config.json"
         const val DEFAULT_GITHUB_RELEASES_API =
