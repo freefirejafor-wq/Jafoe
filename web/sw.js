@@ -1,10 +1,9 @@
-const CACHE_NAME = "cinenova-pwa-v2";
+const CACHE_NAME = "cinenova-pwa-v3";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./style.css",
   "./app.js",
-  "./config.js",
   "./manifest.webmanifest",
   "./icon.svg",
   "./apple-touch-icon.png",
@@ -29,8 +28,13 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  // Never cache API calls, proxy responses, or external video streams
-  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) {
+  // Never cache API calls, proxy responses, health, config.js, or external video streams
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith("/api/") ||
+    url.pathname === "/config.js" ||
+    url.pathname === "/health"
+  ) {
     return;
   }
   event.respondWith(

@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,7 +64,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -92,6 +96,8 @@ import com.example.ui.components.isAndroidTvDevice
 import com.example.ui.components.rememberPosterGridColumns
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.CinemaRed
+import com.example.ui.theme.CinedorIcons
+import com.example.ui.theme.GlassHairline
 import com.example.ui.theme.MidnightCanvasDeep
 import com.example.ui.theme.MidnightGlowTop
 import com.example.ui.theme.ObsidianBackground
@@ -122,6 +128,12 @@ fun DetailPlayerScreen(
     autoPlayNextEpisode: Boolean = true,
     isInPipMode: Boolean = false,
     onEnterPip: (() -> Unit)? = null,
+    isMinimized: Boolean = false,
+    isMiniPlaying: Boolean = true,
+    miniBottomPadding: Dp = 88.dp,
+    onMinimize: () -> Unit = {},
+    onExpandFromMini: () -> Unit = {},
+    onCloseMini: () -> Unit = {},
     onBack: () -> Unit,
     onToggleWatchlist: (MediaItem) -> Unit,
     onSelectEpisode: (season: Int, episode: Int) -> Unit,
@@ -248,8 +260,8 @@ fun DetailPlayerScreen(
         }
     }
 
-    LaunchedEffect(isFullscreen, isInPipMode) {
-        if (isFullscreen || isInPipMode) {
+    LaunchedEffect(isFullscreen, isInPipMode, isMinimized) {
+        if (isFullscreen || isInPipMode || isMinimized) {
             qualitySheetVisible = false
             languageSheetVisible = false
             resourceInfoDialogVisible = false
@@ -257,6 +269,9 @@ fun DetailPlayerScreen(
             seasonSheetVisible = false
             downloadSheetVisible = false
             onCloseStaff()
+        }
+        if (isMinimized && isFullscreen) {
+            isFullscreen = false
         }
     }
 
@@ -282,12 +297,18 @@ fun DetailPlayerScreen(
         }
     }
 
-    BackHandler {
+    val handleBackAction: () -> Unit = {
         if (isFullscreen) {
             isFullscreen = false
+        } else if (!isTvDevice && state.selectedStream != null) {
+            onMinimize()
         } else {
             onBack()
         }
+    }
+
+    BackHandler(enabled = !isMinimized) {
+        handleBackAction()
     }
 
     val item = state.selectedItem ?: return
@@ -302,215 +323,52 @@ fun DetailPlayerScreen(
             }.thenByDescending { !com.example.data.remote.StreamSizeProbe.isHlsStream(it) }
         )
     }
-    val isLandscapeInline = !isFullscreen && !isInPipMode &&
+    val isLandscapeInline = !isFullscreen && !isInPipMode && !isMinimized &&
         configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    val effectivePlayerFull = isFullscreen || isInPipMode
+    val effectivePlayerFull = (isFullscreen || isInPipMode) && !isMinimized
+    val detailForMiniHeader: MediaDetail? = (state.detailState as? UiState.Success)?.data
+    val miniDisplayTitle = (detailForMiniHeader?.item ?: item).title
+    val miniSubtitle = buildString {
+        if (!state.isMovie && (detailForMiniHeader?.seasons?.isNotEmpty() == true || state.selectedSeason > 1 || state.selectedEpisode > 1)) {
+            append("S${state.selectedSeason} E${state.selectedEpisode} • ")
+        }
+        append(if (isMiniPlaying) "Playing • Tap to expand" else "Paused • Tap to expand")
+    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(
-                if (effectivePlayerFull) {
-                    Modifier.background(Color.Black)
-                } else {
-                    Modifier.background(
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Layer 1: Background + detail list (only composed when expanded & not fullscreen/PiP)
+        if (!isMinimized && !effectivePlayerFull) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
                         Brush.verticalGradient(
                             0.0f to MidnightGlowTop,
                             0.45f to ObsidianBackground,
                             1.0f to MidnightCanvasDeep
                         )
                     )
-                }
-            )
-            .then(
-                if (effectivePlayerFull) Modifier
-                else Modifier.statusBarsPadding().navigationBarsPadding()
-            )
-    ) {
-        // Unified Media3 Video Player Area
-        Box(
-            modifier = when {
-                effectivePlayerFull -> Modifier
-                    .fillMaxSize()
-                    .background(Color.Black)
-                isLandscapeInline -> Modifier
-                    .fillMaxWidth()
-                    .height(if (isTvDevice) 280.dp else 220.dp)
-                    .background(Color.Black)
-                else -> Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .background(Color.Black)
-            },
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = if (isLandscapeInline) {
-                    Modifier
-                        .height(if (isTvDevice) 280.dp else 220.dp)
-                        .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
-                        .background(Color.Black)
-                } else {
-                    Modifier.fillMaxSize()
-                }
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
             ) {
-            val activeStream = state.selectedStream
-            val detailForTitle: MediaDetail? = (state.detailState as? UiState.Success)?.data
-            val playerTitle = buildString {
-                append((detailForTitle?.item ?: item).title)
-                if ((detailForTitle?.seasons?.isNotEmpty() == true) || state.selectedSeason > 1 || state.selectedEpisode > 1) {
-                    append(" • S${state.selectedSeason} E${state.selectedEpisode}")
-                }
-            }
-            val nextEpisodeTarget = remember(detailForTitle, state.selectedSeason, state.selectedEpisode) {
-                val seasons = detailForTitle?.seasons.orEmpty()
-                if (seasons.isEmpty()) return@remember null
-                val curSeasonIdx = seasons.indexOfFirst { it.seasonNumber == state.selectedSeason }
-                if (curSeasonIdx < 0) return@remember null
-                val curEps = seasons[curSeasonIdx].episodes
-                val curEpIdx = curEps.indexOfFirst { it.episode == state.selectedEpisode }
-                when {
-                    curEpIdx >= 0 && curEpIdx + 1 < curEps.size -> {
-                        val nextEp = curEps[curEpIdx + 1]
-                        nextEp.season to nextEp.episode
-                    }
-                    curSeasonIdx + 1 < seasons.size -> {
-                        seasons[curSeasonIdx + 1].episodes.firstOrNull()?.let { it.season to it.episode }
-                    }
-                    else -> null
-                }
-            }
-
-            if (activeStream != null) {
-                val playerSubtitle = listOfNotNull(
-                    (detailForTitle?.item ?: item).country.takeIf { it.isNotBlank() },
-                    activeStream.quality.takeIf { it.isNotBlank() },
-                    "CineNova"
-                ).distinct().joinToString(" • ")
-                val playerArtwork = (detailForTitle?.item ?: item).posterUrl
-                    .ifBlank { (detailForTitle?.item ?: item).backdropUrl }
-                val isSportsStream = (detailForTitle?.item ?: item).source.equals("sports", ignoreCase = true)
-
-                CinePulseVideoPlayer(
-                    title = playerTitle,
-                    subtitle = playerSubtitle,
-                    artworkUrl = playerArtwork,
-                    stream = activeStream,
-                    streams = state.streams,
-                    caption = state.selectedCaption,
-                    captions = state.captions,
-                    initialPositionMs = state.resumePositionMs,
-                    isFullscreen = isFullscreen,
-                    allowSkipIntro = !state.isMovie && !isSportsStream,
-                    onBack = {
-                        if (isFullscreen) isFullscreen = false else onBack()
-                    },
-                    onToggleFullscreen = { isFullscreen = !isFullscreen },
-                    onSelectStream = onSelectStream,
-                    onSelectCaption = onSelectCaption,
-                    onOpenAddSubtitle = { addSubtitleDialogVisible = true },
-                    onTranslateCaptionToBangla = onTranslateCaptionToBangla,
-                    isTranslatingBangla = state.isTranslatingBangla,
-                    streamDialogueTranslateEnabled = streamDialogueTranslateEnabled && !isInPipMode,
-                    onToggleStreamDialogueTranslate = toggleStreamDialogueTranslate,
-                    onTranslateMovieToBangla = {
-                        streamDialogueTranslateEnabled = true
-                        onTranslateMovieToBangla()
-                    },
-                    onProgressUpdate = onProgressUpdate,
-                    onStreamExhausted = onStreamExhausted,
-                    onRefreshStream = onRetryStream,
-                    hasNextEpisode = nextEpisodeTarget != null,
-                    onNextEpisode = {
-                        nextEpisodeTarget?.let { (nextS, nextE) ->
-                            onSelectEpisode(nextS, nextE)
-                        }
-                    },
-                    subtitleScale = subtitleScale,
-                    onUpdateSubtitleScale = onUpdateSubtitleScale,
-                    autoPlayNextEpisode = autoPlayNextEpisode,
-                    isInPipMode = isInPipMode,
-                    onEnterPip = onEnterPip,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                CinedorPosterImage(
-                    primaryUrl = item.backdropUrl.ifBlank { item.posterUrl },
-                    fallbackUrl = item.posterUrl,
-                    title = item.title,
-                    targetWidthPx = 1280,
-                    targetHeightPx = 720,
-                    showTitleOnError = false,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.58f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (state.isStreamLoading) {
-                        CircularProgressIndicator(
-                            color = PureWhite,
-                            strokeWidth = 2.6.dp,
-                            modifier = Modifier.size(34.dp)
-                        )
-                    } else {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(horizontal = 24.dp)
-                        ) {
-                            Text(
-                                text = state.streamError ?: "Tap retry to load stream",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextPrimary
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(PureWhite)
-                                    .tvFocusHighlight(CircleShape)
-                                    .clickable(onClick = onRetryStream)
-                                    .padding(horizontal = 20.dp, vertical = 10.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = OnPureWhite)
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Load Stream", style = MaterialTheme.typography.labelLarge, color = OnPureWhite)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                IconButton(
-                    onClick = {
-                        if (isFullscreen) isFullscreen = false else onBack()
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(if (isFullscreen) 14.dp else 4.dp)
-                        .size(48.dp)
-                        .tvFocusHighlight(CircleShape)
-                        .testTag("detail_back_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = if (isFullscreen) "Exit fullscreen" else "Back",
-                        tint = Color.White
+                // Reserved slot matching the exact live video surface height directly above
+                if (isLandscapeInline) {
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(if (isTvDevice) 280.dp else 220.dp)
+                    )
+                } else {
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
                     )
                 }
-            }
-        }
-        }
-
-        if (effectivePlayerFull) return@Column
-
-        val currentDownloadId = remember(item.id, item.title, state.isMovie, state.selectedSeason, state.selectedEpisode) {
-            buildDownloadId(item.id, item.title, state.isMovie, state.selectedSeason, state.selectedEpisode)
-        }
+                val currentDownloadId = remember(item.id, item.title, state.isMovie, state.selectedSeason, state.selectedEpisode) {
+                    buildDownloadId(item.id, item.title, state.isMovie, state.selectedSeason, state.selectedEpisode)
+                }
         val currentDownloadRecord = remember(downloads, currentDownloadId) {
             downloads.firstOrNull { it.id == currentDownloadId }
         }
@@ -760,7 +618,284 @@ fun DetailPlayerScreen(
                 }
             }
         }
+        }
+        }
+
+        // Layer 2: Floating Mini-Player Bar chrome (only visible when minimized)
+        if (isMinimized) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ObsidianCard.copy(alpha = 0.96f),
+                border = BorderStroke(0.8.dp, GlassHairline),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 12.dp, end = 12.dp, bottom = miniBottomPadding)
+                    .navigationBarsPadding()
+                    .fillMaxWidth()
+                    .height(72.dp)
+                    .shadow(14.dp, RoundedCornerShape(16.dp))
+                    .testTag("mini_player_bar")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(onClick = onExpandFromMini)
+                        .padding(start = 124.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 4.dp),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = miniDisplayTitle,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp
+                            ),
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = miniSubtitle,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = { PipPlaybackBridge.onTogglePlayPause?.invoke() },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("mini_player_toggle_play")
+                    ) {
+                        Icon(
+                            imageVector = if (isMiniPlaying) CinedorIcons.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isMiniPlaying) "Pause" else "Play",
+                            tint = PureWhite
+                        )
+                    }
+                    IconButton(
+                        onClick = onCloseMini,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("mini_player_close")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close mini player",
+                            tint = TextPrimary
+                        )
+                    }
+                }
+            }
+        }
+
+        // Layer 3: Single persistent Media3 Video Player surface (NEVER recreated when toggling mini-player!)
+        val playerOuterModifier = when {
+            effectivePlayerFull -> Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+            isMinimized -> Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 16.dp, bottom = miniBottomPadding + 6.dp)
+                .navigationBarsPadding()
+                .size(width = 108.dp, height = 60.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.Black)
+            isLandscapeInline -> Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .fillMaxWidth()
+                .height(if (isTvDevice) 280.dp else 220.dp)
+                .background(Color.Black)
+            else -> Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .background(Color.Black)
+        }
+        Box(
+            modifier = playerOuterModifier,
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = if (isLandscapeInline) {
+                    Modifier
+                        .height(if (isTvDevice) 280.dp else 220.dp)
+                        .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
+                        .background(Color.Black)
+                } else {
+                    Modifier.fillMaxSize()
+                }
+            ) {
+                val activeStream = state.selectedStream
+                val detailForTitle: MediaDetail? = (state.detailState as? UiState.Success)?.data
+                val playerTitle = buildString {
+                    append((detailForTitle?.item ?: item).title)
+                    if ((detailForTitle?.seasons?.isNotEmpty() == true) || state.selectedSeason > 1 || state.selectedEpisode > 1) {
+                        append(" • S${state.selectedSeason} E${state.selectedEpisode}")
+                    }
+                }
+                val nextEpisodeTarget = remember(detailForTitle, state.selectedSeason, state.selectedEpisode) {
+                    val seasons = detailForTitle?.seasons.orEmpty()
+                    if (seasons.isEmpty()) return@remember null
+                    val curSeasonIdx = seasons.indexOfFirst { it.seasonNumber == state.selectedSeason }
+                    if (curSeasonIdx < 0) return@remember null
+                    val curEps = seasons[curSeasonIdx].episodes
+                    val curEpIdx = curEps.indexOfFirst { it.episode == state.selectedEpisode }
+                    when {
+                        curEpIdx >= 0 && curEpIdx + 1 < curEps.size -> {
+                            val nextEp = curEps[curEpIdx + 1]
+                            nextEp.season to nextEp.episode
+                        }
+                        curSeasonIdx + 1 < seasons.size -> {
+                            seasons[curSeasonIdx + 1].episodes.firstOrNull()?.let { it.season to it.episode }
+                        }
+                        else -> null
+                    }
+                }
+
+                if (activeStream != null) {
+                    val playerSubtitle = listOfNotNull(
+                        (detailForTitle?.item ?: item).country.takeIf { it.isNotBlank() },
+                        activeStream.quality.takeIf { it.isNotBlank() },
+                        "CineNova"
+                    ).distinct().joinToString(" • ")
+                    val playerArtwork = (detailForTitle?.item ?: item).posterUrl
+                        .ifBlank { (detailForTitle?.item ?: item).backdropUrl }
+                    val isSportsStream = (detailForTitle?.item ?: item).source.equals("sports", ignoreCase = true)
+
+                    CinePulseVideoPlayer(
+                        title = playerTitle,
+                        subtitle = playerSubtitle,
+                        artworkUrl = playerArtwork,
+                        stream = activeStream,
+                        streams = state.streams,
+                        caption = state.selectedCaption,
+                        captions = state.captions,
+                        initialPositionMs = state.resumePositionMs,
+                        isFullscreen = isFullscreen,
+                        allowSkipIntro = !state.isMovie && !isSportsStream,
+                        onBack = handleBackAction,
+                        onToggleFullscreen = { isFullscreen = !isFullscreen },
+                        onSelectStream = onSelectStream,
+                        onSelectCaption = onSelectCaption,
+                        onOpenAddSubtitle = { addSubtitleDialogVisible = true },
+                        onTranslateCaptionToBangla = onTranslateCaptionToBangla,
+                        isTranslatingBangla = state.isTranslatingBangla,
+                        streamDialogueTranslateEnabled = streamDialogueTranslateEnabled && !isInPipMode && !isMinimized,
+                        onToggleStreamDialogueTranslate = toggleStreamDialogueTranslate,
+                        onTranslateMovieToBangla = {
+                            streamDialogueTranslateEnabled = true
+                            onTranslateMovieToBangla()
+                        },
+                        onProgressUpdate = onProgressUpdate,
+                        onStreamExhausted = onStreamExhausted,
+                        onRefreshStream = onRetryStream,
+                        hasNextEpisode = nextEpisodeTarget != null,
+                        onNextEpisode = {
+                            nextEpisodeTarget?.let { (nextS, nextE) ->
+                                onSelectEpisode(nextS, nextE)
+                            }
+                        },
+                        subtitleScale = subtitleScale,
+                        onUpdateSubtitleScale = onUpdateSubtitleScale,
+                        autoPlayNextEpisode = autoPlayNextEpisode,
+                        isInPipMode = isInPipMode || isMinimized,
+                        onEnterPip = onEnterPip,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    CinedorPosterImage(
+                        primaryUrl = item.backdropUrl.ifBlank { item.posterUrl },
+                        fallbackUrl = item.posterUrl,
+                        title = item.title,
+                        targetWidthPx = 1280,
+                        targetHeightPx = 720,
+                        showTitleOnError = false,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (!isMinimized) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.58f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (state.isStreamLoading) {
+                                CircularProgressIndicator(
+                                    color = PureWhite,
+                                    strokeWidth = 2.6.dp,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            } else {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(horizontal = 24.dp)
+                                ) {
+                                    Text(
+                                        text = state.streamError ?: "Tap retry to load stream",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextPrimary
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(PureWhite)
+                                            .tvFocusHighlight(CircleShape)
+                                            .clickable(onClick = onRetryStream)
+                                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = OnPureWhite)
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Load Stream", style = MaterialTheme.typography.labelLarge, color = OnPureWhite)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        IconButton(
+                            onClick = handleBackAction,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(if (isFullscreen) 14.dp else 4.dp)
+                                .size(48.dp)
+                                .tvFocusHighlight(CircleShape)
+                                .testTag("detail_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = if (isFullscreen) "Exit fullscreen" else "Back",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+
+                // Tapping the minimized live video smoothly re-expands to full player
+                if (isMinimized) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(onClick = onExpandFromMini)
+                            .testTag("mini_player_expand")
+                    )
+                }
+            }
+        }
     }
+
+    if (effectivePlayerFull || isMinimized) return
 
     if (resourceInfoDialogVisible) {
         ResourceInfoDialog(onDismiss = { resourceInfoDialogVisible = false })

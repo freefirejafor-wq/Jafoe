@@ -164,6 +164,7 @@ fun TvHomeScreen(
     onDismissNotice: () -> Unit = {},
     activeSponsorConfig: RemoteAppConfig? = null,
     remoteConfig: RemoteAppConfig? = null,
+    scrollToTopTick: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -181,6 +182,11 @@ fun TvHomeScreen(
         spotlightState.focusedItem = null
         spotlightState.focusedHistory = null
         listState.scrollToItem(0)
+    }
+    LaunchedEffect(scrollToTopTick) {
+        if (scrollToTopTick > 0) {
+            runCatching { listState.animateScrollToItem(0) }
+        }
     }
 
     val heroPool = remember(successFeed) {

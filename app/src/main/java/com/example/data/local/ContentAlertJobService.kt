@@ -12,6 +12,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -19,6 +22,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.model.MediaCategoryType
+import com.example.data.model.MediaItem
 import com.example.data.remote.MovieBoxDirectClient
 import com.example.data.remote.RemoteConfigRepository
 import com.example.data.remote.YouTubeFeedClient
@@ -27,15 +32,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
- * Zero-server background notification engine using Android's native JobScheduler.
- * Periodically checks for:
- *  1. Admin broadcast alerts in CineNova-Releases `config.json` (noticeEnabled + noticeMessage)
- *  2. Fresh hit / trending movies (MovieBox Direct)
- *  3. Newly uploaded Bangla Natoks (YouTube InnerTube)
- * Deduplicates via SharedPreferences so users never receive duplicate alerts.
+ * MovieBox-style zero-server background notification engine using Android JobScheduler.
+ * Periodically checks & rotates rich poster notifications with deep links straight to the movie/series:
+ *  1. Admin broadcast notices from CineNova-Releases `config.json`
+ *  2. Fresh MovieBox Hero Banner / Trending Hits (with BigPictureStyle artwork)
+ *  3. Unfinished Continue Watching reminders (Resume right where you left off)
+ *  4. Brand-new Bangla Natoks (YouTube InnerTube)
  */
 class ContentAlertJobService : JobService() {
 
@@ -78,15 +86,22 @@ class ContentAlertJobService : JobService() {
 object ContentAlertScheduler {
     private const val TAG = "ContentAlertSched"
     private const val JOB_ID = 77421
-    private const val CHANNEL_ID = "cinenova_new_releases"
+    const val CHANNEL_RELEASES_ID = "cinenova_new_releases"
+    const val CHANNEL_REMINDERS_ID = "cinenova_continue_reminders"
+
     private const val PREFS_NAME = "cinenova_alerts_prefs"
     private const val KEY_ALERTS_ENABLED = "alerts_enabled"
     private const val KEY_LAST_NOTICE_SIG = "last_notice_sig"
-    private const val KEY_LAST_MOVIE_ID = "last_movie_id"
-    private const val KEY_LAST_NATOK_ID = "last_natok_id"
+    private const val KEY_SEEN_IDS = "seen_alert_ids_v2"
     private const val KEY_LAST_AUTO_ALERT_MS = "last_auto_alert_ms"
-    private const val PERIODIC_INTERVAL_MS = 4 * 60 * 60 * 1000L // Every 4 hours
-    private const val AUTO_ALERT_COOLDOWN_MS = 3 * 60 * 60 * 1000L // Minimum 3h between auto alerts
+    private const val KEY_LAST_RESUME_REMIND_MS = "last_resume_remind_ms"
+    private const val KEY_ALERT_SEEDED = "alert_seeded_v2"
+    private const val MAX_SEEN_IDS = 45
+
+    private const val PERIODIC_INTERVAL_MS = 2 * 60 * 60 * 1000L // Every 2 hours
+    private const val AUTO_ALERT_COOLDOWN_MS = 90 * 60 * 1000L   // Min 90 min between auto alerts
+    private const val RESUME_STALE_MS = 6 * 60 * 60 * 1000L        // Remind after 6 hours idle
+    private const val RESUME_COOLDOWN_MS = 18 * 60 * 60 * 1000L    // Max 1 resume nudge per 18h
 
     fun isAlertsEnabled(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -98,11 +113,7 @@ object ContentAlertScheduler {
             .edit()
             .putBoolean(KEY_ALERTS_ENABLED, enabled)
             .apply()
-        if (enabled) {
-            schedule(context)
-        } else {
-            cancel(context)
-        }
+        if (enabled) schedule(context) else cancel(context)
     }
 
     fun canPostNotifications(context: Context): Boolean {
@@ -119,16 +130,28 @@ object ContentAlertScheduler {
     fun ensureNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching {
-                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
-                    val channel = NotificationChannel(
-                        CHANNEL_ID,
-                        "New Movies & Trending Alerts",
-                        NotificationManager.IMPORTANCE_DEFAULT
-                    ).apply {
-                        description = "Notifies you when new hit movies, series, or Bangla natoks arrive"
-                    }
-                    nm.createNotificationChannel(channel)
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+                if (nm.getNotificationChannel(CHANNEL_RELEASES_ID) == null) {
+                    nm.createNotificationChannel(
+                        NotificationChannel(
+                            CHANNEL_RELEASES_ID,
+                            "New Movies & Trending Alerts",
+                            NotificationManager.IMPORTANCE_HIGH
+                        ).apply {
+                            description = "Rich poster alerts when new hit movies, series, or Bangla natoks arrive"
+                        }
+                    )
+                }
+                if (nm.getNotificationChannel(CHANNEL_REMINDERS_ID) == null) {
+                    nm.createNotificationChannel(
+                        NotificationChannel(
+                            CHANNEL_REMINDERS_ID,
+                            "Continue Watching Reminders",
+                            NotificationManager.IMPORTANCE_DEFAULT
+                        ).apply {
+                            description = "Reminds you to finish movies and episodes you started"
+                        }
+                    )
                 }
             }
         }
@@ -165,7 +188,7 @@ object ContentAlertScheduler {
         ensureNotificationChannel(context)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-        // 1. Check Admin Broadcast Notice from CineNova-Releases config.json (fires immediately once)
+        // 1. Admin Broadcast Notice from CineNova-Releases config.json (fires immediately once)
         val remoteRes = runCatching {
             RemoteConfigRepository().fetchConfig("", isTvDevice = context.isAndroidTvDevice())
         }.getOrNull()
@@ -176,9 +199,13 @@ object ContentAlertScheduler {
                 prefs.edit().putString(KEY_LAST_NOTICE_SIG, noticeSig).apply()
                 postContentNotification(
                     context = context,
+                    channelId = CHANNEL_RELEASES_ID,
                     notifId = 52001,
                     title = cfg.noticeTitle.ifBlank { "CineNova Update" },
-                    body = cfg.noticeMessage
+                    body = cfg.noticeMessage,
+                    imageUrl = "",
+                    actionLabel = "Open CineNova",
+                    deepLinkIntent = defaultOpenIntent(context)
                 )
                 return
             }
@@ -190,83 +217,258 @@ object ContentAlertScheduler {
             return
         }
 
-        // 2. Check New Hit / Trending Movie
-        val trendingMovies = runCatching { MovieBoxDirectClient().getTrending(page = 1, lang = "en", safeMode = true) }
+        val seenIds = loadSeenIds(prefs)
+        val isFirstSeed = !prefs.getBoolean(KEY_ALERT_SEEDED, false)
+
+        // 2. MovieBox Hero Banners & Trending Hits (rich MovieBox-style BigPicture notifications)
+        val mbClient = MovieBoxDirectClient()
+        val homeFeed = runCatching { mbClient.getHome(lang = "en", safeMode = true) }.getOrNull()
+        val trendingMovies = runCatching { mbClient.getTrending(page = 1, lang = "en", safeMode = true) }
             .getOrDefault(emptyList())
-        val topMovie = trendingMovies.firstOrNull { it.id.isNotBlank() && it.title.isNotBlank() }
-        if (topMovie != null) {
-            val lastMovieId = prefs.getString(KEY_LAST_MOVIE_ID, "").orEmpty()
-            if (lastMovieId.isBlank()) {
-                // First seed: store current top movie silently so we alert on the NEXT new hit
-                prefs.edit().putString(KEY_LAST_MOVIE_ID, topMovie.id).apply()
-            } else if (lastMovieId != topMovie.id) {
+        val candidates = buildList {
+            if (homeFeed != null) addAll(homeFeed.banners)
+            addAll(trendingMovies)
+        }.filter { it.id.isNotBlank() && it.title.isNotBlank() }
+            .distinctBy { it.id }
+
+        if (candidates.isNotEmpty()) {
+            if (isFirstSeed) {
+                // Seed top 2 items silently on very first run so the NEXT fresh release alerts immediately
+                val seeded = (candidates.take(2).map { "mb:${it.id}" } + seenIds).distinct().take(MAX_SEEN_IDS)
+                saveSeenIds(prefs, seeded)
+                prefs.edit().putBoolean(KEY_ALERT_SEEDED, true).apply()
+            } else {
+                val freshHit = candidates.firstOrNull { "mb:${it.id}" !in seenIds }
+                if (freshHit != null) {
+                    markSeen(prefs, seenIds, "mb:${freshHit.id}", now)
+                    val meta = buildList {
+                        if (freshHit.year.isNotBlank()) add(freshHit.year)
+                        if (freshHit.rating.isNotBlank() && freshHit.rating != "0") add("★ ${freshHit.rating}")
+                        if (freshHit.mediaType == MediaCategoryType.SERIES) add("Series")
+                        else if (freshHit.mediaType == MediaCategoryType.ANIME) add("Anime")
+                        else add("HD Movie")
+                    }.joinToString(" • ")
+                    val prefix = if (homeFeed?.banners?.any { it.id == freshHit.id } == true) {
+                        "🔥 New Spotlight"
+                    } else {
+                        "🎬 Now Trending"
+                    }
+                    val artwork = freshHit.backdropUrl.ifBlank { freshHit.posterUrl }
+                    val body = if (meta.isNotBlank()) "$meta — tap to watch now on CineNova." else "Tap to watch in HD on CineNova."
+                    postContentNotification(
+                        context = context,
+                        channelId = CHANNEL_RELEASES_ID,
+                        notifId = 52002,
+                        title = "$prefix: ${freshHit.title}",
+                        body = body,
+                        imageUrl = artwork,
+                        actionLabel = "Watch Now",
+                        deepLinkIntent = buildWatchIntent(context, freshHit)
+                    )
+                    return
+                }
+            }
+        }
+
+        // 3. Smart Continue Watching Reminder (nudges unfinished movie/series after 6h idle)
+        val lastResumeRemind = prefs.getLong(KEY_LAST_RESUME_REMIND_MS, 0L)
+        if (!isFirstSeed && now - lastResumeRemind >= RESUME_COOLDOWN_MS) {
+            val historyList = runCatching {
+                CinePulseDatabase.getInstance(context).libraryDao().observeHistory().firstOrNull()
+            }.getOrNull().orEmpty()
+            val pendingItem = historyList.firstOrNull { entry ->
+                entry.progressFraction in 0.08f..0.88f &&
+                    entry.durationMs > 60_000L &&
+                    (now - entry.updatedAtMillis) >= RESUME_STALE_MS
+            }
+            if (pendingItem != null) {
                 prefs.edit()
-                    .putString(KEY_LAST_MOVIE_ID, topMovie.id)
+                    .putLong(KEY_LAST_RESUME_REMIND_MS, now)
                     .putLong(KEY_LAST_AUTO_ALERT_MS, now)
                     .apply()
-                val yearSuffix = if (topMovie.year.isNotBlank()) " (${topMovie.year})" else ""
+                val pct = (pendingItem.progressFraction * 100).toInt().coerceIn(1, 99)
+                val epLabel = if (pendingItem.mediaType != MediaCategoryType.MOVIE.wireValue) {
+                    " (S${pendingItem.season} E${pendingItem.episode})"
+                } else ""
                 postContentNotification(
                     context = context,
-                    notifId = 52002,
-                    title = "New Hit on CineNova: ${topMovie.title}$yearSuffix",
-                    body = "Trending now in HD — tap to watch on CineNova."
+                    channelId = CHANNEL_REMINDERS_ID,
+                    notifId = 52004,
+                    title = "Continue watching: ${pendingItem.title}$epLabel",
+                    body = "You're $pct% in — pick up right where you left off.",
+                    imageUrl = pendingItem.posterUrl,
+                    actionLabel = "Resume",
+                    deepLinkIntent = buildWatchIntent(
+                        context = context,
+                        item = MediaItem(
+                            id = pendingItem.contentId,
+                            title = pendingItem.title,
+                            posterUrl = pendingItem.posterUrl,
+                            backdropUrl = pendingItem.posterUrl,
+                            mediaType = MediaCategoryType.fromRaw(pendingItem.mediaType),
+                            source = pendingItem.source
+                        ),
+                        season = pendingItem.season,
+                        episode = pendingItem.episode,
+                        resumeMs = pendingItem.positionMs
+                    )
                 )
                 return
             }
         }
 
-        // 3. Check Brand-New Bangla Natok
+        // 4. Brand-New Bangla Natok (YouTube InnerTube)
         val latestNatoks = runCatching { YouTubeFeedClient().fetchNatokCatalog(page = 1, forceRefresh = true) }
             .getOrDefault(emptyList())
-        val topNatok = latestNatoks.firstOrNull { it.id.isNotBlank() && it.title.isNotBlank() }
-        if (topNatok != null) {
-            val lastNatokId = prefs.getString(KEY_LAST_NATOK_ID, "").orEmpty()
-            if (lastNatokId.isBlank()) {
-                prefs.edit().putString(KEY_LAST_NATOK_ID, topNatok.id).apply()
-            } else if (lastNatokId != topNatok.id) {
-                prefs.edit()
-                    .putString(KEY_LAST_NATOK_ID, topNatok.id)
-                    .putLong(KEY_LAST_AUTO_ALERT_MS, now)
-                    .apply()
-                val channelSuffix = if (topNatok.country.isNotBlank()) " • ${topNatok.country}" else ""
-                postContentNotification(
-                    context = context,
-                    notifId = 52003,
-                    title = "New Bangla Natok: ${topNatok.title}",
-                    body = "Just released$channelSuffix — tap to watch now."
-                )
-            }
+        val freshNatok = latestNatoks.firstOrNull { it.id.isNotBlank() && it.title.isNotBlank() && "yt:${it.id}" !in seenIds }
+        if (freshNatok != null && !isFirstSeed) {
+            markSeen(prefs, seenIds, "yt:${freshNatok.id}", now)
+            val channelSuffix = if (freshNatok.country.isNotBlank()) " • ${freshNatok.country}" else ""
+            postContentNotification(
+                context = context,
+                channelId = CHANNEL_RELEASES_ID,
+                notifId = 52003,
+                title = "New Bangla Natok: ${freshNatok.title}",
+                body = "Just released$channelSuffix — tap to watch now.",
+                imageUrl = freshNatok.backdropUrl.ifBlank { freshNatok.posterUrl },
+                actionLabel = "Watch Now",
+                deepLinkIntent = buildWatchIntent(context, freshNatok)
+            )
         }
+    }
+
+    internal fun buildWatchIntent(
+        context: Context,
+        item: MediaItem,
+        season: Int = 1,
+        episode: Int = 1,
+        resumeMs: Long = 0L
+    ): Intent {
+        val uriBuilder = Uri.Builder()
+            .scheme("cinenova")
+            .authority("watch")
+            .appendQueryParameter("id", item.id)
+            .appendQueryParameter("title", item.title)
+            .appendQueryParameter("source", item.source.ifBlank { "moviebox" })
+            .appendQueryParameter("type", item.mediaType.wireValue)
+        if (item.posterUrl.isNotBlank()) uriBuilder.appendQueryParameter("poster", item.posterUrl)
+        if (item.backdropUrl.isNotBlank()) uriBuilder.appendQueryParameter("backdrop", item.backdropUrl)
+        if (item.year.isNotBlank()) uriBuilder.appendQueryParameter("year", item.year)
+        if (item.rating.isNotBlank()) uriBuilder.appendQueryParameter("rating", item.rating)
+        if (item.detailPath.isNotBlank()) uriBuilder.appendQueryParameter("detailPath", item.detailPath)
+        if (resumeMs > 0L || season > 1 || episode > 1) {
+            uriBuilder.appendQueryParameter("season", season.coerceAtLeast(1).toString())
+            uriBuilder.appendQueryParameter("episode", episode.coerceAtLeast(1).toString())
+            uriBuilder.appendQueryParameter("resumeMs", resumeMs.coerceAtLeast(0L).toString())
+        }
+        return Intent(Intent.ACTION_VIEW, uriBuilder.build(), context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+    }
+
+    private fun defaultOpenIntent(context: Context): Intent {
+        return Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+    }
+
+    internal fun loadNotificationBitmap(rawUrl: String): Bitmap? {
+        val clean = rawUrl.trim()
+        if (!clean.startsWith("https://", ignoreCase = true) && !clean.startsWith("http://", ignoreCase = true)) {
+            return null
+        }
+        var conn: HttpURLConnection? = null
+        return runCatching {
+            conn = (URL(clean).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4500
+                readTimeout = 4500
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Android) CineNova")
+            }
+            if (conn?.responseCode !in 200..299) return@runCatching null
+            val bytes = conn?.inputStream?.use { it.readBytes() } ?: return@runCatching null
+            if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return@runCatching null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            val maxDim = 960
+            while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+        }.getOrNull().also {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    private fun loadSeenIds(prefs: android.content.SharedPreferences): MutableList<String> {
+        val raw = prefs.getString(KEY_SEEN_IDS, "").orEmpty()
+        return if (raw.isBlank()) mutableListOf() else raw.split("|").filter { it.isNotBlank() }.toMutableList()
+    }
+
+    private fun saveSeenIds(prefs: android.content.SharedPreferences, list: List<String>) {
+        prefs.edit().putString(KEY_SEEN_IDS, list.distinct().take(MAX_SEEN_IDS).joinToString("|")).apply()
+    }
+
+    private fun markSeen(prefs: android.content.SharedPreferences, seen: MutableList<String>, idKey: String, nowMs: Long) {
+        seen.remove(idKey)
+        seen.add(0, idKey)
+        prefs.edit()
+            .putString(KEY_SEEN_IDS, seen.take(MAX_SEEN_IDS).joinToString("|"))
+            .putLong(KEY_LAST_AUTO_ALERT_MS, nowMs)
+            .apply()
     }
 
     private fun postContentNotification(
         context: Context,
+        channelId: String,
         notifId: Int,
         title: String,
-        body: String
+        body: String,
+        imageUrl: String,
+        actionLabel: String,
+        deepLinkIntent: Intent
     ) {
         if (!canPostNotifications(context)) return
+        val bitmap = if (imageUrl.isNotBlank()) loadNotificationBitmap(imageUrl) else null
         runCatching {
-            val openIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
             val pi = PendingIntent.getActivity(
                 context,
                 notifId,
-                openIntent,
+                deepLinkIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            val builder = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_stat_cinenova)
                 .setColor(0xFFE50914.toInt())
                 .setContentTitle(title)
                 .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setContentIntent(pi)
                 .setAutoCancel(true)
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .build()
-            NotificationManagerCompat.from(context).notify(notifId, notification)
+                .setPriority(
+                    if (channelId == CHANNEL_RELEASES_ID) NotificationCompat.PRIORITY_HIGH
+                    else NotificationCompat.PRIORITY_DEFAULT
+                )
+                .addAction(0, actionLabel, pi)
+
+            if (bitmap != null) {
+                builder
+                    .setLargeIcon(bitmap)
+                    .setStyle(
+                        NotificationCompat.BigPictureStyle()
+                            .bigPicture(bitmap)
+                            .bigLargeIcon(null as Bitmap?)
+                            .setSummaryText(body)
+                    )
+            } else {
+                builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            }
+
+            NotificationManagerCompat.from(context).notify(notifId, builder.build())
         }
     }
 }

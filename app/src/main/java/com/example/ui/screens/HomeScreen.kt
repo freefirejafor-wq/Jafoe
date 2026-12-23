@@ -221,6 +221,7 @@ fun HomeScreen(
     activeSponsorConfig: RemoteAppConfig? = null,
     remoteConfig: RemoteAppConfig? = null,
     onSetHideTelegramWelcome: (Boolean) -> Unit = {},
+    scrollToTopTick: Int = 0,
     modifier: Modifier = Modifier
 ) {
     // Separate Android TV experience: dedicated cinematic 10-foot Home, never composed with the mobile UI.
@@ -253,6 +254,7 @@ fun HomeScreen(
             onDismissNotice = onDismissNotice,
             activeSponsorConfig = activeSponsorConfig,
             remoteConfig = remoteConfig,
+            scrollToTopTick = scrollToTopTick,
             modifier = modifier
         )
         return
@@ -270,6 +272,11 @@ fun HomeScreen(
     val gridColumns = rememberPosterGridColumns(isTvDevice)
 
     val listState = rememberLazyListState()
+    LaunchedEffect(scrollToTopTick) {
+        if (scrollToTopTick > 0) {
+            runCatching { listState.animateScrollToItem(0) }
+        }
+    }
     val categoryBarFocusRequester = remember { FocusRequester() }
     val firstContentFocusRequester = remember { FocusRequester() }
     var showAllContinueSheet by remember { mutableStateOf(false) }

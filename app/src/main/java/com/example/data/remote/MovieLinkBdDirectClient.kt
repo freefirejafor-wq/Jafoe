@@ -68,6 +68,7 @@ class MovieLinkBdDirectClient {
         private const val CACHE_TTL_MS = 180_000L
 
         val HOSTS = listOf(
+            "https://3m3uch.movielinkbd.cx",
             "https://qk7qvg.movielinkbd.cx",
             "https://movielinkbd.tv",
             "https://wth3zq.movielinkbd.at",
@@ -80,7 +81,7 @@ class MovieLinkBdDirectClient {
             RegexOption.IGNORE_CASE
         )
 
-        const val DEFAULT_REFERER = "https://qk7qvg.movielinkbd.cx/"
+        const val DEFAULT_REFERER = "https://3m3uch.movielinkbd.cx/"
 
         private val CARD_START_REGEX = Regex("""<div\s+class="movie-card"[^>]*>""", RegexOption.IGNORE_CASE)
         private val HREF_REGEX = Regex("""href=["']([^"']+)["']""", RegexOption.IGNORE_CASE)

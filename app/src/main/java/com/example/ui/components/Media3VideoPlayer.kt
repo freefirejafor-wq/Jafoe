@@ -333,7 +333,8 @@ private fun isBlockedCdnReferer(ref: String?): Boolean {
     if (ref.isNullOrBlank()) return false
     return ref.contains("fmoviesunblocked", ignoreCase = true) ||
         ref.contains("aoneroom.com", ignoreCase = true) ||
-        ref.contains("moviebox.ph", ignoreCase = true)
+        ref.contains("moviebox.ph", ignoreCase = true) ||
+        ref.contains("movie-box.co", ignoreCase = true)
 }
 
 /**
@@ -402,7 +403,7 @@ private fun buildPlaybackProfiles(stream: StreamOption, isTvDevice: Boolean = fa
     val secondaryRef = if (isHakunaCdn) {
         MovieBoxDirectClient.WHITELISTED_STREAM_REFERERS
             .firstOrNull { !it.equals(primaryRef, ignoreCase = true) }
-            ?: "https://movie-box.co/"
+            ?: MovieBoxDirectClient.DEFAULT_REFERER
     } else {
         explicitReferer
     }

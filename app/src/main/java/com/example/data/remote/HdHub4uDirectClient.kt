@@ -760,13 +760,19 @@ class HdHub4uDirectClient {
         val directFromHc = extractPlayableFromHtml(hcHtml)
         if (directFromHc.isNotEmpty()) return directFromHc
 
-        val step2Url = Regex("""(?:href|url)\s*[:=]\s*["'](https?://[^"']*(?:gamerxyt\.com|hubcloud\.php)[^"']*)["']""", RegexOption.IGNORE_CASE)
-            .find(hcHtml)?.groupValues?.getOrNull(1).orEmpty()
+        val step2Url = Regex("""(?:href|url)\s*[:=]\s*["'](https?://[^"']*(?:gamerxyt\.com|hubcloud\.php|hubcloud\.[^"']*/box/[^"']*\?t=[^"']*))["']""", RegexOption.IGNORE_CASE)
+            .find(hcHtml)?.groupValues?.getOrNull(1)?.let(::decodeHtmlEntities).orEmpty()
         if (step2Url.isBlank()) return emptyList()
 
-        // Step 3: Fetch gamerxyt/hubcloud.php -> extract Cloudflare R2 / PixelDrain / 10Gbps direct video URLs
+        // Step 3: Fetch gamerxyt/hubcloud.php OR hubcloud/box/...?t=... -> extract Cloudflare R2 / PixelDrain / 10Gbps direct video URLs
         val step2Html = httpGet(step2Url, referer = hubCloudUrl)
-        return extractPlayableFromHtml(step2Html)
+        val step2Directs = extractPlayableFromHtml(step2Html)
+        if (step2Directs.isNotEmpty()) return step2Directs
+
+        val step3Url = Regex("""(?:href|url)\s*[:=]\s*["'](https?://[^"']*(?:gamerxyt\.com|hubcloud\.php)[^"']*)["']""", RegexOption.IGNORE_CASE)
+            .find(step2Html)?.groupValues?.getOrNull(1)?.let(::decodeHtmlEntities).orEmpty()
+        if (step3Url.isBlank()) return emptyList()
+        return extractPlayableFromHtml(httpGet(step3Url, referer = step2Url))
     }
 
     suspend fun getStreams(

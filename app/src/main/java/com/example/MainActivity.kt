@@ -69,6 +69,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -420,6 +421,7 @@ class MainActivity : ComponentActivity() {
                 CinedorMainShell(
                     onSplashFinished = { requestNotificationPermissionIfNeeded() },
                     isInPipMode = isInPipModeState,
+                    isPipMediaPlaying = isPipMediaPlaying,
                     onCanAutoPipChanged = { updateAutoPipConfig(it) },
                     onEnterPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         { tryEnterPipMode() }
@@ -474,6 +476,7 @@ private enum class CinedorTab(
 fun CinedorMainShell(
     onSplashFinished: () -> Unit = {},
     isInPipMode: Boolean = false,
+    isPipMediaPlaying: Boolean = true,
     onCanAutoPipChanged: (Boolean) -> Unit = {},
     onEnterPip: (() -> Unit)? = null,
     pendingTvDeepLink: TvDeepLinkTarget? = null,
@@ -535,6 +538,8 @@ fun CinedorMainShell(
     }
 
     var currentTab by rememberSaveable { mutableStateOf(CinedorTab.HOME) }
+    var homeScrollToTopTick by remember { mutableIntStateOf(0) }
+    var isDetailMinimized by remember { mutableStateOf(false) }
     LaunchedEffect(currentTab) {
         CineNovaAnalytics.logTabView(currentTab.name)
         if (currentTab == CinedorTab.EXPLORE) {
@@ -551,9 +556,10 @@ fun CinedorMainShell(
     val initialTvNavFocusRequester = remember { FocusRequester() }
     var hasDoneInitialTvFocus by rememberSaveable { mutableStateOf(false) }
 
-    // Open movie/series directly when launched from Android TV / Google TV Home Screen recommendation channel
+    // Open movie/series directly when launched from Android TV Home Channel or Auto Notification
     LaunchedEffect(pendingTvDeepLink) {
         val target = pendingTvDeepLink ?: return@LaunchedEffect
+        isDetailMinimized = false
         viewModel.openMediaDetail(
             item = target.item,
             initialSeason = target.season,
@@ -654,81 +660,16 @@ fun CinedorMainShell(
     }
 
     val selectedDetail = detailState.selectedItem
+    LaunchedEffect(selectedDetail?.id) {
+        // Automatically expand whenever a different movie/series is opened or detail is closed
+        isDetailMinimized = false
+    }
     LaunchedEffect(selectedDetail, detailState.selectedStream) {
         onCanAutoPipChanged(selectedDetail != null && detailState.selectedStream != null)
     }
 
-    if (selectedDetail != null) {
-        val detailDocId = sanitizeLocalDocId(selectedDetail.id, selectedDetail.title)
-        val inWatchlist = watchlist.any { it.id == detailDocId || it.contentId == selectedDetail.id }
-
-        Scaffold(
-            containerColor = ObsidianBackground,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            contentWindowInsets = WindowInsets(0, 0, 0, 0)
-        ) { innerPadding ->
-            val subtitleContext = androidx.compose.ui.platform.LocalContext.current
-            Box(modifier = Modifier.padding(innerPadding)) {
-                DetailPlayerScreen(
-                    state = detailState,
-                    isInWatchlist = inWatchlist,
-                    downloads = downloads,
-                    staffState = staffState,
-                    subtitleScale = preferences.subtitleScale,
-                    onUpdateSubtitleScale = { viewModel.updateSubtitleScale(it) },
-                    autoPlayNextEpisode = preferences.autoPlayNextEpisode,
-                    isInPipMode = isInPipMode,
-                    onEnterPip = onEnterPip,
-                    onBack = { viewModel.closeDetail() },
-                    onToggleWatchlist = { viewModel.toggleWatchlist(it) },
-                    onSelectEpisode = { se, ep -> viewModel.selectEpisode(se, ep) },
-                    onSelectStream = { viewModel.selectStreamOption(it) },
-                    onSelectCaption = { viewModel.selectCaptionTrack(it) },
-                    onAddSubtitleFile = { uri, name, tr ->
-                        viewModel.addCustomSubtitleFile(subtitleContext, uri, name, tr)
-                    },
-                    onAddSubtitleUrl = { url, label, tr ->
-                        viewModel.addCustomSubtitleUrl(subtitleContext, url, label, tr)
-                    },
-                    onAddSubtitleText = { rawText, label, tr ->
-                        viewModel.addCustomSubtitleText(subtitleContext, rawText, label, tr)
-                    },
-                    onTranslateCaptionToBangla = { track ->
-                        viewModel.translateCaptionToBangla(subtitleContext, track)
-                    },
-                    onTranslateToLanguage = { lang ->
-                        viewModel.translateCaptionToLanguage(subtitleContext, lang)
-                    },
-                    onTranslateMovieToBangla = {
-                        viewModel.translateBestAvailableToBangla(subtitleContext)
-                    },
-                    onSelectDub = { viewModel.switchDubLanguage(it) },
-                    onPostComment = { viewModel.postComment(it) },
-                    onDownloadStream = { stream, saveToGallery -> viewModel.startOfflineDownload(stream, saveToGallery) },
-                    onDownloadSelectedEpisodes = { eps, qual, saveToGallery ->
-                        viewModel.downloadSelectedEpisodes(eps, qual, saveToGallery)
-                    },
-                    onDownloadAllEpisodes = { viewModel.downloadAllSeasonEpisodes() },
-                    onPlayOffline = { viewModel.openOfflineDownload(it) },
-                    onViewDownloads = {
-                        viewModel.closeDetail()
-                        currentTab = CinedorTab.DOWNLOADS
-                    },
-                    onRetryStream = { viewModel.refreshCurrentStream() },
-                    onRetryDetail = { viewModel.openMediaDetail(selectedDetail) },
-                    onOpenRelated = { viewModel.openMediaDetail(it) },
-                    onOpenStaff = { viewModel.openStaff(it) },
-                    onCloseStaff = { viewModel.closeStaff() },
-                    onProgressUpdate = { pos, dur, force -> viewModel.onPlaybackProgress(pos, dur, force) },
-                    onStreamExhausted = { failed, httpCode -> viewModel.fallbackToNextStream(failed, httpCode) }
-                )
-            }
-        }
-        return
-    }
-
-    // Return cleanly to Home tab on system Back when on Explore/Shorts/Vault/Me
-    BackHandler(enabled = currentTab != CinedorTab.HOME) {
+    // Return cleanly to Home tab on system Back when on Explore/Vault/Me (and player is closed or minimized)
+    BackHandler(enabled = (selectedDetail == null || isDetailMinimized) && currentTab != CinedorTab.HOME) {
         currentTab = CinedorTab.HOME
     }
 
@@ -802,7 +743,12 @@ fun CinedorMainShell(
                                     unselectedIcon = tab.unselectedIcon,
                                     selected = currentTab == tab,
                                     tag = "tv_${tab.tag}",
-                                    onClick = { currentTab = tab },
+                                    onClick = {
+                                        if (tab == CinedorTab.HOME && currentTab == CinedorTab.HOME) {
+                                            homeScrollToTopTick++
+                                        }
+                                        currentTab = tab
+                                    },
                                     modifier = if (tab == CinedorTab.HOME) {
                                         Modifier.focusRequester(initialTvNavFocusRequester)
                                     } else {
@@ -824,7 +770,12 @@ fun CinedorMainShell(
                                 val tabLabel = stringResource(tab.labelRes)
                                 NavigationRailItem(
                                     selected = selected,
-                                    onClick = { currentTab = tab },
+                                    onClick = {
+                                        if (tab == CinedorTab.HOME && currentTab == CinedorTab.HOME) {
+                                            homeScrollToTopTick++
+                                        }
+                                        currentTab = tab
+                                    },
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -901,7 +852,8 @@ fun CinedorMainShell(
                                 onDismissNotice = { viewModel.dismissRemoteNotice() },
                                 activeSponsorConfig = null,
                                 remoteConfig = remoteConfig,
-                                onSetHideTelegramWelcome = { viewModel.updateHideTelegramWelcomePopup(it) }
+                                onSetHideTelegramWelcome = { viewModel.updateHideTelegramWelcomePopup(it) },
+                                scrollToTopTick = homeScrollToTopTick
                             )
 
                             CinedorTab.EXPLORE -> ExploreScreen(
@@ -996,7 +948,12 @@ fun CinedorMainShell(
                         .padding(
                             start = 16.dp,
                             end = 16.dp,
-                            bottom = if (useNavRail) 18.dp else 96.dp
+                            bottom = when {
+                                selectedDetail != null && isDetailMinimized && useNavRail -> 94.dp
+                                selectedDetail != null && isDetailMinimized -> 170.dp
+                                useNavRail -> 18.dp
+                                else -> 96.dp
+                            }
                         )
                 ) {
                     Surface(
@@ -1069,16 +1026,102 @@ fun CinedorMainShell(
                         activeDownloadCount = activeDownloadCount,
                         onSelectDestination = { dest ->
                             shellHaptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            currentTab = when (dest) {
+                            val targetTab = when (dest) {
                                 CinedorNavDestination.HOME -> CinedorTab.HOME
                                 CinedorNavDestination.EXPLORE -> CinedorTab.EXPLORE
                                 CinedorNavDestination.DOWNLOADS -> CinedorTab.DOWNLOADS
                                 CinedorNavDestination.ME -> CinedorTab.ME
                             }
+                            if (targetTab == CinedorTab.HOME && currentTab == CinedorTab.HOME) {
+                                homeScrollToTopTick++
+                            }
+                            currentTab = targetTab
                         },
                         modifier = Modifier.align(Alignment.BottomCenter)
                     )
                 }
+            }
+        }
+
+        // Persistent Detail/Player overlay: full-screen when expanded, floating mini-player bar when minimized
+        if (selectedDetail != null) {
+            val detailDocId = sanitizeLocalDocId(selectedDetail.id, selectedDetail.title)
+            val inWatchlist = watchlist.any { it.id == detailDocId || it.contentId == selectedDetail.id }
+            val subtitleContext = LocalContext.current
+            Box(modifier = Modifier.fillMaxSize()) {
+                DetailPlayerScreen(
+                    state = detailState,
+                    isInWatchlist = inWatchlist,
+                    downloads = downloads,
+                    staffState = staffState,
+                    subtitleScale = preferences.subtitleScale,
+                    onUpdateSubtitleScale = { viewModel.updateSubtitleScale(it) },
+                    autoPlayNextEpisode = preferences.autoPlayNextEpisode,
+                    isInPipMode = isInPipMode,
+                    onEnterPip = onEnterPip,
+                    isMinimized = isDetailMinimized,
+                    isMiniPlaying = isPipMediaPlaying,
+                    miniBottomPadding = if (useNavRail) 14.dp else 90.dp,
+                    onMinimize = { isDetailMinimized = true },
+                    onExpandFromMini = { isDetailMinimized = false },
+                    onCloseMini = {
+                        isDetailMinimized = false
+                        viewModel.closeDetail()
+                    },
+                    onBack = {
+                        isDetailMinimized = false
+                        viewModel.closeDetail()
+                    },
+                    onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                    onSelectEpisode = { se, ep -> viewModel.selectEpisode(se, ep) },
+                    onSelectStream = { viewModel.selectStreamOption(it) },
+                    onSelectCaption = { viewModel.selectCaptionTrack(it) },
+                    onAddSubtitleFile = { uri, name, tr ->
+                        viewModel.addCustomSubtitleFile(subtitleContext, uri, name, tr)
+                    },
+                    onAddSubtitleUrl = { url, label, tr ->
+                        viewModel.addCustomSubtitleUrl(subtitleContext, url, label, tr)
+                    },
+                    onAddSubtitleText = { rawText, label, tr ->
+                        viewModel.addCustomSubtitleText(subtitleContext, rawText, label, tr)
+                    },
+                    onTranslateCaptionToBangla = { track ->
+                        viewModel.translateCaptionToBangla(subtitleContext, track)
+                    },
+                    onTranslateToLanguage = { lang ->
+                        viewModel.translateCaptionToLanguage(subtitleContext, lang)
+                    },
+                    onTranslateMovieToBangla = {
+                        viewModel.translateBestAvailableToBangla(subtitleContext)
+                    },
+                    onSelectDub = { viewModel.switchDubLanguage(it) },
+                    onPostComment = { viewModel.postComment(it) },
+                    onDownloadStream = { stream, saveToGallery -> viewModel.startOfflineDownload(stream, saveToGallery) },
+                    onDownloadSelectedEpisodes = { eps, qual, saveToGallery ->
+                        viewModel.downloadSelectedEpisodes(eps, qual, saveToGallery)
+                    },
+                    onDownloadAllEpisodes = { viewModel.downloadAllSeasonEpisodes() },
+                    onPlayOffline = { viewModel.openOfflineDownload(it) },
+                    onViewDownloads = {
+                        if (detailState.selectedStream != null && !isTvDevice) {
+                            isDetailMinimized = true
+                        } else {
+                            isDetailMinimized = false
+                            viewModel.closeDetail()
+                        }
+                        currentTab = CinedorTab.DOWNLOADS
+                    },
+                    onRetryStream = { viewModel.refreshCurrentStream() },
+                    onRetryDetail = { viewModel.openMediaDetail(selectedDetail) },
+                    onOpenRelated = {
+                        isDetailMinimized = false
+                        viewModel.openMediaDetail(it)
+                    },
+                    onOpenStaff = { viewModel.openStaff(it) },
+                    onCloseStaff = { viewModel.closeStaff() },
+                    onProgressUpdate = { pos, dur, force -> viewModel.onPlaybackProgress(pos, dur, force) },
+                    onStreamExhausted = { failed, httpCode -> viewModel.fallbackToNextStream(failed, httpCode) }
+                )
             }
         }
 

@@ -480,7 +480,10 @@ class VideoDownloadManager(
                                 reqBuilder.header(k, v)
                             }
                             val ref = record.refererHeader.takeIf {
-                                it.isNotBlank() && !it.contains("aoneroom.com", ignoreCase = true)
+                                it.isNotBlank() &&
+                                    !it.contains("aoneroom.com", ignoreCase = true) &&
+                                    !it.contains("movie-box.co", ignoreCase = true) &&
+                                    !it.contains("moviebox.ph", ignoreCase = true)
                             } ?: MovieBoxDirectClient.DEFAULT_REFERER
                             reqBuilder.header("Referer", ref)
                         } else if (record.refererHeader.isNotBlank()) {

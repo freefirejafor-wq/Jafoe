@@ -58,11 +58,11 @@ class MovieBoxDirectClient {
         private const val TAG = "MovieBoxDirect"
 
         val PRIMARY_HOSTS = listOf(
-            "https://h5-api.aoneroom.com",
-            "https://movie-box.co",
-            "https://themoviebox.xyz",
+            "https://movieboxhd.net",
             "https://moviebox01.com",
-            "https://moviebox.ph"
+            "https://themoviebox.xyz",
+            "https://h5-api.aoneroom.com",
+            "https://movie-box.co"
         )
 
         const val SPORTS_HOST = "https://h5-sport-api.aoneroom.com"
@@ -70,15 +70,15 @@ class MovieBoxDirectClient {
         const val CHROME_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-        // Verified primary playback Referer per MovieBox upstream spec
-        const val DEFAULT_REFERER = "https://movie-box.co/"
+        // Verified primary playback Referer (movie-box.co triggers CDN HTTP 429; movieboxhd/moviebox01/themoviebox return HTTP 206)
+        const val DEFAULT_REFERER = "https://movieboxhd.net/"
 
         // Verified whitelisted Referers accepted by hakunaymatata.com / Tengine video CDN (returns HTTP 206)
         val WHITELISTED_STREAM_REFERERS = listOf(
-            "https://movie-box.co/",
+            "https://movieboxhd.net/",
             "https://moviebox01.com/",
-            "https://123movienow.cc/",
-            "https://themoviebox.xyz/"
+            "https://themoviebox.xyz/",
+            "https://123movienow.cc/"
         )
 
         // Verified global EdgeNext POP IPs for *.hakunaymatata.com (all serve valid TLS + HTTP 206 video/mp4)
@@ -134,7 +134,7 @@ class MovieBoxDirectClient {
         fun buildDetailReferer(subjectId: String, detailPath: String): String {
             val cleanPath = detailPath.trim().trimStart('/').ifBlank { "movie" }
             return if (subjectId.isNotBlank()) {
-                "https://movie-box.co/movies/$cleanPath?id=$subjectId"
+                "https://movieboxhd.net/movies/$cleanPath?id=$subjectId"
             } else {
                 DEFAULT_REFERER
             }
@@ -158,7 +158,8 @@ class MovieBoxDirectClient {
                     val isBlockedRef = k.equals("Referer", ignoreCase = true) && (
                         v.contains("fmoviesunblocked", ignoreCase = true) ||
                             v.contains("aoneroom.com", ignoreCase = true) ||
-                            v.contains("moviebox.ph", ignoreCase = true)
+                            v.contains("moviebox.ph", ignoreCase = true) ||
+                            v.contains("movie-box.co", ignoreCase = true)
                         )
                     if (!k.equals("Origin", ignoreCase = true) && !isBlockedRef && v.isNotBlank()) {
                         merged[k] = v
@@ -278,8 +279,8 @@ class MovieBoxDirectClient {
                             .url("$host/wefeed-h5api-bff/subject/everyone-search")
                             .header("User-Agent", CHROME_USER_AGENT)
                             .header("Accept", "application/json")
-                            .header("Referer", DEFAULT_REFERER)
-                            .header("Origin", "https://movie-box.co")
+                            .header("Referer", "$host/")
+                            .header("Origin", host)
                             .header("X-Client-Info", """{"timezone":"Asia/Dhaka"}""")
                             .header("X-Vip-Restrict", "0")
                             .header("X-No-High-Risk-Restrict", "1")
@@ -375,17 +376,19 @@ class MovieBoxDirectClient {
             } else {
                 resolveClientGeo()
             }
+            val hostMatchedReferer = if (referer.startsWith("https://")) {
+                runCatching {
+                    val u = referer.toHttpUrl()
+                    val base = host.toHttpUrl()
+                    u.newBuilder().scheme(base.scheme).host(base.host).build().toString()
+                }.getOrDefault("$host/")
+            } else "$host/"
             val reqBuilder = Request.Builder()
                 .url(urlBuilder.build())
                 .header("User-Agent", CHROME_USER_AGENT)
                 .header("Accept", "application/json")
-                .header("Referer", referer)
-                .header("Origin", if (referer.startsWith("https://")) {
-                    runCatching {
-                        val u = referer.toHttpUrl()
-                        "${u.scheme}://${u.host}"
-                    }.getOrDefault("https://moviebox01.com")
-                } else "https://moviebox01.com")
+                .header("Referer", hostMatchedReferer)
+                .header("Origin", host)
                 .header("X-Client-Info", """{"timezone":"$clientTz"}""")
                 .header("X-Vip-Restrict", "0")
                 .header("X-No-High-Risk-Restrict", "1")
@@ -440,12 +443,8 @@ class MovieBoxDirectClient {
                                 // Shared/NAT IP hit daily download quota — rotate immediately on retry
                                 lastError = IOException("Host $host hit LIMIT_EXCEED (rotating IP)")
                             } else {
-                                if (res.code == 403 && body.contains("PLAY_V2_REQUIRED", ignoreCase = true)) {
-                                    playV2Required = true
-                                    terminalNotFound.set(true)
-                                } else if (res.code == 404 && body.contains("TARGET_NOT_FOUND", ignoreCase = true)) {
-                                    terminalNotFound.set(true)
-                                }
+                                // Do NOT abort failover on a single mirror's 403 PLAY_V2_REQUIRED or 404 TARGET_NOT_FOUND —
+                                // movieboxhd.net / moviebox01.com / themoviebox.xyz still serve HTTP 200 with 1080p & full seasons!
                                 lastError = IOException("Host $host returned HTTP ${res.code}")
                             }
                             return@use
@@ -986,24 +985,26 @@ class MovieBoxDirectClient {
         hostIndex: Int
     ): Boolean = withContext(Dispatchers.IO) {
         val host = PRIMARY_HOSTS.getOrElse(hostIndex) { PRIMARY_HOSTS[0] }
-        val referer = buildDetailReferer(subjectId, cleanPath)
-        // CRITICAL: /subject/play now returns HTTP 403 PLAY_V2_REQUIRED on MovieBox!
-        // Always probe /subject/download (real IP first, fallback once to rotating BD IP on LIMIT_EXCEED)
-        // so anime & series seasons/episodes resolve cleanly even when /detail returns HTTP 404.
-        val url = (host + "/wefeed-h5api-bff/subject/download").toHttpUrl().newBuilder()
-            .addQueryParameter("subjectId", subjectId)
-            .addQueryParameter("se", se.toString())
-            .addQueryParameter("ep", ep.toString())
-            .addQueryParameter("detailPath", cleanPath)
-            .addQueryParameter("streamSignType", "1")
-            .build()
-        for (attempt in 0..1) {
+        val hostReferer = "$host/movies/$cleanPath?id=$subjectId"
+        val endpoints = if (playV2Required) {
+            listOf("/wefeed-h5api-bff/subject/download")
+        } else {
+            listOf("/wefeed-h5api-bff/subject/play", "/wefeed-h5api-bff/subject/download")
+        }
+        for (path in endpoints) {
+            val url = (host + path).toHttpUrl().newBuilder()
+                .addQueryParameter("subjectId", subjectId)
+                .addQueryParameter("se", se.toString())
+                .addQueryParameter("ep", ep.toString())
+                .addQueryParameter("detailPath", cleanPath)
+                .addQueryParameter("streamSignType", "1")
+                .build()
             val req = Request.Builder()
                 .url(url)
                 .header("User-Agent", CHROME_USER_AGENT)
                 .header("Accept", "application/json")
-                .header("Referer", referer)
-                .header("Origin", "https://movie-box.co")
+                .header("Referer", hostReferer)
+                .header("Origin", host)
                 .header("X-Client-Info", """{"timezone":"Asia/Dhaka"}""")
                 .header("X-Vip-Restrict", "0")
                 .header("X-No-High-Risk-Restrict", "1")
@@ -1012,30 +1013,25 @@ class MovieBoxDirectClient {
                     val bearer = sessionBearerToken
                     if (bearer.isNotBlank()) header("Authorization", "Bearer $bearer")
                     else header("X-Client-Token", generateClientToken())
-                    if (attempt == 1) {
-                        val ip = randomBdIp()
-                        header("X-Forwarded-For", ip)
-                        header("X-Real-IP", ip)
-                    }
                 }
+                .header("X-Forwarded-For", randomBdIp())
+                .header("X-Real-IP", randomBdIp())
                 .get()
                 .build()
-            val (found, retryRotated) = runCatching {
+            val probeResult: Boolean? = runCatching {
                 httpClient.newCall(req).execute().use { res ->
                     val body = res.body?.string().orEmpty()
-                    if (res.code == 400 && body.contains("LIMIT_EXCEED", ignoreCase = true) && attempt == 0) {
-                        return@use false to true
+                    if (res.code == 403 && body.contains("PLAY_V2_REQUIRED", ignoreCase = true)) {
+                        return@use null // try /subject/download on this host without disabling /play on healthy mirrors
                     }
-                    if (!res.isSuccessful) return@use false to false
-                    val data = JSONObject(body).optJSONObject("data") ?: return@use false to false
-                    val ok = data.optBoolean("hasResource", false) ||
+                    if (!res.isSuccessful) return@use null
+                    val data = JSONObject(body).optJSONObject("data") ?: return@use false
+                    data.optBoolean("hasResource", false) ||
                         (data.optJSONArray("downloads")?.length() ?: 0) > 0 ||
                         (data.optJSONArray("streams")?.length() ?: 0) > 0
-                    ok to false
                 }
-            }.getOrDefault(false to false)
-            if (found) return@withContext true
-            if (!retryRotated) return@withContext false
+            }.getOrNull()
+            if (probeResult != null) return@withContext probeResult
         }
         false
     }
@@ -1162,20 +1158,36 @@ class MovieBoxDirectClient {
         }
         val activeEp1Seasons = ep1Hits.distinct().sorted()
 
-        val anchors = listOf(12, 24, 50, 100, 220, 400, 700, 1000, 1200, 1500)
+        val baseAnchors = listOf(12, 24, 52, 100)
+        val longAnchors = listOf(220, 400, 700, 1000, 1200, 1500)
         val resultMap = java.util.TreeMap<Int, SeasonInfo>()
 
         val ep1SeasonInfos = activeEp1Seasons.map { se ->
             async {
-                val anchorHits = anchors.map { ep ->
+                val baseHits = baseAnchors.map { ep ->
                     async { ep to probeEpisodeExists(subjectId, cleanPath, se, ep, lang, hostIdx) }
                 }.awaitAll()
                 var lo = 1
                 var hi = 1500
-                for ((ep, ok) in anchorHits) {
-                    if (ok) lo = ep else {
+                var allBaseHit = true
+                for ((ep, ok) in baseHits) {
+                    if (ok) {
+                        lo = ep
+                    } else {
                         hi = ep - 1
+                        allBaseHit = false
                         break
+                    }
+                }
+                if (allBaseHit) {
+                    val longHits = longAnchors.map { ep ->
+                        async { ep to probeEpisodeExists(subjectId, cleanPath, se, ep, lang, hostIdx) }
+                    }.awaitAll()
+                    for ((ep, ok) in longHits) {
+                        if (ok) lo = ep else {
+                            hi = ep - 1
+                            break
+                        }
                     }
                 }
                 while (lo < hi) {
@@ -1415,10 +1427,14 @@ class MovieBoxDirectClient {
 
         val parsedDetail = detailDeferred.await()
         val baseDetail = parsedDetail ?: MediaDetail(item = item, synopsis = item.description)
-        val hasSeriesTitleHint = parseSeasonRangeHint(item.title) != null || item.maxSeasonHint > 0
+        val likelySeriesOrAnime = item.mediaType != MediaCategoryType.MOVIE ||
+            baseDetail.item.mediaType != MediaCategoryType.MOVIE ||
+            parseSeasonRangeHint(item.title) != null ||
+            item.genres.any { it.equals("anime", true) || it.equals("series", true) || it.equals("tv series", true) } ||
+            baseDetail.item.genres.any { it.equals("anime", true) || it.equals("series", true) || it.equals("tv series", true) }
         val withSeasons = if (
             item.id.isNotBlank() &&
-            (item.mediaType != MediaCategoryType.MOVIE || hasSeriesTitleHint) &&
+            likelySeriesOrAnime &&
             baseDetail.seasons.isEmpty()
         ) {
             val probed = runCatching {
@@ -1498,7 +1514,7 @@ class MovieBoxDirectClient {
                         useRealIp = true
                     )
                     val (raw, caps) = CinePulseJsonParser.parseStreams(body)
-                    attachPlaybackHeaders(raw, subjectId, cleanPath, "https://movie-box.co/") to caps
+                    attachPlaybackHeaders(raw, subjectId, cleanPath, DEFAULT_REFERER) to caps
                 }.getOrNull()
             }
         } else null
@@ -1517,7 +1533,7 @@ class MovieBoxDirectClient {
                     raw.map { it.copy(label = "${it.quality} • Fast CDN") },
                     subjectId,
                     cleanPath,
-                    "https://movie-box.co/"
+                    DEFAULT_REFERER
                 ) to caps
             }.getOrNull()
         }
@@ -1537,17 +1553,16 @@ class MovieBoxDirectClient {
         } ?: 0
         val downloadRes = when {
             allStreams.isEmpty() -> downloadDeferred.await()
-            bestPlayHeight < 1000 -> withTimeoutOrNull(4_500L) { downloadDeferred.await() }
-            else -> withTimeoutOrNull(900L) { downloadDeferred.await() }
+            bestPlayHeight < 1000 -> withTimeoutOrNull(1_600L) { downloadDeferred.await() }
+            else -> withTimeoutOrNull(450L) { downloadDeferred.await() }
         }
         if (downloadRes != null) {
             allStreams.addAll(downloadRes.first)
             allCaptions.addAll(downloadRes.second)
         }
 
-        // If real IP was rate-limited / empty (or only low-res streams came from /play),
-        // retry /subject/download with a fresh rotating BD IP so 1080p/720p Fast CDN options aren't lost!
-        if (allStreams.isEmpty() || downloadRes == null || downloadRes.first.isEmpty()) {
+        // If real IP was rate-limited / empty, retry /subject/download with a fresh rotating BD IP!
+        if (allStreams.isEmpty()) {
             val rotatedRes = runCatching {
                 val (body, _) = mbRequest(
                     path = "/wefeed-h5api-bff/subject/download",
@@ -1561,7 +1576,7 @@ class MovieBoxDirectClient {
                     raw.map { it.copy(label = "${it.quality} • Fast CDN") },
                     subjectId,
                     cleanPath,
-                    "https://movie-box.co/"
+                    DEFAULT_REFERER
                 ) to caps
             }.getOrNull()
             if (rotatedRes != null) {

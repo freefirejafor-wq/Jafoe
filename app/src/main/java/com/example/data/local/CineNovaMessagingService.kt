@@ -2,19 +2,23 @@ package com.example.data.local
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.model.MediaCategoryType
+import com.example.data.model.MediaItem
 import com.example.data.remote.RemoteConfigRepository
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 
 /**
  * Handles instant Admin Push Notifications sent from Firebase Cloud Messaging (FCM).
- * Supports both Notification-type campaigns and custom `data` payloads (`title`, `body`, `url`).
+ * Supports MovieBox-style BigPicture artwork (`image`/`poster`/`backdrop`),
+ * direct movie deep links (`id`, `title`, `detailPath`, `type`, `source`), and external `url`.
  */
 class CineNovaMessagingService : FirebaseMessagingService() {
 
@@ -39,17 +43,39 @@ class CineNovaMessagingService : FirebaseMessagingService() {
             ?: message.data["message"]?.takeIf { it.isNotBlank() }
             ?: return
 
+        val imageUrl = message.notification?.imageUrl?.toString()?.takeIf { it.isNotBlank() }
+            ?: message.data["image"]?.takeIf { it.isNotBlank() }
+            ?: message.data["backdrop"]?.takeIf { it.isNotBlank() }
+            ?: message.data["poster"].orEmpty()
+
+        val contentId = message.data["id"]?.trim().orEmpty()
+        val detailPath = message.data["detailPath"]?.trim().orEmpty()
+        val mediaType = MediaCategoryType.fromRaw(message.data["type"].orEmpty())
+        val source = message.data["source"]?.trim().orEmpty().ifBlank { "moviebox" }
         val actionUrl = RemoteConfigRepository.sanitizeHttpsUrl(message.data["url"].orEmpty())
-        val launchIntent = if (actionUrl.isNotBlank()) {
-            Intent(Intent.ACTION_VIEW, Uri.parse(actionUrl)).apply {
+
+        val launchIntent = when {
+            contentId.isNotBlank() -> ContentAlertScheduler.buildWatchIntent(
+                context = appCtx,
+                item = MediaItem(
+                    id = contentId,
+                    title = title,
+                    posterUrl = imageUrl,
+                    backdropUrl = imageUrl,
+                    mediaType = mediaType,
+                    source = source,
+                    detailPath = detailPath
+                )
+            )
+            actionUrl.isNotBlank() -> Intent(Intent.ACTION_VIEW, Uri.parse(actionUrl)).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
-        } else {
-            Intent(appCtx, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            else -> Intent(appCtx, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
         }
 
+        val bitmap = if (imageUrl.isNotBlank()) ContentAlertScheduler.loadNotificationBitmap(imageUrl) else null
         val notifId = ((System.currentTimeMillis() / 1000L) and 0x7FFFFFFFL).toInt().coerceAtLeast(60000)
         val pendingIntent = PendingIntent.getActivity(
             appCtx,
@@ -59,17 +85,28 @@ class CineNovaMessagingService : FirebaseMessagingService() {
         )
 
         runCatching {
-            val notification = NotificationCompat.Builder(appCtx, "cinenova_new_releases")
+            val builder = NotificationCompat.Builder(appCtx, ContentAlertScheduler.CHANNEL_RELEASES_ID)
                 .setSmallIcon(R.drawable.ic_stat_cinenova)
                 .setColor(0xFFE50914.toInt())
                 .setContentTitle(title)
                 .setContentText(body)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .build()
-            NotificationManagerCompat.from(appCtx).notify(notifId, notification)
+
+            if (bitmap != null) {
+                builder
+                    .setLargeIcon(bitmap)
+                    .setStyle(
+                        NotificationCompat.BigPictureStyle()
+                            .bigPicture(bitmap)
+                            .bigLargeIcon(null as Bitmap?)
+                            .setSummaryText(body)
+                    )
+            } else {
+                builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            }
+            NotificationManagerCompat.from(appCtx).notify(notifId, builder.build())
         }.onFailure { err ->
             Log.w(TAG, "Failed to post FCM push notification: ${err.message}")
         }
