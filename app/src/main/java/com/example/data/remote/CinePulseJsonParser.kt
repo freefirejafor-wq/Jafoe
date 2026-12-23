@@ -94,6 +94,8 @@ object CinePulseJsonParser {
 
         val id = obj.firstNonBlank("subjectId", "id", "movieId", "slug", "detailPath", "url")
             .ifBlank { title }
+        val rawDetailPath = obj.firstNonBlank("detailPath", "url", "link", "slug", "href")
+        if (id == "0" && rawDetailPath.isBlank()) return null
 
         val poster = obj.extractImageUrl(
             "poster", "posterUrl", "poster_url", "cover", "coverUrl", "cover_url",
@@ -148,7 +150,7 @@ object CinePulseJsonParser {
             .take(28)
 
         val qualityBadge = obj.firstNonBlank("quality", "resolution", "hd", "tag").take(16)
-        val description = obj.firstNonBlank("description", "overview", "synopsis", "plot", "intro")
+        val description = obj.firstNonBlank("description", "describe", "overview", "synopsis", "plot", "intro")
         val country = obj.firstNonBlank("countryName", "country", "region")
         val booked = obj.firstNonBlank("bookedCount", "bookings", "appointments", "appointmentCnt")
             .let { if (it == "0") "" else it }
@@ -278,7 +280,7 @@ object CinePulseJsonParser {
             when (node) {
                 is JSONArray -> collectFromArray(node, sourceHint)
                 is JSONObject -> {
-                    val listKeys = listOf("subjectList", "items", "subjects", "results", "list", "movies", "series", "data", "records", "catalog")
+                    val listKeys = listOf("subjectList", "items", "movieItems", "subjects", "results", "list", "movies", "series", "data", "records", "catalog")
                     for (k in listKeys) {
                         val arr = node.optJSONArray(k)
                         if (arr != null && arr.length() > 0) {
@@ -450,12 +452,8 @@ object CinePulseJsonParser {
                         lowerTitle.contains("get the vip") ||
                         lowerTitle.contains("hot tv channel") ||
                         lowerTitle.contains("indian stars") ||
-                        lowerTitle.contains("early learning") ||
-                        lowerTitle.contains("preschool") ||
-                        lowerTitle.contains("bengali, english and numbers") ||
-                        lowerTitle.contains("viral shorts") ||
-                        lowerTitle.contains("trending music") ||
-                        lowerTitle.contains("music videos")
+                        lowerTitle.contains("install on tv") ||
+                        lowerTitle.contains("viral shorts")
                     if (isNonCinemaRow) continue
 
                     val itemsArr = sec.optJSONArray("subjects")

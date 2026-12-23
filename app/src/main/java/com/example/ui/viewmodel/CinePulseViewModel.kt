@@ -741,15 +741,25 @@ class CinePulseViewModel(
                 else -> "movies"
             }
             val items = runCatching {
-                apiClient.filterCatalog(
-                    source = prefs.source,
-                    category = catParam,
-                    genre = "",
-                    year = "",
-                    page = 1,
-                    safeMode = prefs.safeMode,
-                    lang = prefs.language.code
-                )
+                if (effectiveTab == "4K") {
+                    apiClient.getCatalog(
+                        category = "genre:4k",
+                        page = 1,
+                        source = prefs.source,
+                        safeMode = prefs.safeMode,
+                        lang = prefs.language.code
+                    )
+                } else {
+                    apiClient.filterCatalog(
+                        source = prefs.source,
+                        category = catParam,
+                        genre = "",
+                        year = "",
+                        page = 1,
+                        safeMode = prefs.safeMode,
+                        lang = prefs.language.code
+                    )
+                }
             }.getOrDefault(emptyList())
             if (_homeState.value.selectedTab == effectiveTab) {
                 _homeState.update {
@@ -788,15 +798,25 @@ class CinePulseViewModel(
             _homeState.update { it.copy(isLoadingMoreHomeTab = true) }
             val prefs = preferences.value
             val fetched = runCatching {
-                apiClient.filterCatalog(
-                    source = prefs.source,
-                    category = catParam,
-                    genre = "",
-                    year = "",
-                    page = nextPage,
-                    safeMode = prefs.safeMode,
-                    lang = prefs.language.code
-                )
+                if (tab == "4K") {
+                    apiClient.getCatalog(
+                        category = "genre:4k",
+                        page = nextPage,
+                        source = prefs.source,
+                        safeMode = prefs.safeMode,
+                        lang = prefs.language.code
+                    )
+                } else {
+                    apiClient.filterCatalog(
+                        source = prefs.source,
+                        category = catParam,
+                        genre = "",
+                        year = "",
+                        page = nextPage,
+                        safeMode = prefs.safeMode,
+                        lang = prefs.language.code
+                    )
+                }
             }.getOrDefault(emptyList())
             if (_homeState.value.selectedTab == tab) {
                 val previous = _homeState.value.filteredItems

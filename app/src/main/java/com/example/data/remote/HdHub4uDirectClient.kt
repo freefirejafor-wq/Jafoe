@@ -363,7 +363,7 @@ class HdHub4uDirectClient {
             queryPingora(
                 q = "4K",
                 page = page,
-                perPage = 24,
+                perPage = 30,
                 sortBy = "sort_by_date:desc",
                 safeMode = safeMode
             )
@@ -557,8 +557,8 @@ class HdHub4uDirectClient {
             val quality: String
             val rank: Int
             when {
-                "2160" in lowerLabel || "4k" in lowerLabel || "uhd" in lowerLabel -> {
-                    quality = "2160p"
+                "2160" in lowerLabel || "4k" in lowerLabel || "uhd" in lowerLabel || "ds4k" in lowerLabel -> {
+                    quality = "4K 2160p"
                     rank = 400
                 }
                 "1080" in lowerLabel -> {
@@ -830,12 +830,12 @@ class HdHub4uDirectClient {
             val probeClient = rememberProbeClient()
             val resolvedOptions = selectedPerTier.map { cand ->
                 async {
-                    val directUrls = withTimeoutOrNull(7500L) {
+                    val directUrls = withTimeoutOrNull(12_000L) {
                         runCatching { resolveDirectVideoUrls(cand.url) }.getOrDefault(emptyList())
                     }.orEmpty()
                     val sizeText = extractSizeText(cand.label)
                     val prettyQuality = when (cand.quality) {
-                        "2160p" -> "4K UHD (2160p)"
+                        "4K 2160p", "2160p" -> "4K UHD (2160p)"
                         "1080p" -> "1080p Full HD"
                         "720p" -> "720p HD"
                         "480p" -> "480p SD"

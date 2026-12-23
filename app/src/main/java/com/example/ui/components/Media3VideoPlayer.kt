@@ -111,6 +111,8 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.extractor.mp4.Mp4Extractor
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -302,8 +304,8 @@ internal val directFastOkHttpClient: OkHttpClient by lazy {
     OkHttpClient.Builder()
         .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
         .dns(CineNovaNetworkEngine.dohDns)
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .retryOnConnectionFailure(true)
@@ -1033,37 +1035,71 @@ fun CinePulseVideoPlayer(
                 rawDataSourceFactory
             }
 
-            val extractorsFactory = DefaultExtractorsFactory()
+            val baseExtractorsFactory = DefaultExtractorsFactory()
                 .setConstantBitrateSeekingEnabled(true)
                 .setConstantBitrateSeekingAlwaysEnabled(true)
                 .setMp4ExtractorFlags(Mp4Extractor.FLAG_WORKAROUND_IGNORE_EDIT_LISTS)
+            val extractorsFactory: ExtractorsFactory = if (isMkvOrLargeDirect && activeProfile.url.startsWith("http", ignoreCase = true)) {
+                val cueHeaders = requestHeaders.toMap()
+                ExtractorsFactory {
+                    baseExtractorsFactory.createExtractors().map { ext ->
+                        if (ext is MatroskaExtractor) {
+                            SeekableMkvExtractor(
+                                delegate = ext,
+                                streamUrl = activeProfile.url,
+                                headers = cueHeaders,
+                                httpClient = directFastOkHttpClient
+                            )
+                        } else {
+                            ext
+                        }
+                    }.toTypedArray()
+                }
+            } else {
+                baseExtractorsFactory
+            }
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
 
             // Fast startup + generous RAM-backed buffer: start playback quickly while keeping 4K/HD buffered ahead.
             val fastLoadControl = if (isLowRamDevice && !is4kStream) {
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15_000, 35_000, 650, 2_500)
-                    .setBackBuffer(6_000, false)
+                    .setBufferDurationsMs(
+                        15_000,
+                        35_000,
+                        if (isTvDevice) 450 else 650,
+                        if (isTvDevice) 1_800 else 2_500
+                    )
+                    .setBackBuffer(if (isTvDevice) 12_000 else 6_000, isTvDevice)
                     .setTargetBufferBytes(28 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else if (is4kStream) {
+                // Smooth 4K anti-stall profile: buffer ahead generously in RAM so Wi-Fi dips never pause playback.
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        /* minBufferMs = */ if (isLowRamDevice) 24_000 else 30_000,
-                        /* maxBufferMs = */ if (isLowRamDevice) 45_000 else 60_000,
-                        /* bufferForPlaybackMs = */ if (isTvDevice) 850 else 650,
-                        /* bufferForPlaybackAfterRebufferMs = */ if (isTvDevice) 4_000 else 3_500
+                        /* minBufferMs = */ if (isLowRamDevice) 24_000 else 35_000,
+                        /* maxBufferMs = */ if (isLowRamDevice) 50_000 else 90_000,
+                        /* bufferForPlaybackMs = */ if (isTvDevice) 1_800 else 2_000,
+                        /* bufferForPlaybackAfterRebufferMs = */ if (isTvDevice) 4_500 else 5_000
                     )
-                    .setBackBuffer(if (isLowRamDevice) 8_000 else 15_000, true)
-                    .setTargetBufferBytes((if (isLowRamDevice) 64 else 128) * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .setBackBuffer(
+                        when {
+                            isLowRamDevice && isTvDevice -> 10_000
+                            isLowRamDevice -> 8_000
+                            isTvDevice -> 22_000
+                            else -> 16_000
+                        },
+                        true
+                    )
+                    .setTargetBufferBytes((if (isLowRamDevice) 72 else 160) * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(!isLowRamDevice)
                     .build()
             } else if (isTvDevice) {
+                // TV fast-start profile: faster first frame + 25s RAM back-buffer so -10s/-20s rewind is instant.
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(20_000, 50_000, 600, 2_200)
-                    .setBackBuffer(10_000, true)
+                    .setBufferDurationsMs(20_000, 55_000, 350, 1_500)
+                    .setBackBuffer(25_000, true)
                     .setTargetBufferBytes(64 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
@@ -1111,6 +1147,7 @@ fun CinePulseVideoPlayer(
             val renderersFactory = DefaultRenderersFactory(context)
                 .setExtensionRendererMode(extensionMode)
                 .setEnableDecoderFallback(true)
+                .setAllowedVideoJoiningTimeMs(5_000L)
                 .setMediaCodecSelector(hwPreferredSelector)
 
             // Balanced fast-start bitrate estimate (8 Mbps TV / 4.5 Mbps Mobile) so frame 1 launches
@@ -1164,10 +1201,15 @@ fun CinePulseVideoPlayer(
                 .setAudioAttributes(mediaAudioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
+                .apply {
+                    if (isTvDevice && is4kStream) {
+                        setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
+                    }
+                }
                 .build()
                 .apply {
                     volume = 1f
-                    if (is4kStream || isMkvOrLargeDirect) {
+                    if (isTvDevice || is4kStream || isMkvOrLargeDirect) {
                         setSeekParameters(SeekParameters.CLOSEST_SYNC)
                     } else {
                         setSeekParameters(SeekParameters.PREVIOUS_SYNC)
@@ -1205,8 +1247,17 @@ fun CinePulseVideoPlayer(
         val is4kWatchdog = HardwareCodecCapabilities.extractStreamHeight(stream) >= 2160 ||
             stream.quality.contains("4k", ignoreCase = true) ||
             stream.quality.contains("2160", ignoreCase = true)
-        delay(if (isSlowHeaderStream || is4kWatchdog) 8_500L else 3_000L)
-        if (exoPlayer.currentPosition <= 500L && exoPlayer.playbackState == Player.STATE_BUFFERING && playbackError == null) {
+        val watchdogDelayMs = when {
+            (isSlowHeaderStream || is4kWatchdog) && isTvDevice -> 9_500L
+            isSlowHeaderStream || is4kWatchdog -> 10_500L
+            else -> 3_000L
+        }
+        delay(watchdogDelayMs)
+        if (exoPlayer.currentPosition <= 500L &&
+            exoPlayer.bufferedPosition <= 2_000L &&
+            exoPlayer.playbackState == Player.STATE_BUFFERING &&
+            playbackError == null
+        ) {
             Log.w(PLAYER_TAG, "Startup stall watchdog triggered on ${activeProfile.name}; switching transport (${profileIndex + 1}/${profiles.size})")
             profileIndex += 1
         }
@@ -1600,7 +1651,12 @@ fun CinePulseVideoPlayer(
                 lastSavedAtMs = now
                 latestOnProgressUpdate(pos, dur, false)
             }
-            val pollDelayMs = if (needsFineTicks) 250L else 900L
+            val pollDelayMs = when {
+                needsFineTicks && isTvDevice -> 300L
+                needsFineTicks -> 250L
+                isTvDevice -> 1_000L
+                else -> 900L
+            }
             delay(pollDelayMs)
         }
     }

@@ -254,9 +254,9 @@ object HardwareCodecCapabilities {
             }
             val sizeGb = Regex("""(\d+(?:\.\d+)?)\s*GB""", RegexOption.IGNORE_CASE)
                 .find(sizeText)?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: 0.0
-            if (isAuto && sizeGb >= 18.0) {
+            if (isAuto && !isTvDevice && sizeGb >= 18.0) {
                 score -= 18.0
-            } else if (isAuto && sizeGb in 12.0..17.99) {
+            } else if (isAuto && !isTvDevice && sizeGb in 12.0..17.99) {
                 score -= 8.0
             }
             val combinedUrl = opt.url.lowercase()

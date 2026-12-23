@@ -51,7 +51,11 @@ data class RemoteAppConfig(
     val featuredShelfTitle: String = "Featured Picks",
     val pinnedShelfItems: List<MediaItem> = emptyList(),
     val homeLayoutOrder: List<String> = DEFAULT_HOME_LAYOUT_ORDER,
-    val hiddenHomeSections: Set<String> = emptySet()
+    val hiddenHomeSections: Set<String> = emptySet(),
+    val autoPushEnabled: Boolean = true,
+    val autoPushDailyCap: Int = 5,
+    val autoPushIntervalMinutes: Int = 180,
+    val autoPushFirstDelayMinutes: Int = 10
 ) {
     val hasUpdateAvailable: Boolean
         get() = latestVersionCode > BuildConfig.VERSION_CODE && updateUrl.startsWith("https://")
@@ -136,6 +140,8 @@ class RemoteConfigRepository {
                     val request = Request.Builder()
                         .url(cacheBustedUrl)
                         .header("Accept", "application/json")
+                        .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                        .header("Pragma", "no-cache")
                         .header("User-Agent", "CineNova-Android/${BuildConfig.VERSION_NAME}")
                         .cacheControl(CacheControl.FORCE_NETWORK)
                         .get()
@@ -446,7 +452,11 @@ class RemoteConfigRepository {
                 .ifEmpty { RemoteAppConfig.DEFAULT_HOME_LAYOUT_ORDER },
             hiddenHomeSections = parseStringList(obj.optJSONArray("hiddenHomeSections"))
                 .map { it.lowercase() }
-                .toSet()
+                .toSet(),
+            autoPushEnabled = obj.optBoolean("autoPushEnabled", true),
+            autoPushDailyCap = obj.optInt("autoPushDailyCap", 5).coerceIn(0, 50),
+            autoPushIntervalMinutes = obj.optInt("autoPushIntervalMinutes", 180).coerceIn(15, 1440),
+            autoPushFirstDelayMinutes = obj.optInt("autoPushFirstDelayMinutes", 10).coerceIn(1, 120)
         )
     }
 
@@ -507,7 +517,7 @@ class RemoteConfigRepository {
         return runCatching {
             val rc = FirebaseRemoteConfig.getInstance()
             val settings = FirebaseRemoteConfigSettings.Builder()
-                .setMinimumFetchIntervalInSeconds(120L)
+                .setMinimumFetchIntervalInSeconds(0L)
                 .build()
             rc.setConfigSettingsAsync(settings)
             awaitPlayTask(rc.fetchAndActivate())
@@ -540,6 +550,15 @@ class RemoteConfigRepository {
             val v = rc.getValue(key)
             return if (v.source == FirebaseRemoteConfig.VALUE_SOURCE_REMOTE) {
                 v.asLong().toInt().takeIf { it > 0 }
+            } else {
+                null
+            }
+        }
+
+        fun remoteNonNegativeInt(key: String): Int? {
+            val v = rc.getValue(key)
+            return if (v.source == FirebaseRemoteConfig.VALUE_SOURCE_REMOTE) {
+                v.asLong().toInt().takeIf { it >= 0 }
             } else {
                 null
             }
@@ -610,7 +629,14 @@ class RemoteConfigRepository {
             hiddenHomeSections = remoteString("hidden_home_sections")
                 ?.split(",")?.map { it.trim().lowercase() }?.filter { it.isNotBlank() }
                 ?.toSet()
-                ?: base.hiddenHomeSections
+                ?: base.hiddenHomeSections,
+            autoPushEnabled = remoteBool("auto_push_enabled") ?: base.autoPushEnabled,
+            autoPushDailyCap = remoteNonNegativeInt("auto_push_daily_cap")?.coerceIn(0, 50)
+                ?: base.autoPushDailyCap,
+            autoPushIntervalMinutes = remoteInt("auto_push_interval_minutes")?.coerceIn(15, 1440)
+                ?: base.autoPushIntervalMinutes,
+            autoPushFirstDelayMinutes = remoteInt("auto_push_first_delay_minutes")?.coerceIn(1, 120)
+                ?: base.autoPushFirstDelayMinutes
         )
     }
 

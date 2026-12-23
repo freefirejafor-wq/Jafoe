@@ -419,6 +419,8 @@ fun HomeScreen(
                 !sec.isUpcoming &&
                     sec.items.size >= 3 &&
                     !sec.id.startsWith("yt_") &&
+                    sec.id != "hd4u_4k_uhd" &&
+                    !sec.title.contains("4k ultra hd", ignoreCase = true) &&
                     sec.title.lowercase().trim() !in mbTitles &&
                     (sec.id.startsWith("movielinkbd:") || sec.id.startsWith("hdhub4u:") ||
                         sec.items.none { it.source.equals("moviebox", ignoreCase = true) })

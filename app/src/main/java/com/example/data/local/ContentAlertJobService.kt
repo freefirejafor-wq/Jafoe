@@ -8,9 +8,11 @@ import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -25,8 +27,8 @@ import com.example.R
 import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaItem
 import com.example.data.remote.MovieBoxDirectClient
+import com.example.data.remote.RemoteAppConfig
 import com.example.data.remote.RemoteConfigRepository
-import com.example.data.remote.YouTubeFeedClient
 import com.example.ui.components.isAndroidTvDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,16 +36,21 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * MovieBox-style zero-server background notification engine using Android JobScheduler.
- * Periodically checks & rotates rich poster notifications with deep links straight to the movie/series:
- *  1. Admin broadcast notices from CineNova-Releases `config.json`
- *  2. Fresh MovieBox Hero Banner / Trending Hits (with BigPictureStyle artwork)
- *  3. Unfinished Continue Watching reminders (Resume right where you left off)
- *  4. Brand-new Bangla Natoks (YouTube InnerTube)
+ * - First auto notification fires 10 minutes after launch.
+ * - Repeats automatically every 3 hours (remotely configurable from Admin Panel).
+ * - Local 28-item pool (seedLocalPushPool) works even on weak networks and loops seamlessly.
+ * - Swiping away an auto notification immediately shows the next movie (PushDismissReceiver),
+ *   capped by daily limit (default 5/day, remotely configurable 0..50 or ON/OFF).
  */
 class ContentAlertJobService : JobService() {
 
@@ -51,14 +58,23 @@ class ContentAlertJobService : JobService() {
 
     override fun onStartJob(params: JobParameters?): Boolean {
         val appCtx = applicationContext
-        if (!ContentAlertScheduler.isAlertsEnabled(appCtx) || !ContentAlertScheduler.canPostNotifications(appCtx)) {
+        val isFirstShot = params?.jobId == ContentAlertScheduler.FIRST_JOB_ID
+        if (!ContentAlertScheduler.isAlertsEnabled(appCtx) ||
+            !ContentAlertScheduler.isRemotePushEnabled(appCtx) ||
+            !ContentAlertScheduler.canPostNotifications(appCtx)
+        ) {
             jobFinished(params, false)
             return false
         }
 
         jobScope.launch {
             try {
-                ContentAlertScheduler.checkAndNotifyNow(appCtx, respectCooldown = true)
+                if (isFirstShot) {
+                    ContentAlertScheduler.markFirstAutoDone(appCtx)
+                    ContentAlertScheduler.postNextFromPoolOrRemote(appCtx, fromDismiss = false)
+                } else {
+                    ContentAlertScheduler.checkAndNotifyNow(appCtx, respectCooldown = true)
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Background content alert check failed: ${e.message}")
             } finally {
@@ -83,25 +99,64 @@ class ContentAlertJobService : JobService() {
     }
 }
 
+/**
+ * Fires when a user swipes away an auto trending notification and immediately rotates to the next
+ * cached movie (up to the Admin Panel daily cap, default 5/day, range 0..50).
+ */
+class PushDismissReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action != ContentAlertScheduler.ACTION_PUSH_DISMISSED) return
+        val appCtx = context.applicationContext
+        if (!ContentAlertScheduler.isAlertsEnabled(appCtx) ||
+            !ContentAlertScheduler.isRemotePushEnabled(appCtx) ||
+            !ContentAlertScheduler.canPostNotifications(appCtx)
+        ) {
+            return
+        }
+        val pendingResult = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                ContentAlertScheduler.postNextFromPoolOrRemote(appCtx, fromDismiss = true)
+            } catch (e: Exception) {
+                Log.w("PushDismissReceiver", "Swipe-next push failed: ${e.message}")
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+}
+
 object ContentAlertScheduler {
     private const val TAG = "ContentAlertSched"
-    private const val JOB_ID = 77421
+    const val JOB_ID = 77421
+    const val FIRST_JOB_ID = 77422
+    const val NOTIF_ID_AUTO_MOVIE = 52002
+    const val ACTION_PUSH_DISMISSED = "com.example.action.CINENOVA_PUSH_DISMISSED"
+
     const val CHANNEL_RELEASES_ID = "cinenova_new_releases"
     const val CHANNEL_REMINDERS_ID = "cinenova_continue_reminders"
 
     private const val PREFS_NAME = "cinenova_alerts_prefs"
     private const val KEY_ALERTS_ENABLED = "alerts_enabled"
+    private const val KEY_REMOTE_PUSH_ENABLED = "remote_auto_push_enabled"
+    private const val KEY_REMOTE_DAILY_CAP = "remote_auto_push_daily_cap"
+    private const val KEY_REMOTE_INTERVAL_MIN = "remote_auto_push_interval_min"
+    private const val KEY_REMOTE_FIRST_DELAY_MIN = "remote_auto_push_first_delay_min"
     private const val KEY_LAST_NOTICE_SIG = "last_notice_sig"
-    private const val KEY_SEEN_IDS = "seen_alert_ids_v2"
     private const val KEY_LAST_AUTO_ALERT_MS = "last_auto_alert_ms"
     private const val KEY_LAST_RESUME_REMIND_MS = "last_resume_remind_ms"
-    private const val KEY_ALERT_SEEDED = "alert_seeded_v2"
-    private const val MAX_SEEN_IDS = 45
+    private const val KEY_FIRST_AUTO_DONE = "first_auto_done_v3"
+    private const val KEY_POOL_JSON = "local_push_pool_v3"
+    private const val KEY_POOL_CURSOR = "local_push_pool_cursor_v3"
+    private const val KEY_DAILY_DATE = "auto_push_daily_date_v3"
+    private const val KEY_DAILY_COUNT = "auto_push_daily_count_v3"
 
-    private const val PERIODIC_INTERVAL_MS = 2 * 60 * 60 * 1000L // Every 2 hours
-    private const val AUTO_ALERT_COOLDOWN_MS = 90 * 60 * 1000L   // Min 90 min between auto alerts
-    private const val RESUME_STALE_MS = 6 * 60 * 60 * 1000L        // Remind after 6 hours idle
-    private const val RESUME_COOLDOWN_MS = 18 * 60 * 60 * 1000L    // Max 1 resume nudge per 18h
+    private const val MAX_POOL_SIZE = 28
+    private const val DEFAULT_DAILY_CAP = 5
+    private const val DEFAULT_INTERVAL_MIN = 180 // Every 3 hours
+    private const val DEFAULT_FIRST_DELAY_MIN = 10 // First auto push after 10 minutes
+    private const val RESUME_STALE_MS = 6 * 60 * 60 * 1000L
+    private const val RESUME_COOLDOWN_MS = 18 * 60 * 60 * 1000L
 
     fun isAlertsEnabled(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -114,6 +169,153 @@ object ContentAlertScheduler {
             .putBoolean(KEY_ALERTS_ENABLED, enabled)
             .apply()
         if (enabled) schedule(context) else cancel(context)
+    }
+
+    fun isRemotePushEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_REMOTE_PUSH_ENABLED, true)
+    }
+
+    fun getDailyCap(context: Context): Int {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_REMOTE_DAILY_CAP, DEFAULT_DAILY_CAP)
+            .coerceIn(0, 50)
+    }
+
+    fun markFirstAutoDone(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_FIRST_AUTO_DONE, true)
+            .apply()
+    }
+
+    /**
+     * Live-syncs Admin Panel push controls (ON/OFF, daily swipe cap 0..50, interval, first delay)
+     * and fires any new Admin Notice immediately.
+     */
+    fun applyRemotePushSettings(context: Context, cfg: RemoteAppConfig) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prevInterval = prefs.getInt(KEY_REMOTE_INTERVAL_MIN, DEFAULT_INTERVAL_MIN)
+        val prevEnabled = prefs.getBoolean(KEY_REMOTE_PUSH_ENABLED, true)
+        val newCap = cfg.autoPushDailyCap.coerceIn(0, 50)
+        val newInterval = cfg.autoPushIntervalMinutes.coerceIn(15, 1440)
+        val newFirstDelay = cfg.autoPushFirstDelayMinutes.coerceIn(1, 120)
+
+        prefs.edit()
+            .putBoolean(KEY_REMOTE_PUSH_ENABLED, cfg.autoPushEnabled)
+            .putInt(KEY_REMOTE_DAILY_CAP, newCap)
+            .putInt(KEY_REMOTE_INTERVAL_MIN, newInterval)
+            .putInt(KEY_REMOTE_FIRST_DELAY_MIN, newFirstDelay)
+            .apply()
+
+        if (!cfg.autoPushEnabled) {
+            cancel(context)
+        } else if (!prevEnabled || prevInterval != newInterval) {
+            cancel(context)
+            schedule(context)
+        }
+
+        // Fire new Admin Broadcast Notice immediately if active and unseen
+        if (cfg.hasActiveNotice && isAlertsEnabled(context) && canPostNotifications(context)) {
+            val sig = "${cfg.noticeTitle}|${cfg.noticeMessage}".hashCode().toString()
+            if (prefs.getString(KEY_LAST_NOTICE_SIG, "") != sig) {
+                prefs.edit().putString(KEY_LAST_NOTICE_SIG, sig).apply()
+                ensureNotificationChannel(context)
+                val targetIntent = if (cfg.noticeActionUrl.startsWith("https://", ignoreCase = true)) {
+                    Intent(Intent.ACTION_VIEW, Uri.parse(cfg.noticeActionUrl)).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                } else {
+                    defaultOpenIntent(context)
+                }
+                postContentNotification(
+                    context = context,
+                    channelId = CHANNEL_RELEASES_ID,
+                    notifId = 52001,
+                    title = cfg.noticeTitle.ifBlank { "CineNova Update" },
+                    body = cfg.noticeMessage,
+                    imageUrl = "",
+                    actionLabel = cfg.noticeActionLabel.ifBlank { "Open CineNova" },
+                    deepLinkIntent = targetIntent,
+                    enableSwipeNext = false,
+                    preferSynopsisExpand = true
+                )
+            }
+        }
+    }
+
+    /**
+     * Caches up to 28 trending Movies/Series/Anime/K-Drama locally on-device whenever Home loads.
+     * Works smoothly even on weak networks and loops back cleanly from index 0 when exhausted.
+     */
+    fun seedLocalPushPool(context: Context, items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        val cleaned = items
+            .filter {
+                it.id.isNotBlank() &&
+                    it.title.isNotBlank() &&
+                    (it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank()) &&
+                    !it.source.equals("youtube", ignoreCase = true)
+            }
+            .distinctBy { "${it.source}:${it.id}" }
+            .take(MAX_POOL_SIZE)
+        if (cleaned.isEmpty()) return
+
+        runCatching {
+            val arr = JSONArray()
+            cleaned.forEach { item ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", item.id)
+                        put("title", item.title)
+                        put("description", item.description.take(280))
+                        put("posterUrl", item.posterUrl)
+                        put("backdropUrl", item.backdropUrl)
+                        put("year", item.year)
+                        put("rating", item.rating)
+                        put("mediaType", item.mediaType.wireValue)
+                        put("source", item.source.ifBlank { "moviebox" })
+                        put("detailPath", item.detailPath)
+                    }
+                )
+            }
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_POOL_JSON, arr.toString())
+                .apply()
+        }.onFailure {
+            Log.w(TAG, "Failed to seed local push pool: ${it.message}")
+        }
+    }
+
+    private fun loadLocalPushPool(prefs: SharedPreferences): List<MediaItem> {
+        val raw = prefs.getString(KEY_POOL_JSON, "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").trim()
+                    val title = o.optString("title").trim()
+                    if (id.isBlank() || title.isBlank()) continue
+                    add(
+                        MediaItem(
+                            id = id,
+                            title = title,
+                            description = o.optString("description").trim(),
+                            posterUrl = o.optString("posterUrl").trim(),
+                            backdropUrl = o.optString("backdropUrl").trim(),
+                            year = o.optString("year").trim(),
+                            rating = o.optString("rating").trim(),
+                            mediaType = MediaCategoryType.fromRaw(o.optString("mediaType")),
+                            source = o.optString("source").trim().ifBlank { "moviebox" },
+                            detailPath = o.optString("detailPath").trim()
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     fun canPostNotifications(context: Context): Boolean {
@@ -138,7 +340,7 @@ object ContentAlertScheduler {
                             "New Movies & Trending Alerts",
                             NotificationManager.IMPORTANCE_HIGH
                         ).apply {
-                            description = "Rich poster alerts when new hit movies, series, or Bangla natoks arrive"
+                            description = "Rich poster alerts when new hit movies, series, or anime arrive"
                         }
                     )
                 }
@@ -158,19 +360,38 @@ object ContentAlertScheduler {
     }
 
     fun schedule(context: Context) {
-        if (!isAlertsEnabled(context)) return
+        if (!isAlertsEnabled(context) || !isRemotePushEnabled(context)) return
         ensureNotificationChannel(context)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val firstDelayMs = prefs.getInt(KEY_REMOTE_FIRST_DELAY_MIN, DEFAULT_FIRST_DELAY_MIN)
+            .coerceIn(1, 120) * 60_000L
+        val intervalMs = prefs.getInt(KEY_REMOTE_INTERVAL_MIN, DEFAULT_INTERVAL_MIN)
+            .coerceIn(15, 1440) * 60_000L
+
         runCatching {
             val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
-            val existing = scheduler.getPendingJob(JOB_ID)
-            if (existing != null) return
             val component = ComponentName(context, ContentAlertJobService::class.java)
-            val info = JobInfo.Builder(JOB_ID, component)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPeriodic(PERIODIC_INTERVAL_MS)
-                .setPersisted(false)
-                .build()
-            scheduler.schedule(info)
+
+            // 1. One-shot first auto push after 10 minutes
+            if (!prefs.getBoolean(KEY_FIRST_AUTO_DONE, false) && scheduler.getPendingJob(FIRST_JOB_ID) == null) {
+                val firstInfo = JobInfo.Builder(FIRST_JOB_ID, component)
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setMinimumLatency(firstDelayMs)
+                    .setOverrideDeadline(firstDelayMs + 2 * 60_000L)
+                    .setPersisted(false)
+                    .build()
+                scheduler.schedule(firstInfo)
+            }
+
+            // 2. Repeating auto push every 3 hours (default 180 min)
+            if (scheduler.getPendingJob(JOB_ID) == null) {
+                val periodicInfo = JobInfo.Builder(JOB_ID, component)
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPeriodic(intervalMs)
+                    .setPersisted(false)
+                    .build()
+                scheduler.schedule(periodicInfo)
+            }
         }.onFailure {
             Log.w(TAG, "Unable to schedule ContentAlertJobService: ${it.message}")
         }
@@ -180,99 +401,67 @@ object ContentAlertScheduler {
         runCatching {
             val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
             scheduler?.cancel(JOB_ID)
+            scheduler?.cancel(FIRST_JOB_ID)
         }
     }
 
+    private fun todayStamp(): String {
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    }
+
+    private fun canConsumeDailyQuota(prefs: SharedPreferences, context: Context): Boolean {
+        val cap = getDailyCap(context)
+        if (cap <= 0) return false
+        val today = todayStamp()
+        val storedDate = prefs.getString(KEY_DAILY_DATE, "").orEmpty()
+        val used = if (storedDate == today) prefs.getInt(KEY_DAILY_COUNT, 0) else 0
+        return used < cap
+    }
+
+    private fun incrementDailyQuota(prefs: SharedPreferences) {
+        val today = todayStamp()
+        val storedDate = prefs.getString(KEY_DAILY_DATE, "").orEmpty()
+        val used = if (storedDate == today) prefs.getInt(KEY_DAILY_COUNT, 0) else 0
+        prefs.edit()
+            .putString(KEY_DAILY_DATE, today)
+            .putInt(KEY_DAILY_COUNT, used + 1)
+            .apply()
+    }
+
     suspend fun checkAndNotifyNow(context: Context, respectCooldown: Boolean = true) {
-        if (!isAlertsEnabled(context) || !canPostNotifications(context)) return
+        if (!isAlertsEnabled(context) || !isRemotePushEnabled(context) || !canPostNotifications(context)) return
         ensureNotificationChannel(context)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-        // 1. Admin Broadcast Notice from CineNova-Releases config.json (fires immediately once)
+        // 1. Live Admin Broadcast Notice + push cap sync
         val remoteRes = runCatching {
             RemoteConfigRepository().fetchConfig("", isTvDevice = context.isAndroidTvDevice())
         }.getOrNull()
         val cfg = remoteRes?.config
-        if (cfg != null && cfg.hasActiveNotice) {
-            val noticeSig = "${cfg.noticeTitle}|${cfg.noticeMessage}".hashCode().toString()
-            if (prefs.getString(KEY_LAST_NOTICE_SIG, "") != noticeSig) {
-                prefs.edit().putString(KEY_LAST_NOTICE_SIG, noticeSig).apply()
-                postContentNotification(
-                    context = context,
-                    channelId = CHANNEL_RELEASES_ID,
-                    notifId = 52001,
-                    title = cfg.noticeTitle.ifBlank { "CineNova Update" },
-                    body = cfg.noticeMessage,
-                    imageUrl = "",
-                    actionLabel = "Open CineNova",
-                    deepLinkIntent = defaultOpenIntent(context)
-                )
-                return
-            }
+        if (cfg != null) {
+            val prevNotice = prefs.getString(KEY_LAST_NOTICE_SIG, "").orEmpty()
+            applyRemotePushSettings(context, cfg)
+            val newNotice = prefs.getString(KEY_LAST_NOTICE_SIG, "").orEmpty()
+            if (newNotice.isNotBlank() && newNotice != prevNotice) return
+            if (!cfg.autoPushEnabled) return
         }
 
         val now = System.currentTimeMillis()
+        val intervalMs = prefs.getInt(KEY_REMOTE_INTERVAL_MIN, DEFAULT_INTERVAL_MIN)
+            .coerceIn(15, 1440) * 60_000L
+        val minCooldownMs = (intervalMs * 0.75).toLong().coerceAtLeast(15 * 60_000L)
         val lastAuto = prefs.getLong(KEY_LAST_AUTO_ALERT_MS, 0L)
-        if (respectCooldown && lastAuto > 0L && now - lastAuto < AUTO_ALERT_COOLDOWN_MS) {
+        if (respectCooldown && lastAuto > 0L && now - lastAuto < minCooldownMs) {
             return
         }
 
-        val seenIds = loadSeenIds(prefs)
-        val isFirstSeed = !prefs.getBoolean(KEY_ALERT_SEEDED, false)
+        // 2. Post next trending movie from the 28-item local pool (refreshing from MovieBox if empty)
+        val postedMovie = postNextFromPoolOrRemote(context, fromDismiss = false)
+        if (postedMovie) return
 
-        // 2. MovieBox Hero Banners & Trending Hits (rich MovieBox-style BigPicture notifications)
-        val mbClient = MovieBoxDirectClient()
-        val homeFeed = runCatching { mbClient.getHome(lang = "en", safeMode = true) }.getOrNull()
-        val trendingMovies = runCatching { mbClient.getTrending(page = 1, lang = "en", safeMode = true) }
-            .getOrDefault(emptyList())
-        val candidates = buildList {
-            if (homeFeed != null) addAll(homeFeed.banners)
-            addAll(trendingMovies)
-        }.filter { it.id.isNotBlank() && it.title.isNotBlank() }
-            .distinctBy { it.id }
-
-        if (candidates.isNotEmpty()) {
-            if (isFirstSeed) {
-                // Seed top 2 items silently on very first run so the NEXT fresh release alerts immediately
-                val seeded = (candidates.take(2).map { "mb:${it.id}" } + seenIds).distinct().take(MAX_SEEN_IDS)
-                saveSeenIds(prefs, seeded)
-                prefs.edit().putBoolean(KEY_ALERT_SEEDED, true).apply()
-            } else {
-                val freshHit = candidates.firstOrNull { "mb:${it.id}" !in seenIds }
-                if (freshHit != null) {
-                    markSeen(prefs, seenIds, "mb:${freshHit.id}", now)
-                    val meta = buildList {
-                        if (freshHit.year.isNotBlank()) add(freshHit.year)
-                        if (freshHit.rating.isNotBlank() && freshHit.rating != "0") add("★ ${freshHit.rating}")
-                        if (freshHit.mediaType == MediaCategoryType.SERIES) add("Series")
-                        else if (freshHit.mediaType == MediaCategoryType.ANIME) add("Anime")
-                        else add("HD Movie")
-                    }.joinToString(" • ")
-                    val prefix = if (homeFeed?.banners?.any { it.id == freshHit.id } == true) {
-                        "🔥 New Spotlight"
-                    } else {
-                        "🎬 Now Trending"
-                    }
-                    val artwork = freshHit.backdropUrl.ifBlank { freshHit.posterUrl }
-                    val body = if (meta.isNotBlank()) "$meta — tap to watch now on CineNova." else "Tap to watch in HD on CineNova."
-                    postContentNotification(
-                        context = context,
-                        channelId = CHANNEL_RELEASES_ID,
-                        notifId = 52002,
-                        title = "$prefix: ${freshHit.title}",
-                        body = body,
-                        imageUrl = artwork,
-                        actionLabel = "Watch Now",
-                        deepLinkIntent = buildWatchIntent(context, freshHit)
-                    )
-                    return
-                }
-            }
-        }
-
-        // 3. Smart Continue Watching Reminder (nudges unfinished movie/series after 6h idle)
+        // 3. Smart Continue Watching Reminder (after 6h idle)
         val lastResumeRemind = prefs.getLong(KEY_LAST_RESUME_REMIND_MS, 0L)
-        if (!isFirstSeed && now - lastResumeRemind >= RESUME_COOLDOWN_MS) {
+        if (now - lastResumeRemind >= RESUME_COOLDOWN_MS) {
             val historyList = runCatching {
                 CinePulseDatabase.getInstance(context).libraryDao().observeHistory().firstOrNull()
             }.getOrNull().orEmpty()
@@ -311,30 +500,99 @@ object ContentAlertScheduler {
                         season = pendingItem.season,
                         episode = pendingItem.episode,
                         resumeMs = pendingItem.positionMs
-                    )
+                    ),
+                    enableSwipeNext = false,
+                    preferSynopsisExpand = true
                 )
-                return
             }
         }
+    }
 
-        // 4. Brand-New Bangla Natok (YouTube InnerTube)
-        val latestNatoks = runCatching { YouTubeFeedClient().fetchNatokCatalog(page = 1, forceRefresh = true) }
-            .getOrDefault(emptyList())
-        val freshNatok = latestNatoks.firstOrNull { it.id.isNotBlank() && it.title.isNotBlank() && "yt:${it.id}" !in seenIds }
-        if (freshNatok != null && !isFirstSeed) {
-            markSeen(prefs, seenIds, "yt:${freshNatok.id}", now)
-            val channelSuffix = if (freshNatok.country.isNotBlank()) " • ${freshNatok.country}" else ""
-            postContentNotification(
-                context = context,
-                channelId = CHANNEL_RELEASES_ID,
-                notifId = 52003,
-                title = "New Bangla Natok: ${freshNatok.title}",
-                body = "Just released$channelSuffix — tap to watch now.",
-                imageUrl = freshNatok.backdropUrl.ifBlank { freshNatok.posterUrl },
-                actionLabel = "Watch Now",
-                deepLinkIntent = buildWatchIntent(context, freshNatok)
-            )
+    suspend fun postNextFromPoolOrRemote(context: Context, fromDismiss: Boolean): Boolean {
+        if (!isAlertsEnabled(context) || !isRemotePushEnabled(context) || !canPostNotifications(context)) {
+            return false
         }
+        ensureNotificationChannel(context)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!canConsumeDailyQuota(prefs, context)) {
+            return false
+        }
+
+        var pool = loadLocalPushPool(prefs)
+        if (pool.isEmpty()) {
+            val mbClient = MovieBoxDirectClient()
+            val fetched = runCatching {
+                val home = mbClient.getHome(lang = "en", safeMode = true)
+                val trending = mbClient.getTrending(page = 1, lang = "en", safeMode = true)
+                (home.banners + trending + home.sections.flatMap { it.items })
+            }.getOrDefault(emptyList())
+            if (fetched.isNotEmpty()) {
+                seedLocalPushPool(context, fetched)
+                pool = loadLocalPushPool(prefs)
+            }
+        }
+        if (pool.isEmpty()) return false
+
+        val cursor = prefs.getInt(KEY_POOL_CURSOR, 0).coerceAtLeast(0)
+        val pickIndex = cursor % pool.size
+        val item = pool[pickIndex]
+
+        val (headline, bodyText) = buildMovieBoxStyleCopy(item, pickIndex)
+        val artworkUrl = item.posterUrl.ifBlank { item.backdropUrl }
+
+        prefs.edit()
+            .putInt(KEY_POOL_CURSOR, (pickIndex + 1) % pool.size)
+            .putLong(KEY_LAST_AUTO_ALERT_MS, System.currentTimeMillis())
+            .apply()
+        incrementDailyQuota(prefs)
+
+        postContentNotification(
+            context = context,
+            channelId = CHANNEL_RELEASES_ID,
+            notifId = NOTIF_ID_AUTO_MOVIE,
+            title = headline,
+            body = bodyText,
+            imageUrl = artworkUrl,
+            actionLabel = "Watch Now",
+            deepLinkIntent = buildWatchIntent(context, item),
+            enableSwipeNext = true,
+            preferSynopsisExpand = item.description.isNotBlank() || !fromDismiss
+        )
+        return true
+    }
+
+    /**
+     * 5 catchy MovieBox-style headline templates + clean movie synopsis when expanded.
+     */
+    private fun buildMovieBoxStyleCopy(item: MediaItem, index: Int): Pair<String, String> {
+        val t = item.title.trim()
+        val headline = when (index % 5) {
+            0 -> "Your friends are watching $t—join them!"
+            1 -> "\"$t\" is calling..."
+            2 -> "Everyone's watching $t 🍿"
+            3 -> "🔥 Hot Drop: $t"
+            else -> "Don't miss $t tonight!"
+        }
+        val cleanDesc = item.description
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val meta = buildList {
+            if (item.year.isNotBlank()) add(item.year)
+            if (item.rating.isNotBlank() && item.rating != "0") add("★ ${item.rating}")
+            when (item.mediaType) {
+                MediaCategoryType.SERIES -> add("Series")
+                MediaCategoryType.ANIME -> add("Anime")
+                MediaCategoryType.DRAMA -> add("Drama")
+                else -> add("HD Movie")
+            }
+        }.joinToString(" • ")
+
+        val body = when {
+            cleanDesc.isNotBlank() -> "$t: ${cleanDesc.take(190)}"
+            meta.isNotBlank() -> "$meta — tap to watch in HD on CineNova."
+            else -> "Tap to watch in HD on CineNova."
+        }
+        return headline to body
     }
 
     internal fun buildWatchIntent(
@@ -405,24 +663,6 @@ object ContentAlertScheduler {
         }
     }
 
-    private fun loadSeenIds(prefs: android.content.SharedPreferences): MutableList<String> {
-        val raw = prefs.getString(KEY_SEEN_IDS, "").orEmpty()
-        return if (raw.isBlank()) mutableListOf() else raw.split("|").filter { it.isNotBlank() }.toMutableList()
-    }
-
-    private fun saveSeenIds(prefs: android.content.SharedPreferences, list: List<String>) {
-        prefs.edit().putString(KEY_SEEN_IDS, list.distinct().take(MAX_SEEN_IDS).joinToString("|")).apply()
-    }
-
-    private fun markSeen(prefs: android.content.SharedPreferences, seen: MutableList<String>, idKey: String, nowMs: Long) {
-        seen.remove(idKey)
-        seen.add(0, idKey)
-        prefs.edit()
-            .putString(KEY_SEEN_IDS, seen.take(MAX_SEEN_IDS).joinToString("|"))
-            .putLong(KEY_LAST_AUTO_ALERT_MS, nowMs)
-            .apply()
-    }
-
     private fun postContentNotification(
         context: Context,
         channelId: String,
@@ -431,7 +671,9 @@ object ContentAlertScheduler {
         body: String,
         imageUrl: String,
         actionLabel: String,
-        deepLinkIntent: Intent
+        deepLinkIntent: Intent,
+        enableSwipeNext: Boolean = false,
+        preferSynopsisExpand: Boolean = false
     ) {
         if (!canPostNotifications(context)) return
         val bitmap = if (imageUrl.isNotBlank()) loadNotificationBitmap(imageUrl) else null
@@ -455,15 +697,33 @@ object ContentAlertScheduler {
                 )
                 .addAction(0, actionLabel, pi)
 
+            if (enableSwipeNext) {
+                val deleteIntent = Intent(context, PushDismissReceiver::class.java).apply {
+                    action = ACTION_PUSH_DISMISSED
+                }
+                val deletePi = PendingIntent.getBroadcast(
+                    context,
+                    notifId + 900,
+                    deleteIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.setDeleteIntent(deletePi)
+            }
+
             if (bitmap != null) {
-                builder
-                    .setLargeIcon(bitmap)
-                    .setStyle(
+                // Always show crisp right-side poster thumbnail like MovieBox
+                builder.setLargeIcon(bitmap)
+                if (preferSynopsisExpand) {
+                    // Clean expandable synopsis while keeping right-side poster thumbnail visible
+                    builder.setStyle(NotificationCompat.BigTextStyle().bigText(body).setBigContentTitle(title))
+                } else {
+                    builder.setStyle(
                         NotificationCompat.BigPictureStyle()
                             .bigPicture(bitmap)
                             .bigLargeIcon(null as Bitmap?)
                             .setSummaryText(body)
                     )
+                }
             } else {
                 builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
             }

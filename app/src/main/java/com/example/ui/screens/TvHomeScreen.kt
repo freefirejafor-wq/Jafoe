@@ -112,13 +112,22 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.HomeUiState
 import com.example.ui.viewmodel.UiState
 
-private val TvTabsSafe = listOf("All", "Movies", "Series", "Anime", "Natok", "Upcoming")
-private val TvTabsFull = listOf("All", "Movies", "Series", "Anime", "18+", "Natok", "Upcoming")
+private val TvTabsSafe = listOf("All", "Movies", "4K", "Series", "Anime", "Natok", "Upcoming")
+private val TvTabsFull = listOf("All", "Movies", "4K", "Series", "Anime", "18+", "Natok", "Upcoming")
 private val TvBanglaSubTabs = listOf("Natok", "Music", "Dramas")
 private val TvMovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Bollywood", "Hollywood", "South Indian")
 private val TvSeriesSubTabs = listOf("Top Series", "Anime", "Asian Drama", "Indian Drama")
-private val TvGridColumns = 5
+private val TvGridColumns = 6
 private val TvFocusCyan = Color(0xFF00E5FF)
+private val TvContinueCardShape = RoundedCornerShape(10.dp)
+private val TvBadgeShape = RoundedCornerShape(6.dp)
+private val TvThumbScrimBrush = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Transparent,
+        0.55f to Color.Black.copy(alpha = 0.12f),
+        1.0f to Color(0xCC070B16)
+    )
+)
 
 @Stable
 private class TvSpotlightState {
@@ -222,6 +231,8 @@ fun TvHomeScreen(
                 !sec.isUpcoming &&
                     sec.items.size >= 3 &&
                     !sec.id.startsWith("yt_") &&
+                    sec.id != "hd4u_4k_uhd" &&
+                    !sec.title.contains("4k ultra hd", ignoreCase = true) &&
                     sec.title.lowercase().trim() !in mbTitles &&
                     (sec.id.startsWith("movielinkbd:") || sec.id.startsWith("hdhub4u:") ||
                         !sec.items.firstOrNull()?.source.equals("moviebox", ignoreCase = true))
@@ -439,7 +450,7 @@ fun TvHomeScreen(
                     "All" -> if (homeState.canLoadMoreDiscover && !homeState.isLoadingDiscoverMore) {
                         onLoadMoreHomeDiscover()
                     }
-                    "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
+                    "Movies", "4K", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
                         if (homeState.canLoadMoreHomeTab && !homeState.isLoadingMoreHomeTab) {
                             onLoadMoreHomeTab()
                         }
@@ -536,23 +547,27 @@ fun TvHomeScreen(
         )
     }
 
+    val isLowRamTvBg = remember(context) { context.isLowRamHardware() }
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(tvBgBrush)
     ) {
-        // Subtle sapphire ambient top glow
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(tvAmbientGlowBrush)
-        )
+        // Skip extra full-screen radial glow overdraw on low-RAM TVs for smoother scrolling FPS
+        if (!isLowRamTvBg) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(tvAmbientGlowBrush)
+            )
+        }
 
-        // Isolated full-screen dynamic focus backdrop (zero Crossfade / zero graphicsLayer offscreen textures = crash-free on low-RAM TVs)
+        // Isolated full-screen dynamic focus backdrop (zero Crossfade / pauses decoding during fast scroll)
         TvDynamicBackdropLayer(
             spotlightState = spotlightState,
             heroBanners = heroBanners,
-            tvDeepCanvas = tvDeepCanvas
+            tvDeepCanvas = tvDeepCanvas,
+            listState = listState
         )
 
         LazyColumn(
@@ -704,7 +719,60 @@ fun TvHomeScreen(
                             }
                         }
 
-                        "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music" -> {
+                        "Movies", "4K", "Series", "Anime", "Dramas", "18+", "Natok", "Music" -> {
+                            val isMovieSubActive = homeState.selectedTab == "Movies" && homeState.selectedMovieSubTab != "Cinema"
+                            val isSeriesSubActive = homeState.selectedTab == "Series" && homeState.selectedSeriesSubTab != "Top Series"
+                            val activeSubTabName = when {
+                                isMovieSubActive -> homeState.selectedMovieSubTab
+                                isSeriesSubActive -> homeState.selectedSeriesSubTab
+                                else -> ""
+                            }
+                            val activeCategoryLoading = when {
+                                isMovieSubActive -> homeState.isSubTabMoviesLoading
+                                isSeriesSubActive -> homeState.isSubTabSeriesLoading
+                                else -> homeState.isCategoryLoading
+                            }
+                            val activeTabItems = when {
+                                isMovieSubActive -> {
+                                    val fetched = homeState.subTabMovies.deduplicateByCanonicalTitle()
+                                    if (fetched.isNotEmpty()) {
+                                        fetched
+                                    } else {
+                                        when (homeState.selectedMovieSubTab) {
+                                            "New Bengali" -> filteredTabItems.filter {
+                                                val hay = "${it.title} ${it.country} ${it.languageBadge} ${it.genres.joinToString(" ")}".lowercase()
+                                                hay.contains("bengali") || hay.contains("bangla") || hay.contains("bangladesh") ||
+                                                    hay.contains("kolkata") || it.source.equals("movielinkbd", ignoreCase = true)
+                                            }
+                                            "Bollywood" -> filteredTabItems.filter {
+                                                val hay = "${it.title} ${it.country} ${it.languageBadge} ${it.genres.joinToString(" ")}".lowercase()
+                                                hay.contains("hindi") || hay.contains("bollywood") || hay.contains("india")
+                                            }
+                                            "Hollywood" -> filteredTabItems.filter {
+                                                val hay = "${it.country} ${it.languageBadge}".lowercase()
+                                                hay.contains("usa") || hay.contains("united states") || hay.contains("uk") ||
+                                                    hay.contains("united kingdom") || hay.contains("english")
+                                            }
+                                            "South Indian" -> filteredTabItems.filter {
+                                                val hay = "${it.title} ${it.languageBadge} ${it.genres.joinToString(" ")}".lowercase()
+                                                hay.contains("tamil") || hay.contains("telugu") || hay.contains("malayalam") ||
+                                                    hay.contains("kannada") || hay.contains("south")
+                                            }
+                                            "TOP Movies" -> filteredTabItems.sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
+                                            else -> filteredTabItems
+                                        }
+                                    }
+                                }
+                                isSeriesSubActive -> {
+                                    val fetched = homeState.subTabSeries.deduplicateByCanonicalTitle()
+                                    fetched.ifEmpty { filteredTabItems }
+                                }
+                                homeState.selectedTab == "4K" -> {
+                                    val fetched4k = homeState.filteredItems.deduplicateByCanonicalTitle()
+                                    fetched4k.ifEmpty { ultraHd4kItems }
+                                }
+                                else -> filteredTabItems
+                            }
                             item(key = "tv_cat_header") {
                                 Column(
                                     modifier = Modifier
@@ -737,23 +805,26 @@ fun TvHomeScreen(
                                         Spacer(modifier = Modifier.height(10.dp))
                                     }
                                     TvHeaderBlock(
-                                        title = when (homeState.selectedTab) {
-                                            "18+" -> "18+ Mature & Uncut"
-                                            "Natok" -> "Bangla Natok & Drama"
-                                            "Music" -> "Bangla & Hindi Songs"
+                                        title = when {
+                                            isMovieSubActive -> "${homeState.selectedMovieSubTab}"
+                                            isSeriesSubActive -> "${homeState.selectedSeriesSubTab}"
+                                            homeState.selectedTab == "4K" -> "4K Ultra HD"
+                                            homeState.selectedTab == "18+" -> "18+ Mature & Uncut"
+                                            homeState.selectedTab == "Natok" -> "Bangla Natok & Drama"
+                                            homeState.selectedTab == "Music" -> "Bangla & Hindi Songs"
                                             else -> "Top ${homeState.selectedTab}"
                                         },
-                                        subtitle = if (homeState.selectedTab == "18+") {
-                                            "Adults only • Hide anytime from Me → Settings"
-                                        } else {
-                                            "${homeState.filteredItems.size}+ titles on this server"
+                                        subtitle = when (homeState.selectedTab) {
+                                            "4K" -> "All true 2160p 4K UHD & Dual Audio titles"
+                                            "18+" -> "Adults only • Hide anytime from Me → Settings"
+                                            else -> "${activeTabItems.size}+ titles on this server"
                                         }
                                     )
                                 }
                             }
                             when {
-                                homeState.isCategoryLoading -> {
-                                    item(key = "tv_cat_loading") {
+                                activeCategoryLoading -> {
+                                    item(key = "tv_cat_loading_${activeSubTabName}") {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -769,20 +840,20 @@ fun TvHomeScreen(
                                     }
                                 }
 
-                                filteredTabItems.isEmpty() -> {
-                                    item(key = "tv_cat_empty") {
+                                activeTabItems.isEmpty() -> {
+                                    item(key = "tv_cat_empty_${activeSubTabName}") {
                                         TvEmptyState(
-                                            title = "No ${homeState.selectedTab} found on this server",
+                                            title = "No ${activeSubTabName.ifBlank { homeState.selectedTab }} found on this server",
                                             subtitle = "Try switching to All Servers from the top bar or open Search."
                                         )
                                     }
                                 }
 
                                 else -> {
-                                    val rows = filteredTabItems.chunked(TvGridColumns)
+                                    val rows = activeTabItems.chunked(TvGridColumns)
                                     itemsIndexed(
                                         rows,
-                                        key = { idx, row -> "tv_cat_${homeState.selectedTab}_${idx}_${row.firstOrNull()?.id.orEmpty()}" },
+                                        key = { idx, row -> "tv_cat_${homeState.selectedTab}_${activeSubTabName}_${idx}_${row.firstOrNull()?.id.orEmpty()}" },
                                         contentType = { _, _ -> "tv_poster_grid_row" }
                                     ) { _, rowItems ->
                                         TvPosterGridRow(
@@ -821,7 +892,35 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            // ROW 1: Latest Releases (matches mobile order!)
+                            // ROW 1: Continue Watching (directly below Hero Banner!)
+                            if (history.isNotEmpty()) {
+                                item(key = "tv_continue_watching", contentType = "tv_continue_watching") {
+                                    TvContinueWatchingRow(
+                                        history = history,
+                                        onResumeHistory = onResumeHistory,
+                                        onItemFocused = onFocusHistory
+                                    )
+                                }
+                            }
+
+                            // ROW 2: Dedicated 4K Ultra HD shelf (all true 2160p 4K titles together)
+                            if (ultraHd4kItems.isNotEmpty()) {
+                                item(key = "tv_4k_uhd_shelf", contentType = "tv_poster_shelf") {
+                                    TvPosterShelf(
+                                        title = "4K Ultra HD",
+                                        subtitle = "True 2160p 4K UHD & Dual Audio",
+                                        keyPrefix = "tv_4k_uhd",
+                                        items = ultraHd4kItems,
+                                        onOpenMedia = onOpenMedia,
+                                        onItemFocused = onFocusMedia,
+                                        onSeeAll = {
+                                            onSelectTab("4K")
+                                        }
+                                    )
+                                }
+                            }
+
+                            // ROW 3: Latest Releases
                             if (newReleases.isNotEmpty()) {
                                 item(key = "tv_new_releases_shelf", contentType = "tv_poster_shelf") {
                                     TvPosterShelf(
@@ -838,18 +937,7 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            // ROW 2: Continue Watching
-                            if (history.isNotEmpty()) {
-                                item(key = "tv_continue_watching", contentType = "tv_continue_watching") {
-                                    TvContinueWatchingRow(
-                                        history = history,
-                                        onResumeHistory = onResumeHistory,
-                                        onItemFocused = onFocusHistory
-                                    )
-                                }
-                            }
-
-                            // MovieBox Home live categories (existing TV design unchanged!)
+                            // MovieBox Home live categories (exact mobile order!)
                             if (movieBoxHomeSections.isNotEmpty()) {
                                 movieBoxHomeSections.forEachIndexed { index, section ->
                                     item(key = "tv_mb_home_${section.id}_$index", contentType = "tv_poster_shelf") {
@@ -870,30 +958,13 @@ fun TvHomeScreen(
 
                             // Coming Soon right after MovieBox rows
                             if (feed.upcomingItems.isNotEmpty()) {
-                                item(key = "tv_mb_upcoming_shelf") {
+                                item(key = "tv_mb_upcoming_shelf", contentType = "tv_upcoming_shelf") {
                                     TvUpcomingShelf(
                                         items = feed.upcomingItems.take(12),
                                         reminderIds = reminderIds,
                                         onToggleReminder = onToggleReminder,
                                         onOpenMedia = onOpenMedia,
                                         onSeeAll = { onSelectTab("Upcoming") }
-                                    )
-                                }
-                            }
-
-                            // Extra CineNova Bonus & Classic Shelves (4K, OTT, K-Movies, Hall Released, Extra Servers)
-                            if (ultraHd4kItems.isNotEmpty()) {
-                                item(key = "tv_4k_uhd_shelf", contentType = "tv_poster_shelf") {
-                                    TvPosterShelf(
-                                        title = "4K Ultra HD",
-                                        subtitle = "True 2160p 4K UHD & Dual Audio",
-                                        keyPrefix = "tv_4k_uhd",
-                                        items = ultraHd4kItems,
-                                        onOpenMedia = onOpenMedia,
-                                        onItemFocused = onFocusMedia,
-                                        onSeeAll = {
-                                            onOpenSection("4K Ultra HD", "genre:4k", ultraHd4kItems)
-                                        }
                                     )
                                 }
                             }
@@ -1037,7 +1108,7 @@ fun TvHomeScreen(
                             }
 
                             if (sportsMatches.isNotEmpty()) {
-                                item(key = "tv_sports_shelf") {
+                                item(key = "tv_sports_shelf", contentType = "tv_sports_shelf") {
                                     TvSportsShelf(
                                         matches = sportsMatches.take(10),
                                         onSportsClick = onSportsClick,
@@ -1064,7 +1135,7 @@ fun TvHomeScreen(
                             }
 
                             if (discoverItems.isNotEmpty()) {
-                                item(key = "tv_discover_header") {
+                                item(key = "tv_discover_header", contentType = "tv_header") {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1092,7 +1163,7 @@ fun TvHomeScreen(
                             }
 
                             if (homeState.canLoadMoreDiscover) {
-                                item(key = "tv_load_more") {
+                                item(key = "tv_load_more", contentType = "tv_load_more") {
                                     TvLoadMoreButton(
                                         isLoading = homeState.isLoadingDiscoverMore,
                                         label = "Load More Movies & Shows",
@@ -1202,17 +1273,17 @@ private fun TvTopBar(
             }
         }
 
+        TvTopPillButton(
+            label = source.label,
+            onClick = onCycleSource,
+            modifier = Modifier.testTag("tv_source_switcher")
+        )
+
         TvTopIconButton(
             icon = Icons.Rounded.Search,
             contentDescription = "Search",
             onClick = onOpenSearch,
             modifier = Modifier.testTag("tv_home_search")
-        )
-
-        TvTopPillButton(
-            label = source.label,
-            onClick = onCycleSource,
-            modifier = Modifier.testTag("tv_source_switcher")
         )
     }
 }
@@ -1221,7 +1292,8 @@ private fun TvTopBar(
 private fun TvDynamicBackdropLayer(
     spotlightState: TvSpotlightState,
     heroBanners: List<MediaItem>,
-    tvDeepCanvas: Color
+    tvDeepCanvas: Color,
+    listState: androidx.compose.foundation.lazy.LazyListState
 ) {
     val safeIndex = if (heroBanners.isNotEmpty()) spotlightState.heroBannerIndex.coerceIn(0, heroBanners.lastIndex) else 0
     val activeItem = spotlightState.focusedItem ?: heroBanners.getOrNull(safeIndex)
@@ -1231,14 +1303,18 @@ private fun TvDynamicBackdropLayer(
     val context = LocalContext.current
     val isLowRamTv = remember(context) { context.isLowRamHardware() }
     var settledUrl by remember { mutableStateOf("") }
-    LaunchedEffect(rawUrl, isLowRamTv) {
+    LaunchedEffect(rawUrl, isLowRamTv, listState) {
         if (rawUrl.isBlank()) return@LaunchedEffect
         if (settledUrl.isBlank()) {
             settledUrl = rawUrl
             return@LaunchedEffect
         }
         if (rawUrl != settledUrl) {
-            delay(if (isLowRamTv) 550L else 420L)
+            // Wait for fast D-pad scrolling to settle before swapping the backdrop bitmap
+            delay(if (isLowRamTv) 520L else 360L)
+            while (listState.isScrollInProgress) {
+                delay(120L)
+            }
             settledUrl = rawUrl
         }
     }
@@ -1597,20 +1673,25 @@ private fun TvHeroButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(9.dp)
+    val shape = CircleShape
     var focused by remember { mutableStateOf(false) }
     val bg = when {
+        primary && focused -> TvFocusCyan
         primary -> Color(0xFFFFFFFF)
         focused -> Color(0xFF1A3256)
-        else -> Color(0xCC11192E)
+        else -> Color(0xB80E1629)
     }
-    val contentColor = if (primary) Color(0xFF070B16) else Color(0xFFF6F8FF)
+    val contentColor = when {
+        primary -> Color(0xFF070B16)
+        focused -> TvFocusCyan
+        else -> Color(0xFFF6F8FF)
+    }
     val borderColor = when {
         focused -> TvFocusCyan
         primary -> Color.Transparent
-        else -> Color.White.copy(alpha = 0.24f)
+        else -> Color.White.copy(alpha = 0.28f)
     }
-    val borderWidth = if (focused) 2.4.dp else 0.9.dp
+    val borderWidth = if (focused) 2.2.dp else 0.9.dp
 
     Row(
         modifier = modifier
@@ -1625,21 +1706,21 @@ private fun TvHeroButton(
                 }
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = contentColor,
-            modifier = Modifier.size(17.dp)
+            modifier = Modifier.size(16.dp)
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge.copy(
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 12.5.sp
+                fontSize = 12.sp
             ),
             color = contentColor,
             maxLines = 1
@@ -1658,12 +1739,12 @@ private fun TvCircleButton(
     Box(
         modifier = modifier
             .onFocusChanged { focused = it.isFocused }
-            .size(32.dp)
+            .size(28.dp)
             .clip(CircleShape)
             .background(if (focused) TvFocusCyan else Color(0xB3121B30))
             .border(
                 width = if (focused) 2.dp else 0.8.dp,
-                color = if (focused) TvFocusCyan else Color.White.copy(alpha = 0.20f),
+                color = if (focused) TvFocusCyan else Color.White.copy(alpha = 0.22f),
                 shape = CircleShape
             )
             .clickable(onClick = onClick),
@@ -1743,12 +1824,12 @@ private fun TvContinueWatchingCard(
             else -> "Watch again"
         }
     }
-    val cardShape = RoundedCornerShape(12.dp)
+    val cardShape = TvContinueCardShape
     var isFocused by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
-            .width(222.dp)
+            .width(178.dp)
             .onFocusChanged { state ->
                 val now = state.isFocused
                 if (now && !isFocused) onFocused?.invoke()
@@ -1776,32 +1857,23 @@ private fun TvContinueWatchingCard(
                 fallbackUrl = entry.posterUrl,
                 title = entry.title,
                 alignment = BiasAlignment(0f, -0.58f),
-                targetWidthPx = 480,
-                targetHeightPx = 270,
+                targetWidthPx = 360,
+                targetHeightPx = 202,
                 modifier = Modifier.fillMaxSize()
             )
-            val thumbScrim = remember {
-                Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.0f to Color.Transparent,
-                        0.55f to Color.Black.copy(alpha = 0.12f),
-                        1.0f to Color(0xCC070B16)
-                    )
-                )
-            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(thumbScrim)
+                    .background(TvThumbScrimBrush)
             )
             if (badgeText.isNotBlank()) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(8.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(TvBadgeShape)
                         .background(Color(0xBF070B16))
-                        .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(6.dp))
+                        .border(0.6.dp, Color.White.copy(alpha = 0.18f), TvBadgeShape)
                         .padding(horizontal = 7.dp, vertical = 2.dp)
                 ) {
                     Text(
@@ -1820,8 +1892,8 @@ private fun TvContinueWatchingCard(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 8.dp, bottom = 9.dp)
-                    .size(28.dp)
+                    .padding(end = 6.dp, bottom = 7.dp)
+                    .size(24.dp)
                     .clip(CircleShape)
                     .background(if (isFocused) PureWhite else Color(0xC90A1020))
                     .border(0.8.dp, Color.White.copy(alpha = if (isFocused) 0.9f else 0.35f), CircleShape),
@@ -1831,7 +1903,7 @@ private fun TvContinueWatchingCard(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = "Resume ${entry.title}",
                     tint = if (isFocused) Color(0xFF070B16) else PureWhite,
-                    modifier = Modifier.size(17.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
             // Crisp thin progress bar flush at bottom of thumbnail
@@ -1884,14 +1956,14 @@ private fun TvPosterShelf(
     onOpenMedia: (MediaItem) -> Unit,
     ranked: Boolean = false,
     onSeeAll: (() -> Unit)? = null,
-    cardWidth: Dp = 132.dp,
+    cardWidth: Dp = 114.dp,
     onItemFocused: ((MediaItem) -> Unit)? = null
 ) {
     if (items.isEmpty()) return
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 20.dp)
+            .padding(bottom = 16.dp)
     ) {
         TvSectionHeader(
             title = title,
@@ -1899,10 +1971,10 @@ private fun TvPosterShelf(
             actionLabel = if (onSeeAll != null) "See All" else null,
             onActionClick = onSeeAll
         )
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         LazyRow(
             contentPadding = PaddingValues(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             itemsIndexed(
                 items,
@@ -2263,22 +2335,22 @@ private fun TvTopIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val shape = CircleShape
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
             .onFocusChanged { focused = it.isFocused }
             .size(40.dp)
             .clip(shape)
-            .background(if (focused) TvFocusCyan.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.07f))
-            .then(if (focused) Modifier.border(2.dp, TvFocusCyan, shape) else Modifier.border(0.6.dp, GlassHairline, shape))
+            .background(if (focused) TvFocusCyan else Color.White.copy(alpha = 0.10f))
+            .then(if (focused) Modifier.border(2.dp, TvFocusCyan, shape) else Modifier.border(0.8.dp, Color.White.copy(alpha = 0.22f), shape))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = PureWhite,
+            tint = if (focused) Color(0xFF070B16) else PureWhite,
             modifier = Modifier.size(20.dp)
         )
     }

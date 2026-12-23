@@ -1052,6 +1052,15 @@ fun SecretControlBottomSheet(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    StatusMiniPill(
+                        label = if (cfg.autoPushEnabled) {
+                            "Auto-Push: ON • ${cfg.autoPushDailyCap}/day • ${cfg.autoPushIntervalMinutes}m"
+                        } else {
+                            "Auto-Push: OFF"
+                        },
+                        active = cfg.autoPushEnabled,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     OutlinedTextField(
                         value = configUrlDraft,

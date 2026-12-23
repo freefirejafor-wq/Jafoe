@@ -647,10 +647,43 @@ fun CinedorMainShell(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.autoRefreshHomeIfStale()
+                viewModel.refreshRemoteConfig(showToast = false)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Fast foreground polling (every 30s) so Admin Panel Maintenance Mode / Notices / Push toggles apply rapidly
+    LaunchedEffect(lifecycleOwner, isOnline) {
+        if (!isOnline) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(30_000L)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                viewModel.refreshRemoteConfig(showToast = false)
+            }
+        }
+    }
+
+    // Seed 28-item local auto-notification pool whenever Home finishes loading (works offline / weak network)
+    LaunchedEffect(homeState.feedState, homeState.curatedShelves, preferences.safeMode) {
+        val feed = (homeState.feedState as? UiState.Success)?.data ?: return@LaunchedEffect
+        val poolCandidates = buildList {
+            addAll(feed.banners)
+            addAll(feed.trendingItems)
+            homeState.curatedShelves.forEach { addAll(it.items.take(6)) }
+            feed.sections.filterNot { it.isUpcoming }.forEach { addAll(it.items.take(4)) }
+        }
+        if (poolCandidates.isNotEmpty()) {
+            com.example.data.local.ContentAlertScheduler.seedLocalPushPool(shellContext, poolCandidates)
+        }
+    }
+
+    // Sync Admin Panel auto-push settings (ON/OFF, daily cap 0..50, interval) & fire instant new notices
+    LaunchedEffect(remoteConfigState.config, remoteConfigState.isLiveSynced) {
+        if (remoteConfigState.isLiveSynced) {
+            com.example.data.local.ContentAlertScheduler.applyRemotePushSettings(shellContext, remoteConfigState.config)
+        }
     }
 
     LaunchedEffect(viewModel) {

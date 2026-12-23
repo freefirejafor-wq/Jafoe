@@ -78,6 +78,14 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <receiver
+            android:name=".data.local.PushDismissReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.action.CINENOVA_PUSH_DISMISSED" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".data.local.BackgroundPlaybackService"
             android:exported="false"

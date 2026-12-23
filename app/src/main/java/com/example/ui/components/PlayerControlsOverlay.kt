@@ -316,6 +316,8 @@ internal fun CinedorPlayerControlsOverlay(
     var tvScrubLastEventMs by remember { mutableLongStateOf(0L) }
     var tvScrubCommitTick by remember { mutableIntStateOf(0) }
     var tvScrubKeyHeld by remember { mutableStateOf(false) }
+    var tvScrubLastStepMs by remember { mutableLongStateOf(0L) }
+    var playPauseFocused by remember { mutableStateOf(false) }
 
     // Brightness & Volume Smart State (Volume 0..100% system + 101..200% Boost)
     // On Android TV/HDMI boxes, start at 100% full brightness so software dimmer only dims when user lowers it.
@@ -424,7 +426,13 @@ internal fun CinedorPlayerControlsOverlay(
         isLocked
     ) {
         if (controlsVisible && isPlaying && !isScrubbing && !tvScrubActive && !gestureSeekActive && !settingsDrawerOpen && !isDraggingVerticalHud) {
-            delay(if (isLocked) 2200L else 3600L)
+            delay(
+                when {
+                    isLocked -> 2200L
+                    isTvDevice -> 3200L
+                    else -> 3600L
+                }
+            )
             controlsVisible = false
             pinnedBrightnessSlider = false
         }
@@ -459,24 +467,36 @@ internal fun CinedorPlayerControlsOverlay(
     fun computeTvScrubStepMs(streak: Int, totalDurationMs: Long): Long {
         return when {
             totalDurationMs in 1L..(5 * 60_000L) -> when {
-                streak <= 3 -> 5_000L
-                streak <= 8 -> 10_000L
+                streak <= 2 -> 5_000L
+                streak <= 5 -> 10_000L
                 else -> 15_000L
             }
             totalDurationMs in (5 * 60_000L + 1L)..(35 * 60_000L) -> when {
-                streak <= 3 -> 10_000L
-                streak <= 8 -> 20_000L
-                streak <= 15 -> 30_000L
+                streak <= 2 -> 10_000L
+                streak <= 5 -> 20_000L
+                streak <= 10 -> 30_000L
                 else -> 60_000L
             }
             else -> when {
-                streak <= 3 -> 10_000L
-                streak <= 8 -> 30_000L
-                streak <= 15 -> 60_000L
-                streak <= 24 -> 120_000L
+                streak <= 2 -> 10_000L
+                streak <= 5 -> 30_000L
+                streak <= 10 -> 60_000L
+                streak <= 18 -> 120_000L
                 else -> 300_000L
             }
         }
+    }
+
+    fun formatTvStepBadge(stepMs: Long, direction: Int): String? {
+        if (stepMs <= 0L) return null
+        val arrow = if (direction >= 0) "»" else "«"
+        val sec = (stepMs / 1000L).toInt()
+        val label = when {
+            sec >= 60 && sec % 60 == 0 -> "${sec / 60}m"
+            sec >= 60 -> "${sec / 60}m ${sec % 60}s"
+            else -> "${sec}s"
+        }
+        return "$arrow $label"
     }
 
     fun stepTvScrub(forward: Boolean, isRepeat: Boolean, keyHeld: Boolean = true) {
@@ -491,7 +511,7 @@ internal fun CinedorPlayerControlsOverlay(
             tvScrubDirection = dir
             tvScrubStreak = 1
         } else {
-            if (dir == tvScrubDirection && (isRepeat || now - tvScrubLastEventMs <= 900L)) {
+            if (dir == tvScrubDirection && (isRepeat || now - tvScrubLastEventMs <= 750L)) {
                 tvScrubStreak += 1
             } else {
                 tvScrubDirection = dir
@@ -501,6 +521,7 @@ internal fun CinedorPlayerControlsOverlay(
         tvScrubLastEventMs = now
         tvScrubKeyHeld = keyHeld
         val stepMs = computeTvScrubStepMs(tvScrubStreak, dur)
+        tvScrubLastStepMs = stepMs
         val rawNext = tvScrubTargetMs + (dir * stepMs)
         tvScrubTargetMs = if (dur > 0L) rawNext.coerceIn(0L, dur) else rawNext.coerceAtLeast(0L)
         if (!controlsVisible) {
@@ -517,6 +538,7 @@ internal fun CinedorPlayerControlsOverlay(
         tvScrubKeyHeld = false
         tvScrubStreak = 0
         tvScrubDirection = 0
+        tvScrubLastStepMs = 0L
         latestOnSeekTo(target)
         interactionTick++
     }
@@ -527,13 +549,14 @@ internal fun CinedorPlayerControlsOverlay(
         tvScrubKeyHeld = false
         tvScrubStreak = 0
         tvScrubDirection = 0
+        tvScrubLastStepMs = 0L
         interactionTick++
     }
 
-    // Commit TV accelerated scrub cleanly once user stops pressing/holding Left/Right
+    // Commit TV accelerated scrub quickly once user stops pressing/holding Left/Right
     LaunchedEffect(tvScrubActive, tvScrubCommitTick, tvScrubKeyHeld) {
         if (!tvScrubActive) return@LaunchedEffect
-        delay(if (tvScrubKeyHeld) 750L else 420L)
+        delay(if (tvScrubKeyHeld) 480L else 240L)
         commitTvScrubNow()
     }
 
@@ -812,7 +835,9 @@ internal fun CinedorPlayerControlsOverlay(
                         }
                     }
                     keyEvent.key == Key.DirectionLeft -> {
-                        if (!latestIsLocked && !latestSettingsOpen && (tvScrubActive || !effectiveControlsVisible)) {
+                        if (!latestIsLocked && !latestSettingsOpen &&
+                            (tvScrubActive || !effectiveControlsVisible || (isTvDevice && playPauseFocused))
+                        ) {
                             requestSeekBarFocusOnOpen = true
                             stepTvScrub(forward = false, isRepeat = isRepeat)
                             true
@@ -822,7 +847,9 @@ internal fun CinedorPlayerControlsOverlay(
                         }
                     }
                     keyEvent.key == Key.DirectionRight -> {
-                        if (!latestIsLocked && !latestSettingsOpen && (tvScrubActive || !effectiveControlsVisible)) {
+                        if (!latestIsLocked && !latestSettingsOpen &&
+                            (tvScrubActive || !effectiveControlsVisible || (isTvDevice && playPauseFocused))
+                        ) {
                             requestSeekBarFocusOnOpen = true
                             stepTvScrub(forward = true, isRepeat = isRepeat)
                             true
@@ -1067,6 +1094,16 @@ internal fun CinedorPlayerControlsOverlay(
                 gestureSeekActive -> gestureSeekTargetMs - gestureSeekStartMs
                 else -> 0L
             },
+            stepBadgeText = if (tvScrubActive && tvScrubStreak >= 2) {
+                formatTvStepBadge(tvScrubLastStepMs, tvScrubDirection)
+            } else {
+                null
+            },
+            hintText = if (tvScrubActive && isTvDevice) {
+                "Hold ◀/▶ to speed up • OK to jump • Back to cancel"
+            } else {
+                null
+            },
             modifier = Modifier
                 .align(Alignment.Center)
                 .padding(bottom = if (isFullscreen) 48.dp else 20.dp)
@@ -1170,8 +1207,8 @@ internal fun CinedorPlayerControlsOverlay(
         // Main Flagship Cinema Controls Overlay (Apple TV+ / Infuse / Netflix 2025 Style)
         AnimatedVisibility(
             visible = effectiveControlsVisible,
-            enter = fadeIn(tween(160)),
-            exit = fadeOut(tween(200)),
+            enter = fadeIn(tween(if (isTvDevice) 115 else 160)),
+            exit = fadeOut(tween(if (isTvDevice) 145 else 200)),
             modifier = Modifier.fillMaxSize()
         ) {
             Box(
@@ -1543,6 +1580,7 @@ internal fun CinedorPlayerControlsOverlay(
                             modifier = Modifier
                                 .size(centerBtnSize)
                                 .focusRequester(playPauseFocusRequester)
+                                .onFocusChanged { playPauseFocused = it.isFocused || it.hasFocus }
                                 .clip(CircleShape)
                                 .background(
                                     Brush.verticalGradient(
@@ -2559,11 +2597,12 @@ private fun SleekVideoSeekBar(
         contentAlignment = Alignment.Center
     ) {
         val activeHighlight = isScrubbing || isFocused
+        val isTvSeekBar = LocalContext.current.isAndroidTvDevice()
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .padding(horizontal = if (isFocused) 6.dp else 0.dp)
+                .padding(horizontal = if (isTvSeekBar || isFocused) 6.dp else 0.dp)
         ) {
             val centerY = size.height / 2f
             val trackHeight = if (activeHighlight) 5.5.dp.toPx() else 2.8.dp.toPx()

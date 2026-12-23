@@ -266,6 +266,8 @@ internal fun GestureSeekPreviewHud(
     targetPositionMs: Long,
     durationMs: Long,
     deltaMs: Long,
+    stepBadgeText: String? = null,
+    hintText: String? = null,
     modifier: Modifier = Modifier
 ) {
     val safeDuration = durationMs.coerceAtLeast(1L)
@@ -294,15 +296,15 @@ internal fun GestureSeekPreviewHud(
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(90)) + scaleIn(initialScale = 0.94f, animationSpec = tween(120)),
-        exit = fadeOut(tween(180)),
+        enter = fadeIn(tween(80)) + scaleIn(initialScale = 0.95f, animationSpec = tween(100)),
+        exit = fadeOut(tween(150)),
         modifier = modifier
     ) {
         Column(
             modifier = Modifier
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(0xEB000000))
-                .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
+                .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
                 .padding(horizontal = 18.dp, vertical = 12.dp)
                 .testTag("player_gesture_seek_hud"),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -344,13 +346,31 @@ internal fun GestureSeekPreviewHud(
                         )
                     }
                 }
+                if (!stepBadgeText.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(CinemaGold.copy(alpha = 0.22f))
+                            .border(0.6.dp, CinemaGold.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = stepBadgeText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = CinemaGold
+                        )
+                    }
+                }
             }
 
             // Mini visual timeline preview bar
             Canvas(
                 modifier = Modifier
-                    .width(156.dp)
-                    .height(3.5.dp)
+                    .width(if (!stepBadgeText.isNullOrBlank() || !hintText.isNullOrBlank()) 196.dp else 156.dp)
+                    .height(if (!hintText.isNullOrBlank()) 4.dp else 3.5.dp)
             ) {
                 val corner = CornerRadius(size.height / 2f, size.height / 2f)
                 drawRoundRect(
@@ -368,6 +388,15 @@ internal fun GestureSeekPreviewHud(
                         cornerRadius = corner
                     )
                 }
+            }
+
+            if (!hintText.isNullOrBlank()) {
+                Text(
+                    text = hintText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = Color.White.copy(alpha = 0.65f),
+                    maxLines = 1
+                )
             }
         }
     }

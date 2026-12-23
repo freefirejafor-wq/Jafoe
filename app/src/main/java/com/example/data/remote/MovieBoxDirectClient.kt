@@ -10,6 +10,7 @@ import com.example.data.model.DubOption
 import com.example.data.model.EpisodeInfo
 import com.example.data.model.FilterOptions
 import com.example.data.model.HomeFeed
+import com.example.data.model.HomeSection
 import com.example.data.model.MainstreamRegionFilter
 import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaDetail
@@ -516,12 +517,42 @@ class MovieBoxDirectClient {
         throw lastError ?: IOException("All MovieBox hosts failed for $path")
     }
 
+    private val tabOperatingCache = ConcurrentHashMap<String, Pair<List<HomeSection>, Long>>()
+
+    suspend fun getTabOperatingSections(
+        tabId: Int,
+        page: Int = 1,
+        lang: String = "en",
+        safeMode: Boolean = true
+    ): List<HomeSection> {
+        val cacheKey = "$tabId:$page:$lang:$safeMode"
+        val now = System.currentTimeMillis()
+        tabOperatingCache[cacheKey]?.takeIf { now < it.second }?.let { return it.first }
+        return runCatching {
+            val (body, _) = mbRequest(
+                path = "/wefeed-h5api-bff/tab-operating",
+                queryParams = mapOf(
+                    "tabId" to tabId.toString(),
+                    "page" to page.toString()
+                ),
+                lang = lang,
+                useRealIp = false,
+                forceBdGeo = true
+            )
+            CinePulseJsonParser.parseHomeFeed(body, safeMode = safeMode, defaultSource = "moviebox").sections
+        }.getOrDefault(emptyList()).also { sections ->
+            if (sections.isNotEmpty()) {
+                tabOperatingCache[cacheKey] = sections to (now + 300_000L)
+            }
+        }
+    }
+
     suspend fun getHome(lang: String, safeMode: Boolean): HomeFeed = supervisorScope {
         val homeDeferred = async {
             val bdTry = runCatching {
                 val (body, _) = mbRequest(
                     path = "/wefeed-h5api-bff/home",
-                    queryParams = mapOf("host" to "movie-box.co"),
+                    queryParams = mapOf("host" to "movieboxhd.net"),
                     lang = lang,
                     useRealIp = false,
                     forceBdGeo = true
@@ -537,7 +568,7 @@ class MovieBoxDirectClient {
                 runCatching {
                     val (body, _) = mbRequest(
                         path = "/wefeed-h5api-bff/home",
-                        queryParams = mapOf("host" to "movie-box.co"),
+                        queryParams = mapOf("host" to "movieboxhd.net"),
                         lang = lang,
                         useRealIp = true,
                         forceBdGeo = false
@@ -548,15 +579,21 @@ class MovieBoxDirectClient {
                 }.getOrNull()
             }
         }
+        // Pull MovieBox Movies tab (tabId=2) curated collections (IMDb TOP250, Box Office, Marvel, DC, Disaster, Zombies, etc.)
+        val moviesTabDeferred = async {
+            runCatching { getTabOperatingSections(tabId = 2, page = 1, lang = lang, safeMode = true) }
+                .getOrDefault(emptyList())
+        }
         val upcomingDeferred = async { runCatching { getUpcoming(1, lang, safeMode) }.getOrDefault(emptyList()) }
         val trendingDeferred = async { runCatching { getTrending(1, lang, safeMode) }.getOrDefault(emptyList()) }
 
         val parsed = homeDeferred.await()
         val hasPrimaryHome = parsed != null && (parsed.banners.isNotEmpty() || parsed.sections.isNotEmpty())
-        val sharedDeadlineAt = System.currentTimeMillis() + if (hasPrimaryHome) 750L else 2800L
+        val sharedDeadlineAt = System.currentTimeMillis() + if (hasPrimaryHome) 950L else 2800L
         fun remainingMs(minMs: Long = 100L): Long =
             (sharedDeadlineAt - System.currentTimeMillis()).coerceAtLeast(minMs)
 
+        val extraMovieSections = withTimeoutOrNull(remainingMs(450L)) { moviesTabDeferred.await() }.orEmpty()
         val trending = withTimeoutOrNull(remainingMs(if (hasPrimaryHome) 350L else 1200L)) { trendingDeferred.await() }.orEmpty()
             .ifEmpty {
                 runCatching { withTimeoutOrNull(1400L) { getRanking(1, lang, safeMode) }.orEmpty() }.getOrDefault(emptyList())
@@ -566,7 +603,14 @@ class MovieBoxDirectClient {
         }
 
         if (parsed != null && (parsed.banners.isNotEmpty() || parsed.sections.isNotEmpty())) {
+            val existingTitles = parsed.sections.map { it.title.lowercase().trim() }.toMutableSet()
+            val mergedExtra = extraMovieSections.filter { sec ->
+                sec.items.size >= 3 &&
+                    !sec.title.equals("Trending Movie", ignoreCase = true) &&
+                    existingTitles.add(sec.title.lowercase().trim())
+            }
             parsed.copy(
+                sections = parsed.sections + mergedExtra,
                 sportsMatches = emptyList(),
                 upcomingItems = upcoming,
                 trendingItems = trending
@@ -574,6 +618,7 @@ class MovieBoxDirectClient {
         } else if (trending.isNotEmpty()) {
             HomeFeed(
                 banners = trending.take(6),
+                sections = extraMovieSections.filter { it.items.size >= 3 },
                 sportsMatches = emptyList(),
                 upcomingItems = upcoming,
                 trendingItems = trending
@@ -767,6 +812,27 @@ class MovieBoxDirectClient {
                 return@supervisorScope it.first
             }
 
+            // 0. MovieBox Midnight / 18+ curated tab (tabId=9: Vivamax, UllU, Late-night Shorts, Hentai, Indian/JP/KR/CN 18+, Cinepop, Tbonx)
+            val midnightTabDef = async {
+                adultFetchSemaphore.withPermit {
+                    runCatching {
+                        val sections = getTabOperatingSections(tabId = 9, page = 1, lang = lang, safeMode = false)
+                        if (sections.isEmpty()) {
+                            emptyList()
+                        } else {
+                            // Spread curated rows across scroll pages so page 1 loads fast and every row arrives
+                            val chunkSize = 5
+                            val startIdx = ((page - 1) * chunkSize) % sections.size
+                            val slice = (0 until minOf(chunkSize, sections.size)).map { off ->
+                                sections[(startIdx + off) % sections.size]
+                            }
+                            slice.flatMap { it.items }
+                                .filter { !AdultContentFilter.isBlockedKidsOrFamily(it) }
+                        }
+                    }.getOrDefault(emptyList())
+                }
+            }
+
             // 1. Trusted 100% 18+ platform: Vivamax (2 pages per scroll page, throttled)
             val vmxBasePage = ((page - 1) * 2) + 1
             val vmxJobs = (0..1).map { offset ->
@@ -843,6 +909,7 @@ class MovieBoxDirectClient {
             }
 
             val merged = mutableListOf<MediaItem>()
+            merged.addAll(midnightTabDef.await())
             vmxJobs.forEach { merged.addAll(it.await()) }
             merged.addAll(movieFilterDef.await())
             merged.addAll(seriesFilterDef.await())
@@ -1585,7 +1652,26 @@ class MovieBoxDirectClient {
             }
         }
 
-        val streams = allStreams.distinctBy { it.url }
+        val seenUrls = HashSet<String>()
+        val seenFileSignatures = HashSet<String>()
+        val streams = buildList {
+            for (opt in allStreams) {
+                if (!seenUrls.add(opt.url)) continue
+                val normSize = opt.sizeText.trim().lowercase()
+                val fileSig = if (normSize.isNotBlank()) {
+                    listOf(
+                        opt.quality.trim().lowercase(),
+                        opt.format.trim().uppercase(),
+                        opt.audioLanguage.trim().lowercase(),
+                        normSize
+                    ).joinToString("|")
+                } else {
+                    ""
+                }
+                if (fileSig.isNotBlank() && !seenFileSignatures.add(fileSig)) continue
+                add(opt)
+            }
+        }
         val captions = allCaptions.distinctBy { it.url }
         streams to captions
     }
@@ -1605,16 +1691,36 @@ class MovieBoxDirectClient {
         return CinePulseJsonParser.parseCaptions(body)
     }
 
-    suspend fun getRelated(subjectId: String, safeMode: Boolean = true): List<MediaItem> {
-        val (body, _) = mbRequest(
-            path = "/wefeed-h5api-bff/subject/detail-rec",
-            queryParams = mapOf(
-                "subjectId" to subjectId,
-                "page" to "1",
-                "perPage" to "18"
-            )
-        )
-        return CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox")
+    suspend fun getRelated(subjectId: String, safeMode: Boolean = true): List<MediaItem> = supervisorScope {
+        val detailRecDef = async {
+            runCatching {
+                val (body, _) = mbRequest(
+                    path = "/wefeed-h5api-bff/subject/detail-rec",
+                    queryParams = mapOf(
+                        "subjectId" to subjectId,
+                        "page" to "1",
+                        "perPage" to "24"
+                    )
+                )
+                CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox")
+            }.getOrDefault(emptyList())
+        }
+        val forYouDef = async {
+            runCatching {
+                val (body, _) = mbRequest(
+                    path = "/wefeed-h5api-bff/subject/recommend",
+                    queryParams = mapOf(
+                        "subjectId" to subjectId,
+                        "page" to "1",
+                        "perPage" to "12"
+                    )
+                )
+                CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox")
+            }.getOrDefault(emptyList())
+        }
+        val detailRec = detailRecDef.await()
+        val forYou = forYouDef.await()
+        (detailRec + forYou).deduplicateByCanonicalTitle()
     }
 
     suspend fun getStaffDetail(

@@ -362,7 +362,7 @@ fun PosterCard(
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
     val isLowRam = remember(context) { context.isLowRamHardware() }
     val isWideCard = cardWidth == null || isTvDevice
-    val effectiveCardWidth = if (isTvDevice && cardWidth != null) maxOf(cardWidth, 134.dp) else cardWidth
+    val effectiveCardWidth = if (isTvDevice && cardWidth != null) maxOf(cardWidth, 108.dp) else cardWidth
     val is4kBadge = remember(item.qualityBadge, item.title) {
         val q = item.qualityBadge.uppercase(Locale.US)
         q.contains("4K") || q.contains("2160") || q.contains("UHD") || q.contains("DS4K") ||
@@ -419,8 +419,8 @@ fun PosterCard(
                     primaryUrl = item.posterUrl,
                     fallbackUrl = item.backdropUrl,
                     title = item.title,
-                    targetWidthPx = if (isTvDevice) (if (isLowRam || CineNovaPerf.liteModeEnabled) 180 else 220) else (if (isLowRam || CineNovaPerf.liteModeEnabled) 200 else 300),
-                    targetHeightPx = if (isTvDevice) (if (isLowRam || CineNovaPerf.liteModeEnabled) 270 else 330) else (if (isLowRam || CineNovaPerf.liteModeEnabled) 300 else 440),
+                    targetWidthPx = if (isTvDevice) (if (isLowRam || CineNovaPerf.liteModeEnabled) 180 else 200) else (if (isLowRam || CineNovaPerf.liteModeEnabled) 200 else 300),
+                    targetHeightPx = if (isTvDevice) (if (isLowRam || CineNovaPerf.liteModeEnabled) 265 else 295) else (if (isLowRam || CineNovaPerf.liteModeEnabled) 300 else 440),
                     modifier = Modifier.fillMaxSize()
                 )
 

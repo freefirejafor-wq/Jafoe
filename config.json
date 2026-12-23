@@ -16,5 +16,9 @@
   "noticeActionUrl": "",
   "defaultSource": "",
   "supportUrl": "",
-  "supportLabel": "Join Community"
+  "supportLabel": "Join Community",
+  "autoPushEnabled": true,
+  "autoPushDailyCap": 5,
+  "autoPushIntervalMinutes": 180,
+  "autoPushFirstDelayMinutes": 10
 }
