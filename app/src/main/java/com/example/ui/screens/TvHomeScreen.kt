@@ -692,11 +692,22 @@ fun TvHomeScreen(
                                             contentPadding = PaddingValues(horizontal = 24.dp),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            itemsIndexed(sportsLeagues, key = { _, league -> "tv_league_$league" }) { _, league ->
+                                            itemsIndexed(sportsLeagues, key = { _, league -> "tv_league_$league" }) { lIdx, league ->
                                                 TvActionChip(
                                                     label = league,
                                                     selected = homeState.selectedSportsLeague == league,
-                                                    onClick = { onSelectSportsLeague(league) }
+                                                    onClick = { onSelectSportsLeague(league) },
+                                                    modifier = Modifier
+                                                        .then(
+                                                            if (lIdx == 0 && contentEntryFocusRequester != null) {
+                                                                Modifier.focusRequester(contentEntryFocusRequester)
+                                                            } else Modifier
+                                                        )
+                                                        .focusProperties {
+                                                            up = topBarFocusRequester
+                                                            if (lIdx == 0 && railFocusRequester != null) left = railFocusRequester
+                                                            if (sportsMatches.isNotEmpty()) down = firstRowFocusRequester
+                                                        }
                                                 )
                                             }
                                         }
@@ -711,24 +722,44 @@ fun TvHomeScreen(
                                     )
                                 }
                             } else {
+                                val hasLeagueChips = sportsLeagues.size > 1
                                 val rows = sportsMatches.chunked(2)
                                 itemsIndexed(
                                     rows,
                                     key = { idx, row -> "tv_sports_row_${idx}_${row.firstOrNull()?.id.orEmpty()}" },
                                     contentType = { _, _ -> "tv_sports_row" }
-                                ) { _, rowItems ->
+                                ) { rIdx, rowItems ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 24.dp, vertical = 8.dp),
                                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
-                                        rowItems.forEach { match ->
+                                        rowItems.forEachIndexed { cIdx, match ->
+                                            val itemFocusMod = when {
+                                                rIdx == 0 && cIdx == 0 -> Modifier
+                                                    .focusRequester(firstRowFocusRequester)
+                                                    .then(
+                                                        if (!hasLeagueChips && contentEntryFocusRequester != null) {
+                                                            Modifier.focusRequester(contentEntryFocusRequester)
+                                                        } else Modifier
+                                                    )
+                                                    .focusProperties {
+                                                        if (!hasLeagueChips) up = topBarFocusRequester
+                                                        if (railFocusRequester != null) left = railFocusRequester
+                                                    }
+                                                cIdx == 0 && railFocusRequester != null -> Modifier.focusProperties {
+                                                    left = railFocusRequester
+                                                }
+                                                else -> Modifier
+                                            }
                                             SportsMatchCard(
                                                 match = match,
                                                 onClick = { onSportsClick(match) },
                                                 cardWidth = null,
-                                                modifier = Modifier.weight(1f)
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .then(itemFocusMod)
                                             )
                                         }
                                         repeat(2 - rowItems.size) {
@@ -765,16 +796,33 @@ fun TvHomeScreen(
                                     rows,
                                     key = { idx, row -> "tv_up_row_${idx}_${row.firstOrNull()?.id.orEmpty()}" },
                                     contentType = { _, _ -> "tv_upcoming_row" }
-                                ) { _, rowItems ->
+                                ) { rIdx, rowItems ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 24.dp, vertical = 6.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        rowItems.forEach { item ->
+                                        rowItems.forEachIndexed { cIdx, item ->
                                             val docId = remember(item.id, item.title) {
                                                 sanitizeLocalDocId(item.id, item.title)
+                                            }
+                                            val upFocusMod = when {
+                                                rIdx == 0 && cIdx == 0 -> Modifier
+                                                    .focusRequester(firstRowFocusRequester)
+                                                    .then(
+                                                        if (contentEntryFocusRequester != null) {
+                                                            Modifier.focusRequester(contentEntryFocusRequester)
+                                                        } else Modifier
+                                                    )
+                                                    .focusProperties {
+                                                        up = topBarFocusRequester
+                                                        if (railFocusRequester != null) left = railFocusRequester
+                                                    }
+                                                cIdx == 0 && railFocusRequester != null -> Modifier.focusProperties {
+                                                    left = railFocusRequester
+                                                }
+                                                else -> Modifier
                                             }
                                             UpcomingReleaseCard(
                                                 item = item,
@@ -782,7 +830,9 @@ fun TvHomeScreen(
                                                 onToggleReminder = { onToggleReminder(item) },
                                                 onClick = { onOpenMedia(item) },
                                                 cardWidth = null,
-                                                modifier = Modifier.weight(1f)
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .then(upFocusMod)
                                             )
                                         }
                                         repeat(TvGridColumns - rowItems.size) {
@@ -847,6 +897,10 @@ fun TvHomeScreen(
                                 }
                                 else -> filteredTabItems
                             }
+                            val hasCatSubTabs = homeState.selectedTab == "Movies" ||
+                                homeState.selectedTab == "Series" ||
+                                homeState.selectedTab in TvBanglaSubTabs
+                            val hasCatGrid = !activeCategoryLoading && activeTabItems.isNotEmpty()
                             item(key = "tv_cat_header") {
                                 Column(
                                     modifier = Modifier
@@ -860,7 +914,9 @@ fun TvHomeScreen(
                                             onSelect = onSelectMovieSubTab,
                                             keyPrefix = "tv_movie_sub",
                                             upFocusRequester = topBarFocusRequester,
-                                            leftFocusRequester = railFocusRequester
+                                            leftFocusRequester = railFocusRequester,
+                                            entryFocusRequester = contentEntryFocusRequester,
+                                            downFocusRequester = if (hasCatGrid) firstRowFocusRequester else null
                                         )
                                         Spacer(modifier = Modifier.height(8.dp))
                                     } else if (homeState.selectedTab == "Series") {
@@ -870,7 +926,9 @@ fun TvHomeScreen(
                                             onSelect = onSelectSeriesSubTab,
                                             keyPrefix = "tv_series_sub",
                                             upFocusRequester = topBarFocusRequester,
-                                            leftFocusRequester = railFocusRequester
+                                            leftFocusRequester = railFocusRequester,
+                                            entryFocusRequester = contentEntryFocusRequester,
+                                            downFocusRequester = if (hasCatGrid) firstRowFocusRequester else null
                                         )
                                         Spacer(modifier = Modifier.height(8.dp))
                                     } else if (homeState.selectedTab in TvBanglaSubTabs) {
@@ -880,7 +938,9 @@ fun TvHomeScreen(
                                             onSelect = onSelectTab,
                                             keyPrefix = "tv_bangla_sub",
                                             upFocusRequester = topBarFocusRequester,
-                                            leftFocusRequester = railFocusRequester
+                                            leftFocusRequester = railFocusRequester,
+                                            entryFocusRequester = contentEntryFocusRequester,
+                                            downFocusRequester = if (hasCatGrid) firstRowFocusRequester else null
                                         )
                                         Spacer(modifier = Modifier.height(8.dp))
                                     }
@@ -935,12 +995,30 @@ fun TvHomeScreen(
                                         rows,
                                         key = { idx, row -> "tv_cat_${homeState.selectedTab}_${activeSubTabName}_${idx}_${row.firstOrNull()?.id.orEmpty()}" },
                                         contentType = { _, _ -> "tv_poster_grid_row" }
-                                    ) { _, rowItems ->
+                                    ) { rIdx, rowItems ->
+                                        val firstCardMod = when {
+                                            rIdx == 0 -> Modifier
+                                                .focusRequester(firstRowFocusRequester)
+                                                .then(
+                                                    if (!hasCatSubTabs && contentEntryFocusRequester != null) {
+                                                        Modifier.focusRequester(contentEntryFocusRequester)
+                                                    } else Modifier
+                                                )
+                                                .focusProperties {
+                                                    if (!hasCatSubTabs) up = topBarFocusRequester
+                                                    if (railFocusRequester != null) left = railFocusRequester
+                                                }
+                                            railFocusRequester != null -> Modifier.focusProperties {
+                                                left = railFocusRequester
+                                            }
+                                            else -> Modifier
+                                        }
                                         TvPosterGridRow(
                                             items = rowItems,
                                             columns = TvGridColumns,
                                             onOpenMedia = onOpenMedia,
-                                            onItemFocused = onFocusMedia
+                                            onItemFocused = onFocusMedia,
+                                            firstItemModifier = firstCardMod
                                         )
                                     }
                                     if (homeState.canLoadMoreHomeTab) {
@@ -1310,9 +1388,22 @@ fun TvHomeScreen(
         val hasHeroForDown = homeState.selectedTab == "All" &&
             homeState.feedState is UiState.Success &&
             (heroBanners.isNotEmpty() || history.isNotEmpty())
-        val hasFirstRowForDown = homeState.selectedTab == "All" &&
-            homeState.feedState is UiState.Success &&
-            (history.isNotEmpty() || ultraHd4kItems.isNotEmpty() || newReleases.isNotEmpty())
+        val hasCategoryContentEntry = homeState.feedState is UiState.Success && when (homeState.selectedTab) {
+            "All" -> false
+            "Movies", "Series" -> true
+            in TvBanglaSubTabs -> true
+            "Live Sports" -> sportsLeagues.size > 1 || sportsMatches.isNotEmpty()
+            "Upcoming" -> tvUpcomingItems.isNotEmpty()
+            "4K" -> !homeState.isCategoryLoading && (homeState.filteredItems.isNotEmpty() || ultraHd4kItems.isNotEmpty())
+            else -> !homeState.isCategoryLoading && filteredTabItems.isNotEmpty()
+        }
+        val hasFirstRowForDown = homeState.feedState is UiState.Success && (
+            (homeState.selectedTab == "All" && (history.isNotEmpty() || ultraHd4kItems.isNotEmpty() || newReleases.isNotEmpty())) ||
+                (homeState.selectedTab == "Upcoming" && tvUpcomingItems.isNotEmpty()) ||
+                (homeState.selectedTab == "Live Sports" && sportsLeagues.size <= 1 && sportsMatches.isNotEmpty()) ||
+                (homeState.selectedTab in setOf("4K", "Anime", "Dramas", "18+") && (filteredTabItems.isNotEmpty() || (homeState.selectedTab == "4K" && ultraHd4kItems.isNotEmpty())))
+            )
+        val hasEntryTargetInBody = hasHeroForDown || hasCategoryContentEntry
 
         // Clean Cinedor-style TV Home: all categories live in the left TvNavRail — NO crowded top bar!
         // Minimal floating top-right Server pill + quick Search shortcut (so Search is reachable on both sides).
@@ -1332,7 +1423,7 @@ fun TvHomeScreen(
                 modifier = Modifier
                     .focusRequester(topBarFocusRequester)
                     .then(
-                        if (!hasHeroForDown && contentEntryFocusRequester != null) {
+                        if (!hasEntryTargetInBody && contentEntryFocusRequester != null) {
                             Modifier.focusRequester(contentEntryFocusRequester)
                         } else {
                             Modifier
@@ -1341,6 +1432,8 @@ fun TvHomeScreen(
                     .focusProperties {
                         if (hasHeroForDown) {
                             down = heroPlayFocusRequester
+                        } else if (hasCategoryContentEntry && contentEntryFocusRequester != null) {
+                            down = contentEntryFocusRequester
                         } else if (hasFirstRowForDown) {
                             down = firstRowFocusRequester
                         }
@@ -1358,6 +1451,8 @@ fun TvHomeScreen(
                     .focusProperties {
                         if (hasHeroForDown) {
                             down = heroPlayFocusRequester
+                        } else if (hasCategoryContentEntry && contentEntryFocusRequester != null) {
+                            down = contentEntryFocusRequester
                         } else if (hasFirstRowForDown) {
                             down = firstRowFocusRequester
                         }
@@ -2537,7 +2632,9 @@ private fun TvSubTabRow(
     onSelect: (String) -> Unit,
     keyPrefix: String,
     upFocusRequester: FocusRequester? = null,
-    leftFocusRequester: FocusRequester? = null
+    leftFocusRequester: FocusRequester? = null,
+    entryFocusRequester: FocusRequester? = null,
+    downFocusRequester: FocusRequester? = null
 ) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 24.dp),
@@ -2553,10 +2650,19 @@ private fun TvSubTabRow(
                 label = tab,
                 selected = selected == tab,
                 onClick = { onSelect(tab) },
-                modifier = Modifier.focusProperties {
-                    if (upFocusRequester != null) up = upFocusRequester
-                    if (idx == 0 && leftFocusRequester != null) left = leftFocusRequester
-                }
+                modifier = Modifier
+                    .then(
+                        if (idx == 0 && entryFocusRequester != null) {
+                            Modifier.focusRequester(entryFocusRequester)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .focusProperties {
+                        if (upFocusRequester != null) up = upFocusRequester
+                        if (idx == 0 && leftFocusRequester != null) left = leftFocusRequester
+                        if (downFocusRequester != null) down = downFocusRequester
+                    }
             )
         }
     }
@@ -2567,7 +2673,8 @@ private fun TvPosterGridRow(
     items: List<MediaItem>,
     columns: Int,
     onOpenMedia: (MediaItem) -> Unit,
-    onItemFocused: ((MediaItem) -> Unit)? = null
+    onItemFocused: ((MediaItem) -> Unit)? = null,
+    firstItemModifier: Modifier = Modifier
 ) {
     Row(
         modifier = Modifier
@@ -2575,13 +2682,15 @@ private fun TvPosterGridRow(
             .padding(horizontal = 24.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items.forEach { media ->
+        items.forEachIndexed { idx, media ->
             PosterCard(
                 item = media,
                 onClick = { onOpenMedia(media) },
                 cardWidth = null,
                 onFocused = { onItemFocused?.invoke(media) },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .then(if (idx == 0) firstItemModifier else Modifier)
             )
         }
         repeat(columns - items.size) {
