@@ -241,7 +241,7 @@ jobs:
           META_LINES=""
           [ "${BUILT_MOBILE:-false}" = "true" ] && META_LINES="${META_LINES}mobileVersionCode=${APP_VERSION_CODE}\n"
           [ "${BUILT_TV:-false}" = "true" ] && META_LINES="${META_LINES}tvVersionCode=${APP_VERSION_CODE}\n"
-          CHANGELOG=$(printf "• Grouped downloaded series episodes in order (S01 E01, E02, E03...)\n• Offline Next Episode & auto-play countdown for downloaded episodes\n• Watch progress %% and Watched status on each downloaded episode\n• Faster MovieBox quality mirror failover (empty response & BD IP retry)\n• Improved What's New changelog box inside the update dialog\n• TV Home: OTT Platforms moved higher, Search shortcut added top-right, smoother scrolling & 4K audio fixes\n• TV Continue Watching: Remove & Remove All options added")
+          CHANGELOG=$(printf "• Restored MovieBox 1080p & DASH playback (x-fetc-url handshake fix)\n• Grouped downloaded series episodes in order (S01 E01, E02, E03...)\n• Offline Next Episode & auto-play countdown for downloaded episodes\n• Watch progress %% and Watched status on each downloaded episode\n• Improved What's New changelog box inside the update dialog\n• TV Home: OTT Platforms moved higher, Search shortcut added top-right, smoother scrolling & 4K audio fixes\n• TV Continue Watching: Remove & Remove All options added")
           NOTES=$(printf "CineNova v%s — Separate Mobile & Android TV APKs.\n\nWhat's New:\n%s\n\n• Phone & Tablet: CineNova-Mobile-release.apk\n• Android TV / Box: CineNova-TV-release.apk\n\nInstall directly inside CineNova to update without losing watchlist, watch history, or downloads.\n\n%b" "$CLEAN_VER" "$CHANGELOG" "$META_LINES")
           export RELEASE_CHANGELOG="$CHANGELOG"
 

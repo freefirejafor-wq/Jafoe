@@ -42,12 +42,22 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.GZIPInputStream
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 
 /**
  * Direct MovieBox + Sports API engine with sticky fastest-host selection, 4-host failover,
@@ -448,6 +458,9 @@ class MovieBoxDirectClient {
                                 // Do NOT abort failover on a single mirror's 403 PLAY_V2_REQUIRED or 404 TARGET_NOT_FOUND —
                                 // movieboxhd.net / moviebox01.com / themoviebox.xyz still serve HTTP 200 with 1080p & full seasons!
                                 lastError = IOException("Host $host returned HTTP ${res.code}")
+                                if (path.contains("/subject/play")) {
+                                    Log.w(TAG, "PLAY fail on $host HTTP=${res.code} body=${body.take(180)}")
+                                }
                             }
                             return@use
                         }
@@ -458,8 +471,21 @@ class MovieBoxDirectClient {
                             if (!sports && customHosts == null) preferredHostIndex = hostIdx
                             hit = body to latency
                         } else if (validPayload) {
+                            if (path.contains("/subject/play")) {
+                                val d = parsed?.optJSONObject("data")
+                                Log.w(
+                                    TAG,
+                                    "PLAY empty on $host code=${parsed?.optInt("code", -1)} " +
+                                        "msg=${parsed?.optString("message").orEmpty().take(80)} " +
+                                        "hasRes=${d?.optBoolean("hasResource", false)} " +
+                                        "keys=${d?.keys()?.asSequence()?.toList()?.take(10)}"
+                                )
+                            }
                             lastError = IOException("Host $host returned empty payload for $path")
                         } else {
+                            if (path.contains("/subject/play")) {
+                                Log.w(TAG, "PLAY unexpected on $host body=${body.take(180)}")
+                            }
                             lastError = IOException("Host $host returned unexpected payload")
                         }
                     }
@@ -1558,6 +1584,174 @@ class MovieBoxDirectClient {
         )
     }
 
+    /**
+     * Fetches `/wefeed-h5api-bff/subject/play` over raw HTTP/1.1 TLS so we can emit the exact
+     * non-ASCII Latin-1 byte `0xA0` in `x-fetc-url: h5sec\xA0`. OkHttp encodes non-ASCII header
+     * values as UTF-8 (`0xC2 0xA0`), which MovieBox rejects with HTTP 403 `invalid request`.
+     */
+    private suspend fun fetchPlayWithH5Sec(
+        subjectId: String,
+        detailPath: String,
+        se: Int,
+        ep: Int,
+        lang: String,
+        includeStreamSignType: Boolean,
+        forceBdGeo: Boolean,
+        acceptPayload: (JSONObject) -> Boolean
+    ): String? = withContext(Dispatchers.IO) {
+        val encodedPath = runCatching { URLEncoder.encode(detailPath, "UTF-8") }.getOrDefault(detailPath)
+        val query = buildString {
+            append("subjectId=").append(URLEncoder.encode(subjectId, "UTF-8"))
+            append("&se=").append(se)
+            append("&ep=").append(ep)
+            append("&detailPath=").append(encodedPath)
+            if (includeStreamSignType) append("&streamSignType=1")
+        }
+        val pathWithQuery = "/wefeed-h5api-bff/subject/play?$query"
+        // Verified live: movieboxhd.net / moviebox01.com / themoviebox.xyz return HTTP 200 with 1080p + DASH;
+        // h5-api.aoneroom.com and movie-box.co currently return 403 PLAY_V2_REQUIRED on /subject/play.
+        val playHosts = listOf(
+            "movieboxhd.net",
+            "moviebox01.com",
+            "themoviebox.xyz",
+            "h5-api.aoneroom.com",
+            "movie-box.co"
+        )
+        val (clientTz, clientGeoIp) = if (forceBdGeo) {
+            "Asia/Dhaka" to randomBdIp()
+        } else {
+            resolveClientGeo()
+        }
+        val bearer = sessionBearerToken
+        val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+        val hostnameVerifier = HttpsURLConnection.getDefaultHostnameVerifier()
+
+        for (host in playHosts) {
+            try {
+                val addr = runCatching { CineNovaNetworkEngine.dohDns.lookup(host).firstOrNull() }.getOrNull()
+                    ?: InetAddress.getByName(host)
+                Socket().use { raw ->
+                    raw.connect(InetSocketAddress(addr, 443), 4_500)
+                    raw.soTimeout = 7_000
+                    (factory.createSocket(raw, host, 443, true) as SSLSocket).use { ssl ->
+                        val params = ssl.sslParameters
+                        params.serverNames = listOf(SNIHostName(host))
+                        ssl.sslParameters = params
+                        ssl.startHandshake()
+                        if (!hostnameVerifier.verify(host, ssl.session)) {
+                            throw IOException("TLS hostname mismatch for $host")
+                        }
+                        val headerText = buildString {
+                            append("GET ").append(pathWithQuery).append(" HTTP/1.1\r\n")
+                            append("Host: ").append(host).append("\r\n")
+                            append("User-Agent: ").append(CHROME_USER_AGENT).append("\r\n")
+                            append("Accept: application/json\r\n")
+                            append("Accept-Encoding: identity\r\n")
+                            append("Referer: https://").append(host).append("/movies/").append(detailPath).append("?id=").append(subjectId).append("\r\n")
+                            append("Origin: https://").append(host).append("\r\n")
+                            append("X-Client-Info: {\"timezone\":\"").append(clientTz).append("\"}\r\n")
+                            append("X-Vip-Restrict: 0\r\n")
+                            append("X-No-High-Risk-Restrict: 1\r\n")
+                            append("X-Request-Lang: ").append(lang.ifBlank { "en" }).append("\r\n")
+                            if (bearer.isNotBlank()) {
+                                append("Authorization: Bearer ").append(bearer).append("\r\n")
+                            } else {
+                                append("X-Client-Token: ").append(generateClientToken()).append("\r\n")
+                            }
+                            if (forceBdGeo && clientGeoIp != null) {
+                                append("X-Forwarded-For: ").append(clientGeoIp).append("\r\n")
+                                append("X-Real-IP: ").append(clientGeoIp).append("\r\n")
+                            }
+                            append("Connection: close\r\n")
+                        }
+                        val out = ssl.outputStream
+                        out.write(headerText.toByteArray(Charsets.ISO_8859_1))
+                        out.write("x-fetc-url: h5sec".toByteArray(Charsets.ISO_8859_1))
+                        out.write(byteArrayOf(0xA0.toByte()))
+                        out.write("\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
+                        out.flush()
+
+                        val responseBytes = ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        val input = ssl.inputStream
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            responseBytes.write(buf, 0, n)
+                            if (responseBytes.size() > 2 * 1024 * 1024) break
+                        }
+                        val all = responseBytes.toByteArray()
+                        val sepIdx = findHeaderBodySeparator(all)
+                        if (sepIdx < 0) continue
+                        val headStr = String(all, 0, sepIdx, Charsets.ISO_8859_1)
+                        val statusLine = headStr.substringBefore("\r\n")
+                        val statusCode = Regex("""HTTP/\d\.\d\s+(\d{3})""").find(statusLine)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                        var bodyBytes = all.copyOfRange(sepIdx + 4, all.size)
+                        val headLower = headStr.lowercase()
+                        if (headLower.contains("transfer-encoding: chunked")) {
+                            bodyBytes = decodeChunkedHttpBody(bodyBytes)
+                        }
+                        if (headLower.contains("content-encoding: gzip") && bodyBytes.isNotEmpty()) {
+                            bodyBytes = runCatching {
+                                GZIPInputStream(ByteArrayInputStream(bodyBytes)).use { it.readBytes() }
+                            }.getOrDefault(bodyBytes)
+                        }
+                        val body = String(bodyBytes, Charsets.UTF_8)
+                        if (statusCode != 200 || body.isBlank()) {
+                            Log.w(TAG, "PLAY h5sec fail on $host HTTP=$statusCode body=${body.take(160)}")
+                            continue
+                        }
+                        val parsed = runCatching { JSONObject(body) }.getOrNull() ?: continue
+                        val validPayload = parsed.optInt("code", -1) == 0 || parsed.has("data")
+                        if (validPayload && acceptPayload(parsed)) {
+                            return@withContext body
+                        }
+                        Log.w(TAG, "PLAY h5sec empty on $host code=${parsed.optInt("code", -1)} msg=${parsed.optString("message").take(80)}")
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "PLAY h5sec error on $host: ${e.message}")
+            }
+        }
+        null
+    }
+
+    private fun findHeaderBodySeparator(bytes: ByteArray): Int {
+        for (i in 0..bytes.size - 4) {
+            if (bytes[i] == 13.toByte() &&
+                bytes[i + 1] == 10.toByte() &&
+                bytes[i + 2] == 13.toByte() &&
+                bytes[i + 3] == 10.toByte()
+            ) return i
+        }
+        return -1
+    }
+
+    private fun decodeChunkedHttpBody(data: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        var i = 0
+        while (i < data.size) {
+            var lineEnd = -1
+            for (k in i..data.size - 2) {
+                if (data[k] == 13.toByte() && data[k + 1] == 10.toByte()) {
+                    lineEnd = k
+                    break
+                }
+            }
+            if (lineEnd < 0) break
+            val sizeToken = String(data, i, lineEnd - i, Charsets.ISO_8859_1)
+                .substringBefore(';')
+                .trim()
+            val chunkSize = sizeToken.toIntOrNull(16) ?: break
+            if (chunkSize <= 0) break
+            val start = lineEnd + 2
+            val end = (start + chunkSize).coerceAtMost(data.size)
+            out.write(data, start, end - start)
+            i = end + 2
+        }
+        return out.toByteArray()
+    }
+
     suspend fun getStreams(
         subjectId: String,
         detailPath: String,
@@ -1582,20 +1776,21 @@ class MovieBoxDirectClient {
             }
         }
 
-        // Query /subject/play (skipped automatically once PLAY_V2_REQUIRED is detected) & /subject/download in parallel
-        // CRITICAL: useRealIp = true avoids MovieBox's shared-IP HTTP 400 LIMIT_EXCEED ("Too many downloads")
-        // which previously forced every MovieBox title to fall back to the 5-minute Official Trailer!
+        // Verified live: /wefeed-h5api-bff/subject/play now requires header `x-fetc-url: h5sec` + exact raw
+        // Latin-1 byte 0xA0 (NOT trimmed, NOT 0x20, NOT UTF-8 0xC2 0xA0) to return 1080p + DASH streams.
         val playDeferred = if (!playV2Required) {
             async {
                 runCatching {
-                    val (body, _) = mbRequest(
-                        path = "/wefeed-h5api-bff/subject/play",
-                        queryParams = queryParams,
+                    val body = fetchPlayWithH5Sec(
+                        subjectId = subjectId,
+                        detailPath = cleanPath,
+                        se = se,
+                        ep = ep,
                         lang = lang,
-                        referer = detailReferer,
-                        useRealIp = true,
+                        includeStreamSignType = true,
+                        forceBdGeo = false,
                         acceptPayload = hasAnyStreamPayload
-                    )
+                    ) ?: return@runCatching null
                     val (raw, caps) = CinePulseJsonParser.parseStreams(body)
                     attachPlaybackHeaders(raw, subjectId, cleanPath, DEFAULT_REFERER) to caps
                 }.getOrNull()
@@ -1625,28 +1820,25 @@ class MovieBoxDirectClient {
         val allStreams = mutableListOf<StreamOption>()
         val allCaptions = mutableListOf<CaptionTrack>()
 
-        // Return fast when /subject/play already returns >=1080p; if it only returned low-res (360p/480p/720p),
-        // wait up to 2.4s for /subject/download so HD/Full HD Fast CDN dub streams aren't discarded!
         val playRes = playDeferred?.await()
         if (playRes != null) {
             allStreams.addAll(playRes.first)
             allCaptions.addAll(playRes.second)
         }
-        // Retry /subject/play with a fresh rotating BD IP (and without streamSignType if needed)
-        // when the initial real-IP call failed (e.g. 400 LIMIT_EXCEED / 403 PLAY_V2_REQUIRED) or returned empty.
-        // Without this, users only saw /subject/download "Fast CDN" prints (often missing 1080p/360p/DASH/HLS!).
+        // Retry /subject/play with rotating BD IP if real IP was rate-limited or empty
         if (allStreams.isEmpty()) {
-            val playRetryRotated = withTimeoutOrNull(3_000L) {
+            val playRetryRotated = withTimeoutOrNull(5_000L) {
                 runCatching {
-                    val (body, _) = mbRequest(
-                        path = "/wefeed-h5api-bff/subject/play",
-                        queryParams = queryParams,
+                    val body = fetchPlayWithH5Sec(
+                        subjectId = subjectId,
+                        detailPath = cleanPath,
+                        se = se,
+                        ep = ep,
                         lang = lang,
-                        referer = detailReferer,
-                        useRealIp = false,
+                        includeStreamSignType = true,
                         forceBdGeo = true,
                         acceptPayload = hasAnyStreamPayload
-                    )
+                    ) ?: return@runCatching null
                     val (raw, caps) = CinePulseJsonParser.parseStreams(body)
                     attachPlaybackHeaders(raw, subjectId, cleanPath, DEFAULT_REFERER) to caps
                 }.getOrNull()
@@ -1657,17 +1849,18 @@ class MovieBoxDirectClient {
             }
         }
         if (allStreams.isEmpty()) {
-            val playRetryNoSignType = withTimeoutOrNull(2_400L) {
+            val playRetryNoSignType = withTimeoutOrNull(4_000L) {
                 runCatching {
-                    val (body, _) = mbRequest(
-                        path = "/wefeed-h5api-bff/subject/play",
-                        queryParams = queryParams - "streamSignType",
+                    val body = fetchPlayWithH5Sec(
+                        subjectId = subjectId,
+                        detailPath = cleanPath,
+                        se = se,
+                        ep = ep,
                         lang = lang,
-                        referer = detailReferer,
-                        useRealIp = false,
+                        includeStreamSignType = false,
                         forceBdGeo = true,
                         acceptPayload = hasAnyStreamPayload
-                    )
+                    ) ?: return@runCatching null
                     val (raw, caps) = CinePulseJsonParser.parseStreams(body)
                     attachPlaybackHeaders(raw, subjectId, cleanPath, DEFAULT_REFERER) to caps
                 }.getOrNull()
