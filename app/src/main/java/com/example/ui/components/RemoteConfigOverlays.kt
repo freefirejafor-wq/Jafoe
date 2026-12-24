@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -514,17 +515,75 @@ fun RemoteUpdateDialog(
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                Text(
-                    text = config.updateMessage,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp
-                    ),
-                    color = Color(0xFFB8C6DE),
-                    textAlign = TextAlign.Center
-                )
+                // Structured "What's New" changelog box
+                val changelogLines = remember(config.updateMessage) {
+                    config.updateMessage
+                        .lines()
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .map { line ->
+                            line.replace(Regex("""^(?:[-*•]+|\d+[.)])\s*"""), "").trim()
+                        }
+                        .filter { it.isNotBlank() }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF091224).copy(alpha = 0.78f))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .heightIn(max = 170.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "WHAT'S NEW",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 10.sp,
+                            letterSpacing = 1.1.sp
+                        ),
+                        color = ElectricCyan
+                    )
+                    if (changelogLines.size <= 1) {
+                        Text(
+                            text = changelogLines.firstOrNull() ?: config.updateMessage,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 12.8.sp,
+                                lineHeight = 18.sp
+                            ),
+                            color = Color(0xFFD2DDF0)
+                        )
+                    } else {
+                        changelogLines.forEach { bullet ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 6.dp)
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(ElectricCyan)
+                                )
+                                Text(
+                                    text = bullet,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 17.5.sp
+                                    ),
+                                    color = Color(0xFFD2DDF0),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
 
                 if (isDownloading) {
                     Spacer(modifier = Modifier.height(18.dp))

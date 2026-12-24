@@ -35,10 +35,34 @@ data class ResumeAudioHint(
     val dubDetailPath: String = ""
 )
 
+data class EpisodeWatchProgress(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val updatedAtMillis: Long = 0L
+) {
+    val progressFraction: Float
+        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+
+    val progressPercent: Int
+        get() = (progressFraction * 100f).toInt().coerceIn(0, 100)
+
+    val isWatched: Boolean
+        get() = durationMs > 60_000L && positionMs >= (durationMs * 95L) / 100L
+}
+
+fun buildEpisodeProgressKey(contentId: String, title: String, season: Int, episode: Int): String {
+    val base = sanitizeLocalDocId(contentId, title).lowercase()
+    return "${base}|s${season.coerceAtLeast(0)}|e${episode.coerceAtLeast(0)}"
+}
+
 class UserPreferencesRepository(context: Context) {
     private val dataStore = context.applicationContext.cinePulseDataStore
     private val resumeHintsPrefs = context.applicationContext.getSharedPreferences(
         "cinepulse_resume_audio_hints",
+        Context.MODE_PRIVATE
+    )
+    private val episodeProgressPrefs = context.applicationContext.getSharedPreferences(
+        "cinepulse_episode_progress",
         Context.MODE_PRIVATE
     )
 
@@ -190,5 +214,36 @@ class UserPreferencesRepository(context: Context) {
             dubSubjectId = parts.getOrNull(2).orEmpty(),
             dubDetailPath = parts.getOrNull(3).orEmpty()
         )
+    }
+
+    fun saveEpisodeProgress(
+        contentId: String,
+        title: String,
+        season: Int,
+        episode: Int,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        if (durationMs <= 0L) return
+        val key = buildEpisodeProgressKey(contentId, title, season, episode)
+        val now = System.currentTimeMillis()
+        episodeProgressPrefs.edit()
+            .putString(key, "${positionMs.coerceAtLeast(0L)}|${durationMs}|$now")
+            .apply()
+    }
+
+    fun getAllEpisodeProgress(): Map<String, EpisodeWatchProgress> {
+        val out = LinkedHashMap<String, EpisodeWatchProgress>()
+        episodeProgressPrefs.all.forEach { (k, v) ->
+            val raw = v as? String ?: return@forEach
+            val parts = raw.split("|")
+            val pos = parts.getOrNull(0)?.toLongOrNull() ?: return@forEach
+            val dur = parts.getOrNull(1)?.toLongOrNull() ?: return@forEach
+            val ts = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+            if (dur > 0L) {
+                out[k] = EpisodeWatchProgress(pos, dur, ts)
+            }
+        }
+        return out
     }
 }

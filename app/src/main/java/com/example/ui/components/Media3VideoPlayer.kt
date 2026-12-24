@@ -102,6 +102,8 @@ import java.io.File
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
@@ -1074,24 +1076,30 @@ fun CinePulseVideoPlayer(
                     .setTargetBufferBytes(28 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
+            } else if (is4kStream && isTvDevice) {
+                // TV 4K balanced profile: prevents 160MB RAM spikes / GC pauses on 1.5-2GB Android TV boxes
+                // while keeping smooth playback ahead without audio/video stutter.
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        /* minBufferMs = */ if (isLowRamDevice) 15_000 else 20_000,
+                        /* maxBufferMs = */ if (isLowRamDevice) 30_000 else 42_000,
+                        /* bufferForPlaybackMs = */ 1_500,
+                        /* bufferForPlaybackAfterRebufferMs = */ 3_500
+                    )
+                    .setBackBuffer(if (isLowRamDevice) 6_000 else 10_000, true)
+                    .setTargetBufferBytes((if (isLowRamDevice) 48 else 80) * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .build()
             } else if (is4kStream) {
-                // Smooth 4K anti-stall profile: buffer ahead generously in RAM so Wi-Fi dips never pause playback.
+                // Mobile 4K anti-stall profile (unchanged).
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
                         /* minBufferMs = */ if (isLowRamDevice) 24_000 else 35_000,
                         /* maxBufferMs = */ if (isLowRamDevice) 50_000 else 90_000,
-                        /* bufferForPlaybackMs = */ if (isTvDevice) 1_800 else 2_000,
-                        /* bufferForPlaybackAfterRebufferMs = */ if (isTvDevice) 4_500 else 5_000
+                        /* bufferForPlaybackMs = */ 2_000,
+                        /* bufferForPlaybackAfterRebufferMs = */ 5_000
                     )
-                    .setBackBuffer(
-                        when {
-                            isLowRamDevice && isTvDevice -> 10_000
-                            isLowRamDevice -> 8_000
-                            isTvDevice -> 22_000
-                            else -> 16_000
-                        },
-                        true
-                    )
+                    .setBackBuffer(if (isLowRamDevice) 8_000 else 16_000, true)
                     .setTargetBufferBytes((if (isLowRamDevice) 72 else 160) * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(!isLowRamDevice)
                     .build()
@@ -1119,7 +1127,9 @@ fun CinePulseVideoPlayer(
                     .build()
             }
 
-            // Hardware-first video codec selector + FFmpeg extension renderer for AC-3 / E-AC-3 / DTS / TrueHD audio
+            // Hardware-first video codec selector; on Android TV 4K/MKV streams prefer reliable software PCM
+            // audio decoders to avoid distorted/choppy OEM TV hardware AC-3/E-AC-3 audio.
+            val useTvSafeAudioDecoder = preferSoftwareAudioDecoder || (isTvDevice && (is4kStream || isMkvOrLargeDirect))
             val hwPreferredSelector = MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
                 val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(
                     mimeType,
@@ -1132,21 +1142,35 @@ fun CinePulseVideoPlayer(
                     val isSw = codec.softwareOnly ||
                         name.startsWith("omx.google.") ||
                         name.startsWith("c2.android.")
-                    if (isAudio && preferSoftwareAudioDecoder) {
+                    if (isAudio && useTvSafeAudioDecoder) {
                         if (isSw) 2 else 1
                     } else {
                         if (codec.hardwareAccelerated && !isSw) 2 else if (!isSw) 1 else 0
                     }
                 }
             }
-            // Default to platform MediaCodec to avoid native FFmpeg JNI/ABI crashes on HLS/Anime streams.
-            // Enable FFmpeg extension only on fallback retry (preferSoftwareAudioDecoder = true).
-            val extensionMode = if (preferSoftwareAudioDecoder) {
+            // Enable FFmpeg extension on fallback OR safely on Android TV 4K/MKV progressive streams
+            // (after checking native library availability so HLS/Anime/x86 devices never crash).
+            val tvFfmpegReady = isTvDevice && (is4kStream || isMkvOrLargeDirect) && isProgressiveRemote && isBundledFfmpegAudioAvailable()
+            val extensionMode = if (preferSoftwareAudioDecoder || tvFfmpegReady) {
                 DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
             } else {
                 DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
             }
-            val renderersFactory = DefaultRenderersFactory(context)
+            val renderersFactory = object : DefaultRenderersFactory(context) {
+                override fun buildAudioSink(
+                    context: Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean
+                ): AudioSink {
+                    // On Android TV, disable float output so 4K multi-channel downmix stays clean 16-bit PCM.
+                    val useFloat = if (isTvDevice) false else enableFloatOutput
+                    return DefaultAudioSink.Builder(context)
+                        .setEnableFloatOutput(useFloat)
+                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                        .build()
+                }
+            }
                 .setExtensionRendererMode(extensionMode)
                 .setEnableDecoderFallback(true)
                 .setAllowedVideoJoiningTimeMs(5_000L)
@@ -1183,8 +1207,20 @@ fun CinePulseVideoPlayer(
                         .setMaxVideoBitrate(Int.MAX_VALUE)
                         .setForceHighestSupportedBitrate(false)
                         .setAllowVideoMixedMimeTypeAdaptiveness(true)
-                        .setAllowAudioMixedMimeTypeAdaptiveness(true)
+                        .setAllowAudioMixedMimeTypeAdaptiveness(!isTvDevice)
                         .setExceedRendererCapabilitiesIfNecessary(false)
+                        .apply {
+                            if (isTvDevice) {
+                                // Prefer clean stereo-compatible AAC/MP3 before AC-3/E-AC-3 when multiple tracks exist on TV.
+                                setPreferredAudioMimeTypes(
+                                    MimeTypes.AUDIO_AAC,
+                                    MimeTypes.AUDIO_MPEG,
+                                    MimeTypes.AUDIO_AC3,
+                                    MimeTypes.AUDIO_E_AC3,
+                                    MimeTypes.AUDIO_OPUS
+                                )
+                            }
+                        }
                 )
             }
 
@@ -1204,8 +1240,9 @@ fun CinePulseVideoPlayer(
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .apply {
-                    if (isTvDevice && is4kStream) {
-                        setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
+                    if (isTvDevice) {
+                        // Avoid HDMI frame-rate re-sync pauses/audio glitches during 4K startup on TVs.
+                        setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
                     }
                 }
                 .build()
@@ -3235,3 +3272,18 @@ private fun YouTubeEmbedPlayerView(
         modifier = modifier
     )
 }
+
+@Volatile
+private var cachedFfmpegAudioAvailable: Boolean? = null
+
+private fun isBundledFfmpegAudioAvailable(): Boolean {
+    cachedFfmpegAudioAvailable?.let { return it }
+    val available = runCatching {
+        val cls = Class.forName("org.jellyfin.media3.decoder.ffmpeg.FfmpegLibrary")
+        val method = cls.getMethod("isAvailable")
+        method.invoke(null) as? Boolean ?: false
+    }.getOrDefault(false)
+    cachedFfmpegAudioAvailable = available
+    return available
+}
+

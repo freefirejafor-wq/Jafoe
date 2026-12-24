@@ -25,10 +25,12 @@ import com.example.data.model.CategoryChip
 import com.example.data.model.ContentLanguage
 import com.example.data.model.ContentSource
 import com.example.data.model.DubOption
+import com.example.data.model.EpisodeInfo
 import com.example.data.model.FilterOptions
 import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaDetail
 import com.example.data.model.MediaItem
+import com.example.data.model.SeasonInfo
 import com.example.data.model.SportsMatch
 import com.example.data.model.StaffDetail
 import com.example.data.model.StreamOption
@@ -99,6 +101,9 @@ class CinePulseViewModel(
             emit(UiState.Error(error.message ?: "Failed to load history"))
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, UiState.Loading)
+
+    private val _episodeProgress = MutableStateFlow(preferencesRepository.getAllEpisodeProgress())
+    val episodeProgress: StateFlow<Map<String, com.example.data.local.EpisodeWatchProgress>> = _episodeProgress.asStateFlow()
 
     val remindersState: StateFlow<UiState<List<UpcomingReminder>>> = libraryRepository.observeReminders()
         .map<List<UpcomingReminder>, UiState<List<UpcomingReminder>>> { UiState.Success(it) }
@@ -2174,7 +2179,7 @@ class CinePulseViewModel(
                     val orderedEmbedded = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(detail.captions)
                     val isAnimeTitle = detail.item.mediaType == MediaCategoryType.ANIME ||
                         detail.item.genres.any { it.equals("anime", ignoreCase = true) }
-                    val initialAutoCap = if (!userDisabledCaptionForSession) {
+                    val initialAutoCap = if (!userDisabledCaptionForSession && !isTvDevice) {
                         orderedEmbedded.firstOrNull { BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(it) }
                             ?: if (isAnimeTitle) orderedEmbedded.firstOrNull { BanglaSubtitleEngine.isEnglishTrack(it) } else null
                     } else {
@@ -2190,7 +2195,7 @@ class CinePulseViewModel(
                             streamError = null
                         )
                     }
-                    if (!userDisabledCaptionForSession) {
+                    if (!userDisabledCaptionForSession && !isTvDevice) {
                         startBanglaCaptionResolution(
                             item = detail.item,
                             season = effectiveSeason,
@@ -2287,7 +2292,23 @@ class CinePulseViewModel(
     }
 
     fun selectEpisode(season: Int, episode: Int) {
-        val item = _detailState.value.selectedItem ?: return
+        val current = _detailState.value
+        val item = current.selectedItem ?: return
+        // If playing offline downloads, switch straight to the downloaded episode without touching the network!
+        if (current.selectedStream?.format.equals("OFFLINE", ignoreCase = true)) {
+            val targetKey = item.title.trim().lowercase()
+            val offlineMatch = downloadsState.value.firstOrNull { dl ->
+                dl.status == DownloadStatus.COMPLETED &&
+                    File(dl.localFilePath).exists() &&
+                    (dl.contentId == item.id || dl.title.trim().lowercase() == targetKey) &&
+                    dl.season == season &&
+                    dl.episode == episode
+            }
+            if (offlineMatch != null) {
+                openOfflineDownload(offlineMatch)
+                return
+            }
+        }
         captionResolveJob?.cancel()
         val historyMatch = (historyState.value as? UiState.Success)?.data?.firstOrNull {
             (it.id == sanitizeLocalDocId(item.id, item.title) || it.contentId == item.id) &&
@@ -2406,7 +2427,7 @@ class CinePulseViewModel(
                 val orderedCaptions = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(captions)
                 val isAnimeTitle = item.mediaType == MediaCategoryType.ANIME ||
                     item.genres.any { it.equals("anime", ignoreCase = true) }
-                val initialAutoCap = if (!userDisabledCaptionForSession) {
+                val initialAutoCap = if (!userDisabledCaptionForSession && !isTvDevice) {
                     orderedCaptions.firstOrNull { BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(it) }
                         ?: if (isAnimeTitle) orderedCaptions.firstOrNull { BanglaSubtitleEngine.isEnglishTrack(it) } else null
                 } else {
@@ -2436,7 +2457,7 @@ class CinePulseViewModel(
                     schedulePrewarmNextEpisode(item, season, episode)
                 }
 
-                if (rankedStreams.isNotEmpty() && !userDisabledCaptionForSession) {
+                if (rankedStreams.isNotEmpty() && !userDisabledCaptionForSession && !isTvDevice) {
                     startBanglaCaptionResolution(
                         item = item,
                         season = season,
@@ -2635,7 +2656,7 @@ class CinePulseViewModel(
                 val verifiedBangla = result.banglaTrack
                     ?: result.captions.firstOrNull { BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(it) }
                 val autoPick = when {
-                    userDisabledCaptionForSession -> null
+                    userDisabledCaptionForSession || isTvDevice -> null
                     verifiedBangla != null && (cur.selectedCaption == null || cur.selectedCaption.url == verifiedBangla.url || !BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(cur.selectedCaption)) -> verifiedBangla
                     else -> cur.selectedCaption
                 }
@@ -3044,6 +3065,23 @@ class CinePulseViewModel(
                 audioLabel = activeAudio
             )
         }
+        val saveSeason = if (state.isMovie) 0 else state.selectedSeason
+        val saveEpisode = if (state.isMovie) 0 else state.selectedEpisode
+        preferencesRepository.saveEpisodeProgress(
+            contentId = item.id,
+            title = item.title,
+            season = saveSeason,
+            episode = saveEpisode,
+            positionMs = positionMs,
+            durationMs = durationMs
+        )
+        val epKey = com.example.data.local.buildEpisodeProgressKey(item.id, item.title, saveSeason, saveEpisode)
+        val updatedEntry = com.example.data.local.EpisodeWatchProgress(
+            positionMs = positionMs.coerceAtLeast(0L),
+            durationMs = durationMs,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        _episodeProgress.update { it + (epKey to updatedEntry) }
         viewModelScope.launch {
             libraryRepository.saveWatchProgress(
                 item = item,
@@ -3305,9 +3343,64 @@ class CinePulseViewModel(
         userDisabledCaptionForSession = true
         lastSavedProgressMs = -1L
 
-        val historyMatch = (historyState.value as? UiState.Success)?.data?.firstOrNull {
-            it.id == sanitizeLocalDocId(download.contentId, download.title) || it.contentId == download.contentId
+        val isMovie = download.season <= 0
+        val showKey = download.title.trim().lowercase()
+        val targetSeason = download.season.coerceAtLeast(1)
+        val targetEpisode = download.episode.coerceAtLeast(1)
+        val docId = sanitizeLocalDocId(download.contentId, download.title)
+
+        // Match exact per-episode watch progress first, falling back to single-row WatchHistoryItem
+        val epKey = com.example.data.local.buildEpisodeProgressKey(
+            contentId = download.contentId,
+            title = download.title,
+            season = if (isMovie) 0 else targetSeason,
+            episode = if (isMovie) 0 else targetEpisode
+        )
+        val epProgress = _episodeProgress.value[epKey]
+        val historyMatch = (historyState.value as? UiState.Success)?.data?.firstOrNull { h ->
+            val sameShow = h.id == docId || h.contentId == download.contentId || h.title.trim().lowercase() == showKey
+            sameShow && (isMovie || (h.season == targetSeason && h.episode == targetEpisode))
         }
+        val resumeMs = when {
+            epProgress != null -> if (epProgress.isWatched) 0L else epProgress.positionMs.coerceAtLeast(0L)
+            historyMatch != null -> {
+                val finished = historyMatch.durationMs > 60_000L && historyMatch.positionMs >= (historyMatch.durationMs * 95L) / 100L
+                if (finished) 0L else historyMatch.positionMs.coerceAtLeast(0L)
+            }
+            else -> 0L
+        }
+
+        // Build sorted offline seasons from all ready episodes of this series so Next Episode works offline!
+        val offlineSeasons = if (!isMovie) {
+            downloadsState.value
+                .filter { dl ->
+                    dl.status == DownloadStatus.COMPLETED &&
+                        dl.season > 0 &&
+                        dl.episode > 0 &&
+                        File(dl.localFilePath).exists() &&
+                        (dl.contentId == download.contentId || dl.title.trim().lowercase() == showKey)
+                }
+                .distinctBy { it.season to it.episode }
+                .groupBy { it.season }
+                .toSortedMap()
+                .map { (seasonNum, eps) ->
+                    SeasonInfo(
+                        seasonNumber = seasonNum,
+                        title = "Season $seasonNum",
+                        episodes = eps.sortedBy { it.episode }.map { epDl ->
+                            EpisodeInfo(
+                                season = epDl.season,
+                                episode = epDl.episode,
+                                title = "Episode ${epDl.episode} • Offline",
+                                thumbnailUrl = epDl.posterUrl
+                            )
+                        }
+                    )
+                }
+        } else {
+            emptyList()
+        }
+
         val mediaItem = download.toMediaItem()
         val offlineOption = StreamOption(
             id = "offline_${download.id}",
@@ -3317,23 +3410,23 @@ class CinePulseViewModel(
             format = "OFFLINE",
             sizeText = download.sizeSummary
         )
-        val isMovie = download.season <= 0
         _detailState.value = DetailUiState(
             selectedItem = mediaItem,
             detailState = UiState.Success(
                 MediaDetail(
                     item = mediaItem,
-                    synopsis = "Saved locally on your device (${download.sizeSummary}). Plays anytime with zero internet connection."
+                    synopsis = "Saved locally on your device (${download.sizeSummary}). Plays anytime with zero internet connection.",
+                    seasons = offlineSeasons
                 )
             ),
             isMovie = isMovie,
-            selectedSeason = download.season.coerceAtLeast(1),
-            selectedEpisode = download.episode.coerceAtLeast(1),
+            selectedSeason = targetSeason,
+            selectedEpisode = targetEpisode,
             streams = listOf(offlineOption),
             selectedStream = offlineOption,
             isStreamLoading = false,
             streamError = null,
-            resumePositionMs = historyMatch?.positionMs ?: 0L
+            resumePositionMs = resumeMs
         )
     }
 

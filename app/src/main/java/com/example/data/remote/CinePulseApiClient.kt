@@ -2128,7 +2128,7 @@ class CinePulseApiClient(
             val bestMbHeight = collectedStreams.maxOfOrNull(::streamHeightOf) ?: 0
             val allowCrossSourceHdUpgrade = isMovie || requestedDubToken.isBlank() || requestedDubToken == "dual"
             val shouldTryHdUpgrade = (bestMbHeight in 1..719) || (isMovie && bestMbHeight in 1..999)
-            val hdUpgradeTimeoutMs = if (bestMbHeight <= 540) 5500L else 4000L
+            val hdUpgradeTimeoutMs = if (bestMbHeight <= 540) 5500L else 5000L
             if (shouldTryHdUpgrade && cleanTitle.length >= 2 && !looksMusicOrYouTubeResolvable && allowCrossSourceHdUpgrade) {
                 val targetKey = canonicalMatchKey(item.title)
                 if (targetKey.length >= 2) {

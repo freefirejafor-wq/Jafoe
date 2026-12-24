@@ -351,7 +351,8 @@ class MovieBoxDirectClient {
         useRealIp: Boolean = false,
         requireBearer: Boolean = false,
         customHosts: List<String>? = null,
-        forceBdGeo: Boolean = false
+        forceBdGeo: Boolean = false,
+        acceptPayload: ((JSONObject) -> Boolean)? = null
     ): Pair<String, Long> = withContext(Dispatchers.IO) {
         if (requireBearer && !sports && sessionBearerToken.isBlank()) {
             bootstrapSessionToken(lang)
@@ -451,9 +452,13 @@ class MovieBoxDirectClient {
                             return@use
                         }
                         val parsed = runCatching { JSONObject(body) }.getOrNull()
-                        if (parsed != null && (parsed.optInt("code", -1) == 0 || parsed.has("data"))) {
+                        val validPayload = parsed != null && (parsed.optInt("code", -1) == 0 || parsed.has("data"))
+                        val accepted = validPayload && (acceptPayload == null || acceptPayload(parsed!!))
+                        if (accepted) {
                             if (!sports && customHosts == null) preferredHostIndex = hostIdx
                             hit = body to latency
+                        } else if (validPayload) {
+                            lastError = IOException("Host $host returned empty payload for $path")
                         } else {
                             lastError = IOException("Host $host returned unexpected payload")
                         }
@@ -473,16 +478,19 @@ class MovieBoxDirectClient {
             return null
         }
 
-        // Hedged fastest-mirror race: tries primary host immediately; if >700ms slow, races backup mirror in parallel
+        // Hedged fastest-mirror race: tries primary host immediately; wakes backup mirror right away
+        // if primary fails/returns empty, or after 1200ms if primary is slow.
         if (hosts.size >= 2) {
             val winner = CompletableDeferred<Pair<String, Long>?>()
+            val primaryDone = CompletableDeferred<Unit>()
             val racedWinner = supervisorScope {
                 val primaryJob = launch(Dispatchers.IO) {
                     val res = tryHost(hosts[0].first, hosts[0].second)
                     if (res != null) winner.complete(res)
+                    primaryDone.complete(Unit)
                 }
                 val hedgeJob = launch(Dispatchers.IO) {
-                    delay(1800L)
+                    withTimeoutOrNull(1200L) { primaryDone.await() }
                     if (!winner.isCompleted) {
                         val res = tryHost(hosts[1].first, hosts[1].second)
                         if (res != null) winner.complete(res)
@@ -1567,6 +1575,13 @@ class MovieBoxDirectClient {
             "streamSignType" to "1"
         )
 
+        val hasAnyStreamPayload: (JSONObject) -> Boolean = { root ->
+            val d = root.optJSONObject("data") ?: root
+            listOf("streams", "downloads", "dash", "hls", "processedSources", "sources", "links", "urls", "files", "items").any { key ->
+                (d.optJSONArray(key)?.length() ?: 0) > 0
+            }
+        }
+
         // Query /subject/play (skipped automatically once PLAY_V2_REQUIRED is detected) & /subject/download in parallel
         // CRITICAL: useRealIp = true avoids MovieBox's shared-IP HTTP 400 LIMIT_EXCEED ("Too many downloads")
         // which previously forced every MovieBox title to fall back to the 5-minute Official Trailer!
@@ -1578,7 +1593,8 @@ class MovieBoxDirectClient {
                         queryParams = queryParams,
                         lang = lang,
                         referer = detailReferer,
-                        useRealIp = true
+                        useRealIp = true,
+                        acceptPayload = hasAnyStreamPayload
                     )
                     val (raw, caps) = CinePulseJsonParser.parseStreams(body)
                     attachPlaybackHeaders(raw, subjectId, cleanPath, DEFAULT_REFERER) to caps
@@ -1593,7 +1609,8 @@ class MovieBoxDirectClient {
                     queryParams = queryParams,
                     lang = lang,
                     referer = detailReferer,
-                    useRealIp = true
+                    useRealIp = true,
+                    acceptPayload = hasAnyStreamPayload
                 )
                 val (raw, caps) = CinePulseJsonParser.parseStreams(body)
                 attachPlaybackHeaders(
@@ -1609,19 +1626,65 @@ class MovieBoxDirectClient {
         val allCaptions = mutableListOf<CaptionTrack>()
 
         // Return fast when /subject/play already returns >=1080p; if it only returned low-res (360p/480p/720p),
-        // wait up to 1.6s for /subject/download so HD/Full HD Fast CDN dub streams aren't discarded!
+        // wait up to 2.4s for /subject/download so HD/Full HD Fast CDN dub streams aren't discarded!
         val playRes = playDeferred?.await()
         if (playRes != null) {
             allStreams.addAll(playRes.first)
             allCaptions.addAll(playRes.second)
         }
+        // Retry /subject/play with a fresh rotating BD IP (and without streamSignType if needed)
+        // when the initial real-IP call failed (e.g. 400 LIMIT_EXCEED / 403 PLAY_V2_REQUIRED) or returned empty.
+        // Without this, users only saw /subject/download "Fast CDN" prints (often missing 1080p/360p/DASH/HLS!).
+        if (allStreams.isEmpty()) {
+            val playRetryRotated = withTimeoutOrNull(3_000L) {
+                runCatching {
+                    val (body, _) = mbRequest(
+                        path = "/wefeed-h5api-bff/subject/play",
+                        queryParams = queryParams,
+                        lang = lang,
+                        referer = detailReferer,
+                        useRealIp = false,
+                        forceBdGeo = true,
+                        acceptPayload = hasAnyStreamPayload
+                    )
+                    val (raw, caps) = CinePulseJsonParser.parseStreams(body)
+                    attachPlaybackHeaders(raw, subjectId, cleanPath, DEFAULT_REFERER) to caps
+                }.getOrNull()
+            }
+            if (playRetryRotated != null) {
+                allStreams.addAll(playRetryRotated.first)
+                allCaptions.addAll(playRetryRotated.second)
+            }
+        }
+        if (allStreams.isEmpty()) {
+            val playRetryNoSignType = withTimeoutOrNull(2_400L) {
+                runCatching {
+                    val (body, _) = mbRequest(
+                        path = "/wefeed-h5api-bff/subject/play",
+                        queryParams = queryParams - "streamSignType",
+                        lang = lang,
+                        referer = detailReferer,
+                        useRealIp = false,
+                        forceBdGeo = true,
+                        acceptPayload = hasAnyStreamPayload
+                    )
+                    val (raw, caps) = CinePulseJsonParser.parseStreams(body)
+                    attachPlaybackHeaders(raw, subjectId, cleanPath, DEFAULT_REFERER) to caps
+                }.getOrNull()
+            }
+            if (playRetryNoSignType != null) {
+                allStreams.addAll(playRetryNoSignType.first)
+                allCaptions.addAll(playRetryNoSignType.second)
+            }
+        }
+
         val bestPlayHeight = allStreams.maxOfOrNull { opt ->
             Regex("(\\d{3,4})").find(opt.quality)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
         } ?: 0
         val downloadRes = when {
             allStreams.isEmpty() -> downloadDeferred.await()
-            bestPlayHeight < 1000 -> withTimeoutOrNull(1_600L) { downloadDeferred.await() }
-            else -> withTimeoutOrNull(450L) { downloadDeferred.await() }
+            bestPlayHeight < 1000 -> withTimeoutOrNull(2_400L) { downloadDeferred.await() }
+            else -> withTimeoutOrNull(550L) { downloadDeferred.await() }
         }
         if (downloadRes != null) {
             allStreams.addAll(downloadRes.first)
@@ -1636,7 +1699,9 @@ class MovieBoxDirectClient {
                     queryParams = queryParams,
                     lang = lang,
                     referer = detailReferer,
-                    useRealIp = false
+                    useRealIp = false,
+                    forceBdGeo = true,
+                    acceptPayload = hasAnyStreamPayload
                 )
                 val (raw, caps) = CinePulseJsonParser.parseStreams(body)
                 attachPlaybackHeaders(

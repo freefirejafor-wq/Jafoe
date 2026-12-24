@@ -511,7 +511,7 @@ fun PosterCard(
                             fontSize = 44.sp,
                             lineHeight = 44.sp,
                             letterSpacing = (-2).sp,
-                            shadow = Shadow(
+                            shadow = if (isLightweight) null else Shadow(
                                 color = Color.Black.copy(alpha = 0.72f),
                                 offset = Offset(0f, 2f),
                                 blurRadius = 8f
@@ -589,7 +589,7 @@ fun PosterCard(
                             fontSize = if (isWideCard) 13.5.sp else 11.8.sp,
                             lineHeight = if (isWideCard) 17.sp else 14.5.sp,
                             letterSpacing = (-0.15).sp,
-                            shadow = Shadow(
+                            shadow = if (isLightweight) null else Shadow(
                                 color = Color.Black.copy(alpha = 0.45f),
                                 offset = Offset(0f, 1f),
                                 blurRadius = 4f

@@ -147,10 +147,10 @@ fun CineNovaLaunchSplash(
         }
     }
 
-    // Hard failsafe timer: guarantees splash always exits cleanly without cutting off the 2.25s ident
+    // Hard failsafe timer: guarantees splash always exits cleanly without cutting off the ident
     LaunchedEffect(isTvDevice) {
         runCatching { splashFocusRequester.requestFocus() }
-        delay(if (isTvDevice) 2900L else 3800L)
+        delay(if (isTvDevice) 2200L else 3800L)
         triggerFinished()
     }
 
@@ -159,17 +159,17 @@ fun CineNovaLaunchSplash(
             progress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
-                    durationMillis = if (isTvDevice) 1600 else 2200,
+                    durationMillis = if (isTvDevice) 1250 else 2200,
                     easing = FastOutSlowInEasing
                 )
             )
-            delay(if (isTvDevice) 300L else 450L)
+            delay(if (isTvDevice) 280L else 450L)
             isExiting = true
         } else {
             exitFade.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
-                    durationMillis = if (isTvDevice) 260 else 350,
+                    durationMillis = if (isTvDevice) 220 else 350,
                     easing = CrispEase
                 )
             )
@@ -178,10 +178,12 @@ fun CineNovaLaunchSplash(
     }
 
     val p = progress.value
-    val iconIn = CrispEase.transform((p / 0.42f).coerceIn(0f, 1f))
-    val barIn = CrispEase.transform(((p - 0.16f) / 0.34f).coerceIn(0f, 1f))
-    val textIn = CrispEase.transform(((p - 0.24f) / 0.44f).coerceIn(0f, 1f))
-    val railProgress = CrispEase.transform(((p - 0.10f) / 0.90f).coerceIn(0f, 1f))
+    // On Android TV, render the complete N | CineNova lockup crisp and visible from frame 1 so cold-start
+    // frame drops never hide the "CineNova" wordmark before entering Home.
+    val iconIn = if (isTvDevice) 1f else CrispEase.transform((p / 0.42f).coerceIn(0f, 1f))
+    val barIn = if (isTvDevice) 1f else CrispEase.transform(((p - 0.16f) / 0.34f).coerceIn(0f, 1f))
+    val textIn = if (isTvDevice) 1f else CrispEase.transform(((p - 0.24f) / 0.44f).coerceIn(0f, 1f))
+    val railProgress = if (isTvDevice) p.coerceIn(0.18f, 1f) else CrispEase.transform(((p - 0.10f) / 0.90f).coerceIn(0f, 1f))
     val rootAlpha = 1f - exitFade.value
 
     val wordmark = remember {

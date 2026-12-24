@@ -247,6 +247,10 @@ fun HomeScreen(
     activeSponsorConfig: RemoteAppConfig? = null,
     remoteConfig: RemoteAppConfig? = null,
     onSetHideTelegramWelcome: (Boolean) -> Unit = {},
+    onRemoveHistory: (String) -> Unit = {},
+    onClearHistory: () -> Unit = {},
+    contentEntryFocusRequester: FocusRequester? = null,
+    railFocusRequester: FocusRequester? = null,
     scrollToTopTick: Int = 0,
     modifier: Modifier = Modifier
 ) {
@@ -280,6 +284,10 @@ fun HomeScreen(
             onDismissNotice = onDismissNotice,
             activeSponsorConfig = activeSponsorConfig,
             remoteConfig = remoteConfig,
+            onRemoveHistory = onRemoveHistory,
+            onClearHistory = onClearHistory,
+            contentEntryFocusRequester = contentEntryFocusRequester,
+            railFocusRequester = railFocusRequester,
             scrollToTopTick = scrollToTopTick,
             modifier = modifier
         )

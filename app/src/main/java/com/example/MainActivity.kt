@@ -52,10 +52,18 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -512,6 +520,7 @@ fun CinedorMainShell(
     val detailState by viewModel.detailState.collectAsStateWithLifecycle()
     val watchlistState by viewModel.watchlistState.collectAsStateWithLifecycle()
     val historyState by viewModel.historyState.collectAsStateWithLifecycle()
+    val episodeProgress by viewModel.episodeProgress.collectAsStateWithLifecycle()
     val remindersState by viewModel.remindersState.collectAsStateWithLifecycle()
     val downloads by viewModel.downloadsState.collectAsStateWithLifecycle()
     val apiStatus by viewModel.apiStatus.collectAsStateWithLifecycle()
@@ -555,6 +564,7 @@ fun CinedorMainShell(
     val snackbarHostState = remember { SnackbarHostState() }
     val shellHaptics = LocalHapticFeedback.current
     val initialTvNavFocusRequester = remember { FocusRequester() }
+    val tvContentFocusRequester = remember { FocusRequester() }
     var hasDoneInitialTvFocus by rememberSaveable { mutableStateOf(false) }
 
     // Open movie/series directly when launched from Android TV Home Channel or Auto Notification
@@ -702,9 +712,16 @@ fun CinedorMainShell(
         onCanAutoPipChanged(selectedDetail != null && detailState.selectedStream != null)
     }
 
-    // Return cleanly to Home tab on system Back when on Explore/Vault/Me (and player is closed or minimized)
-    BackHandler(enabled = (selectedDetail == null || isDetailMinimized) && currentTab != CinedorTab.HOME) {
-        currentTab = CinedorTab.HOME
+    // Return cleanly to Home tab on system Back when on Explore/Vault/Me or a TV category
+    BackHandler(
+        enabled = (selectedDetail == null || isDetailMinimized) &&
+            (currentTab != CinedorTab.HOME || (isTvDevice && homeState.selectedTab != "All"))
+    ) {
+        if (currentTab != CinedorTab.HOME) {
+            currentTab = CinedorTab.HOME
+        } else if (isTvDevice && homeState.selectedTab != "All") {
+            viewModel.selectHomeTab("All")
+        }
     }
 
     val remoteConfig = remoteConfigState.config
@@ -747,8 +764,11 @@ fun CinedorMainShell(
         LaunchedEffect(isTvDevice, useNavRail, showLaunchSplash, hasDoneInitialTvFocus) {
             if (isTvDevice && useNavRail && !showLaunchSplash && !hasDoneInitialTvFocus) {
                 hasDoneInitialTvFocus = true
-                delay(120L)
-                runCatching { initialTvNavFocusRequester.requestFocus() }
+                delay(240L)
+                val focusedContent = runCatching { tvContentFocusRequester.requestFocus() }.isSuccess
+                if (!focusedContent) {
+                    runCatching { initialTvNavFocusRequester.requestFocus() }
+                }
             }
         }
 
@@ -769,27 +789,107 @@ fun CinedorMainShell(
             ) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     if (isTvDevice) {
-                        TvNavRail(
-                            items = CinedorTab.entries.map { tab ->
+                        val tvCategoryTabs = remember(
+                            preferences.safeMode,
+                            remoteConfig.adultTabEnabled,
+                            remoteConfig.hiddenCategoryTabs,
+                            remoteConfig.categoryTabOrder
+                        ) {
+                            val base = listOf("Movies", "Series", "4K", "Anime", "18+", "Upcoming")
+                            val adultAllowed = !preferences.safeMode && remoteConfig.adultTabEnabled
+                            val hidden = remoteConfig.hiddenCategoryTabs
+                            fun adminKey(tab: String): String = if (tab == "18+") "adult" else tab.lowercase()
+                            val filtered = base.filter { tab ->
+                                if (tab == "18+" && !adultAllowed) return@filter false
+                                adminKey(tab) !in hidden
+                            }
+                            val order = remoteConfig.categoryTabOrder
+                            if (order.isEmpty()) filtered else {
+                                val rank = order.withIndex().associate { (i, k) -> k to i }
+                                filtered.sortedBy { tab -> rank[adminKey(tab)] ?: (order.size + base.indexOf(tab)) }
+                            }
+                        }
+                        val tvRailItems = buildList {
+                            add(
                                 TvRailItem(
-                                    label = stringResource(tab.labelRes),
-                                    selectedIcon = tab.selectedIcon,
-                                    unselectedIcon = tab.unselectedIcon,
-                                    selected = currentTab == tab,
-                                    tag = "tv_${tab.tag}",
+                                    label = stringResource(CinedorTab.HOME.labelRes),
+                                    selectedIcon = CinedorTab.HOME.selectedIcon,
+                                    unselectedIcon = CinedorTab.HOME.unselectedIcon,
+                                    selected = currentTab == CinedorTab.HOME && homeState.selectedTab == "All",
+                                    tag = "tv_nav_home",
                                     onClick = {
-                                        if (tab == CinedorTab.HOME && currentTab == CinedorTab.HOME) {
+                                        if (currentTab == CinedorTab.HOME && homeState.selectedTab == "All") {
                                             homeScrollToTopTick++
                                         }
-                                        currentTab = tab
+                                        viewModel.selectHomeTab("All")
+                                        currentTab = CinedorTab.HOME
                                     },
-                                    modifier = if (tab == CinedorTab.HOME) {
-                                        Modifier.focusRequester(initialTvNavFocusRequester)
-                                    } else {
-                                        Modifier
-                                    }
+                                    modifier = Modifier.focusRequester(initialTvNavFocusRequester)
+                                )
+                            )
+                            add(
+                                TvRailItem(
+                                    label = "Search",
+                                    selectedIcon = Icons.Rounded.Search,
+                                    unselectedIcon = Icons.Outlined.Search,
+                                    selected = currentTab == CinedorTab.EXPLORE,
+                                    tag = "tv_nav_explore",
+                                    onClick = { currentTab = CinedorTab.EXPLORE }
+                                )
+                            )
+                            tvCategoryTabs.forEach { catTab ->
+                                val (selIcon, unselIcon) = when (catTab) {
+                                    "Movies" -> CinedorIcons.Movie to CinedorIcons.Movie
+                                    "Series" -> CinedorIcons.LiveTv to CinedorIcons.LiveTv
+                                    "4K" -> CinedorIcons.HighQuality to CinedorIcons.HighQuality
+                                    "Anime" -> Icons.Rounded.Star to Icons.Outlined.Star
+                                    "18+" -> Icons.Rounded.Lock to Icons.Outlined.Lock
+                                    "Upcoming" -> Icons.Rounded.DateRange to Icons.Outlined.DateRange
+                                    else -> CinedorIcons.NewReleases to CinedorIcons.NewReleases
+                                }
+                                add(
+                                    TvRailItem(
+                                        label = catTab,
+                                        selectedIcon = selIcon,
+                                        unselectedIcon = unselIcon,
+                                        selected = currentTab == CinedorTab.HOME && homeState.selectedTab == catTab,
+                                        tag = "tv_nav_${catTab.lowercase().replace("+", "plus")}",
+                                        onClick = {
+                                            if (currentTab == CinedorTab.HOME && homeState.selectedTab == catTab) {
+                                                homeScrollToTopTick++
+                                            }
+                                            viewModel.selectHomeTab(catTab)
+                                            currentTab = CinedorTab.HOME
+                                        }
+                                    )
                                 )
                             }
+                            add(
+                                TvRailItem(
+                                    label = stringResource(CinedorTab.DOWNLOADS.labelRes),
+                                    selectedIcon = CinedorTab.DOWNLOADS.selectedIcon,
+                                    unselectedIcon = CinedorTab.DOWNLOADS.unselectedIcon,
+                                    selected = currentTab == CinedorTab.DOWNLOADS,
+                                    tag = "tv_nav_downloads",
+                                    onClick = { currentTab = CinedorTab.DOWNLOADS }
+                                )
+                            )
+                            add(
+                                TvRailItem(
+                                    label = stringResource(CinedorTab.ME.labelRes),
+                                    selectedIcon = CinedorTab.ME.selectedIcon,
+                                    unselectedIcon = CinedorTab.ME.unselectedIcon,
+                                    selected = currentTab == CinedorTab.ME,
+                                    tag = "tv_nav_me",
+                                    onClick = { currentTab = CinedorTab.ME }
+                                )
+                            )
+                        }
+                        TvNavRail(
+                            rightFocusRequester = tvContentFocusRequester.takeIf {
+                                currentTab == CinedorTab.HOME || currentTab == CinedorTab.DOWNLOADS
+                            },
+                            items = tvRailItems
                         )
                     } else if (useNavRail) {
                         NavigationRail(
@@ -887,6 +987,10 @@ fun CinedorMainShell(
                                 activeSponsorConfig = null,
                                 remoteConfig = remoteConfig,
                                 onSetHideTelegramWelcome = { viewModel.updateHideTelegramWelcomePopup(it) },
+                                onRemoveHistory = { viewModel.removeHistoryItem(it) },
+                                onClearHistory = { viewModel.clearAllHistory() },
+                                contentEntryFocusRequester = if (isTvDevice) tvContentFocusRequester else null,
+                                railFocusRequester = if (isTvDevice) initialTvNavFocusRequester else null,
                                 scrollToTopTick = homeScrollToTopTick
                             )
 
@@ -914,6 +1018,8 @@ fun CinedorMainShell(
                                 availableStorageBytes = remember(downloads.size) {
                                     viewModel.getAvailableStorageBytes()
                                 },
+                                history = history,
+                                episodeProgress = episodeProgress,
                                 forYouRecommendations = liveRecommendations,
                                 onPlayOffline = { viewModel.openOfflineDownload(it) },
                                 onPauseDownload = { viewModel.pauseOfflineDownload(it) },
@@ -922,7 +1028,9 @@ fun CinedorMainShell(
                                 onClearAllDownloads = { viewModel.clearAllDownloads() },
                                 onExploreClick = { currentTab = CinedorTab.EXPLORE },
                                 onOpenMedia = { viewModel.openMediaDetail(it) },
-                                onSaveToGallery = { viewModel.exportDownloadToGallery(it) }
+                                onSaveToGallery = { viewModel.exportDownloadToGallery(it) },
+                                contentEntryFocusRequester = if (isTvDevice) tvContentFocusRequester else null,
+                                railFocusRequester = if (isTvDevice) initialTvNavFocusRequester else null
                             )
 
                             CinedorTab.ME -> LibraryProfileScreen(

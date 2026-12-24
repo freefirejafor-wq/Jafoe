@@ -25,6 +25,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
@@ -47,6 +49,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -65,7 +70,11 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.DownloadStatus
 import com.example.data.local.DownloadedMediaItem
+import com.example.data.local.EpisodeWatchProgress
+import com.example.data.local.WatchHistoryItem
+import com.example.data.local.buildEpisodeProgressKey
 import com.example.data.local.formatBytesDisplay
+import com.example.data.local.sanitizeLocalDocId
 import com.example.data.model.MediaItem
 import com.example.ui.components.CinedorPosterImage
 import com.example.ui.components.PosterCard
@@ -98,6 +107,8 @@ import com.example.ui.theme.TextSecondary
 fun DownloadsScreen(
     downloads: List<DownloadedMediaItem>,
     availableStorageBytes: Long,
+    history: List<WatchHistoryItem> = emptyList(),
+    episodeProgress: Map<String, EpisodeWatchProgress> = emptyMap(),
     forYouRecommendations: List<MediaItem> = emptyList(),
     onPlayOffline: (DownloadedMediaItem) -> Unit,
     onPauseDownload: (String) -> Unit,
@@ -107,6 +118,8 @@ fun DownloadsScreen(
     onExploreClick: () -> Unit,
     onOpenMedia: (MediaItem) -> Unit = {},
     onSaveToGallery: (DownloadedMediaItem) -> Unit = {},
+    contentEntryFocusRequester: FocusRequester? = null,
+    railFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedFilter by remember { mutableIntStateOf(0) } // 0=All, 1=Ready, 2=Active, 3=Paused/Failed
@@ -131,9 +144,15 @@ fun DownloadsScreen(
             else -> downloads
         }
     }
+    val groupedEntries = remember(filteredList) {
+        buildDownloadEntries(filteredList)
+    }
 
     val context = LocalContext.current
-    val gridColumns = rememberPosterGridColumns(remember(context) { context.isAndroidTvDevice() })
+    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
+    val gridColumns = rememberPosterGridColumns(isTvDevice)
+    val firstBodyFocusRequester = remember { FocusRequester() }
+    val firstFilterFocusRequester = remember { FocusRequester() }
     val recommendedRows = remember(forYouRecommendations, gridColumns) {
         forYouRecommendations.take(gridColumns * 3).chunked(gridColumns)
     }
@@ -193,6 +212,16 @@ fun DownloadsScreen(
                             .clip(CircleShape)
                             .background(ObsidianCard)
                             .border(0.8.dp, ErrorRed.copy(alpha = 0.35f), CircleShape)
+                            .tvFocusHighlight(CircleShape, PureWhite)
+                            .then(
+                                if (isTvDevice) {
+                                    Modifier.focusProperties {
+                                        down = firstFilterFocusRequester
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .clickable { showClearConfirm = true }
                             .padding(horizontal = 14.dp, vertical = 9.dp)
                             .testTag("downloads_clear_all_button"),
@@ -217,6 +246,16 @@ fun DownloadsScreen(
                             .clip(CircleShape)
                             .background(ObsidianCard)
                             .border(0.8.dp, GlassSoftRim, CircleShape)
+                            .tvFocusHighlight(CircleShape, PureWhite)
+                            .then(
+                                if (isTvDevice) {
+                                    Modifier.focusProperties {
+                                        down = firstFilterFocusRequester
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .clickable(onClick = onExploreClick)
                             .padding(horizontal = 14.dp, vertical = 9.dp)
                             .testTag("downloads_top_explore_pill"),
@@ -303,8 +342,34 @@ fun DownloadsScreen(
             ) {
                 items(pills, key = { it.first }) { (idx, label) ->
                     val selected = selectedFilter == idx
+                    val isFirstPill = idx == 0
                     Box(
                         modifier = Modifier
+                            .then(
+                                if (isFirstPill && isTvDevice) {
+                                    Modifier
+                                        .focusRequester(firstFilterFocusRequester)
+                                        .then(
+                                            if (contentEntryFocusRequester != null) {
+                                                Modifier.focusRequester(contentEntryFocusRequester)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .focusProperties {
+                                            if (railFocusRequester != null) {
+                                                left = railFocusRequester
+                                            }
+                                            down = firstBodyFocusRequester
+                                        }
+                                } else if (isTvDevice) {
+                                    Modifier.focusProperties {
+                                        down = firstBodyFocusRequester
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (selected) PureWhite else ObsidianCard)
                             .border(
@@ -372,7 +437,22 @@ fun DownloadsScreen(
                             shape = RoundedCornerShape(10.dp),
                             color = PureWhite,
                             modifier = Modifier
+                                .then(
+                                    if (isTvDevice) {
+                                        Modifier
+                                            .focusRequester(firstBodyFocusRequester)
+                                            .focusProperties {
+                                                up = firstFilterFocusRequester
+                                                if (railFocusRequester != null) {
+                                                    left = railFocusRequester
+                                                }
+                                            }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .clip(RoundedCornerShape(10.dp))
+                                .tvFocusHighlight(RoundedCornerShape(10.dp), PureWhite)
                                 .clickable(onClick = onExploreClick)
                                 .testTag("downloads_explore_cta")
                         ) {
@@ -390,17 +470,56 @@ fun DownloadsScreen(
                 }
             }
         } else {
-            items(filteredList, key = { it.id }) { item ->
-                val isTv = remember(context) { context.isAndroidTvDevice() }
-                DownloadItemCard(
-                    item = item,
-                    showGalleryExport = !isTv,
-                    onPlayOffline = { onPlayOffline(item) },
-                    onSaveToGallery = { onSaveToGallery(item) },
-                    onPause = { onPauseDownload(item.id) },
-                    onRetry = { onRetryDownload(item) },
-                    onDelete = { onDeleteDownload(item.id) }
-                )
+            itemsIndexed(
+                groupedEntries,
+                key = { _, entry -> entry.key }
+            ) { idx, entry ->
+                val focusMod = if (isTvDevice && idx == 0) {
+                    Modifier
+                        .focusRequester(firstBodyFocusRequester)
+                        .focusProperties {
+                            up = firstFilterFocusRequester
+                            if (railFocusRequester != null) {
+                                left = railFocusRequester
+                            }
+                        }
+                } else if (isTvDevice && railFocusRequester != null) {
+                    Modifier.focusProperties {
+                        left = railFocusRequester
+                    }
+                } else {
+                    Modifier
+                }
+                when (entry) {
+                    is DownloadListEntry.SeriesGroup -> {
+                        DownloadSeriesGroupCard(
+                            group = entry,
+                            showGalleryExport = !isTvDevice,
+                            history = history,
+                            episodeProgress = episodeProgress,
+                            onPlayOffline = onPlayOffline,
+                            onSaveToGallery = onSaveToGallery,
+                            onPause = onPauseDownload,
+                            onRetry = onRetryDownload,
+                            onDelete = onDeleteDownload,
+                            cardModifier = focusMod
+                        )
+                    }
+                    is DownloadListEntry.SingleItem -> {
+                        val watchState = resolveDownloadWatchProgress(entry.item, history, episodeProgress)
+                        DownloadItemCard(
+                            item = entry.item,
+                            watchProgress = watchState,
+                            showGalleryExport = !isTvDevice,
+                            onPlayOffline = { onPlayOffline(entry.item) },
+                            onSaveToGallery = { onSaveToGallery(entry.item) },
+                            onPause = { onPauseDownload(entry.item.id) },
+                            onRetry = { onRetryDownload(entry.item) },
+                            onDelete = { onDeleteDownload(entry.item.id) },
+                            cardModifier = focusMod
+                        )
+                    }
+                }
             }
         }
 
@@ -545,15 +664,448 @@ private fun EmptyVaultBoxIllustration(modifier: Modifier = Modifier) {
     }
 }
 
+private sealed class DownloadListEntry(val key: String) {
+    data class SingleItem(val item: DownloadedMediaItem) : DownloadListEntry("single_${item.id}")
+    data class SeriesGroup(
+        val groupKey: String,
+        val title: String,
+        val posterUrl: String,
+        val episodes: List<DownloadedMediaItem>
+    ) : DownloadListEntry("group_$groupKey")
+}
+
+private fun buildDownloadEntries(list: List<DownloadedMediaItem>): List<DownloadListEntry> {
+    val buckets = LinkedHashMap<String, MutableList<DownloadedMediaItem>>()
+    for (item in list) {
+        val normTitle = item.title.trim().lowercase().replace(Regex("""\s+"""), " ")
+        val showKey = item.contentId.trim().ifBlank { normTitle }
+        buckets.getOrPut(showKey) { mutableListOf() }.add(item)
+    }
+    return buckets.entries.map { (showKey, items) ->
+        val isSeries = items.size > 1 || items.any { it.season > 0 && it.episode > 0 }
+        if (isSeries) {
+            val sortedEps = items.sortedWith(
+                compareBy<DownloadedMediaItem>(
+                    { it.season.coerceAtLeast(1) },
+                    { it.episode.coerceAtLeast(0) },
+                    { it.createdAtMillis }
+                )
+            )
+            val rep = sortedEps.first()
+            DownloadListEntry.SeriesGroup(
+                groupKey = showKey,
+                title = rep.title,
+                posterUrl = sortedEps.firstOrNull { it.posterUrl.isNotBlank() }?.posterUrl.orEmpty(),
+                episodes = sortedEps
+            )
+        } else {
+            DownloadListEntry.SingleItem(items.first())
+        }
+    }
+}
+
+private fun resolveDownloadWatchProgress(
+    item: DownloadedMediaItem,
+    history: List<WatchHistoryItem>,
+    episodeProgress: Map<String, EpisodeWatchProgress>
+): EpisodeWatchProgress? {
+    val isMovie = item.season <= 0
+    val key = buildEpisodeProgressKey(
+        contentId = item.contentId,
+        title = item.title,
+        season = if (isMovie) 0 else item.season,
+        episode = if (isMovie) 0 else item.episode
+    )
+    episodeProgress[key]?.let { return it }
+
+    val docId = sanitizeLocalDocId(item.contentId, item.title)
+    val normTitle = item.title.trim().lowercase()
+    val hist = history.firstOrNull { h ->
+        val sameShow = h.id == docId || h.contentId == item.contentId || h.title.trim().lowercase() == normTitle
+        sameShow && (isMovie || (h.season == item.season && h.episode == item.episode))
+    } ?: return null
+    if (hist.durationMs <= 0L) return null
+    return EpisodeWatchProgress(
+        positionMs = hist.positionMs,
+        durationMs = hist.durationMs,
+        updatedAtMillis = hist.updatedAtMillis
+    )
+}
+
+@Composable
+private fun DownloadSeriesGroupCard(
+    group: DownloadListEntry.SeriesGroup,
+    showGalleryExport: Boolean,
+    history: List<WatchHistoryItem>,
+    episodeProgress: Map<String, EpisodeWatchProgress>,
+    onPlayOffline: (DownloadedMediaItem) -> Unit,
+    onSaveToGallery: (DownloadedMediaItem) -> Unit,
+    onPause: (String) -> Unit,
+    onRetry: (DownloadedMediaItem) -> Unit,
+    onDelete: (String) -> Unit,
+    cardModifier: Modifier = Modifier
+) {
+    var expanded by remember(group.groupKey) { mutableStateOf(true) }
+    val totalBytes = remember(group.episodes) {
+        group.episodes.sumOf {
+            if (it.status == DownloadStatus.COMPLETED) it.totalBytes.coerceAtLeast(it.downloadedBytes) else it.downloadedBytes
+        }
+    }
+    val watchedCount = remember(group.episodes, history, episodeProgress) {
+        group.episodes.count { resolveDownloadWatchProgress(it, history, episodeProgress)?.isWatched == true }
+    }
+    val readyCount = remember(group.episodes) {
+        group.episodes.count { it.status == DownloadStatus.COMPLETED }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianCard,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .then(cardModifier)
+            .border(
+                width = 0.9.dp,
+                color = if (readyCount == group.episodes.size) LiveEmerald.copy(alpha = 0.35f) else GlassSoftRim,
+                shape = RoundedCornerShape(16.dp)
+            )
+            .clip(RoundedCornerShape(16.dp))
+            .testTag("download_group_${group.groupKey}")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Group header (poster, title, episode count, watched count, expand/collapse)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tvFocusHighlight(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp), PureWhite)
+                    .clickable { expanded = !expanded }
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 78.dp, height = 54.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(ObsidianSurface)
+                ) {
+                    CinedorPosterImage(
+                        primaryUrl = group.posterUrl,
+                        title = group.title,
+                        targetWidthPx = 180,
+                        targetHeightPx = 124,
+                        showTitleOnError = false,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(3.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(ScrimDeep)
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = "${group.episodes.size} EP",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
+                            color = PureWhite
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = group.title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = PureWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    val metaText = buildList {
+                        add("${group.episodes.size} episodes")
+                        if (totalBytes > 0L) add(formatBytesDisplay(totalBytes))
+                        if (watchedCount > 0) add("$watchedCount/${group.episodes.size} watched")
+                    }.joinToString(" • ")
+                    Text(
+                        text = metaText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (watchedCount == group.episodes.size && watchedCount > 0) LiveEmerald else TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Collapse episodes" else "Expand episodes",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            if (expanded) {
+                group.episodes.forEachIndexed { epIdx, ep ->
+                    if (epIdx > 0) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp)
+                                .height(0.6.dp)
+                                .background(Color.White.copy(alpha = 0.08f))
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(0.7.dp)
+                                .background(Color.White.copy(alpha = 0.10f))
+                        )
+                    }
+                    DownloadGroupEpisodeRow(
+                        item = ep,
+                        watchProgress = resolveDownloadWatchProgress(ep, history, episodeProgress),
+                        showGalleryExport = showGalleryExport,
+                        onPlayOffline = { onPlayOffline(ep) },
+                        onSaveToGallery = { onSaveToGallery(ep) },
+                        onPause = { onPause(ep.id) },
+                        onRetry = { onRetry(ep) },
+                        onDelete = { onDelete(ep.id) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadGroupEpisodeRow(
+    item: DownloadedMediaItem,
+    watchProgress: EpisodeWatchProgress?,
+    showGalleryExport: Boolean,
+    onPlayOffline: () -> Unit,
+    onSaveToGallery: () -> Unit,
+    onPause: () -> Unit,
+    onRetry: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val isReady = item.status == DownloadStatus.COMPLETED
+    val isDownloading = item.isActive
+    val isFailed = item.status == DownloadStatus.FAILED
+    val watched = watchProgress?.isWatched == true
+    val pct = watchProgress?.progressPercent ?: 0
+    val hasWatchProgress = watchProgress != null && watchProgress.positionMs > 5_000L
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvFocusHighlight(RoundedCornerShape(8.dp), PureWhite)
+            .clickable {
+                when {
+                    isReady -> onPlayOffline()
+                    isDownloading -> onPause()
+                    else -> onRetry()
+                }
+            }
+            .padding(start = 12.dp, end = 6.dp, top = 9.dp, bottom = 9.dp)
+            .testTag("download_ep_${item.id}"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(
+                    when {
+                        watched -> LiveEmerald.copy(alpha = 0.18f)
+                        isReady -> PureWhite
+                        isFailed -> ErrorRed.copy(alpha = 0.18f)
+                        else -> ObsidianSurfaceVariant
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                isReady && watched -> Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = "Watched",
+                    tint = LiveEmerald,
+                    modifier = Modifier.size(20.dp)
+                )
+                isReady -> Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Play episode",
+                    tint = OnPureWhite,
+                    modifier = Modifier.size(20.dp)
+                )
+                isDownloading -> CircularProgressIndicator(
+                    color = CinemaRed,
+                    strokeWidth = 2.2.dp,
+                    modifier = Modifier.size(18.dp)
+                )
+                isFailed -> Icon(
+                    imageVector = CinedorIcons.ErrorOutline,
+                    contentDescription = "Failed",
+                    tint = ErrorRed,
+                    modifier = Modifier.size(18.dp)
+                )
+                else -> Icon(
+                    imageVector = CinedorIcons.Pause,
+                    contentDescription = "Paused",
+                    tint = CinemaGold,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(10.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = item.episodeLabel,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = PureWhite
+                )
+                Text(
+                    text = item.quality.ifBlank { "HD" },
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (isReady) LiveEmerald else TextSecondary
+                )
+                Text("•", color = TextMuted, fontSize = 11.sp)
+                Text(
+                    text = item.sizeSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            when {
+                isReady && watched -> {
+                    Text(
+                        text = "Watched • Tap to replay",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = LiveEmerald
+                    )
+                }
+                isReady && hasWatchProgress -> {
+                    LinearProgressIndicator(
+                        progress = { watchProgress!!.progressFraction.coerceIn(0.03f, 1f) },
+                        color = CinemaRed,
+                        trackColor = ObsidianSurfaceVariant,
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.5.dp)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "$pct% watched • Offline Ready",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+                isReady -> {
+                    Text(
+                        text = "Offline Ready • Not watched yet",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted
+                    )
+                }
+                isDownloading -> {
+                    LinearProgressIndicator(
+                        progress = { item.progressFraction.coerceAtLeast(0.03f) },
+                        color = CinemaRed,
+                        trackColor = ObsidianSurfaceVariant,
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.5.dp)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (item.status == DownloadStatus.QUEUED) "Connecting…" else "Downloading ${item.progressPercent}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+                isFailed -> {
+                    Text(
+                        text = item.errorMessage.ifBlank { "Download failed • Tap to retry" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ErrorRed,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                else -> {
+                    LinearProgressIndicator(
+                        progress = { item.progressFraction },
+                        color = CinemaGold,
+                        trackColor = ObsidianSurfaceVariant,
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.5.dp)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Paused at ${item.progressPercent}% • Tap to resume",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CinemaGold
+                    )
+                }
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            when {
+                isDownloading -> {
+                    IconButton(onClick = onPause, modifier = Modifier.tvFocusHighlight(CircleShape)) {
+                        Icon(CinedorIcons.Pause, contentDescription = "Pause download", tint = TextPrimary, modifier = Modifier.size(19.dp))
+                    }
+                }
+                isReady && showGalleryExport -> {
+                    IconButton(onClick = onSaveToGallery, modifier = Modifier.tvFocusHighlight(CircleShape)) {
+                        Icon(CinedorIcons.Download, contentDescription = "Save to Gallery", tint = LiveEmerald, modifier = Modifier.size(19.dp))
+                    }
+                }
+                !isReady -> {
+                    IconButton(onClick = onRetry, modifier = Modifier.tvFocusHighlight(CircleShape)) {
+                        Icon(
+                            imageVector = if (isFailed) Icons.Rounded.Refresh else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isFailed) "Retry download" else "Resume download",
+                            tint = PureWhite,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
+            IconButton(onClick = onDelete, modifier = Modifier.tvFocusHighlight(CircleShape)) {
+                Icon(CinedorIcons.DeleteOutline, contentDescription = "Delete episode", tint = TextMuted, modifier = Modifier.size(19.dp))
+            }
+        }
+    }
+}
+
 @Composable
 private fun DownloadItemCard(
     item: DownloadedMediaItem,
+    watchProgress: EpisodeWatchProgress? = null,
     showGalleryExport: Boolean = true,
     onPlayOffline: () -> Unit,
     onSaveToGallery: () -> Unit = {},
     onPause: () -> Unit,
     onRetry: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    cardModifier: Modifier = Modifier
 ) {
     val isReady = item.status == DownloadStatus.COMPLETED
     val isDownloading = item.isActive
@@ -565,6 +1117,7 @@ private fun DownloadItemCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
+            .then(cardModifier)
             .border(
                 width = 0.9.dp,
                 color = when {
@@ -575,6 +1128,7 @@ private fun DownloadItemCard(
                 shape = RoundedCornerShape(16.dp)
             )
             .clip(RoundedCornerShape(16.dp))
+            .tvFocusHighlight(RoundedCornerShape(16.dp), PureWhite)
             .clickable {
                 when {
                     isReady -> onPlayOffline()
@@ -703,6 +1257,41 @@ private fun DownloadItemCard(
                 Spacer(modifier = Modifier.height(7.dp))
 
                 when {
+                    isReady && watchProgress?.isWatched == true -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = LiveEmerald,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Watched • Offline Ready",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = LiveEmerald
+                            )
+                        }
+                    }
+                    isReady && watchProgress != null && watchProgress.positionMs > 5_000L -> {
+                        LinearProgressIndicator(
+                            progress = { watchProgress.progressFraction.coerceIn(0.03f, 1f) },
+                            color = CinemaRed,
+                            trackColor = ObsidianSurfaceVariant,
+                            strokeCap = StrokeCap.Round,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "${watchProgress.progressPercent}% watched • Offline Ready",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
                     isReady -> {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

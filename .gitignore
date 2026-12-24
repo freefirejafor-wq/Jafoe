@@ -9,7 +9,8 @@
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
 .DS_Store
-/build
+build/
+app/build/
 /captures
 .externalNativeBuild
 .cxx
@@ -18,3 +19,6 @@ local.properties
 app/google-services.json
 debug.keystore
 *-debug.log
+/.build-outputs/
+/.aistudio/
+/public/assets/aistudio/

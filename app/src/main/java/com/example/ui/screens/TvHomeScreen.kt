@@ -25,14 +25,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -47,6 +52,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -112,8 +120,8 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.HomeUiState
 import com.example.ui.viewmodel.UiState
 
-private val TvTabsSafe = listOf("All", "Movies", "4K", "Series", "Anime", "Natok", "Upcoming")
-private val TvTabsFull = listOf("All", "Movies", "4K", "Series", "Anime", "18+", "Natok", "Upcoming")
+private val TvBaseTabs = listOf("All", "Movies", "Series", "4K", "Anime", "18+", "Upcoming")
+private val TV_4K_TITLE_REGEX = Regex("""(?i)\b(4k|2160p|ds4k|uhd)\b""")
 private val TvBanglaSubTabs = listOf("Natok", "Music", "Dramas")
 private val TvMovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Bollywood", "Hollywood", "South Indian")
 private val TvSeriesSubTabs = listOf("Top Series", "Anime", "Asian Drama", "Indian Drama")
@@ -129,6 +137,35 @@ private val TvThumbScrimBrush = Brush.verticalGradient(
     )
 )
 
+private fun buildVisibleTvTabs(
+    safeMode: Boolean,
+    remoteConfig: RemoteAppConfig? = null
+): List<String> {
+    val adultAllowed = !safeMode && (remoteConfig?.adultTabEnabled ?: true)
+    val hidden = remoteConfig?.hiddenCategoryTabs.orEmpty()
+
+    fun adminKeyFor(tab: String): String = when (tab) {
+        "All" -> "trending"
+        "18+" -> "adult"
+        "Natok" -> "natok"
+        else -> tab.lowercase()
+    }
+
+    val filtered = TvBaseTabs.filter { tab ->
+        if (tab == "18+" && !adultAllowed) return@filter false
+        val key = adminKeyFor(tab)
+        key == "trending" || key !in hidden
+    }
+    val configuredOrder = remoteConfig?.categoryTabOrder.orEmpty()
+    if (configuredOrder.isEmpty()) return filtered
+
+    val rank = configuredOrder.withIndex().associate { (idx, key) -> key to idx }
+    return filtered.sortedBy { tab ->
+        val key = adminKeyFor(tab)
+        rank[key] ?: (configuredOrder.size + TvBaseTabs.indexOf(tab))
+    }
+}
+
 @Stable
 private class TvSpotlightState {
     var focusedItem by mutableStateOf<MediaItem?>(null)
@@ -143,7 +180,8 @@ private class TvSpotlightState {
  * - Separate, cinematic 10-foot UI built for D-Pad navigation and large screens.
  * - No hero Crossfade / stacked full-screen scrims / pull-to-refresh / shimmer on TV.
  * - Netflix-style hierarchy: Hero -> Continue Watching -> fresh shelves -> grids.
- * - One lightweight LazyColumn so focus traversal stays predictable and smooth.
+ * - Explicit D-Pad focus routing so Down never drifts sideways into TvNavRail.
+ * - Debounced spotlight focus updates keep rapid scrolling silky-smooth.
  */
 @Composable
 fun TvHomeScreen(
@@ -173,21 +211,40 @@ fun TvHomeScreen(
     onDismissNotice: () -> Unit = {},
     activeSponsorConfig: RemoteAppConfig? = null,
     remoteConfig: RemoteAppConfig? = null,
+    onRemoveHistory: (String) -> Unit = {},
+    onClearHistory: () -> Unit = {},
+    contentEntryFocusRequester: FocusRequester? = null,
+    railFocusRequester: FocusRequester? = null,
     scrollToTopTick: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
     val successFeed = (homeState.feedState as? UiState.Success)?.data
-    val visibleTabs = remember(preferences.safeMode) { if (preferences.safeMode) TvTabsSafe else TvTabsFull }
+    val visibleTabs = remember(preferences.safeMode, remoteConfig?.adultTabEnabled, remoteConfig?.hiddenCategoryTabs, remoteConfig?.categoryTabOrder) {
+        buildVisibleTvTabs(preferences.safeMode, remoteConfig)
+    }
     val reminderIds = remember(reminders) {
         reminders.map { it.contentId }.toSet() + reminders.map { it.id }.toSet()
     }
     val spotlightState = remember { TvSpotlightState() }
+    val topBarFocusRequester = remember { FocusRequester() }
+    val heroPlayFocusRequester = remember { FocusRequester() }
+    val firstRowFocusRequester = remember { FocusRequester() }
+    var pendingFocusMedia by remember { mutableStateOf<MediaItem?>(null) }
+    var pendingFocusHistory by remember { mutableStateOf<WatchHistoryItem?>(null) }
+    var showRemoveAllHistoryDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(preferences.safeMode, homeState.selectedTab) {
-        if (preferences.safeMode && homeState.selectedTab == "18+") onSelectTab("All")
+    LaunchedEffect(preferences.safeMode, remoteConfig?.adultTabEnabled, visibleTabs, homeState.selectedTab) {
+        val current = homeState.selectedTab
+        val adultBlocked = current == "18+" && (preferences.safeMode || remoteConfig?.adultTabEnabled == false)
+        val hiddenOnTv = current != "All" && current != "Live Sports" && current !in TvBanglaSubTabs && current !in visibleTabs
+        if (adultBlocked || hiddenOnTv) {
+            onSelectTab("All")
+        }
     }
     LaunchedEffect(homeState.selectedTab) {
+        pendingFocusMedia = null
+        pendingFocusHistory = null
         spotlightState.focusedItem = null
         spotlightState.focusedHistory = null
         listState.scrollToItem(0)
@@ -313,7 +370,7 @@ fun TvHomeScreen(
                 val q = item.qualityBadge.uppercase()
                 item.hasResource && !CategoryPurityFilter.isAdultLeak(item) && !item.isHallPrintRelease() && (
                     q.contains("4K") || q.contains("2160") || q.contains("UHD") || q.contains("DS4K") ||
-                        Regex("""(?i)\b(4k|2160p|ds4k|uhd)\b""").containsMatchIn(item.title)
+                        TV_4K_TITLE_REGEX.containsMatchIn(item.title)
                     )
             }
         (curated4k + extra4k)
@@ -472,30 +529,47 @@ fun TvHomeScreen(
         (heroBanners + newReleases + heroPool).associateBy { it.title.lowercase().trim() }
     }
 
-    val onFocusMedia: (MediaItem) -> Unit = remember(spotlightState) {
-        { item ->
+    // Debounce hero & backdrop spotlight updates so rapid D-Pad navigation stays silky smooth
+    LaunchedEffect(pendingFocusMedia, pendingFocusHistory, listState, catalogLookupById, catalogLookupByTitle) {
+        val hist = pendingFocusHistory
+        val media = pendingFocusMedia
+        if (hist == null && media == null) return@LaunchedEffect
+        delay(175L)
+        while (listState.isScrollInProgress) {
+            delay(80L)
+        }
+        if (hist != null) {
+            spotlightState.focusedHistory = hist
+            val enriched = catalogLookupById[hist.contentId]
+                ?: catalogLookupById[hist.id]
+                ?: catalogLookupByTitle[hist.title.lowercase().trim()]
+            spotlightState.focusedItem = if (enriched != null) {
+                enriched.copy(
+                    posterUrl = enriched.posterUrl.ifBlank { hist.posterUrl },
+                    backdropUrl = enriched.backdropUrl.ifBlank { enriched.posterUrl.ifBlank { hist.posterUrl } }
+                )
+            } else {
+                hist.toMediaItem().copy(backdropUrl = hist.posterUrl)
+            }
+        } else if (media != null) {
             spotlightState.focusedHistory = null
             val prev = spotlightState.focusedItem
-            if (prev?.id != item.id || prev.title != item.title) {
-                spotlightState.focusedItem = item
+            if (prev?.id != media.id || prev.title != media.title) {
+                spotlightState.focusedItem = media
             }
         }
     }
-    val onFocusHistory: (WatchHistoryItem) -> Unit = remember(spotlightState, catalogLookupById, catalogLookupByTitle) {
+
+    val onFocusMedia: (MediaItem) -> Unit = remember {
+        { item ->
+            pendingFocusHistory = null
+            pendingFocusMedia = item
+        }
+    }
+    val onFocusHistory: (WatchHistoryItem) -> Unit = remember {
         { entry ->
-            spotlightState.focusedHistory = entry
-            val enriched = catalogLookupById[entry.contentId]
-                ?: catalogLookupById[entry.id]
-                ?: catalogLookupByTitle[entry.title.lowercase().trim()]
-            val resolved = if (enriched != null) {
-                enriched.copy(
-                    posterUrl = enriched.posterUrl.ifBlank { entry.posterUrl },
-                    backdropUrl = enriched.backdropUrl.ifBlank { enriched.posterUrl.ifBlank { entry.posterUrl } }
-                )
-            } else {
-                entry.toMediaItem().copy(backdropUrl = entry.posterUrl)
-            }
-            spotlightState.focusedItem = resolved
+            pendingFocusMedia = null
+            pendingFocusHistory = entry
         }
     }
 
@@ -606,7 +680,7 @@ fun TvHomeScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 90.dp, bottom = 10.dp)
+                                        .padding(top = 24.dp, bottom = 10.dp)
                                 ) {
                                     TvHeaderBlock(
                                         title = "Live Sports",
@@ -670,7 +744,7 @@ fun TvHomeScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 94.dp, bottom = 8.dp)
+                                        .padding(top = 24.dp, bottom = 8.dp)
                                 ) {
                                     TvHeaderBlock(
                                         title = "Coming Soon",
@@ -777,32 +851,38 @@ fun TvHomeScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 88.dp, bottom = 4.dp)
+                                        .padding(top = 24.dp, bottom = 4.dp)
                                 ) {
                                     if (homeState.selectedTab == "Movies") {
                                         TvSubTabRow(
                                             tabs = TvMovieSubTabs,
                                             selected = homeState.selectedMovieSubTab,
                                             onSelect = onSelectMovieSubTab,
-                                            keyPrefix = "tv_movie_sub"
+                                            keyPrefix = "tv_movie_sub",
+                                            upFocusRequester = topBarFocusRequester,
+                                            leftFocusRequester = railFocusRequester
                                         )
-                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Spacer(modifier = Modifier.height(8.dp))
                                     } else if (homeState.selectedTab == "Series") {
                                         TvSubTabRow(
                                             tabs = TvSeriesSubTabs,
                                             selected = homeState.selectedSeriesSubTab,
                                             onSelect = onSelectSeriesSubTab,
-                                            keyPrefix = "tv_series_sub"
+                                            keyPrefix = "tv_series_sub",
+                                            upFocusRequester = topBarFocusRequester,
+                                            leftFocusRequester = railFocusRequester
                                         )
-                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Spacer(modifier = Modifier.height(8.dp))
                                     } else if (homeState.selectedTab in TvBanglaSubTabs) {
                                         TvSubTabRow(
                                             tabs = TvBanglaSubTabs,
                                             selected = homeState.selectedTab,
                                             onSelect = onSelectTab,
-                                            keyPrefix = "tv_bangla_sub"
+                                            keyPrefix = "tv_bangla_sub",
+                                            upFocusRequester = topBarFocusRequester,
+                                            leftFocusRequester = railFocusRequester
                                         )
-                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Spacer(modifier = Modifier.height(8.dp))
                                     }
                                     TvHeaderBlock(
                                         title = when {
@@ -877,30 +957,63 @@ fun TvHomeScreen(
                         }
 
                         else -> {
-                            if (heroBanners.isNotEmpty() || history.isNotEmpty()) {
+                            val hasHero = heroBanners.isNotEmpty() || history.isNotEmpty()
+                            val firstRowTarget = when {
+                                history.isNotEmpty() -> "cw"
+                                ultraHd4kItems.isNotEmpty() -> "4k"
+                                newReleases.isNotEmpty() -> "new"
+                                else -> "none"
+                            }
+                            if (hasHero) {
                                 item(key = "tv_hero", contentType = "tv_hero") {
                                     TvHeroSlot(
                                         spotlightState = spotlightState,
                                         heroBanners = heroBanners,
                                         onOpenMedia = onOpenMedia,
-                                        onResumeHistory = onResumeHistory
+                                        onResumeHistory = onResumeHistory,
+                                        playFocusRequester = heroPlayFocusRequester,
+                                        entryFocusRequester = contentEntryFocusRequester,
+                                        upFocusRequester = topBarFocusRequester,
+                                        downFocusRequester = if (firstRowTarget != "none") firstRowFocusRequester else null,
+                                        leftFocusRequester = railFocusRequester
                                     )
                                 }
                             } else {
                                 item(key = "tv_hero_spacer") {
-                                    Spacer(modifier = Modifier.height(84.dp))
+                                    Spacer(modifier = Modifier.height(24.dp))
                                 }
                             }
 
-                            // ROW 1: Continue Watching (directly below Hero Banner!)
+                            // ROW 1: Continue Watching (directly below Hero Banner — with Remove & Remove All on TV!)
                             if (history.isNotEmpty()) {
                                 item(key = "tv_continue_watching", contentType = "tv_continue_watching") {
                                     TvContinueWatchingRow(
                                         history = history,
                                         onResumeHistory = onResumeHistory,
-                                        onItemFocused = onFocusHistory
+                                        onRemoveHistory = onRemoveHistory,
+                                        onRequestRemoveAll = { showRemoveAllHistoryDialog = true },
+                                        onItemFocused = onFocusHistory,
+                                        firstCardModifier = if (firstRowTarget == "cw") {
+                                            Modifier
+                                                .focusRequester(firstRowFocusRequester)
+                                                .focusProperties {
+                                                    if (hasHero) up = heroPlayFocusRequester else up = topBarFocusRequester
+                                                    if (railFocusRequester != null) left = railFocusRequester
+                                                }
+                                        } else {
+                                            Modifier
+                                        },
+                                        upFocusRequester = if (hasHero) heroPlayFocusRequester else topBarFocusRequester
                                     )
                                 }
+                            }
+
+                            // Promoted OTT Platforms shelf right under Continue Watching for instant TV access
+                            item(key = "tv_ott_platforms_shelf", contentType = "tv_ott_shelf") {
+                                OttPlatformsShelf(
+                                    isTvDevice = true,
+                                    onSelectPlatform = onOpenPlatform
+                                )
                             }
 
                             // ROW 2: Dedicated 4K Ultra HD shelf (all true 2160p 4K titles together)
@@ -913,6 +1026,18 @@ fun TvHomeScreen(
                                         items = ultraHd4kItems,
                                         onOpenMedia = onOpenMedia,
                                         onItemFocused = onFocusMedia,
+                                        firstItemModifier = if (firstRowTarget == "4k") {
+                                            Modifier
+                                                .focusRequester(firstRowFocusRequester)
+                                                .focusProperties {
+                                                    if (hasHero) up = heroPlayFocusRequester else up = topBarFocusRequester
+                                                    if (railFocusRequester != null) left = railFocusRequester
+                                                }
+                                        } else if (railFocusRequester != null) {
+                                            Modifier.focusProperties { left = railFocusRequester }
+                                        } else {
+                                            Modifier
+                                        },
                                         onSeeAll = {
                                             onSelectTab("4K")
                                         }
@@ -930,6 +1055,18 @@ fun TvHomeScreen(
                                         items = newReleases,
                                         onOpenMedia = onOpenMedia,
                                         onItemFocused = onFocusMedia,
+                                        firstItemModifier = if (firstRowTarget == "new") {
+                                            Modifier
+                                                .focusRequester(firstRowFocusRequester)
+                                                .focusProperties {
+                                                    if (hasHero) up = heroPlayFocusRequester else up = topBarFocusRequester
+                                                    if (railFocusRequester != null) left = railFocusRequester
+                                                }
+                                        } else if (railFocusRequester != null) {
+                                            Modifier.focusProperties { left = railFocusRequester }
+                                        } else {
+                                            Modifier
+                                        },
                                         onSeeAll = {
                                             onOpenSection("Latest Releases", "genre:new2026", newReleases)
                                         }
@@ -967,13 +1104,6 @@ fun TvHomeScreen(
                                         onSeeAll = { onSelectTab("Upcoming") }
                                     )
                                 }
-                            }
-
-                            item(key = "tv_ott_platforms_shelf", contentType = "tv_ott_shelf") {
-                                OttPlatformsShelf(
-                                    isTvDevice = true,
-                                    onSelectPlatform = onOpenPlatform
-                                )
                             }
 
                             if (kMoviesAndSeries.isNotEmpty()) {
@@ -1177,18 +1307,96 @@ fun TvHomeScreen(
             }
         }
 
-        TvTopBar(
-            tabs = visibleTabs,
-            selectedTab = homeState.selectedTab,
-            source = preferences.source,
-            isScrolled = isScrolled,
-            onSelectTab = onSelectTab,
-            onOpenSearch = onOpenSearch,
-            onCycleSource = {
-                val values = ContentSource.entries
-                onCycleSource(values[(preferences.source.ordinal + 1) % values.size])
+        val hasHeroForDown = homeState.selectedTab == "All" &&
+            homeState.feedState is UiState.Success &&
+            (heroBanners.isNotEmpty() || history.isNotEmpty())
+        val hasFirstRowForDown = homeState.selectedTab == "All" &&
+            homeState.feedState is UiState.Success &&
+            (history.isNotEmpty() || ultraHd4kItems.isNotEmpty() || newReleases.isNotEmpty())
+
+        // Clean Cinedor-style TV Home: all categories live in the left TvNavRail — NO crowded top bar!
+        // Minimal floating top-right Server pill + quick Search shortcut (so Search is reachable on both sides).
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 14.dp, end = 24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TvTopPillButton(
+                label = preferences.source.label,
+                onClick = {
+                    val values = ContentSource.entries
+                    onCycleSource(values[(preferences.source.ordinal + 1) % values.size])
+                },
+                modifier = Modifier
+                    .focusRequester(topBarFocusRequester)
+                    .then(
+                        if (!hasHeroForDown && contentEntryFocusRequester != null) {
+                            Modifier.focusRequester(contentEntryFocusRequester)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .focusProperties {
+                        if (hasHeroForDown) {
+                            down = heroPlayFocusRequester
+                        } else if (hasFirstRowForDown) {
+                            down = firstRowFocusRequester
+                        }
+                        if (railFocusRequester != null) {
+                            left = railFocusRequester
+                        }
+                    }
+                    .testTag("tv_source_switcher")
+            )
+            TvTopIconButton(
+                icon = Icons.Rounded.Search,
+                contentDescription = "Search",
+                onClick = onOpenSearch,
+                modifier = Modifier
+                    .focusProperties {
+                        if (hasHeroForDown) {
+                            down = heroPlayFocusRequester
+                        } else if (hasFirstRowForDown) {
+                            down = firstRowFocusRequester
+                        }
+                    }
+                    .testTag("tv_top_search")
+            )
+        }
+    }
+
+    if (showRemoveAllHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showRemoveAllHistoryDialog = false },
+            containerColor = ObsidianCard,
+            titleContentColor = PureWhite,
+            textContentColor = TextSecondary,
+            title = { Text("Remove all Continue Watching?") },
+            text = { Text("This clears all titles from your Continue Watching row.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRemoveAllHistoryDialog = false
+                        pendingFocusHistory = null
+                        spotlightState.focusedHistory = null
+                        onClearHistory()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CinemaRed, contentColor = PureWhite),
+                    modifier = Modifier.tvFocusHighlight(CircleShape, PureWhite)
+                ) {
+                    Text("Remove All")
+                }
             },
-            modifier = Modifier.align(Alignment.TopStart)
+            dismissButton = {
+                TextButton(
+                    onClick = { showRemoveAllHistoryDialog = false },
+                    modifier = Modifier.tvFocusHighlight(CircleShape, PureWhite)
+                ) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
         )
     }
 }
@@ -1215,6 +1423,10 @@ private fun TvTopBar(
     onSelectTab: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onCycleSource: () -> Unit,
+    activeTabFocusRequester: FocusRequester,
+    entryFocusRequester: FocusRequester? = null,
+    downFocusRequester: FocusRequester? = null,
+    leftFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     val scrolledBrush = remember {
@@ -1250,25 +1462,55 @@ private fun TvTopBar(
             maxLines = 1
         )
 
-        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(6.dp))
 
         LazyRow(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             itemsIndexed(
                 tabs,
                 key = { _, tab -> "tv_tab_$tab" },
                 contentType = { _, _ -> "tv_top_tab" }
-            ) { _, tab ->
+            ) { idx, tab ->
+                val isSelectedTab = selectedTab == tab || (tab == "Natok" && selectedTab in TvBanglaSubTabs)
+                val tabLabel = when (tab) {
+                    "All" -> "Home"
+                    "Natok" -> "Bangla"
+                    else -> tab
+                }
                 TvActionChip(
-                    label = if (tab == "Natok") "Bangla" else tab,
-                    selected = selectedTab == tab || (tab == "Natok" && selectedTab in TvBanglaSubTabs),
+                    label = tabLabel,
+                    selected = isSelectedTab,
                     onClick = { onSelectTab(tab) },
                     showIndicator = true,
-                    modifier = Modifier.testTag("tv_home_tab_${tab.lowercase().replace(" ", "_").replace("+", "plus")}")
+                    modifier = Modifier
+                        .then(
+                            if (isSelectedTab || (idx == 0 && selectedTab !in tabs)) {
+                                Modifier
+                                    .focusRequester(activeTabFocusRequester)
+                                    .then(
+                                        if (entryFocusRequester != null) {
+                                            Modifier.focusRequester(entryFocusRequester)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .focusProperties {
+                            if (downFocusRequester != null) {
+                                down = downFocusRequester
+                            }
+                            if (idx == 0 && leftFocusRequester != null) {
+                                left = leftFocusRequester
+                            }
+                        }
+                        .testTag("tv_home_tab_${tab.lowercase().replace(" ", "_").replace("+", "plus")}")
                 )
             }
         }
@@ -1276,14 +1518,30 @@ private fun TvTopBar(
         TvTopPillButton(
             label = source.label,
             onClick = onCycleSource,
-            modifier = Modifier.testTag("tv_source_switcher")
+            modifier = Modifier
+                .then(
+                    if (downFocusRequester != null) {
+                        Modifier.focusProperties { down = downFocusRequester }
+                    } else {
+                        Modifier
+                    }
+                )
+                .testTag("tv_source_switcher")
         )
 
         TvTopIconButton(
             icon = Icons.Rounded.Search,
             contentDescription = "Search",
             onClick = onOpenSearch,
-            modifier = Modifier.testTag("tv_home_search")
+            modifier = Modifier
+                .then(
+                    if (downFocusRequester != null) {
+                        Modifier.focusProperties { down = downFocusRequester }
+                    } else {
+                        Modifier
+                    }
+                )
+                .testTag("tv_home_search")
         )
     }
 }
@@ -1345,8 +1603,8 @@ private fun TvDynamicBackdropLayer(
         )
     }
 
-    val reqW = if (isLowRamTv) 480 else 640
-    val reqH = if (isLowRamTv) 270 else 360
+    val reqW = if (isLowRamTv) 420 else 560
+    val reqH = if (isLowRamTv) 236 else 315
     val backdropRequest = remember(displayUrl, reqW, reqH, isLowRamTv) {
         ImageRequest.Builder(context)
             .data(displayUrl)
@@ -1395,7 +1653,12 @@ private fun TvHeroSlot(
     spotlightState: TvSpotlightState,
     heroBanners: List<MediaItem>,
     onOpenMedia: (MediaItem) -> Unit,
-    onResumeHistory: (WatchHistoryItem) -> Unit
+    onResumeHistory: (WatchHistoryItem) -> Unit,
+    playFocusRequester: FocusRequester,
+    entryFocusRequester: FocusRequester? = null,
+    upFocusRequester: FocusRequester? = null,
+    downFocusRequester: FocusRequester? = null,
+    leftFocusRequester: FocusRequester? = null
 ) {
     val safeIndex = if (heroBanners.isNotEmpty()) spotlightState.heroBannerIndex.coerceIn(0, heroBanners.lastIndex) else 0
     val item = spotlightState.focusedItem ?: heroBanners.getOrNull(safeIndex) ?: return
@@ -1430,7 +1693,12 @@ private fun TvHeroSlot(
             }
         } else {
             null
-        }
+        },
+        playFocusRequester = playFocusRequester,
+        entryFocusRequester = entryFocusRequester,
+        upFocusRequester = upFocusRequester,
+        downFocusRequester = downFocusRequester,
+        leftFocusRequester = leftFocusRequester
     )
 }
 
@@ -1443,7 +1711,12 @@ private fun TvHero(
     onPlayClick: () -> Unit,
     onMoreInfoClick: () -> Unit,
     onPrevBanner: (() -> Unit)?,
-    onNextBanner: (() -> Unit)?
+    onNextBanner: (() -> Unit)?,
+    playFocusRequester: FocusRequester,
+    entryFocusRequester: FocusRequester? = null,
+    upFocusRequester: FocusRequester? = null,
+    downFocusRequester: FocusRequester? = null,
+    leftFocusRequester: FocusRequester? = null
 ) {
     val ratingText = remember(item.rating) {
         item.rating.trim().takeIf { it.isNotBlank() && it != "0" && it != "0.0" }
@@ -1492,8 +1765,8 @@ private fun TvHero(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(206.dp)
-            .padding(start = 24.dp, end = 24.dp, top = 58.dp, bottom = 6.dp)
+            .height(192.dp)
+            .padding(start = 24.dp, end = 24.dp, top = 26.dp, bottom = 6.dp)
             .testTag("tv_hero_banner")
     ) {
         Column(
@@ -1622,19 +1895,37 @@ private fun TvHero(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
+                val heroVerticalFocusMod = Modifier.focusProperties {
+                    if (upFocusRequester != null) up = upFocusRequester
+                    if (downFocusRequester != null) down = downFocusRequester
+                }
                 TvHeroButton(
                     label = if (historyEntry != null) "Resume" else "Play Now",
                     icon = Icons.Rounded.PlayArrow,
                     primary = true,
                     onClick = onPlayClick,
-                    modifier = Modifier.testTag("tv_hero_play")
+                    modifier = Modifier
+                        .focusRequester(playFocusRequester)
+                        .then(
+                            if (entryFocusRequester != null) {
+                                Modifier.focusRequester(entryFocusRequester)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .focusProperties {
+                            if (upFocusRequester != null) up = upFocusRequester
+                            if (downFocusRequester != null) down = downFocusRequester
+                            if (leftFocusRequester != null) left = leftFocusRequester
+                        }
+                        .testTag("tv_hero_play")
                 )
                 TvHeroButton(
                     label = "More Info",
                     icon = Icons.Rounded.Info,
                     primary = false,
                     onClick = onMoreInfoClick,
-                    modifier = Modifier.testTag("tv_hero_info")
+                    modifier = heroVerticalFocusMod.testTag("tv_hero_info")
                 )
                 if (bannerCount > 1 && onPrevBanner != null && onNextBanner != null) {
                     Spacer(modifier = Modifier.width(4.dp))
@@ -1642,7 +1933,7 @@ private fun TvHero(
                         icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
                         contentDescription = "Previous featured title",
                         onClick = onPrevBanner,
-                        modifier = Modifier.testTag("tv_hero_prev")
+                        modifier = heroVerticalFocusMod.testTag("tv_hero_prev")
                     )
                     Text(
                         text = "${bannerIndex + 1}/$bannerCount",
@@ -1657,7 +1948,7 @@ private fun TvHero(
                         icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                         contentDescription = "Next featured title",
                         onClick = onNextBanner,
-                        modifier = Modifier.testTag("tv_hero_next")
+                        modifier = heroVerticalFocusMod.testTag("tv_hero_next")
                     )
                 }
             }
@@ -1763,16 +2054,91 @@ private fun TvCircleButton(
 private fun TvContinueWatchingRow(
     history: List<WatchHistoryItem>,
     onResumeHistory: (WatchHistoryItem) -> Unit,
-    onItemFocused: ((WatchHistoryItem) -> Unit)? = null
+    onRemoveHistory: (String) -> Unit,
+    onRequestRemoveAll: () -> Unit,
+    onItemFocused: ((WatchHistoryItem) -> Unit)? = null,
+    firstCardModifier: Modifier = Modifier,
+    upFocusRequester: FocusRequester? = null
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp, bottom = 20.dp)
+            .padding(top = 4.dp, bottom = 18.dp)
     ) {
-        TvSectionHeader(
-            title = "Continue Watching"
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(18.dp)
+                        .clip(CircleShape)
+                        .background(CinemaRed)
+                )
+                Text(
+                    text = "Continue Watching",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp,
+                        lineHeight = 22.sp,
+                        letterSpacing = (-0.25).sp
+                    ),
+                    color = PureWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            var removeAllFocused by remember { mutableStateOf(false) }
+            val pillShape = CircleShape
+            Row(
+                modifier = Modifier
+                    .then(
+                        if (upFocusRequester != null) {
+                            Modifier.focusProperties { up = upFocusRequester }
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .onFocusChanged { removeAllFocused = it.isFocused }
+                    .clip(pillShape)
+                    .background(if (removeAllFocused) CinemaRed.copy(alpha = 0.28f) else Color(0xCC161E33))
+                    .border(
+                        width = if (removeAllFocused) 2.dp else 0.8.dp,
+                        color = if (removeAllFocused) TvFocusCyan else Color.White.copy(alpha = 0.22f),
+                        shape = pillShape
+                    )
+                    .clickable(onClick = onRequestRemoveAll)
+                    .padding(horizontal = 11.dp, vertical = 5.dp)
+                    .testTag("tv_continue_remove_all"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Remove all Continue Watching",
+                    tint = if (removeAllFocused) PureWhite else Color(0xFFFF8F8F),
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "Remove All",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp
+                    ),
+                    color = if (removeAllFocused) PureWhite else Color(0xFFFFB4B4),
+                    maxLines = 1
+                )
+            }
+        }
         Spacer(modifier = Modifier.height(10.dp))
         LazyRow(
             contentPadding = PaddingValues(horizontal = 24.dp),
@@ -1780,13 +2146,15 @@ private fun TvContinueWatchingRow(
         ) {
             itemsIndexed(
                 history.take(15),
-                key = { idx, entry -> "tv_cw_${entry.id}_$idx" },
+                key = { _, entry -> "tv_cw_${entry.id}" },
                 contentType = { _, _ -> "tv_continue_card" }
-            ) { _, entry ->
+            ) { idx, entry ->
                 TvContinueWatchingCard(
                     entry = entry,
                     onClick = { onResumeHistory(entry) },
-                    onFocused = { onItemFocused?.invoke(entry) }
+                    onRemove = { onRemoveHistory(entry.id) },
+                    onFocused = { onItemFocused?.invoke(entry) },
+                    cardModifier = if (idx == 0) firstCardModifier else Modifier
                 )
             }
         }
@@ -1797,7 +2165,9 @@ private fun TvContinueWatchingRow(
 private fun TvContinueWatchingCard(
     entry: WatchHistoryItem,
     onClick: () -> Unit,
+    onRemove: () -> Unit,
     modifier: Modifier = Modifier,
+    cardModifier: Modifier = Modifier,
     onFocused: (() -> Unit)? = null
 ) {
     val progress = entry.progressFraction.coerceIn(0f, 1f)
@@ -1826,121 +2196,173 @@ private fun TvContinueWatchingCard(
     }
     val cardShape = TvContinueCardShape
     var isFocused by remember { mutableStateOf(false) }
+    var isRemoveFocused by remember { mutableStateOf(false) }
+    val cardFocusRequester = remember { FocusRequester() }
+    val removeFocusRequester = remember { FocusRequester() }
 
     Column(
-        modifier = modifier
-            .width(178.dp)
-            .onFocusChanged { state ->
-                val now = state.isFocused
-                if (now && !isFocused) onFocused?.invoke()
-                isFocused = now
-            }
-            .clip(cardShape)
-            .background(Color(0xD90E1526), cardShape)
-            .border(
-                width = if (isFocused) 2.6.dp else 0.75.dp,
-                color = if (isFocused) TvFocusCyan else Color.White.copy(alpha = 0.14f),
-                shape = cardShape
-            )
-            .clickable(onClick = onClick)
-            .testTag("tv_continue_watching_card_${entry.id}")
+        modifier = modifier.width(178.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .background(Color(0xFF141E36))
+                .then(cardModifier)
+                .focusRequester(cardFocusRequester)
+                .focusProperties {
+                    down = removeFocusRequester
+                }
+                .onFocusChanged { state ->
+                    val now = state.isFocused
+                    if (now && !isFocused) onFocused?.invoke()
+                    isFocused = now
+                }
+                .clip(cardShape)
+                .background(Color(0xD90E1526), cardShape)
+                .border(
+                    width = if (isFocused) 2.5.dp else 0.75.dp,
+                    color = if (isFocused) TvFocusCyan else Color.White.copy(alpha = 0.14f),
+                    shape = cardShape
+                )
+                .clickable(onClick = onClick)
+                .testTag("tv_continue_watching_card_${entry.id}")
         ) {
-            // Top-biased alignment prevents chopping character heads on vertical posters
-            CinedorPosterImage(
-                primaryUrl = entry.posterUrl,
-                fallbackUrl = entry.posterUrl,
-                title = entry.title,
-                alignment = BiasAlignment(0f, -0.58f),
-                targetWidthPx = 360,
-                targetHeightPx = 202,
-                modifier = Modifier.fillMaxSize()
-            )
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(TvThumbScrimBrush)
-            )
-            if (badgeText.isNotBlank()) {
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(Color(0xFF141E36))
+            ) {
+                // Top-biased alignment prevents chopping character heads on vertical posters
+                CinedorPosterImage(
+                    primaryUrl = entry.posterUrl,
+                    fallbackUrl = entry.posterUrl,
+                    title = entry.title,
+                    alignment = BiasAlignment(0f, -0.58f),
+                    targetWidthPx = 320,
+                    targetHeightPx = 180,
+                    modifier = Modifier.fillMaxSize()
+                )
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
-                        .clip(TvBadgeShape)
-                        .background(Color(0xBF070B16))
-                        .border(0.6.dp, Color.White.copy(alpha = 0.18f), TvBadgeShape)
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                        .fillMaxSize()
+                        .background(TvThumbScrimBrush)
+                )
+                if (badgeText.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(7.dp)
+                            .clip(TvBadgeShape)
+                            .background(Color(0xBF070B16))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.18f), TvBadgeShape)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = PureWhite,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 6.dp, bottom = 7.dp)
+                        .size(23.dp)
+                        .clip(CircleShape)
+                        .background(if (isFocused) PureWhite else Color(0xC90A1020))
+                        .border(0.8.dp, Color.White.copy(alpha = if (isFocused) 0.9f else 0.35f), CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = PureWhite,
-                        maxLines = 1
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "Resume ${entry.title}",
+                        tint = if (isFocused) Color(0xFF070B16) else PureWhite,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color.White.copy(alpha = 0.18f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress.coerceAtLeast(0.05f))
+                            .height(3.dp)
+                            .background(CinemaRed)
                     )
                 }
             }
-            // Subtle bottom-right play icon badge (keeps faces completely unobstructed!)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 6.dp, bottom = 7.dp)
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(if (isFocused) PureWhite else Color(0xC90A1020))
-                    .border(0.8.dp, Color.White.copy(alpha = if (isFocused) 0.9f else 0.35f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "Resume ${entry.title}",
-                    tint = if (isFocused) Color(0xFF070B16) else PureWhite,
-                    modifier = Modifier.size(15.dp)
+            Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)) {
+                Text(
+                    text = entry.title,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    ),
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-            }
-            // Crisp thin progress bar flush at bottom of thumbnail
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(Color.White.copy(alpha = 0.18f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress.coerceAtLeast(0.05f))
-                        .height(3.dp)
-                        .background(CinemaRed)
+                Spacer(modifier = Modifier.height(1.dp))
+                Text(
+                    text = subText,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.5.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = TextMuted,
+                    maxLines = 1
                 )
             }
         }
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-            Text(
-                text = entry.title,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.5.sp
-                ),
-                color = TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+
+        // Dedicated TV-only × Remove button right underneath each Continue Watching card
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(removeFocusRequester)
+                .focusProperties {
+                    up = cardFocusRequester
+                }
+                .onFocusChanged { isRemoveFocused = it.isFocused }
+                .clip(RoundedCornerShape(7.dp))
+                .background(if (isRemoveFocused) CinemaRed.copy(alpha = 0.32f) else Color(0xB8111829))
+                .border(
+                    width = if (isRemoveFocused) 1.8.dp else 0.7.dp,
+                    color = if (isRemoveFocused) TvFocusCyan else Color.White.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(7.dp)
+                )
+                .clickable(onClick = onRemove)
+                .padding(vertical = 4.dp)
+                .testTag("tv_continue_remove_${entry.id}"),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "Remove ${entry.title}",
+                tint = if (isRemoveFocused) PureWhite else Color(0xFFFF9696),
+                modifier = Modifier.size(12.dp)
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.width(3.dp))
             Text(
-                text = subText,
+                text = "Remove",
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.sp,
-                    fontFeatureSettings = "tnum"
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 10.5.sp
                 ),
-                color = TextMuted,
+                color = if (isRemoveFocused) PureWhite else TextSecondary,
                 maxLines = 1
             )
         }
@@ -1957,7 +2379,8 @@ private fun TvPosterShelf(
     ranked: Boolean = false,
     onSeeAll: (() -> Unit)? = null,
     cardWidth: Dp = 114.dp,
-    onItemFocused: ((MediaItem) -> Unit)? = null
+    onItemFocused: ((MediaItem) -> Unit)? = null,
+    firstItemModifier: Modifier = Modifier
 ) {
     if (items.isEmpty()) return
     Column(
@@ -1987,7 +2410,8 @@ private fun TvPosterShelf(
                     cardWidth = cardWidth,
                     rankNumber = if (ranked && idx < 10) idx + 1 else null,
                     highlightRating = false,
-                    onFocused = { onItemFocused?.invoke(item) }
+                    onFocused = { onItemFocused?.invoke(item) },
+                    modifier = if (idx == 0) firstItemModifier else Modifier
                 )
             }
         }
@@ -2111,7 +2535,9 @@ private fun TvSubTabRow(
     tabs: List<String>,
     selected: String,
     onSelect: (String) -> Unit,
-    keyPrefix: String
+    keyPrefix: String,
+    upFocusRequester: FocusRequester? = null,
+    leftFocusRequester: FocusRequester? = null
 ) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 24.dp),
@@ -2122,11 +2548,15 @@ private fun TvSubTabRow(
             tabs,
             key = { _, tab -> "${keyPrefix}_$tab" },
             contentType = { _, _ -> "tv_subtab" }
-        ) { _, tab ->
+        ) { idx, tab ->
             TvActionChip(
                 label = tab,
                 selected = selected == tab,
-                onClick = { onSelect(tab) }
+                onClick = { onSelect(tab) },
+                modifier = Modifier.focusProperties {
+                    if (upFocusRequester != null) up = upFocusRequester
+                    if (idx == 0 && leftFocusRequester != null) left = leftFocusRequester
+                }
             )
         }
     }
