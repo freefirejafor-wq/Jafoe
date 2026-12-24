@@ -243,8 +243,35 @@ object ContentAlertScheduler {
             schedule(context)
         }
 
-        // Fire new Admin Broadcast Notice immediately if active and unseen
-        if (cfg.hasActiveNotice && isAlertsEnabled(context) && canPostNotifications(context)) {
+        // Fire new Admin Poster Push immediately if sent from CineNova Admin app
+        val hasPosterPush = cfg.instantPushId.isNotBlank() && cfg.instantPushTitle.isNotBlank()
+        if (hasPosterPush && isAlertsEnabled(context) && canPostNotifications(context)) {
+            val pushKey = "instant_push_${cfg.instantPushId}"
+            if (prefs.getString(KEY_LAST_NOTICE_SIG, "") != pushKey) {
+                prefs.edit().putString(KEY_LAST_NOTICE_SIG, pushKey).apply()
+                ensureNotificationChannel(context)
+                val targetIntent = if (cfg.instantPushActionUrl.startsWith("https://", ignoreCase = true)) {
+                    Intent(Intent.ACTION_VIEW, Uri.parse(cfg.instantPushActionUrl)).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                } else {
+                    defaultOpenIntent(context)
+                }
+                postContentNotification(
+                    context = context,
+                    channelId = CHANNEL_RELEASES_ID,
+                    notifId = 52002,
+                    title = cfg.instantPushTitle,
+                    body = cfg.instantPushBody.ifBlank { "Tap to watch in crisp HD on CineNova." },
+                    imageUrl = cfg.instantPushImageUrl,
+                    actionLabel = cfg.instantPushActionLabel.ifBlank { "Watch Now" },
+                    deepLinkIntent = targetIntent,
+                    enableSwipeNext = false,
+                    preferSynopsisExpand = true
+                )
+            }
+        } else if (cfg.hasActiveNotice && isAlertsEnabled(context) && canPostNotifications(context)) {
+            // Fire new Admin Broadcast Notice immediately if active and unseen
             val sig = "${cfg.noticeTitle}|${cfg.noticeMessage}".hashCode().toString()
             if (prefs.getString(KEY_LAST_NOTICE_SIG, "") != sig) {
                 prefs.edit().putString(KEY_LAST_NOTICE_SIG, sig).apply()

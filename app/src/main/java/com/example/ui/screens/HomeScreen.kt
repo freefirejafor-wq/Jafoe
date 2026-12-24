@@ -152,8 +152,13 @@ private val BaseHomeTopTabs = listOf(
     "Upcoming" to R.string.home_tab_upcoming
 )
 
-private fun buildVisibleHomeTopTabs(safeMode: Boolean): List<Pair<String, Int>> {
-    return buildList {
+private fun buildVisibleHomeTopTabs(
+    safeMode: Boolean,
+    remoteConfig: RemoteAppConfig? = null
+): List<Pair<String, Int>> {
+    val adultAllowed = !safeMode && (remoteConfig?.adultTabEnabled ?: true)
+    val hidden = remoteConfig?.hiddenCategoryTabs.orEmpty()
+    val allTabs = buildList {
         add("All" to R.string.home_tab_all)
         add("Movies" to R.string.home_tab_movies)
         add("Series" to R.string.home_tab_series)
@@ -161,10 +166,29 @@ private fun buildVisibleHomeTopTabs(safeMode: Boolean): List<Pair<String, Int>> 
         add("Dramas" to R.string.home_tab_dramas)
         add("Natok" to R.string.home_tab_natok)
         add("Music" to R.string.home_tab_music)
-        if (!safeMode) {
+        if (adultAllowed) {
             add("18+" to R.string.home_tab_adult)
         }
         add("Upcoming" to R.string.home_tab_upcoming)
+    }
+
+    fun adminKeyFor(tabKey: String): String = when (tabKey) {
+        "All" -> "trending"
+        "18+" -> "adult"
+        else -> tabKey.lowercase()
+    }
+
+    val filtered = allTabs.filter { (key, _) ->
+        val adminKey = adminKeyFor(key)
+        adminKey == "trending" || adminKey !in hidden
+    }
+    val configuredOrder = remoteConfig?.categoryTabOrder.orEmpty()
+    if (configuredOrder.isEmpty()) return filtered
+
+    val rank = configuredOrder.withIndex().associate { (idx, key) -> key to idx }
+    return filtered.sortedBy { (tabKey, _) ->
+        val adminKey = adminKeyFor(tabKey)
+        rank[adminKey] ?: (configuredOrder.size + allTabs.indexOfFirst { it.first == tabKey })
     }
 }
 
@@ -809,11 +833,16 @@ fun HomeScreen(
     val isAtTopOfList by remember {
         derivedStateOf { listState.firstVisibleItemIndex == 0 }
     }
-    val visibleTopTabs = remember(preferences.safeMode) {
-        buildVisibleHomeTopTabs(preferences.safeMode)
+    val visibleTopTabs = remember(
+        preferences.safeMode,
+        remoteConfig?.adultTabEnabled,
+        remoteConfig?.categoryTabOrder,
+        remoteConfig?.hiddenCategoryTabs
+    ) {
+        buildVisibleHomeTopTabs(preferences.safeMode, remoteConfig)
     }
-    LaunchedEffect(preferences.safeMode, homeState.selectedTab) {
-        if (preferences.safeMode && homeState.selectedTab == "18+") {
+    LaunchedEffect(visibleTopTabs, homeState.selectedTab) {
+        if (visibleTopTabs.none { it.first == homeState.selectedTab }) {
             onSelectTab("All")
         }
     }
@@ -1306,8 +1335,8 @@ fun HomeScreen(
                                 }
                             }
 
-                            // ROW 2: Continue Watching (if user has watch history)
-                            if (history.isNotEmpty()) {
+                            // ROW 2: Continue Watching (if user has watch history and not hidden remotely by Admin)
+                            if (history.isNotEmpty() && "continue_watching" !in remoteConfig?.hiddenHomeSections.orEmpty()) {
                                 item(key = "home_continue_watching_shelf", contentType = "continue_watching") {
                                     ContinueWatchingDock(
                                         history = history,

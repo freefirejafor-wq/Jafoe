@@ -55,7 +55,18 @@ data class RemoteAppConfig(
     val autoPushEnabled: Boolean = true,
     val autoPushDailyCap: Int = 5,
     val autoPushIntervalMinutes: Int = 180,
-    val autoPushFirstDelayMinutes: Int = 10
+    val autoPushFirstDelayMinutes: Int = 10,
+    val requireAdminUpdateApproval: Boolean = false,
+    val adultTabEnabled: Boolean = true,
+    val adultTabRequirePin: Boolean = false,
+    val categoryTabOrder: List<String> = emptyList(),
+    val hiddenCategoryTabs: Set<String> = emptySet(),
+    val instantPushId: String = "",
+    val instantPushTitle: String = "",
+    val instantPushBody: String = "",
+    val instantPushImageUrl: String = "",
+    val instantPushActionLabel: String = "Watch Now",
+    val instantPushActionUrl: String = ""
 ) {
     val hasUpdateAvailable: Boolean
         get() = latestVersionCode > BuildConfig.VERSION_CODE && updateUrl.startsWith("https://")
@@ -211,7 +222,8 @@ class RemoteConfigRepository {
             val firebaseRc = firebaseRcDeferred.await()
             val baseConfig = parsedConfig ?: RemoteAppConfig()
             val useDualAbiAsset = isTvDevice || needsDualAbiApk
-            val mergedRelease = if (ghRelease != null && ghRelease.versionCode > baseConfig.latestVersionCode) {
+            val allowAutoReleaseJump = !baseConfig.requireAdminUpdateApproval
+            val mergedRelease = if (allowAutoReleaseJump && ghRelease != null && ghRelease.versionCode > baseConfig.latestVersionCode) {
                 baseConfig.copy(
                     latestVersionCode = ghRelease.versionCode,
                     latestVersionName = ghRelease.versionName,
@@ -219,7 +231,8 @@ class RemoteConfigRepository {
                     updateMessage = ghRelease.releaseNotes.ifBlank { baseConfig.updateMessage },
                     updateUrl = ghRelease.apkUrl
                 )
-            } else if (ghRelease != null &&
+            } else if (allowAutoReleaseJump &&
+                ghRelease != null &&
                 ghRelease.versionCode == baseConfig.latestVersionCode &&
                 (!baseConfig.updateUrl.lowercase().endsWith(".apk") ||
                     (useDualAbiAsset && !baseConfig.updateUrl.contains("-TV", ignoreCase = true)))
@@ -496,7 +509,18 @@ class RemoteConfigRepository {
             autoPushEnabled = obj.optBoolean("autoPushEnabled", true),
             autoPushDailyCap = obj.optInt("autoPushDailyCap", 5).coerceIn(0, 50),
             autoPushIntervalMinutes = obj.optInt("autoPushIntervalMinutes", 180).coerceIn(15, 1440),
-            autoPushFirstDelayMinutes = obj.optInt("autoPushFirstDelayMinutes", 10).coerceIn(1, 120)
+            autoPushFirstDelayMinutes = obj.optInt("autoPushFirstDelayMinutes", 10).coerceIn(1, 120),
+            requireAdminUpdateApproval = obj.optBoolean("requireAdminUpdateApproval", false),
+            adultTabEnabled = obj.optBoolean("adultTabEnabled", true),
+            adultTabRequirePin = obj.optBoolean("adultTabRequirePin", false),
+            categoryTabOrder = parseStringList(obj.optJSONArray("categoryTabOrder")).map { it.lowercase() },
+            hiddenCategoryTabs = parseStringList(obj.optJSONArray("hiddenCategoryTabs")).map { it.lowercase() }.toSet(),
+            instantPushId = obj.optJSONObject("instantPush")?.optString("id", "")?.trim().orEmpty(),
+            instantPushTitle = obj.optJSONObject("instantPush")?.optString("title", "")?.trim().orEmpty(),
+            instantPushBody = obj.optJSONObject("instantPush")?.optString("body", "")?.trim().orEmpty(),
+            instantPushImageUrl = sanitizeHttpsUrl(obj.optJSONObject("instantPush")?.optString("imageUrl", "").orEmpty()),
+            instantPushActionLabel = obj.optJSONObject("instantPush")?.optString("actionLabel", "Watch Now")?.trim().orEmpty().ifBlank { "Watch Now" },
+            instantPushActionUrl = sanitizeHttpsUrl(obj.optJSONObject("instantPush")?.optString("actionUrl", "").orEmpty())
         )
     }
 
