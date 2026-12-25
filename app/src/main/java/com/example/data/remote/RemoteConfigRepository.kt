@@ -125,7 +125,8 @@ class RemoteConfigRepository {
         val versionCode: Int,
         val versionName: String,
         val apkUrl: String,
-        val releaseNotes: String
+        val releaseNotes: String,
+        val isWebRedirectFallback: Boolean = false
     )
 
     suspend fun fetchConfig(
@@ -223,7 +224,8 @@ class RemoteConfigRepository {
             val baseConfig = parsedConfig ?: RemoteAppConfig()
             val useDualAbiAsset = isTvDevice || needsDualAbiApk
             val allowAutoReleaseJump = !baseConfig.requireAdminUpdateApproval
-            val mergedRelease = if (allowAutoReleaseJump && ghRelease != null && ghRelease.versionCode > baseConfig.latestVersionCode) {
+            val canUseReleaseFallback = ghRelease != null && (!ghRelease.isWebRedirectFallback || parsedConfig == null)
+            val mergedRelease = if (allowAutoReleaseJump && canUseReleaseFallback && ghRelease.versionCode > baseConfig.latestVersionCode) {
                 baseConfig.copy(
                     latestVersionCode = ghRelease.versionCode,
                     latestVersionName = ghRelease.versionName,
@@ -391,7 +393,8 @@ class RemoteConfigRepository {
                     versionCode = derivedCode,
                     versionName = versionName,
                     apkUrl = directApkUrl,
-                    releaseNotes = "New CineNova update (v$versionName) is ready with improvements and fixes."
+                    releaseNotes = "New CineNova update (v$versionName) is ready with improvements and fixes.",
+                    isWebRedirectFallback = true
                 )
             }
         }.onFailure {
@@ -438,6 +441,7 @@ class RemoteConfigRepository {
         val platformCodeKey = if (isTvBuild) "tvLatestVersionCode" else "mobileLatestVersionCode"
         val platformNameKey = if (isTvBuild) "tvLatestVersionName" else "mobileLatestVersionName"
         val platformUrlKey = if (isTvBuild) "tvUpdateUrl" else "mobileUpdateUrl"
+        val platformMsgKey = if (isTvBuild) "tvUpdateMessage" else "mobileUpdateMessage"
         val resolvedVersionCode = if (obj.has(platformCodeKey)) {
             obj.optInt(platformCodeKey, BuildConfig.VERSION_CODE)
         } else if (isTvBuild) {
@@ -445,23 +449,46 @@ class RemoteConfigRepository {
         } else {
             obj.optInt("latestVersionCode", BuildConfig.VERSION_CODE)
         }
-        val resolvedVersionName = obj.optString(platformNameKey, "").trim()
-            .ifBlank { obj.optString("latestVersionName", BuildConfig.VERSION_NAME).trim() }
-            .ifBlank { BuildConfig.VERSION_NAME }
+        val resolvedVersionName = if (isTvBuild) {
+            obj.optString(platformNameKey, "").trim()
+                .ifBlank { BuildConfig.VERSION_NAME }
+        } else {
+            obj.optString(platformNameKey, "").trim()
+                .ifBlank { obj.optString("latestVersionName", BuildConfig.VERSION_NAME).trim() }
+                .ifBlank { BuildConfig.VERSION_NAME }
+        }
         val rawPlatformUrl = sanitizeHttpsUrl(obj.optString(platformUrlKey, ""))
-        val tvFallbackUrl = sanitizeHttpsUrl(obj.optString("tvUpdateUrl", ""))
         val genericUrl = sanitizeHttpsUrl(obj.optString("updateUrl", ""))
-        val resolvedUpdateUrl = if (isTvBuild || needsDualAbiApk) {
-            // Only use dual-ABI compatible APK on TV or 32-bit armeabi-v7a phones
-            tvFallbackUrl.ifBlank {
+        val resolvedUpdateUrl = if (isTvBuild) {
+            // Strict TV isolation: only accept tvUpdateUrl or an explicitly TV-tagged APK URL
+            rawPlatformUrl.ifBlank {
+                genericUrl.takeIf {
+                    it.contains("-TV", ignoreCase = true) || it.contains("_tv", ignoreCase = true)
+                }.orEmpty()
+            }
+        } else if (needsDualAbiApk) {
+            // 32-bit armeabi-v7a phones must download a dual-ABI compatible APK
+            sanitizeHttpsUrl(obj.optString("tvUpdateUrl", "")).ifBlank {
                 genericUrl.takeUnless {
                     it.contains("-Mobile", ignoreCase = true) ||
                         it.contains("CineNova-release.apk", ignoreCase = true)
                 }.orEmpty()
             }
         } else {
-            rawPlatformUrl.ifBlank { genericUrl }
+            // Strict Mobile isolation: never pick a TV-only APK
+            rawPlatformUrl.ifBlank {
+                genericUrl.takeUnless {
+                    it.contains("-TV", ignoreCase = true) || it.contains("_tv", ignoreCase = true)
+                }.orEmpty()
+            }
         }
+        val resolvedUpdateMessage = obj.optString(platformMsgKey, "").trim()
+            .ifBlank {
+                obj.optString(
+                    "updateMessage",
+                    "A newer version of CineNova is available."
+                ).trim()
+            }
         return RemoteAppConfig(
             appName = obj.optString("appName", "CineNova").trim().ifBlank { "CineNova" },
             latestVersionCode = resolvedVersionCode,
@@ -469,10 +496,7 @@ class RemoteConfigRepository {
             forceUpdate = obj.optBoolean("forceUpdate", false),
             updateTitle = obj.optString("updateTitle", "New Update Available").trim()
                 .ifBlank { "New Update Available" },
-            updateMessage = obj.optString(
-                "updateMessage",
-                "A newer version of CineNova is available."
-            ).trim(),
+            updateMessage = resolvedUpdateMessage,
             updateUrl = resolvedUpdateUrl,
             maintenanceMode = obj.optBoolean("maintenanceMode", false),
             maintenanceTitle = obj.optString("maintenanceTitle", "Server Maintenance").trim()

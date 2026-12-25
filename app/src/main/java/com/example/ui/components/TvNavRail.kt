@@ -186,3 +186,283 @@ private fun TvRailRow(
         }
     }
 }
+
+/**
+ * Sleek horizontal Android TV top navigation bar inspired by modern 10-foot cinema apps,
+ * styled natively with CineNova's dark obsidian palette and cyan D-Pad focus rings:
+ * [CineNova Brand]  [Search Icon]  [Home | Movies | Series | Anime | Dramas | 4K | 18+ | Upcoming]  [Server | Vault | Me]
+ */
+@Composable
+fun TvTopNavBar(
+    categoryItems: List<TvRailItem>,
+    searchSelected: Boolean,
+    searchTag: String,
+    searchIcon: ImageVector,
+    onSearchClick: () -> Unit,
+    sourceLabel: String,
+    onCycleSource: () -> Unit,
+    downloadsSelected: Boolean,
+    downloadsIcon: ImageVector,
+    downloadsTag: String,
+    onDownloadsClick: () -> Unit,
+    meSelected: Boolean,
+    meIcon: ImageVector,
+    meTag: String,
+    onMeClick: () -> Unit,
+    downFocusRequester: FocusRequester? = null,
+    modifier: Modifier = Modifier
+) {
+    val barBg = Color(0xEE080D1A)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(barBg)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Left: CineNova Brand Mark + Wordmark
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.padding(end = 2.dp)
+            ) {
+                CineNovaBrandMark(size = 26.dp, cornerRadius = 8.dp)
+                Text(
+                    text = "CineNova",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.5.sp,
+                        letterSpacing = (-0.3).sp
+                    ),
+                    color = PureWhite,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            // Single Search Icon button (right before Home pill, matching video layout)
+            TvTopBarIconButton(
+                icon = searchIcon,
+                contentDescription = "Search",
+                selected = searchSelected,
+                tag = searchTag,
+                onClick = onSearchClick,
+                downFocusRequester = downFocusRequester
+            )
+
+            // Scrollable / spacious category pills (active = crisp white pill with dark bold text)
+            androidx.compose.foundation.lazy.LazyRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(
+                    count = categoryItems.size,
+                    key = { idx -> "tv_top_tab_${categoryItems[idx].tag}" }
+                ) { idx ->
+                    val item = categoryItems[idx]
+                    TvTopBarTabPill(
+                        label = item.label,
+                        selected = item.selected,
+                        tag = item.tag,
+                        onClick = item.onClick,
+                        downFocusRequester = downFocusRequester,
+                        modifier = item.modifier
+                    )
+                }
+            }
+
+            // Right utility controls: Server switcher pill + Vault/Downloads + Me/Settings
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                TvTopBarServerPill(
+                    label = sourceLabel,
+                    onClick = onCycleSource,
+                    downFocusRequester = downFocusRequester
+                )
+                TvTopBarIconButton(
+                    icon = downloadsIcon,
+                    contentDescription = "Vault",
+                    selected = downloadsSelected,
+                    tag = downloadsTag,
+                    onClick = onDownloadsClick,
+                    downFocusRequester = downFocusRequester
+                )
+                TvTopBarIconButton(
+                    icon = meIcon,
+                    contentDescription = "Settings",
+                    selected = meSelected,
+                    tag = meTag,
+                    onClick = onMeClick,
+                    downFocusRequester = downFocusRequester
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(Color.White.copy(alpha = 0.06f))
+        )
+    }
+}
+
+@Composable
+private fun TvTopBarTabPill(
+    label: String,
+    selected: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+    downFocusRequester: FocusRequester? = null,
+    modifier: Modifier = Modifier
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bgColor = when {
+        selected -> PureWhite
+        focused -> Color.White.copy(alpha = 0.16f)
+        else -> Color.Transparent
+    }
+    val textColor = when {
+        selected -> Color(0xFF070B16)
+        focused -> PureWhite
+        else -> PureWhite.copy(alpha = 0.78f)
+    }
+    val borderColor = when {
+        focused -> Color(0xFF00E5FF)
+        selected -> PureWhite
+        else -> Color.Transparent
+    }
+    val borderWidth = if (focused) 2.2.dp else 0.dp
+
+    Box(
+        modifier = modifier
+            .then(
+                if (downFocusRequester != null) {
+                    Modifier.focusProperties { down = downFocusRequester }
+                } else {
+                    Modifier
+                }
+            )
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clip(CircleShape)
+            .background(bgColor, CircleShape)
+            .then(
+                if (borderWidth > 0.dp) Modifier.border(borderWidth, borderColor, CircleShape) else Modifier
+            )
+            .clickable(onClick = onClick)
+            .testTag(tag)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 12.5.sp,
+                letterSpacing = 0.1.sp
+            ),
+            color = textColor,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun TvTopBarIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    selected: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+    downFocusRequester: FocusRequester? = null,
+    modifier: Modifier = Modifier
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bgColor = when {
+        selected -> PureWhite
+        focused -> Color.White.copy(alpha = 0.20f)
+        else -> Color.White.copy(alpha = 0.08f)
+    }
+    val iconTint = if (selected) Color(0xFF070B16) else PureWhite
+    val borderColor = when {
+        focused -> Color(0xFF00E5FF)
+        selected -> PureWhite
+        else -> Color.White.copy(alpha = 0.10f)
+    }
+    Box(
+        modifier = modifier
+            .size(38.dp)
+            .then(
+                if (downFocusRequester != null) {
+                    Modifier.focusProperties { down = downFocusRequester }
+                } else {
+                    Modifier
+                }
+            )
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clip(CircleShape)
+            .background(bgColor, CircleShape)
+            .border(if (focused) 2.2.dp else 0.75.dp, borderColor, CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(tag),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = iconTint,
+            modifier = Modifier.size(19.dp)
+        )
+    }
+}
+
+@Composable
+private fun TvTopBarServerPill(
+    label: String,
+    onClick: () -> Unit,
+    downFocusRequester: FocusRequester? = null
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = if (focused) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f)
+    val border = if (focused) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.14f)
+    Box(
+        modifier = Modifier
+            .height(34.dp)
+            .then(
+                if (downFocusRequester != null) {
+                    Modifier.focusProperties { down = downFocusRequester }
+                } else {
+                    Modifier
+                }
+            )
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clip(CircleShape)
+            .background(bg, CircleShape)
+            .border(if (focused) 2.dp else 0.75.dp, border, CircleShape)
+            .clickable(onClick = onClick)
+            .testTag("tv_source_switcher")
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.5.sp
+            ),
+            color = PureWhite,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+

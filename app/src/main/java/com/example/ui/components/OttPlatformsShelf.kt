@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -40,7 +42,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -286,7 +290,11 @@ private val OttFocusCyan = Color(0xFF00E5FF)
 fun OttPlatformsShelf(
     isTvDevice: Boolean,
     onSelectPlatform: (key: String, label: String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    firstTileFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    upFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    downFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    leftFocusRequester: androidx.compose.ui.focus.FocusRequester? = null
 ) {
     val horizontalPad = if (isTvDevice) 24.dp else 16.dp
     // Sleek compact app-icon scale on Mobile (54dp) and crisp 68dp on Android TV
@@ -341,16 +349,33 @@ fun OttPlatformsShelf(
             contentPadding = PaddingValues(horizontal = horizontalPad),
             horizontalArrangement = Arrangement.spacedBy(tileSpacing)
         ) {
-            items(
+            itemsIndexed(
                 items = CineNovaOttProviders,
-                key = { "ott_provider_${it.key}" },
-                contentType = { "ott_provider_tile" }
-            ) { provider ->
+                key = { _, it -> "ott_provider_${it.key}" },
+                contentType = { _, _ -> "ott_provider_tile" }
+            ) { idx, provider ->
                 OttProviderTile(
                     provider = provider,
                     tileSize = tileSize,
                     isTvDevice = isTvDevice,
-                    onClick = { onSelectPlatform(provider.key, provider.label) }
+                    onClick = { onSelectPlatform(provider.key, provider.label) },
+                    modifier = if (isTvDevice) {
+                        Modifier
+                            .then(
+                                if (idx == 0 && firstTileFocusRequester != null) {
+                                    Modifier.focusRequester(firstTileFocusRequester)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .focusProperties {
+                                if (upFocusRequester != null) up = upFocusRequester
+                                if (downFocusRequester != null) down = downFocusRequester
+                                if (idx == 0 && leftFocusRequester != null) left = leftFocusRequester
+                            }
+                    } else {
+                        Modifier
+                    }
                 )
             }
         }
@@ -362,7 +387,8 @@ private fun OttProviderTile(
     provider: OttProviderSpec,
     tileSize: Dp,
     isTvDevice: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val tileShape = RoundedCornerShape(if (isTvDevice) 15.dp else 13.dp)
     var isFocused by remember { mutableStateOf(false) }
@@ -390,12 +416,17 @@ private fun OttProviderTile(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier
+            modifier = modifier
                 .size(tileSize)
                 .then(
                     if (isTvDevice) {
                         Modifier
-                            .onFocusChanged { isFocused = it.isFocused }
+                            .graphicsLayer {
+                                val s = if (isFocused) 1.09f else 1f
+                                scaleX = s
+                                scaleY = s
+                            }
+                            .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
                             .clip(tileShape)
                             .background(bgBrush, tileShape)
                             .border(
@@ -403,7 +434,10 @@ private fun OttProviderTile(
                                 color = if (isFocused) OttFocusCyan else Color.White.copy(alpha = 0.22f),
                                 shape = tileShape
                             )
-                            .clickable(onClick = onClick)
+                            .clickable(
+                                role = androidx.compose.ui.semantics.Role.Button,
+                                onClick = onClick
+                            )
                     } else {
                         Modifier
                             .clip(tileShape)

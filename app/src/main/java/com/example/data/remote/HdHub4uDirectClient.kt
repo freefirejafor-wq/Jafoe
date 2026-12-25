@@ -63,7 +63,7 @@ class HdHub4uDirectClient {
             "https://hdhub4u.eat"
         )
 
-        private val REGEX_4K = Regex("""(?i)\b(4k|2160p|ds4k|uhd)\b""")
+        private val REGEX_4K = Regex("""(?i)\b(4k|2160p|uhd)\b""")
         private val REGEX_HALL = Regex("""(?i)\b(hdtc|hdts|hdcam|camrip|cam|predvd|dvdscr|telesync)\b""")
         private val REGEX_YEAR = Regex("""\b(19\d{2}|20\d{2})\b""")
         private val REGEX_SEASON = Regex("""(?i)(?:\(\s*Season\s*(\d{1,2})\s*\)|\bSeason\s*(\d{1,2})\b|\bS(\d{1,2})\b)""")

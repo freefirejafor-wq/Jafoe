@@ -18,14 +18,14 @@ on:
   workflow_dispatch:
     inputs:
       target_platform:
-        description: "Which Android APK to build (all = Mobile + TV; tv = Android TV only; mobile = Phone only)"
+        description: "Which Android APK to build (tv = Android TV only; mobile = Phone only; all = Mobile + TV)"
         required: true
-        default: "all"
+        default: "tv"
         type: choice
         options:
-          - all
           - tv
           - mobile
+          - all
       build_type:
         description: "APK build variant (release = R8-minified small APK; debug = unminified)"
         required: true
@@ -135,8 +135,29 @@ jobs:
           echo "APP_VERSION_NAME=$VER_NAME" >> "$GITHUB_ENV"
           echo "Auto-versioned build: versionName=$VER_NAME (versionCode=$VER_CODE)"
 
+      - name: Resolve target platform
+        env:
+          DEFAULT_PUSH_PLATFORM: tv
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PLATFORM: ${{ inputs.target_platform }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TARGET="$INPUT_PLATFORM"
+          else
+            # Pushes from AI Studio default to TV-ONLY so Mobile users never get TV update prompts.
+            # Include [all] or [mobile] in a commit message to override when intentionally releasing Mobile.
+            TARGET="$DEFAULT_PUSH_PLATFORM"
+            case "$COMMIT_MSG" in
+              *"[all]"*) TARGET="all" ;;
+              *"[mobile]"*) TARGET="mobile" ;;
+            esac
+          fi
+          echo "TARGET_PLATFORM=$TARGET" >> "$GITHUB_ENV"
+          echo "Resolved target platform: $TARGET"
+
       - name: Build Mobile Release APK (Phone & Tablet)
-        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') && (github.event_name != 'workflow_dispatch' || inputs.target_platform == 'all' || inputs.target_platform == 'mobile') }}
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') && (env.TARGET_PLATFORM == 'all' || env.TARGET_PLATFORM == 'mobile') }}
         env:
           APP_PLATFORM: MOBILE
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || env.STORE_PASSWORD }}
@@ -150,7 +171,7 @@ jobs:
           ls -lh CineNova-Mobile-release.apk
 
       - name: Build Android TV Release APK (Dedicated TV Edition)
-        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') && (github.event_name != 'workflow_dispatch' || inputs.target_platform == 'all' || inputs.target_platform == 'tv') }}
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') && (env.TARGET_PLATFORM == 'all' || env.TARGET_PLATFORM == 'tv') }}
         env:
           APP_PLATFORM: TV
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || env.STORE_PASSWORD }}
@@ -164,18 +185,18 @@ jobs:
       - name: Build Debug APKs
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_type == 'debug' }}
         run: |
-          if [ "${{ inputs.target_platform }}" = "all" ] || [ "${{ inputs.target_platform }}" = "mobile" ]; then
+          if [ "$TARGET_PLATFORM" = "all" ] || [ "$TARGET_PLATFORM" = "mobile" ]; then
             APP_PLATFORM=MOBILE gradle :app:assembleDebug --no-daemon --stacktrace
             cp app/build/outputs/apk/debug/app-debug.apk CineNova-Mobile-debug.apk
           fi
-          if [ "${{ inputs.target_platform }}" = "all" ] || [ "${{ inputs.target_platform }}" = "tv" ]; then
+          if [ "$TARGET_PLATFORM" = "all" ] || [ "$TARGET_PLATFORM" = "tv" ]; then
             APP_PLATFORM=TV gradle :app:assembleDebug --no-daemon --stacktrace
             cp app/build/outputs/apk/debug/app-debug.apk CineNova-TV-debug.apk
           fi
 
       - name: Upload Mobile Release APK
         continue-on-error: true
-        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') && (github.event_name != 'workflow_dispatch' || inputs.target_platform == 'all' || inputs.target_platform == 'mobile') }}
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') && (env.TARGET_PLATFORM == 'all' || env.TARGET_PLATFORM == 'mobile') }}
         uses: actions/upload-artifact@v4
         with:
           name: CineNova-Mobile-release-apk
@@ -184,7 +205,7 @@ jobs:
 
       - name: Upload Android TV Release APK
         continue-on-error: true
-        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') && (github.event_name != 'workflow_dispatch' || inputs.target_platform == 'all' || inputs.target_platform == 'tv') }}
+        if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') && (env.TARGET_PLATFORM == 'all' || env.TARGET_PLATFORM == 'tv') }}
         uses: actions/upload-artifact@v4
         with:
           name: CineNova-TV-release-apk
@@ -225,24 +246,41 @@ jobs:
           fi
 
       - name: Publish Mobile & TV APKs to Public Releases Repo
-        # Direct Main Publish Mode: pushing to main/master (or v* tags or workflow_dispatch publish_release=true)
-        # builds & publishes matching Mobile + TV APKs so versionCodes always match and never cause update loops.
+        # Platform-isolated publishing:
+        # - TV-only builds publish under tv-v1.X with --latest=false so Mobile's /releases/latest never jumps.
+        # - Mobile/All builds publish under v1.X with --latest.
         if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)) && (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') }}
         env:
           GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || github.token }}
           RELEASE_REPO: adriyanmimu-tech/CineNova-Releases
         run: |
+          IS_TV_ONLY="false"
+          if [ "${BUILT_TV:-false}" = "true" ] && [ "${BUILT_MOBILE:-false}" != "true" ]; then
+            IS_TV_ONLY="true"
+          fi
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             RELEASE_TAG="$GITHUB_REF_NAME"
+          elif [ "$IS_TV_ONLY" = "true" ]; then
+            RELEASE_TAG="tv-v${APP_VERSION_NAME:-1.0}"
           else
             RELEASE_TAG="v${APP_VERSION_NAME:-1.0}"
           fi
+          export RELEASE_TAG
           CLEAN_VER="${APP_VERSION_NAME:-1.0}"
           META_LINES=""
           [ "${BUILT_MOBILE:-false}" = "true" ] && META_LINES="${META_LINES}mobileVersionCode=${APP_VERSION_CODE}\n"
           [ "${BUILT_TV:-false}" = "true" ] && META_LINES="${META_LINES}tvVersionCode=${APP_VERSION_CODE}\n"
-          CHANGELOG=$(printf "• Restored MovieBox 1080p & DASH playback (x-fetc-url handshake fix)\n• Grouped downloaded series episodes in order (S01 E01, E02, E03...)\n• Offline Next Episode & auto-play countdown for downloaded episodes\n• Watch progress %% and Watched status on each downloaded episode\n• Improved What's New changelog box inside the update dialog\n• TV Home: OTT Platforms moved higher, Search shortcut added top-right, smoother scrolling & 4K audio fixes\n• TV Continue Watching: Remove & Remove All options added")
-          NOTES=$(printf "CineNova v%s — Separate Mobile & Android TV APKs.\n\nWhat's New:\n%s\n\n• Phone & Tablet: CineNova-Mobile-release.apk\n• Android TV / Box: CineNova-TV-release.apk\n\nInstall directly inside CineNova to update without losing watchlist, watch history, or downloads.\n\n%b" "$CLEAN_VER" "$CHANGELOG" "$META_LINES")
+          if [ "$IS_TV_ONLY" = "true" ]; then
+            CHANGELOG=$(printf "• New top navigation bar with all categories (Home, Movies, Series, Anime, Dramas, 4K, 18+, Upcoming)\n• Split auto-advancing hero banner with poster thumbnails\n• Sleek Categories cards and D-Pad clickable Browse by OTT shelf\n• Compact horizontal Continue Watching cards with clock tile & Clear button\n• Fixed 50%% black backdrop cutoff & smoother TV scrolling performance\n• Fixed DS4K titles falsely labeled as 4K\n• Strict TV vs Mobile update isolation")
+            RELEASE_TITLE="CineNova TV $RELEASE_TAG"
+            NOTES=$(printf "CineNova Android TV v%s — TV-only update (Mobile app unaffected).\n\nWhat's New:\n%s\n\n• Android TV / Box: CineNova-TV-release.apk\n\nInstall directly inside CineNova TV to update without losing watchlist, watch history, or downloads.\n\n%b" "$CLEAN_VER" "$CHANGELOG" "$META_LINES")
+            LATEST_FLAG="--latest=false"
+          else
+            CHANGELOG=$(printf "• Restored MovieBox 1080p & DASH playback (x-fetc-url handshake fix)\n• Grouped downloaded series episodes in order (S01 E01, E02, E03...)\n• Offline Next Episode & auto-play countdown for downloaded episodes\n• Watch progress %% and Watched status on each downloaded episode\n• Improved What's New changelog box inside the update dialog\n• TV Home: new top nav, split auto-hero, compact Continue Watching & smoother scrolling")
+            RELEASE_TITLE="CineNova $RELEASE_TAG"
+            NOTES=$(printf "CineNova v%s — Separate Mobile & Android TV APKs.\n\nWhat's New:\n%s\n\n• Phone & Tablet: CineNova-Mobile-release.apk\n• Android TV / Box: CineNova-TV-release.apk\n\nInstall directly inside CineNova to update without losing watchlist, watch history, or downloads.\n\n%b" "$CLEAN_VER" "$CHANGELOG" "$META_LINES")
+            LATEST_FLAG="--latest"
+          fi
           export RELEASE_CHANGELOG="$CHANGELOG"
 
           UPLOAD_FILES=()
@@ -250,29 +288,21 @@ jobs:
           [ -f "CineNova-release.apk" ] && UPLOAD_FILES+=("CineNova-release.apk")
           [ -f "CineNova-TV-release.apk" ] && UPLOAD_FILES+=("CineNova-TV-release.apk")
 
-          echo "Publishing ${UPLOAD_FILES[*]} to $RELEASE_REPO Release $RELEASE_TAG (versionCode=${APP_VERSION_CODE})"
+          echo "Publishing ${UPLOAD_FILES[*]} to $RELEASE_REPO Release $RELEASE_TAG (versionCode=${APP_VERSION_CODE}, tvOnly=$IS_TV_ONLY)"
           if gh release view "$RELEASE_TAG" -R "$RELEASE_REPO" > /dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${UPLOAD_FILES[@]}" -R "$RELEASE_REPO" --clobber
-            gh release edit "$RELEASE_TAG" -R "$RELEASE_REPO" --title "CineNova $RELEASE_TAG" --notes "$NOTES" --latest
+            gh release edit "$RELEASE_TAG" -R "$RELEASE_REPO" --title "$RELEASE_TITLE" --notes "$NOTES" "$LATEST_FLAG"
           else
             PREV_TAG=$(gh release view -R "$RELEASE_REPO" --json tagName -q .tagName 2>/dev/null || true)
             gh release create "$RELEASE_TAG" "${UPLOAD_FILES[@]}" \
               -R "$RELEASE_REPO" \
               --target main \
-              --title "CineNova $RELEASE_TAG" \
+              --title "$RELEASE_TITLE" \
               --notes "$NOTES" \
-              --latest
-            if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$RELEASE_TAG" ]; then
+              "$LATEST_FLAG"
+            if [ "$IS_TV_ONLY" != "true" ] && [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$RELEASE_TAG" ]; then
               if gh release download "$PREV_TAG" -R "$RELEASE_REPO" -p "CineNova-Windows-Setup.msi" -O CineNova-Windows-Setup.msi 2>/dev/null; then
                 gh release upload "$RELEASE_TAG" CineNova-Windows-Setup.msi -R "$RELEASE_REPO" --clobber || true
-              fi
-              if [ ! -f "CineNova-Mobile-release.apk" ]; then
-                if gh release download "$PREV_TAG" -R "$RELEASE_REPO" -p "CineNova-Mobile-release.apk" -O CineNova-Mobile-release.apk 2>/dev/null; then
-                  gh release upload "$RELEASE_TAG" CineNova-Mobile-release.apk -R "$RELEASE_REPO" --clobber || true
-                fi
-                if gh release download "$PREV_TAG" -R "$RELEASE_REPO" -p "CineNova-release.apk" -O CineNova-release.apk 2>/dev/null; then
-                  gh release upload "$RELEASE_TAG" CineNova-release.apk -R "$RELEASE_REPO" --clobber || true
-                fi
               fi
               if [ ! -f "CineNova-TV-release.apk" ]; then
                 if gh release download "$PREV_TAG" -R "$RELEASE_REPO" -p "CineNova-TV-release.apk" -O CineNova-TV-release.apk 2>/dev/null; then
@@ -307,19 +337,22 @@ jobs:
               cfg = json.loads(base64.b64decode(meta["content"]).decode("utf-8"))
               release_tag = os.environ.get("RELEASE_TAG", f"v{ver_name}")
               base_dl = f"https://github.com/{repo}/releases/download/{release_tag}"
+              changelog = os.environ.get("RELEASE_CHANGELOG", "").strip()
               if built_mobile:
                   cfg["latestVersionCode"] = ver_code
                   cfg["latestVersionName"] = ver_name
                   cfg["mobileLatestVersionCode"] = ver_code
                   cfg["mobileLatestVersionName"] = ver_name
                   cfg["mobileUpdateUrl"] = f"{base_dl}/CineNova-Mobile-release.apk"
+                  if changelog:
+                      cfg["updateMessage"] = changelog
+                      cfg["mobileUpdateMessage"] = changelog
               if built_tv:
                   cfg["tvLatestVersionCode"] = ver_code
                   cfg["tvLatestVersionName"] = ver_name
                   cfg["tvUpdateUrl"] = f"{base_dl}/CineNova-TV-release.apk"
-              changelog = os.environ.get("RELEASE_CHANGELOG", "").strip()
-              if changelog:
-                  cfg["updateMessage"] = changelog
+                  if changelog:
+                      cfg["tvUpdateMessage"] = changelog
               updated = json.dumps(cfg, indent=2) + "\n"
               payload = json.dumps({
                   "message": f"Update release metadata to v{ver_name}",
@@ -376,19 +409,22 @@ jobs:
               except Exception as exc:
                   print(f"Non-fatal {remote_path} sync warning: {exc}")
 
-          sync_github_file(
-              "docs/download-page.html",
-              "index.html",
-              f"Update download page with app screenshots & full features (v{ver_name})",
-          )
-          shots_dir = "docs/screenshots"
-          if os.path.isdir(shots_dir):
-              for fname in sorted(os.listdir(shots_dir)):
-                  fpath = os.path.join(shots_dir, fname)
-                  if os.path.isfile(fpath) and not fname.startswith("."):
-                      sync_github_file(
-                          fpath,
-                          f"screenshots/{fname}",
-                          f"Sync download page screenshot {fname}",
-                      )
+          if os.environ.get("BUILT_MOBILE", "false").lower() == "true":
+              sync_github_file(
+                  "docs/download-page.html",
+                  "index.html",
+                  f"Update download page with app screenshots & full features (v{ver_name})",
+              )
+              shots_dir = "docs/screenshots"
+              if os.path.isdir(shots_dir):
+                  for fname in sorted(os.listdir(shots_dir)):
+                      fpath = os.path.join(shots_dir, fname)
+                      if os.path.isfile(fpath) and not fname.startswith("."):
+                          sync_github_file(
+                              fpath,
+                              f"screenshots/{fname}",
+                              f"Sync download page screenshot {fname}",
+                          )
+          else:
+              print("TV-only release: skipping Mobile download page overwrite.")
           PY
