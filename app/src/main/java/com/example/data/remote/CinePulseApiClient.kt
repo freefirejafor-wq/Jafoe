@@ -2299,6 +2299,68 @@ class CinePulseApiClient(
     }
 
     /**
+     * Queries non-MovieBox sources (HDHub4u & MovieLinkBD) in parallel when MovieBox returns a
+     * discontinued-version decoy notice clip instead of the actual movie/episode.
+     */
+    suspend fun getCrossSourceFallbackStreams(
+        item: MediaItem,
+        isMovie: Boolean,
+        season: Int,
+        episode: Int
+    ): Pair<List<StreamOption>, List<CaptionTrack>> = supervisorScope {
+        val cleanTitle = MovieBoxDirectClient.cleanSearchTitle(item.title)
+        if (cleanTitle.length < 2) return@supervisorScope emptyList<StreamOption>() to emptyList()
+        val effectiveSe = if (isMovie) 0 else season.coerceAtLeast(1)
+        val effectiveEp = if (isMovie) 0 else episode.coerceAtLeast(1)
+        val targetKey = cleanTitle.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+        if (targetKey.length < 2) return@supervisorScope emptyList<StreamOption>() to emptyList()
+
+        fun decorateBackup(option: StreamOption): StreamOption {
+            val headers = LinkedHashMap<String, String>()
+            headers["User-Agent"] = MovieBoxDirectClient.CHROME_USER_AGENT
+            option.headers.forEach { (k, v) -> if (v.isNotBlank()) headers[k] = v }
+            return option.copy(headers = headers)
+        }
+
+        val hdDef = async {
+            withTimeoutOrNull(4500L) {
+                runCatching {
+                    val hit = hdHub4uDirect.search(cleanTitle, 1, safeMode = true).firstOrNull { h ->
+                        val hk = MovieBoxDirectClient.cleanSearchTitle(h.title)
+                            .lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+                        hk == targetKey || (hk.isNotBlank() && (hk.contains(targetKey) || targetKey.contains(hk)))
+                    } ?: return@runCatching null
+                    hdHub4uDirect.getStreams(hit, isMovie, effectiveSe, effectiveEp)
+                }.getOrNull()
+            }
+        }
+        val mlDef = async {
+            withTimeoutOrNull(4500L) {
+                runCatching {
+                    val hit = movieLinkBdDirect.search(cleanTitle, 1, safeMode = true).firstOrNull { h ->
+                        val hk = MovieBoxDirectClient.cleanSearchTitle(h.title)
+                            .lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+                        hk == targetKey || (hk.isNotBlank() && (hk.contains(targetKey) || targetKey.contains(hk)))
+                    } ?: return@runCatching null
+                    movieLinkBdDirect.getStreams(hit, isMovie, effectiveSe, effectiveEp)
+                }.getOrNull()
+            }
+        }
+
+        val streams = mutableListOf<StreamOption>()
+        val captions = mutableListOf<CaptionTrack>()
+        hdDef.await()?.let { (s, c) ->
+            streams.addAll(s.map(::decorateBackup))
+            captions.addAll(c)
+        }
+        mlDef.await()?.let { (s, c) ->
+            streams.addAll(s.map(::decorateBackup))
+            captions.addAll(c)
+        }
+        streams.distinctBy { it.url } to captions.distinctBy { it.url }
+    }
+
+    /**
      * When a title (for example from MovieLinkBD) exposes streams with zero subtitle tracks,
      * cross-matches the clean title on MovieBox Direct to pull matching SRT/VTT captions.
      */

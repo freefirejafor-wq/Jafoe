@@ -352,8 +352,24 @@ class VideoDownloadManager(
         return File(offlineDir, "$baseId.subs")
     }
 
+    private fun isContentUri(path: String): Boolean = path.startsWith("content://", ignoreCase = true)
+
+    fun isOfflinePathAvailable(path: String): Boolean {
+        if (path.isBlank()) return false
+        return if (isContentUri(path)) {
+            runCatching {
+                appContext.contentResolver.openAssetFileDescriptor(Uri.parse(path), "r")?.use { fd ->
+                    fd.length != 0L
+                } ?: false
+            }.getOrDefault(false)
+        } else {
+            val file = File(path)
+            file.exists() && file.length() > 0L
+        }
+    }
+
     private fun subtitleDirForFile(localFilePath: String): File? {
-        if (localFilePath.isBlank()) return null
+        if (localFilePath.isBlank() || isContentUri(localFilePath)) return null
         val file = File(localFilePath)
         val parent = file.parentFile ?: return null
         val baseName = file.nameWithoutExtension.ifBlank { return null }
@@ -662,12 +678,18 @@ class VideoDownloadManager(
             runCatching { oldJob?.join() }
             val existing = repository.getDownloadById(downloadId)
             if (existing != null && existing.localFilePath.isNotBlank()) {
-                val target = File(existing.localFilePath)
-                runCatching { target.delete() }
-                runCatching { File("${existing.localFilePath}.part").delete() }
-                runCatching { File("${existing.localFilePath}.hls_idx").delete() }
-                runCatching { File("${existing.localFilePath}.ranges").delete() }
-                runCatching { subtitleDirForFile(existing.localFilePath)?.deleteRecursively() }
+                if (isContentUri(existing.localFilePath)) {
+                    runCatching {
+                        appContext.contentResolver.delete(Uri.parse(existing.localFilePath), null, null)
+                    }
+                } else {
+                    val target = File(existing.localFilePath)
+                    runCatching { target.delete() }
+                    runCatching { File("${existing.localFilePath}.part").delete() }
+                    runCatching { File("${existing.localFilePath}.hls_idx").delete() }
+                    runCatching { File("${existing.localFilePath}.ranges").delete() }
+                    runCatching { subtitleDirForFile(existing.localFilePath)?.deleteRecursively() }
+                }
             }
             runCatching { subtitleDirForId(downloadId).deleteRecursively() }
             repository.deleteDownloadRecord(downloadId)
@@ -699,15 +721,15 @@ class VideoDownloadManager(
 
     private val downloadDispatcher: Dispatcher by lazy {
         Dispatcher().apply {
-            maxRequests = 64
-            maxRequestsPerHost = 16
+            maxRequests = 24
+            maxRequestsPerHost = 8
         }
     }
 
     private val downloadHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .dispatcher(downloadDispatcher)
-            .connectionPool(ConnectionPool(20, 5, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
             .dns(com.example.data.remote.CineNovaNetworkEngine.dohDns)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
@@ -790,11 +812,13 @@ class VideoDownloadManager(
 
                 var lastError = "Unable to connect to video server"
                 var succeeded = false
+                var preserveParallelProgress = false
 
                 // Try high-speed parallel HTTP Range downloading first (when fresh or resuming a .ranges file)
                 val canTryParallel = !partFile.exists() || rangesFile.exists()
                 if (canTryParallel) {
                     val workerCount = if (isHakunaCdn) PARALLEL_CHUNKS_HAKUNA else PARALLEL_CHUNKS_DEFAULT
+                    var rangeUnsupported = false
                     for (rawClient in clients.take(2)) {
                         if (!isActive || pausedIds.contains(record.id)) return@withPermit
                         val fastClient = parallelClientFor(rawClient)
@@ -816,6 +840,7 @@ class VideoDownloadManager(
                             return@withPermit
                         } else if (parallelOutcome == ParallelResult.UNSUPPORTED) {
                             // Server does not support Range — fall straight through to single-stream
+                            rangeUnsupported = true
                             runCatching { rangesFile.delete() }
                             break
                         }
@@ -823,16 +848,24 @@ class VideoDownloadManager(
                     if (!succeeded && !rangesFile.exists() && partFile.exists() && partFile.length() == 0L) {
                         runCatching { partFile.delete() }
                     }
+                    if (!succeeded && !rangeUnsupported && rangesFile.exists()) {
+                        val savedBytes = readSavedRangeBytes(rangesFile)
+                        if (savedBytes > 0L) {
+                            // Preserve already-downloaded chunk progress so Resume does not re-download MB from byte 0
+                            preserveParallelProgress = true
+                            lastError = "Connection interrupted. Tap Resume to continue without losing data."
+                        }
+                    }
                 }
 
-                if (!succeeded && rangesFile.exists()) {
-                    // Clean up partial parallel state before falling back to single-stream if needed
+                if (!succeeded && !preserveParallelProgress && rangesFile.exists()) {
+                    // Only discard parallel state when Range is unsupported or 0 bytes were saved
                     runCatching { rangesFile.delete() }
                     runCatching { partFile.delete() }
                 }
 
                 for (client in clients) {
-                    if (succeeded || !isActive || pausedIds.contains(record.id)) break
+                    if (succeeded || preserveParallelProgress || !isActive || pausedIds.contains(record.id)) break
                     var clientAttempt = 0
                     while (clientAttempt < 3 && !succeeded && isActive && !pausedIds.contains(record.id)) {
                     clientAttempt++
@@ -980,39 +1013,11 @@ class VideoDownloadManager(
                                 }
 
                                 val finalSize = finalFile.length().coerceAtLeast(downloaded)
-                                val isTv = runCatching { appContext.isAndroidTvDevice() }.getOrDefault(false)
-                                val wantsGalleryExport = saveToGalleryPrefs.remove(record.id) ?: !isTv
-                                // Export to phone Gallery (Movies/CineNova) only when user selected Phone + App
-                                val freeBytesAfterDl = getAvailableDeviceBytes()
-                                val canDuplicateToGallery = wantsGalleryExport &&
-                                    !isTv &&
-                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                                    finalSize <= 4_096L * 1024L * 1024L &&
-                                    freeBytesAfterDl > finalSize + MIN_FREE_BYTES
-                                val savedToGallery = if (canDuplicateToGallery) {
-                                    saveFileToGallery(
-                                        sourceFile = finalFile,
-                                        title = record.title,
-                                        season = record.season,
-                                        episode = record.episode,
-                                        quality = record.quality,
-                                        format = record.format
-                                    ).isSuccess
-                                } else {
-                                    false
-                                }
-                                repository.updateDownloadProgress(
-                                    id = record.id,
-                                    downloadedBytes = finalSize,
-                                    totalBytes = finalSize,
-                                    status = DownloadStatus.COMPLETED,
-                                    errorMessage = ""
-                                )
-                                postDownloadFinishedNotification(
-                                    downloadId = record.id,
-                                    title = record.title,
-                                    succeeded = true,
-                                    savedToGallery = savedToGallery
+                                finalizeCompletedDownload(
+                                    record = record,
+                                    finalFile = finalFile,
+                                    finalSize = finalSize,
+                                    formatForGallery = record.format
                                 )
                                 succeeded = true
                             }
@@ -1037,7 +1042,13 @@ class VideoDownloadManager(
                 }
 
                 if (!succeeded && isActive && !pausedIds.contains(record.id)) {
-                    val partialBytes = if (partFile.exists()) partFile.length() else 0L
+                    val partialBytes = if (rangesFile.exists()) {
+                        readSavedRangeBytes(rangesFile)
+                    } else if (partFile.exists()) {
+                        partFile.length()
+                    } else {
+                        0L
+                    }
                     val safeTotal = maxOf(record.totalBytes, partialBytes)
                     repository.updateDownloadProgress(
                         id = record.id,
@@ -1222,40 +1233,11 @@ class VideoDownloadManager(
                     runCatching { metaFile.delete() }
 
                     val finalSize = finalFile.length().coerceAtLeast(downloadedBytes)
-                    val isTv = runCatching { appContext.isAndroidTvDevice() }.getOrDefault(false)
-                    val wantsGalleryExport = saveToGalleryPrefs.remove(record.id) ?: !isTv
-                    val freeAfter = getAvailableDeviceBytes()
-                    val savedToGallery = if (
-                        wantsGalleryExport &&
-                        !isTv &&
-                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                        finalSize <= 4_096L * 1024L * 1024L &&
-                        freeAfter > finalSize + MIN_FREE_BYTES
-                    ) {
-                        saveFileToGallery(
-                            sourceFile = finalFile,
-                            title = record.title,
-                            season = record.season,
-                            episode = record.episode,
-                            quality = record.quality,
-                            format = if (plan.isFmp4) "MP4" else "TS"
-                        ).isSuccess
-                    } else {
-                        false
-                    }
-
-                    repository.updateDownloadProgress(
-                        id = record.id,
-                        downloadedBytes = finalSize,
-                        totalBytes = finalSize,
-                        status = DownloadStatus.COMPLETED,
-                        errorMessage = ""
-                    )
-                    postDownloadFinishedNotification(
-                        downloadId = record.id,
-                        title = record.title,
-                        succeeded = true,
-                        savedToGallery = savedToGallery
+                    finalizeCompletedDownload(
+                        record = record,
+                        finalFile = finalFile,
+                        finalSize = finalSize,
+                        formatForGallery = if (plan.isFmp4) "MP4" else "TS"
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -1580,28 +1562,68 @@ class VideoDownloadManager(
         runCatching { rangesFile.delete() }
 
         val finalSize = finalFile.length().coerceAtLeast(totalBytes)
+        finalizeCompletedDownload(
+            record = record,
+            finalFile = finalFile,
+            finalSize = finalSize,
+            formatForGallery = record.format
+        )
+        return ParallelResult.SUCCESS
+    }
+
+    private data class GalleryExportResult(
+        val uriOrPath: String,
+        val displayLabel: String
+    )
+
+    private fun readSavedRangeBytes(rangesFile: File): Long {
+        val parts = runCatching { rangesFile.readText().trim().split("|") }.getOrNull() ?: return 0L
+        if (parts.size != 3) return 0L
+        return parts[2].split(",").sumOf { it.toLongOrNull()?.coerceAtLeast(0L) ?: 0L }
+    }
+
+    /**
+     * Finalizes a completed download as a SINGLE copy on disk:
+     * when "Phone + App" is selected, moves the video to public Gallery (Movies/CineNova),
+     * deletes the duplicate app-private copy immediately, and points Room to the single content:// URI.
+     */
+    private suspend fun finalizeCompletedDownload(
+        record: DownloadedMediaItem,
+        finalFile: File,
+        finalSize: Long,
+        formatForGallery: String
+    ) {
         val isTv = runCatching { appContext.isAndroidTvDevice() }.getOrDefault(false)
         val wantsGalleryExport = saveToGalleryPrefs.remove(record.id) ?: !isTv
         val freeBytesAfterDl = getAvailableDeviceBytes()
-        val canDuplicateToGallery = wantsGalleryExport &&
+        val canMoveToGallery = wantsGalleryExport &&
             !isTv &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             finalSize <= 4_096L * 1024L * 1024L &&
             freeBytesAfterDl > finalSize + MIN_FREE_BYTES
-        val savedToGallery = if (canDuplicateToGallery) {
-            saveFileToGallery(
+
+        var finalLocation = finalFile.absolutePath
+        var savedToGallery = false
+        if (canMoveToGallery) {
+            val exported = saveFileToGallery(
                 sourceFile = finalFile,
                 title = record.title,
                 season = record.season,
                 episode = record.episode,
                 quality = record.quality,
-                format = record.format
-            ).isSuccess
-        } else {
-            false
+                format = formatForGallery
+            ).getOrNull()
+            if (exported != null) {
+                finalLocation = exported.uriOrPath
+                savedToGallery = true
+                // Delete the duplicate app-private copy so total storage is strictly 1×
+                runCatching { finalFile.delete() }
+            }
         }
-        repository.updateDownloadProgress(
+
+        repository.updateDownloadLocation(
             id = record.id,
+            localFilePath = finalLocation,
             downloadedBytes = finalSize,
             totalBytes = finalSize,
             status = DownloadStatus.COMPLETED,
@@ -1613,26 +1635,41 @@ class VideoDownloadManager(
             succeeded = true,
             savedToGallery = savedToGallery
         )
-        return ParallelResult.SUCCESS
     }
 
     /**
-     * Exports a completed offline download directly to the phone's public Gallery (Movies/CineNova)
-     * using zero-permission MediaStore on Android 10+ (Play Policy compliant).
+     * Moves a completed offline download to the phone's public Gallery (Movies/CineNova)
+     * using zero-permission MediaStore on Android 10+ (Play Policy compliant), deleting the
+     * duplicate app-private copy so storage stays strictly 1×.
      */
-    fun exportDownloadToGallery(item: DownloadedMediaItem): Result<String> {
+    suspend fun exportDownloadToGallery(item: DownloadedMediaItem): Result<String> {
+        if (isContentUri(item.localFilePath)) {
+            return Result.success("Already saved in Gallery")
+        }
         val file = File(item.localFilePath)
         if (!file.exists() || file.length() <= 0L) {
             return Result.failure(IllegalStateException("Video file not found on device."))
         }
-        return saveFileToGallery(
+        val exported = saveFileToGallery(
             sourceFile = file,
             title = item.title,
             season = item.season,
             episode = item.episode,
             quality = item.quality,
             format = item.format
+        ).getOrElse { return Result.failure(it) }
+
+        val sizeBytes = file.length().coerceAtLeast(item.totalBytes)
+        runCatching { file.delete() }
+        repository.updateDownloadLocation(
+            id = item.id,
+            localFilePath = exported.uriOrPath,
+            downloadedBytes = sizeBytes,
+            totalBytes = sizeBytes,
+            status = DownloadStatus.COMPLETED,
+            errorMessage = ""
         )
+        return Result.success(exported.displayLabel)
     }
 
     private fun saveFileToGallery(
@@ -1642,7 +1679,7 @@ class VideoDownloadManager(
         episode: Int,
         quality: String,
         format: String = "MP4"
-    ): Result<String> {
+    ): Result<GalleryExportResult> {
         val ext = detectVideoExtension(sourceFile.name, format)
         val mimeType = detectVideoMimeType(sourceFile.name, format)
         val epSuffix = if (season > 0 && episode > 0) "_S${season}E${episode}" else ""
@@ -1688,7 +1725,10 @@ class VideoDownloadManager(
                     runCatching { resolver.delete(uri, null, null) }
                     throw t
                 }
-                "Movies/CineNova/$displayName"
+                GalleryExportResult(
+                    uriOrPath = uri.toString(),
+                    displayLabel = "Movies/CineNova/$displayName"
+                )
             } else {
                 val moviesDir = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
@@ -1700,7 +1740,10 @@ class VideoDownloadManager(
                 val dest = File(moviesDir, displayName)
                 sourceFile.copyTo(dest, overwrite = true)
                 MediaScannerConnection.scanFile(appContext, arrayOf(dest.absolutePath), arrayOf(mimeType), null)
-                "Movies/CineNova/$displayName"
+                GalleryExportResult(
+                    uriOrPath = dest.absolutePath,
+                    displayLabel = "Movies/CineNova/$displayName"
+                )
             }
         }
     }
@@ -1708,12 +1751,12 @@ class VideoDownloadManager(
     private companion object {
         const val TAG = "VideoDownloadMgr"
         const val DOWNLOAD_CHANNEL_ID = "cinenova_downloads"
-        const val MAX_CONCURRENT_DOWNLOADS = 3
+        const val MAX_CONCURRENT_DOWNLOADS = 2
         const val MIN_FREE_BYTES = 50L * 1024L * 1024L
-        const val HLS_PARALLEL_SEGMENTS = 6
+        const val HLS_PARALLEL_SEGMENTS = 4
         const val PARALLEL_MIN_BYTES = 8L * 1024L * 1024L
-        const val PARALLEL_CHUNKS_HAKUNA = 4
-        const val PARALLEL_CHUNKS_DEFAULT = 6
+        const val PARALLEL_CHUNKS_HAKUNA = 3
+        const val PARALLEL_CHUNKS_DEFAULT = 4
         const val MAX_OFFLINE_SUBTITLES = 6
         const val MAX_SUBTITLE_BYTES = 8L * 1024L * 1024L
     }

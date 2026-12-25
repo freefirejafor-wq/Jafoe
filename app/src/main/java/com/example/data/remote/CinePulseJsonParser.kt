@@ -1539,7 +1539,7 @@ object CinePulseJsonParser {
         val trailerAddr = (subject.optJSONObject("trailer") ?: data.optJSONObject("trailer"))
             ?.optJSONObject("videoAddress")
         val trailerUrl = trailerAddr?.firstNonBlank("url", "playUrl", "mp4").orEmpty()
-        if (embeddedStreams.isEmpty() && trailerUrl.startsWith("http")) {
+        if (embeddedStreams.isEmpty() && trailerUrl.startsWith("http") && !isTrapStreamUrl(trailerUrl, "trailer")) {
             embeddedStreams.add(
                 StreamOption(
                     id = "trailer_${parsedItem.id}",
@@ -1705,11 +1705,12 @@ object CinePulseJsonParser {
         "b164fbfb4347792950bdfbfb563d39d9"
     )
 
-    private fun isMovieBoxCdnUrl(url: String): Boolean =
+    internal fun isMovieBoxCdnUrl(url: String): Boolean =
         url.contains("hakunaymatata.com", ignoreCase = true) ||
-            url.contains("aoneroom.com", ignoreCase = true)
+            url.contains("aoneroom.com", ignoreCase = true) ||
+            url.contains("inmoviebox.com", ignoreCase = true)
 
-    private fun isTrapStreamUrl(url: String, label: String = ""): Boolean {
+    internal fun isTrapStreamUrl(url: String, label: String = ""): Boolean {
         val lower = url.lowercase()
         val labelLower = label.lowercase()
         return lower.contains("macdn.aoneroom.com/other/") ||
@@ -1718,8 +1719,10 @@ object CinePulseJsonParser {
             lower.contains("discontinued") ||
             lower.contains("old_version") ||
             lower.contains("legacy_app") ||
+            lower.contains("legacy_version") ||
             lower.contains("support_ending") ||
             lower.contains("upgrade_notice") ||
+            lower.contains("service_update") ||
             labelLower.contains("discontinued") ||
             labelLower.contains("old version") ||
             trapStreamHashes.any { lower.contains(it) }
@@ -1962,6 +1965,8 @@ object CinePulseJsonParser {
                 val size = obj.firstNonBlank("size", "fileSize")
                 val rawDur = obj.optLong("duration", 0L).takeIf { it > 0L }
                     ?: obj.optLong("durationSeconds", 0L).takeIf { it > 0L }
+                    ?: data.optLong("duration", 0L).takeIf { it > 0L }
+                    ?: data.optLong("durationSeconds", 0L).takeIf { it > 0L }
                     ?: 0L
                 val durSec = if (rawDur > 100_000L) rawDur / 1000L else rawDur
                 val itemLimited = obj.optBoolean("limited", false) ||

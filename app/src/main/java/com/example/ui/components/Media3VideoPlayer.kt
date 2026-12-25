@@ -173,7 +173,7 @@ private object Media3PlaybackCache {
             runCatching {
                 SimpleCache(
                     File(context.applicationContext.cacheDir, "cinedor_media_cache"),
-                    LeastRecentlyUsedCacheEvictor(120L * 1024L * 1024L),
+                    LeastRecentlyUsedCacheEvictor(64L * 1024L * 1024L),
                     StandaloneDatabaseProvider(context.applicationContext)
                 )
             }.getOrNull()?.also { cache = it }
@@ -379,7 +379,10 @@ private fun buildPlaybackProfiles(stream: StreamOption, isTvDevice: Boolean = fa
             )
         )
     }
-    if (trimmedUrl.startsWith("file://", ignoreCase = true) || trimmedUrl.startsWith("/")) {
+    if (trimmedUrl.startsWith("file://", ignoreCase = true) ||
+        trimmedUrl.startsWith("content://", ignoreCase = true) ||
+        trimmedUrl.startsWith("/")
+    ) {
         val fileUri = if (trimmedUrl.startsWith("/")) Uri.fromFile(File(trimmedUrl)).toString() else trimmedUrl
         return listOf(
             PlaybackProfile(
@@ -1478,7 +1481,8 @@ fun CinePulseVideoPlayer(
                         val isMbCdn = isHakuna ||
                             activeProfile.url.contains("inmoviebox.com", ignoreCase = true) ||
                             stream.url.contains("hakunaymatata.com", ignoreCase = true) ||
-                            stream.url.contains("aoneroom.com", ignoreCase = true)
+                            stream.url.contains("aoneroom.com", ignoreCase = true) ||
+                            stream.url.contains("inmoviebox.com", ignoreCase = true)
                         val isTrailerOrShort = stream.label.contains("Trailer", ignoreCase = true) ||
                             latestTitle.contains("Trailer", ignoreCase = true)
                         if (isMbCdn && !isOffline && !isLive && !isYouTubeMode && !isWebViewMode && !isTrailerOrShort &&
@@ -1486,9 +1490,22 @@ fun CinePulseVideoPlayer(
                         ) {
                             when {
                                 // MovieBox 21-23s anti-scraper "This version will be discontinued soon" decoy clip
-                                dur in 10_000L..38_000L -> {
-                                    Log.w(PLAYER_TAG, "Detected MovieBox decoy notice clip (${dur}ms); switching server")
-                                    latestOnStreamExhausted(stream, 451)
+                                dur in 10_000L..45_000L -> {
+                                    Log.w(PLAYER_TAG, "Detected MovieBox decoy notice clip (${dur}ms); stopping & switching server")
+                                    runCatching {
+                                        exoPlayer.playWhenReady = false
+                                        exoPlayer.pause()
+                                        exoPlayer.stop()
+                                    }
+                                    isPlaying = false
+                                    isBuffering = false
+                                    if (!latestOnStreamExhausted(stream, 451)) {
+                                        playbackError = Triple(
+                                            "Notice Video Blocked",
+                                            "This server returned a discontinued-version notice clip instead of the movie. Searching or try another server.",
+                                            451
+                                        )
+                                    }
                                 }
                                 // MovieBox exact 15:00 (900s) limited guest preview
                                 dur in 895_000L..905_000L -> {

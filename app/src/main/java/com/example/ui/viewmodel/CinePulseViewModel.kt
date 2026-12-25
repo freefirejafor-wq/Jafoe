@@ -173,6 +173,7 @@ class CinePulseViewModel(
     private var homeTabMoreJob: Job? = null
     private var homeDiscoverMoreJob: Job? = null
     private val prewarmedTimestamps = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val decoyFallbackTriedKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     init {
         viewModelScope.launch {
@@ -2304,7 +2305,7 @@ class CinePulseViewModel(
             val targetKey = item.title.trim().lowercase()
             val offlineMatch = downloadsState.value.firstOrNull { dl ->
                 dl.status == DownloadStatus.COMPLETED &&
-                    File(dl.localFilePath).exists() &&
+                    isOfflinePathAvailable(dl.localFilePath) &&
                     (dl.contentId == item.id || dl.title.trim().lowercase() == targetKey) &&
                     dl.season == season &&
                     dl.episode == episode
@@ -2580,14 +2581,21 @@ class CinePulseViewModel(
             item = current.selectedItem
         )
 
+        val nonMovieBoxCandidate = if (httpCode == 451) {
+            remaining.firstOrNull { candidate ->
+                !CinePulseJsonParser.isMovieBoxCdnUrl(candidate.url)
+            }
+        } else {
+            null
+        }
         val differentHostCandidate = remaining.firstOrNull { candidate ->
             val candidateHost = runCatching { Uri.parse(candidate.url).host?.lowercase().orEmpty() }.getOrDefault("")
             candidateHost.isNotBlank() && candidateHost != failedHost
         }
-        val next = if (httpCode == 429 && failedHost.isNotBlank()) {
-            differentHostCandidate
-        } else {
-            differentHostCandidate ?: remaining.firstOrNull()
+        val next = when {
+            httpCode == 451 -> nonMovieBoxCandidate
+            httpCode == 429 && failedHost.isNotBlank() -> differentHostCandidate
+            else -> differentHostCandidate ?: remaining.firstOrNull()
         }
 
         return if (next != null) {
@@ -2608,6 +2616,76 @@ class CinePulseViewModel(
             }
             emitToast(switchMsg)
             true
+        } else if (httpCode == 451 && current.selectedItem != null) {
+            val item = current.selectedItem
+            val attemptKey = "${item.id}:${current.selectedSeason}:${current.selectedEpisode}:${current.isMovie}"
+            if (decoyFallbackTriedKeys.add(attemptKey)) {
+                val reqSeq = activeDetailSeq
+                val blockedMovieBoxUrls = current.streams
+                    .filter { CinePulseJsonParser.isMovieBoxCdnUrl(it.url) }
+                    .map { it.url }
+                    .toSet()
+                val failedAllMb = updatedFailed + blockedMovieBoxUrls
+                _detailState.update {
+                    it.copy(
+                        failedStreamUrls = failedAllMb,
+                        selectedStream = null,
+                        isStreamLoading = true,
+                        streamError = null
+                    )
+                }
+                emitToast("MovieBox notice clip blocked — searching backup servers…")
+                streamJob?.cancel()
+                streamJob = viewModelScope.launch {
+                    val (backupStreams, backupCaptions) = runCatching {
+                        apiClient.getCrossSourceFallbackStreams(
+                            item = item,
+                            isMovie = current.isMovie,
+                            season = current.selectedSeason,
+                            episode = current.selectedEpisode
+                        )
+                    }.getOrDefault(emptyList<StreamOption>() to emptyList())
+                    if (activeDetailSeq != reqSeq) return@launch
+                    val filteredBackups = backupStreams.filter { it.url !in failedAllMb }
+                    val rankedBackups = rankCandidateStreams(filteredBackups, item)
+                    if (rankedBackups.isNotEmpty()) {
+                        val picked = rankedBackups.first()
+                        val mergedStreams = (rankedBackups + _detailState.value.streams).distinctBy { it.url }
+                        val mergedCaptions = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(
+                            _detailState.value.captions + backupCaptions
+                        )
+                        _detailState.update {
+                            it.copy(
+                                streams = mergedStreams,
+                                selectedStream = picked,
+                                failedStreamUrls = failedAllMb,
+                                captions = mergedCaptions,
+                                isStreamLoading = false,
+                                streamError = null
+                            )
+                        }
+                        emitToast("Switched to backup server: ${picked.label}")
+                    } else {
+                        _detailState.update {
+                            it.copy(
+                                isStreamLoading = false,
+                                streamError = "Upstream returned a discontinued-version notice video and no backup server has this title yet."
+                            )
+                        }
+                        emitToast("Notice clip blocked. No backup server available right now.")
+                    }
+                }
+                true
+            } else {
+                _detailState.update {
+                    it.copy(
+                        failedStreamUrls = updatedFailed,
+                        streamError = "Upstream returned a discontinued-version notice clip. Tap Retry or try another server."
+                    )
+                }
+                emitToast("Upstream returned a notice clip. Tap Server to switch source.")
+                false
+            }
         } else {
             _detailState.update { it.copy(failedStreamUrls = updatedFailed) }
             if (httpCode == 402) {
@@ -3376,9 +3454,11 @@ class CinePulseViewModel(
         emitToast("All offline downloads cleared")
     }
 
+    private fun isOfflinePathAvailable(path: String): Boolean =
+        downloadManager.isOfflinePathAvailable(path)
+
     fun openOfflineDownload(download: DownloadedMediaItem) {
-        val localFile = File(download.localFilePath)
-        if (!localFile.exists() || localFile.length() <= 0L) {
+        if (!isOfflinePathAvailable(download.localFilePath)) {
             emitToast("Offline video file not found. Tap Retry to download again.")
             return
         }
@@ -3424,7 +3504,7 @@ class CinePulseViewModel(
                     dl.status == DownloadStatus.COMPLETED &&
                         dl.season > 0 &&
                         dl.episode > 0 &&
-                        File(dl.localFilePath).exists() &&
+                        isOfflinePathAvailable(dl.localFilePath) &&
                         (dl.contentId == download.contentId || dl.title.trim().lowercase() == showKey)
                 }
                 .distinctBy { it.season to it.episode }
@@ -3453,7 +3533,11 @@ class CinePulseViewModel(
             id = "offline_${download.id}",
             label = "Offline • ${download.quality.ifBlank { "HD" }}",
             quality = download.quality.ifBlank { "HD" },
-            url = Uri.fromFile(localFile).toString(),
+            url = if (download.localFilePath.startsWith("content://", ignoreCase = true)) {
+                download.localFilePath
+            } else {
+                Uri.fromFile(File(download.localFilePath)).toString()
+            },
             format = "OFFLINE",
             sizeText = download.sizeSummary
         )

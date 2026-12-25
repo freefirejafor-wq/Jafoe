@@ -106,7 +106,9 @@ data class DownloadedMediaItem(
     val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
     val isCompleted: Boolean
-        get() = status == DownloadStatus.COMPLETED && localFilePath.isNotBlank() && File(localFilePath).exists()
+        get() = status == DownloadStatus.COMPLETED && localFilePath.isNotBlank() && (
+            localFilePath.startsWith("content://", ignoreCase = true) || File(localFilePath).exists()
+        )
 
     val isActive: Boolean
         get() = status == DownloadStatus.QUEUED || status == DownloadStatus.DOWNLOADING
@@ -131,7 +133,11 @@ data class DownloadedMediaItem(
     val sizeSummary: String
         get() = when {
             status == DownloadStatus.COMPLETED -> {
-                val actualBytes = localFilePath.takeIf { it.isNotBlank() }?.let { File(it).length() } ?: 0L
+                val actualBytes = if (localFilePath.isNotBlank() && !localFilePath.startsWith("content://", ignoreCase = true)) {
+                    File(localFilePath).length()
+                } else {
+                    0L
+                }
                 val bytes = if (actualBytes > 0L) actualBytes else totalBytes.coerceAtLeast(downloadedBytes)
                 formatBytesDisplay(bytes)
             }

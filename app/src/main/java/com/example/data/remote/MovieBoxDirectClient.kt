@@ -244,6 +244,10 @@ class MovieBoxDirectClient {
 
     private val mobileTokenMutex = Mutex()
 
+    private val mobileDeviceId: String by lazy {
+        java.util.UUID.randomUUID().toString().replace("-", "")
+    }
+
     @Volatile
     private var playV2Required: Boolean = false
 
@@ -474,7 +478,7 @@ class MovieBoxDirectClient {
             put("os", "android")
             put("os_version", "12")
             put("install_ch", "ps")
-            put("device_id", java.util.UUID.randomUUID().toString().replace("-", ""))
+            put("device_id", mobileDeviceId)
             put("install_store", "ps")
             put("gaid", "12345678-1234-1234-1234-123456789012")
             put("brand", "Redmi")
@@ -603,7 +607,7 @@ class MovieBoxDirectClient {
                             retryForToken = true
                         } else {
                             if (res.code == 403 && body.contains("PLAY_V2_REQUIRED", ignoreCase = true)) {
-                                playV2Required = true
+                                Log.d(TAG, "Mobile host $host returned PLAY_V2_REQUIRED; keeping Web H5 /subject/play active")
                             }
                             lastError = IOException("Mobile host $host returned HTTP ${res.code}")
                         }
@@ -2386,10 +2390,28 @@ class MovieBoxDirectClient {
             "streamSignType" to "1"
         )
 
+        val isUsableNonTrapStream: (JSONObject) -> Boolean = { obj ->
+            val candidateUrl = listOf("url", "streamUrl", "playUrl", "file", "src", "hls", "mp4", "downloadUrl", "resourceLink")
+                .firstNotNullOfOrNull { k -> obj.optString(k).trim().takeIf { it.startsWith("http", ignoreCase = true) } }
+                .orEmpty()
+            val candidateLabel = obj.optString("label").ifBlank { obj.optString("name") }
+            val rawDur = obj.optLong("duration", 0L).takeIf { it > 0L }
+                ?: obj.optLong("durationSeconds", 0L).takeIf { it > 0L }
+                ?: 0L
+            val durSec = if (rawDur > 100_000L) rawDur / 1000L else rawDur
+            candidateUrl.isNotBlank() &&
+                !CinePulseJsonParser.isTrapStreamUrl(candidateUrl, candidateLabel) &&
+                !(durSec in 1L..45L && CinePulseJsonParser.isMovieBoxCdnUrl(candidateUrl))
+        }
+        val streamKeys = listOf("streams", "downloads", "dash", "hls", "processedSources", "sources", "links", "urls", "files", "items")
         val hasAnyStreamPayload: (JSONObject) -> Boolean = { root ->
             val d = root.optJSONObject("data") ?: root
-            listOf("streams", "downloads", "dash", "hls", "processedSources", "sources", "links", "urls", "files", "items").any { key ->
-                (d.optJSONArray(key)?.length() ?: 0) > 0
+            streamKeys.any { key ->
+                val arr = d.optJSONArray(key) ?: return@any false
+                (0 until arr.length()).any { i ->
+                    val obj = arr.optJSONObject(i) ?: return@any false
+                    isUsableNonTrapStream(obj)
+                }
             }
         }
         val hasFullLengthStreamPayload: (JSONObject) -> Boolean = { root ->
@@ -2398,7 +2420,7 @@ class MovieBoxDirectClient {
             if (rootLimited) {
                 false
             } else {
-                listOf("streams", "downloads", "dash", "hls", "processedSources", "sources", "links", "urls", "files", "items").any { key ->
+                streamKeys.any { key ->
                     val arr = d.optJSONArray(key) ?: return@any false
                     (0 until arr.length()).any { i ->
                         val obj = arr.optJSONObject(i) ?: return@any false
@@ -2407,7 +2429,7 @@ class MovieBoxDirectClient {
                             ?: 0L
                         val durSec = if (rawDur > 100_000L) rawDur / 1000L else rawDur
                         val limited = obj.optBoolean("limited", false) || obj.optBoolean("hasLimited", false)
-                        !limited && durSec !in 1L..45L && durSec !in 895L..905L
+                        isUsableNonTrapStream(obj) && !limited && durSec !in 895L..905L
                     }
                 }
             }
@@ -2415,26 +2437,25 @@ class MovieBoxDirectClient {
 
         // Verified live: /wefeed-h5api-bff/subject/play now requires header `x-fetc-url: h5sec` + exact raw
         // Latin-1 byte 0xA0 (NOT trimmed, NOT 0x20, NOT UTF-8 0xC2 0xA0) to return 1080p + DASH streams.
-        // Query /subject/play (skipped automatically once PLAY_V2_REQUIRED is detected) in parallel
-        val playDeferred = if (!playV2Required) {
-            async {
-                runCatching {
-                    val body = fetchPlayWithH5Sec(
-                        subjectId = subjectId,
-                        detailPath = cleanPath,
-                        se = se,
-                        ep = ep,
-                        lang = lang,
-                        includeStreamSignType = true,
-                        forceBdGeo = false,
-                        acceptPayload = hasAnyStreamPayload,
-                        isFullLengthPayload = hasFullLengthStreamPayload
-                    ) ?: return@runCatching null
-                    val (raw, caps) = CinePulseJsonParser.parseStreams(body)
-                    attachPlaybackHeaders(raw, subjectId, cleanPath, DEFAULT_REFERER) to caps
-                }.getOrNull()
-            }
-        } else null
+        // Always try Web H5 /wefeed-h5api-bff/subject/play first (matches browser playback on movie-box.co /
+        // movieboxhd.net and avoids the legacy Android Mobile BFF "OLD APP PACKAGE / discontinued" notice clip).
+        val playDeferred = async {
+            runCatching {
+                val body = fetchPlayWithH5Sec(
+                    subjectId = subjectId,
+                    detailPath = cleanPath,
+                    se = se,
+                    ep = ep,
+                    lang = lang,
+                    includeStreamSignType = true,
+                    forceBdGeo = false,
+                    acceptPayload = hasAnyStreamPayload,
+                    isFullLengthPayload = hasFullLengthStreamPayload
+                ) ?: return@runCatching null
+                val (raw, caps) = CinePulseJsonParser.parseStreams(body)
+                attachPlaybackHeaders(raw, subjectId, cleanPath, DEFAULT_REFERER) to caps
+            }.getOrNull()
+        }
 
         // Signed mobile play-info/v2 returns adaptive DASH/HLS manifests (HD where available).
         val mobilePlayDeferred = async {
@@ -2490,33 +2511,12 @@ class MovieBoxDirectClient {
         val allStreams = mutableListOf<StreamOption>()
         val allCaptions = mutableListOf<CaptionTrack>()
 
-        val playRes = if (playDeferred != null) {
-            withTimeoutOrNull(4_500L) { playDeferred.await() }
-        } else null
+        val playRes = withTimeoutOrNull(4_500L) { playDeferred.await() }
         if (playRes != null) {
             allStreams.addAll(playRes.first)
             allCaptions.addAll(playRes.second)
         }
-        // Check fast parallel mobile & download responses BEFORE burning extra retry seconds on /subject/play
-        val mobilePlayRes = if (allStreams.isNotEmpty()) {
-            withTimeoutOrNull(500L) { mobilePlayDeferred.await() }
-        } else {
-            withTimeoutOrNull(3_200L) { mobilePlayDeferred.await() }
-        }
-        if (mobilePlayRes != null) {
-            allStreams.addAll(mobilePlayRes.first)
-            allCaptions.addAll(mobilePlayRes.second)
-        }
-        val resourceRes = if (allStreams.isNotEmpty()) {
-            withTimeoutOrNull(260L) { mobileResourceDeferred.await() }
-        } else {
-            withTimeoutOrNull(2_200L) { mobileResourceDeferred.await() }
-        }
-        if (resourceRes != null) {
-            allStreams.addAll(resourceRes.first)
-            allCaptions.addAll(resourceRes.second)
-        }
-        // Retry /subject/play with rotating BD IP only when every fast primary path came back empty
+        // Retry Web H5 /subject/play with rotating BD IP before ever touching the legacy Android Mobile BFF
         if (allStreams.isEmpty()) {
             val playRetryRotated = withTimeoutOrNull(2_600L) {
                 runCatching {
@@ -2564,6 +2564,7 @@ class MovieBoxDirectClient {
             }
         }
 
+        // Check Web H5 /subject/download next (still browser H5, not the legacy 4.0.02 Mobile APK API)
         val hasOnlyPreviewStreams = allStreams.isNotEmpty() &&
             allStreams.all { it.label.contains("15m Preview", ignoreCase = true) }
         val bestPlayHeight = allStreams.maxOfOrNull { opt ->
@@ -2577,6 +2578,35 @@ class MovieBoxDirectClient {
         if (downloadRes != null) {
             allStreams.addAll(downloadRes.first)
             allCaptions.addAll(downloadRes.second)
+        }
+
+        // Only fall back to the legacy Android Mobile BFF (4.0.02 / 50020126) when Web H5 returned no streams,
+        // so its "OLD APP PACKAGE / discontinued" notice video can never hijack a working browser H5 stream.
+        if (allStreams.isEmpty()) {
+            val mobilePlayRes = withTimeoutOrNull(3_200L) { mobilePlayDeferred.await() }
+            if (mobilePlayRes != null) {
+                allStreams.addAll(mobilePlayRes.first)
+                allCaptions.addAll(mobilePlayRes.second)
+            }
+            val resourceRes = if (allStreams.isNotEmpty()) {
+                withTimeoutOrNull(400L) { mobileResourceDeferred.await() }
+            } else {
+                withTimeoutOrNull(2_200L) { mobileResourceDeferred.await() }
+            }
+            if (resourceRes != null) {
+                allStreams.addAll(resourceRes.first)
+                allCaptions.addAll(resourceRes.second)
+            }
+        } else {
+            // Still collect captions from mobilePlayDeferred if Web H5 had none, without adding Mobile BFF streams
+            if (allCaptions.isEmpty()) {
+                val capRes = withTimeoutOrNull(300L) { mobilePlayDeferred.await() }
+                if (capRes != null && capRes.second.isNotEmpty()) {
+                    allCaptions.addAll(capRes.second)
+                }
+            }
+            mobilePlayDeferred.cancel()
+            mobileResourceDeferred.cancel()
         }
 
         // If real IP was rate-limited / empty, retry /subject/download with a fresh rotating BD IP!

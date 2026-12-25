@@ -33,6 +33,22 @@ class LocalLibraryRepository(
         errorMessage = errorMessage
     )
 
+    suspend fun updateDownloadLocation(
+        id: String,
+        localFilePath: String,
+        downloadedBytes: Long,
+        totalBytes: Long,
+        status: String,
+        errorMessage: String = ""
+    ) = dao.updateDownloadLocation(
+        id = id,
+        localFilePath = localFilePath,
+        downloadedBytes = downloadedBytes,
+        totalBytes = totalBytes,
+        status = status,
+        errorMessage = errorMessage
+    )
+
     suspend fun deleteDownloadRecord(id: String) = dao.deleteDownloadById(id)
 
     suspend fun clearDownloadRecords() = dao.clearDownloads()

@@ -69,6 +69,28 @@ interface LibraryDao {
         updatedAtMillis: Long = System.currentTimeMillis()
     )
 
+    @Query(
+        """
+        UPDATE downloads
+        SET localFilePath = :localFilePath,
+            downloadedBytes = :downloadedBytes,
+            totalBytes = :totalBytes,
+            status = :status,
+            errorMessage = :errorMessage,
+            updatedAtMillis = :updatedAtMillis
+        WHERE id = :id
+        """
+    )
+    suspend fun updateDownloadLocation(
+        id: String,
+        localFilePath: String,
+        downloadedBytes: Long,
+        totalBytes: Long,
+        status: String,
+        errorMessage: String = "",
+        updatedAtMillis: Long = System.currentTimeMillis()
+    )
+
     @Query("DELETE FROM downloads WHERE id = :id")
     suspend fun deleteDownloadById(id: String)
 

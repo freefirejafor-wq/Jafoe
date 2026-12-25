@@ -252,8 +252,8 @@ class MainActivity : ComponentActivity() {
                 val imageOkHttp = OkHttpClient.Builder()
                     .dispatcher(
                         Dispatcher().apply {
-                            maxRequests = if (isLowRam || isTv) 4 else 24
-                            maxRequestsPerHost = if (isLowRam || isTv) 2 else 10
+                            maxRequests = if (isLowRam || isTv) 4 else 12
+                            maxRequestsPerHost = if (isLowRam || isTv) 2 else 6
                         }
                     )
                     .connectionPool(com.example.data.remote.CineNovaNetworkEngine.sharedConnectionPool)
@@ -291,13 +291,13 @@ class MainActivity : ComponentActivity() {
                     .allowHardware(!isLowRam && !isTv)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            .maxSizePercent(if (isLowRam) 0.08 else if (isTv) 0.10 else 0.24)
+                            .maxSizePercent(if (isLowRam) 0.08 else if (isTv) 0.10 else 0.12)
                             .build()
                     }
                     .diskCache {
                         DiskCache.Builder()
                             .directory(appCtx.cacheDir.resolve("cinedor_image_cache"))
-                            .maxSizeBytes(if (isLowRam) 48L * 1024L * 1024L else if (isTv) 72L * 1024L * 1024L else 220L * 1024L * 1024L)
+                            .maxSizeBytes(if (isLowRam) 48L * 1024L * 1024L else if (isTv) 64L * 1024L * 1024L else 96L * 1024L * 1024L)
                             .build()
                     }
                     .respectCacheHeaders(false)
@@ -606,14 +606,6 @@ fun CinedorMainShell(
     }
     val shellContext = LocalContext.current
     val isTvDevice = remember(shellContext) { shellContext.isAndroidTvDevice() }
-    LaunchedEffect(isTvDevice) {
-        if (isTvDevice && BuildConfig.DEBUG && BuildConfig.APP_PLATFORM == "AUTO") {
-            val hostActivity = generateSequence(shellContext) { (it as? android.content.ContextWrapper)?.baseContext }
-                .filterIsInstance<android.app.Activity>()
-                .firstOrNull()
-            hostActivity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
-    }
     var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
     var showSecretControl by remember { mutableStateOf(false) }
     var bypassMaintenanceForOffline by remember { mutableStateOf(false) }
@@ -727,7 +719,7 @@ fun CinedorMainShell(
     // Foreground polling: relaxed to 120s on Android TV to avoid unnecessary JSON/GC churn while watching
     LaunchedEffect(lifecycleOwner, isOnline, isTvDevice) {
         if (!isOnline) return@LaunchedEffect
-        val pollIntervalMs = if (isTvDevice) 120_000L else 30_000L
+        val pollIntervalMs = if (isTvDevice) 120_000L else 90_000L
         while (true) {
             kotlinx.coroutines.delay(pollIntervalMs)
             if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {

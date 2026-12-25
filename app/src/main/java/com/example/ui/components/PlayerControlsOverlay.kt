@@ -2676,12 +2676,6 @@ private fun boostLevelFromCombinedVolume(combined: Float): AudioBoostLevel = whe
 private var cachedIsAndroidTvDevice: Boolean? = null
 
 internal fun Context.isAndroidTvDevice(): Boolean {
-    // AI Studio Preview runs debug builds with APP_PLATFORM="AUTO" on a phone emulator.
-    // Force TV mode ONLY in debug AUTO builds so the user can preview the Android TV UI live
-    // without ever affecting release Mobile or TV APKs (where BuildConfig.DEBUG is false).
-    if (com.example.BuildConfig.DEBUG && com.example.BuildConfig.APP_PLATFORM == "AUTO") {
-        return true
-    }
     cachedIsAndroidTvDevice?.let { return it }
     // TV build always forces TV UX; Mobile/Universal builds still detect real Android TV / TV Box hardware
     // so installing the Mobile APK on a TV still gets auto-fullscreen and full D-Pad navigation.

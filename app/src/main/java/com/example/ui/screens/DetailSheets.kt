@@ -649,8 +649,8 @@ internal fun DownloadQualitySheet(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         listOf(
-                            Triple(true, "Phone + App", "Gallery + Vault • 2×"),
-                            Triple(false, "In App Only", "Single copy • Best")
+                            Triple(true, "Phone + App", "Gallery + App • 1×"),
+                            Triple(false, "In App Only", "Private Vault • 1×")
                         ).forEach { (isGalleryOption, mainTitle, subHint) ->
                             val selected = saveToGallery == isGalleryOption
                             Surface(
