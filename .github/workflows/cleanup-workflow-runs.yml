@@ -1,6 +1,8 @@
 name: Clean Old Workflow Runs
 
 on:
+  schedule:
+    - cron: '0 3 * * *'
   workflow_dispatch:
     inputs:
       keep_latest:
@@ -22,7 +24,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           CURRENT_RUN_ID: ${{ github.run_id }}
-          KEEP_LATEST: ${{ inputs.keep_latest }}
+          KEEP_LATEST: ${{ inputs.keep_latest || '3' }}
         run: |
           set -euo pipefail
 

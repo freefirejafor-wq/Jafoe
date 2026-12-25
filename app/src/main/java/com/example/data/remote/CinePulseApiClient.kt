@@ -2145,9 +2145,20 @@ class CinePulseApiClient(
             val hasOnlyPreviewStreams = collectedStreams.isNotEmpty() &&
                 collectedStreams.all { it.label.contains("15m Preview", ignoreCase = true) }
             val bestMbHeight = collectedStreams.maxOfOrNull(::streamHeightOf) ?: 0
-            val allowCrossSourceHdUpgrade = hasOnlyPreviewStreams || isMovie || requestedDubToken.isBlank() || requestedDubToken == "dual"
-            val shouldTryHdUpgrade = hasOnlyPreviewStreams || (bestMbHeight in 1..719) || (isMovie && bestMbHeight in 1..999)
-            val hdUpgradeTimeoutMs = if (hasOnlyPreviewStreams) 5200L else if (bestMbHeight <= 540) 3000L else 2600L
+            val itemAdvertisesTrue4k = !item.title.contains("DS4K", ignoreCase = true) &&
+                !item.qualityBadge.contains("DS4K", ignoreCase = true) &&
+                (
+                    item.qualityBadge.contains("4K", ignoreCase = true) ||
+                        item.qualityBadge.contains("2160", ignoreCase = true) ||
+                        item.qualityBadge.contains("UHD", ignoreCase = true) ||
+                        Regex("""(?i)\b(4k|2160p|uhd)\b""").containsMatchIn(item.title)
+                    )
+            val allowCrossSourceHdUpgrade = hasOnlyPreviewStreams || isMovie || itemAdvertisesTrue4k || requestedDubToken.isBlank() || requestedDubToken == "dual"
+            val shouldTryHdUpgrade = hasOnlyPreviewStreams ||
+                (bestMbHeight in 1..719) ||
+                (isMovie && bestMbHeight in 1..999) ||
+                (itemAdvertisesTrue4k && bestMbHeight in 1..1440)
+            val hdUpgradeTimeoutMs = if (hasOnlyPreviewStreams) 5200L else if (itemAdvertisesTrue4k) 4200L else if (bestMbHeight <= 540) 3000L else 2600L
             if (shouldTryHdUpgrade && cleanTitle.length >= 2 && !looksMusicOrYouTubeResolvable && allowCrossSourceHdUpgrade) {
                 val targetKey = canonicalMatchKey(item.title)
                 if (targetKey.length >= 2) {

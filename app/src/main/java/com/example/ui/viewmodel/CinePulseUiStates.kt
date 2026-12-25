@@ -7,7 +7,6 @@ import com.example.data.model.FilterOptions
 import com.example.data.model.HomeFeed
 import com.example.data.model.HomeSection
 import com.example.data.model.MediaItem
-import com.example.data.model.ReelItem
 import com.example.data.model.StreamOption
 import com.example.data.remote.RemoteAppConfig
 import com.example.data.remote.RemoteConfigRepository
@@ -67,12 +66,6 @@ data class ExploreUiState(
     val itemsState: UiState<List<MediaItem>> = UiState.Loading,
     val page: Int = 1,
     val canLoadMore: Boolean = true,
-    val isLoadingMore: Boolean = false
-)
-
-data class ReelsUiState(
-    val reelsState: UiState<List<ReelItem>> = UiState.Loading,
-    val page: Int = 1,
     val isLoadingMore: Boolean = false
 )
 

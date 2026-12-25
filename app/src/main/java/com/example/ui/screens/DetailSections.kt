@@ -1610,14 +1610,17 @@ private fun PremiumActionPill(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
-    val pillRadius = if (compact) RoundedCornerShape(12.dp) else RoundedCornerShape(16.dp)
-    val pillHeight = if (compact) 40.dp else 48.dp
+    val pillRadius = if (compact) RoundedCornerShape(13.dp) else RoundedCornerShape(15.dp)
+    val pillHeight = if (compact) 40.dp else 46.dp
     val bgBrush = if (active) {
-        Brush.verticalGradient(listOf(PureWhite, PureWhite))
-    } else if (compact) {
-        Brush.verticalGradient(listOf(ObsidianCard, ObsidianSurface))
+        Brush.verticalGradient(listOf(PureWhite, Color(0xFFE7EEFF)))
     } else {
-        Brush.verticalGradient(listOf(ObsidianCard, ObsidianSurface))
+        Brush.verticalGradient(listOf(Color(0xFF1C2947), Color(0xFF111A30)))
+    }
+    val rimBrush = if (active) {
+        Brush.verticalGradient(listOf(PureWhite, PureWhite.copy(alpha = 0.85f)))
+    } else {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.06f)))
     }
 
     Box(
@@ -1627,34 +1630,35 @@ private fun PremiumActionPill(
             .clip(pillRadius)
             .background(bgBrush)
             .border(
-                width = if (active) 1.2.dp else 0.85.dp,
-                color = if (active) PureWhite else ObsidianBorder,
+                width = if (active) 1.dp else 0.85.dp,
+                brush = rimBrush,
                 shape = pillRadius
             )
             .tvFocusHighlight(pillRadius, PureWhite)
-            .cinemaClickable(shape = pillRadius, pressedScale = 0.96f, onClick = onClick)
+            .cinemaClickable(shape = pillRadius, pressedScale = 0.95f, onClick = onClick)
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = if (compact) 4.dp else 8.dp),
+            modifier = Modifier.padding(horizontal = if (compact) 5.dp else 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) Color.Black else PureWhite,
-                modifier = Modifier.size(if (compact) 13.5.dp else 17.dp)
+                tint = if (active) OnPureWhite else PureWhite,
+                modifier = Modifier.size(if (compact) 14.dp else 17.dp)
             )
-            Spacer(modifier = Modifier.width(if (compact) 3.dp else 6.dp))
+            Spacer(modifier = Modifier.width(if (compact) 3.5.dp else 6.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = if (compact) 10.5.sp else 13.sp
+                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    fontSize = if (compact) 10.8.sp else 12.8.sp,
+                    letterSpacing = 0.05.sp
                 ),
-                color = if (active) Color.Black else PureWhite,
+                color = if (active) OnPureWhite else PureWhite,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
@@ -1672,21 +1676,32 @@ private fun CompactUtilityPill(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (active) PureWhite else ObsidianCard,
+    val shape = RoundedCornerShape(12.dp)
+    val bgBrush = if (active) {
+        Brush.verticalGradient(listOf(PureWhite, Color(0xFFE7EEFF)))
+    } else {
+        Brush.verticalGradient(listOf(Color(0xFF192440), Color(0xFF10182C)))
+    }
+    val rimBrush = if (active) {
+        Brush.verticalGradient(listOf(PureWhite, PureWhite.copy(alpha = 0.85f)))
+    } else {
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.05f)))
+    }
+    Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .height(38.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(shape)
+            .background(bgBrush)
             .border(
-                width = if (active) 1.1.dp else 0.85.dp,
-                color = if (active) PureWhite else GlassSoftRim,
-                shape = RoundedCornerShape(12.dp)
+                width = if (active) 1.dp else 0.8.dp,
+                brush = rimBrush,
+                shape = shape
             )
-            .tvFocusHighlight(RoundedCornerShape(12.dp), PureWhite)
-            .cinemaClickable(shape = RoundedCornerShape(12.dp), pressedScale = 0.96f, onClick = onClick)
-            .testTag(testTag)
+            .tvFocusHighlight(shape, PureWhite)
+            .cinemaClickable(shape = shape, pressedScale = 0.95f, onClick = onClick)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
     ) {
         Row(
             modifier = Modifier
@@ -1698,17 +1713,17 @@ private fun CompactUtilityPill(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) Color.Black else TextSecondary,
+                tint = if (active) OnPureWhite else PureWhite.copy(alpha = 0.86f),
                 modifier = Modifier.size(15.dp)
             )
             Spacer(modifier = Modifier.width(5.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = 12.sp
+                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                    fontSize = 11.8.sp
                 ),
-                color = if (active) Color.Black else TextSecondary,
+                color = if (active) OnPureWhite else PureWhite.copy(alpha = 0.90f),
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis

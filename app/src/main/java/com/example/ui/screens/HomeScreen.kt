@@ -1299,11 +1299,11 @@ fun HomeScreen(
                                         playButtonFocusRequester = if (isTvDevice) firstContentFocusRequester else null,
                                         upFocusRequester = if (isTvDevice) categoryBarFocusRequester else null
                                     )
-                                    Spacer(modifier = Modifier.height(18.dp))
+                                    Spacer(modifier = Modifier.height(12.dp))
                                 }
                             } else {
                                 item(key = "top_spacer", contentType = "spacer") {
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Spacer(modifier = Modifier.height(6.dp))
                                 }
                             }
 
@@ -1313,7 +1313,7 @@ fun HomeScreen(
                                         config = activeNoticeConfig,
                                         onDismiss = onDismissNotice
                                     )
-                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Spacer(modifier = Modifier.height(10.dp))
                                 }
                             }
 
@@ -1328,10 +1328,10 @@ fun HomeScreen(
                                             onOpenSection("Latest Releases", "genre:new2026", newReleases2026)
                                         }
                                     )
-                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Spacer(modifier = Modifier.height(7.dp))
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         itemsIndexed(
                                             newReleases2026,
@@ -1345,7 +1345,7 @@ fun HomeScreen(
                                             )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(20.dp))
+                                    Spacer(modifier = Modifier.height(13.dp))
                                 }
                             }
 
@@ -1358,7 +1358,7 @@ fun HomeScreen(
                                         onResume = onResumeHistory,
                                         onOpenAll = { showAllContinueSheet = true }
                                     )
-                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Spacer(modifier = Modifier.height(12.dp))
                                 }
                             }
 
@@ -1379,13 +1379,13 @@ fun HomeScreen(
                                             onOpenSection(selectedMovieSubTab, catPath, trendingMovies)
                                         }
                                     )
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Spacer(modifier = Modifier.height(6.dp))
                                     ModernSubFilterRow(
                                         tabs = MovieSubTabs,
                                         selected = selectedMovieSubTab,
                                         onSelect = onSelectMovieSubTab
                                     )
-                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Spacer(modifier = Modifier.height(8.dp))
                                     if (homeState.isSubTabMoviesLoading) {
                                         ProvideCinemaShimmer { ShimmerPosterRow() }
                                     } else if (trendingMovies.isEmpty()) {
@@ -1413,7 +1413,7 @@ fun HomeScreen(
                                             }
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(22.dp))
+                                    Spacer(modifier = Modifier.height(13.dp))
                                 }
                             }
 
@@ -1425,13 +1425,13 @@ fun HomeScreen(
                                         actionLabel = seeAllText,
                                         onActionClick = { onSelectTab("Series") }
                                     )
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Spacer(modifier = Modifier.height(6.dp))
                                     ModernSubFilterRow(
                                         tabs = SeriesSubTabs,
                                         selected = selectedSeriesSubTab,
                                         onSelect = onSelectSeriesSubTab
                                     )
-                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Spacer(modifier = Modifier.height(8.dp))
                                     if (homeState.isSubTabSeriesLoading) {
                                         ProvideCinemaShimmer { ShimmerPosterRow() }
                                     } else if (trendingSeries.isEmpty()) {
@@ -1459,7 +1459,7 @@ fun HomeScreen(
                                             }
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(22.dp))
+                                    Spacer(modifier = Modifier.height(13.dp))
                                 }
                             }
 
@@ -1500,10 +1500,10 @@ fun HomeScreen(
                                             onOpenSection(section.title, section.categoryPath, section.items)
                                         }
                                     )
-                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Spacer(modifier = Modifier.height(7.dp))
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         itemsIndexed(
                                             section.items.take(20),
@@ -1518,7 +1518,7 @@ fun HomeScreen(
                                             )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(22.dp))
+                                    Spacer(modifier = Modifier.height(13.dp))
                                 }
 
                                 // Coming Soon right after MovieBox Home rows (matching MovieBox Appointment List)
@@ -1529,7 +1529,7 @@ fun HomeScreen(
                                             actionLabel = seeAllText,
                                             onActionClick = { onSelectTab("Upcoming") }
                                         )
-                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Spacer(modifier = Modifier.height(7.dp))
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1547,7 +1547,7 @@ fun HomeScreen(
                                                 )
                                             }
                                         }
-                                        Spacer(modifier = Modifier.height(24.dp))
+                                        Spacer(modifier = Modifier.height(14.dp))
                                     }
                                 }
                             }
@@ -1563,10 +1563,10 @@ fun HomeScreen(
                                             onOpenSection("4K Ultra HD", "genre:4k", ultraHd4kItems)
                                         }
                                     )
-                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Spacer(modifier = Modifier.height(7.dp))
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         itemsIndexed(
                                             ultraHd4kItems,
@@ -1579,7 +1579,7 @@ fun HomeScreen(
                                             )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(22.dp))
+                                    Spacer(modifier = Modifier.height(13.dp))
                                 }
                             }
 
@@ -1603,10 +1603,10 @@ fun HomeScreen(
                                             onOpenSection(section.title, section.categoryPath, section.items)
                                         }
                                     )
-                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Spacer(modifier = Modifier.height(7.dp))
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         itemsIndexed(
                                             section.items.take(18),
@@ -1619,7 +1619,7 @@ fun HomeScreen(
                                             )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(22.dp))
+                                    Spacer(modifier = Modifier.height(13.dp))
                                 }
                             }
 
@@ -1633,10 +1633,10 @@ fun HomeScreen(
                                             onOpenSection("K-Movies & Series", "genre:kdrama", kMoviesAndSeries)
                                         }
                                     )
-                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Spacer(modifier = Modifier.height(7.dp))
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         itemsIndexed(
                                             kMoviesAndSeries,
@@ -1650,7 +1650,7 @@ fun HomeScreen(
                                             )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(22.dp))
+                                    Spacer(modifier = Modifier.height(13.dp))
                                 }
                             }
 
@@ -1664,10 +1664,10 @@ fun HomeScreen(
                                             onOpenSection("Hall Released", "", hallReleasedItems)
                                         }
                                     )
-                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Spacer(modifier = Modifier.height(7.dp))
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         itemsIndexed(
                                             hallReleasedItems,
@@ -1681,7 +1681,7 @@ fun HomeScreen(
                                             )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(22.dp))
+                                    Spacer(modifier = Modifier.height(13.dp))
                                 }
                             }
 
@@ -1711,7 +1711,7 @@ fun HomeScreen(
                                                         onOpenSection(shelfTitle, "", pinnedShelf)
                                                     }
                                                 )
-                                                Spacer(modifier = Modifier.height(12.dp))
+                                                Spacer(modifier = Modifier.height(7.dp))
                                                 LazyRow(
                                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1727,7 +1727,7 @@ fun HomeScreen(
                                                         )
                                                     }
                                                 }
-                                                Spacer(modifier = Modifier.height(24.dp))
+                                                Spacer(modifier = Modifier.height(14.dp))
                                             }
                                         }
                                     }
@@ -1740,16 +1740,16 @@ fun HomeScreen(
                                                 actionLabel = seeAllText,
                                                 onActionClick = { onSelectTab("Live Sports") }
                                             )
-                                            Spacer(modifier = Modifier.height(12.dp))
+                                            Spacer(modifier = Modifier.height(7.dp))
                                             LazyRow(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
                                                 items(feed.sportsMatches.distinctBy { it.id }.take(10), key = { it.id }) { match ->
                                                     SportsMatchCard(match = match, onClick = { onSportsClick(match) })
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.height(24.dp))
+                                            Spacer(modifier = Modifier.height(14.dp))
                                         }
                                     }
 
@@ -1763,10 +1763,10 @@ fun HomeScreen(
                                                     onOpenSection("New Releases 2026", "genre:new2026", newReleases2026)
                                                 }
                                             )
-                                            Spacer(modifier = Modifier.height(12.dp))
+                                            Spacer(modifier = Modifier.height(7.dp))
                                             LazyRow(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 itemsIndexed(
                                                     newReleases2026,
@@ -1780,7 +1780,7 @@ fun HomeScreen(
                                                     )
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.height(24.dp))
+                                            Spacer(modifier = Modifier.height(14.dp))
                                         }
                                     }
 
@@ -1792,13 +1792,13 @@ fun HomeScreen(
                                                 actionLabel = seeAllText,
                                                 onActionClick = { onSelectTab("Movies") }
                                             )
-                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Spacer(modifier = Modifier.height(6.dp))
                                             ModernSubFilterRow(
                                                 tabs = MovieSubTabs,
                                                 selected = selectedMovieSubTab,
                                                 onSelect = onSelectMovieSubTab
                                             )
-                                            Spacer(modifier = Modifier.height(12.dp))
+                                            Spacer(modifier = Modifier.height(8.dp))
                                             if (homeState.isSubTabMoviesLoading) {
                                                 ProvideCinemaShimmer { ShimmerPosterRow() }
                                             } else if (trendingMovies.isEmpty()) {
@@ -1826,7 +1826,7 @@ fun HomeScreen(
                                                     }
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.height(26.dp))
+                                            Spacer(modifier = Modifier.height(14.dp))
                                         }
                                     }
 
@@ -1844,7 +1844,7 @@ fun HomeScreen(
                                                     onOpenSection("Recommended For You", "", recommendedForYou)
                                                 }
                                             )
-                                            Spacer(modifier = Modifier.height(12.dp))
+                                            Spacer(modifier = Modifier.height(7.dp))
                                             LazyRow(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1862,7 +1862,7 @@ fun HomeScreen(
                                                     )
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.height(24.dp))
+                                            Spacer(modifier = Modifier.height(14.dp))
                                         }
                                     }
 
@@ -1876,7 +1876,7 @@ fun HomeScreen(
                                                     onOpenSection("Top Rated Masterpieces", "", topRatedMasterpieces)
                                                 }
                                             )
-                                            Spacer(modifier = Modifier.height(12.dp))
+                                            Spacer(modifier = Modifier.height(7.dp))
                                             LazyRow(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1893,7 +1893,7 @@ fun HomeScreen(
                                                     )
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.height(26.dp))
+                                            Spacer(modifier = Modifier.height(14.dp))
                                         }
                                     }
 
@@ -1905,13 +1905,13 @@ fun HomeScreen(
                                                 actionLabel = seeAllText,
                                                 onActionClick = { onSelectTab("Series") }
                                             )
-                                            Spacer(modifier = Modifier.height(10.dp))
+                                            Spacer(modifier = Modifier.height(6.dp))
                                             ModernSubFilterRow(
                                                 tabs = SeriesSubTabs,
                                                 selected = selectedSeriesSubTab,
                                                 onSelect = onSelectSeriesSubTab
                                             )
-                                            Spacer(modifier = Modifier.height(12.dp))
+                                            Spacer(modifier = Modifier.height(8.dp))
                                             if (homeState.isSubTabSeriesLoading) {
                                                 ProvideCinemaShimmer { ShimmerPosterRow() }
                                             } else if (trendingSeries.isEmpty()) {
@@ -1939,7 +1939,7 @@ fun HomeScreen(
                                                     }
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.height(24.dp))
+                                            Spacer(modifier = Modifier.height(14.dp))
                                         }
                                     }
 
@@ -1953,7 +1953,7 @@ fun HomeScreen(
                                                 onPlayClick = { openMediaWithBackdrop(editorialSpotlightItem) },
                                                 onToggleWatchlist = { onToggleWatchlist(editorialSpotlightItem) }
                                             )
-                                            Spacer(modifier = Modifier.height(26.dp))
+                                            Spacer(modifier = Modifier.height(14.dp))
                                         }
                                     }
 
@@ -1965,7 +1965,7 @@ fun HomeScreen(
                                                 actionLabel = seeAllText,
                                                 onActionClick = { onSelectTab("Anime") }
                                             )
-                                            Spacer(modifier = Modifier.height(12.dp))
+                                            Spacer(modifier = Modifier.height(7.dp))
                                             LazyRow(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1982,7 +1982,7 @@ fun HomeScreen(
                                                     )
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.height(24.dp))
+                                            Spacer(modifier = Modifier.height(14.dp))
                                         }
                                     }
 
@@ -1992,7 +1992,7 @@ fun HomeScreen(
                                             actionLabel = seeAllText,
                                             onActionClick = onOpenSearch
                                         )
-                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Spacer(modifier = Modifier.height(7.dp))
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = 16.dp),
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -2095,13 +2095,13 @@ fun HomeScreen(
                                                 )
                                             }
                                         }
-                                        Spacer(modifier = Modifier.height(24.dp))
+                                        Spacer(modifier = Modifier.height(14.dp))
                                     }
 
                                     "sponsor" -> if (activeSponsorConfig != null) {
                                         item(key = "remote_sponsor_promo") {
                                             RemoteSponsorPromoCard(config = activeSponsorConfig)
-                                            Spacer(modifier = Modifier.height(24.dp))
+                                            Spacer(modifier = Modifier.height(14.dp))
                                         }
                                     }
 
@@ -2151,7 +2151,7 @@ fun HomeScreen(
                                                     }
                                                 }
                                             )
-                                            Spacer(modifier = Modifier.height(12.dp))
+                                            Spacer(modifier = Modifier.height(7.dp))
                                             LazyRow(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2168,7 +2168,7 @@ fun HomeScreen(
                                                     )
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.height(24.dp))
+                                            Spacer(modifier = Modifier.height(14.dp))
                                         }
                                     }
 
@@ -2179,7 +2179,7 @@ fun HomeScreen(
                                                 actionLabel = seeAllText,
                                                 onActionClick = { onSelectTab("Upcoming") }
                                             )
-                                            Spacer(modifier = Modifier.height(12.dp))
+                                            Spacer(modifier = Modifier.height(7.dp))
                                             LazyRow(
                                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2197,7 +2197,7 @@ fun HomeScreen(
                                                     )
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.height(24.dp))
+                                            Spacer(modifier = Modifier.height(14.dp))
                                         }
                                     }
 
@@ -2218,7 +2218,7 @@ fun HomeScreen(
                                                         onOpenSection(popularTitle, "", popularShelfItems)
                                                     }
                                                 )
-                                                Spacer(modifier = Modifier.height(12.dp))
+                                                Spacer(modifier = Modifier.height(7.dp))
                                                 LazyRow(
                                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2234,7 +2234,7 @@ fun HomeScreen(
                                                         )
                                                     }
                                                 }
-                                                Spacer(modifier = Modifier.height(22.dp))
+                                                Spacer(modifier = Modifier.height(14.dp))
                                             }
                                         }
 
@@ -2247,7 +2247,7 @@ fun HomeScreen(
                                                     title = "More Movies & Shows",
                                                     subtitle = "${extraDiscoverGrid.size} fresh picks loaded"
                                                 )
-                                                Spacer(modifier = Modifier.height(12.dp))
+                                                Spacer(modifier = Modifier.height(8.dp))
                                             }
                                             val discoverRows = extraDiscoverGrid.chunked(gridColumns)
                                             itemsIndexed(
@@ -3294,24 +3294,33 @@ private fun ModernSubFilterRow(
                     .tvFocusHighlight(CircleShape, PureWhite)
                     .cinemaClickable(shape = CircleShape, pressedScale = 0.94f) { onSelect(tab) }
                     .background(
-                        color = if (isSelected) PureWhite else ObsidianCard,
+                        brush = if (isSelected) {
+                            Brush.verticalGradient(listOf(PureWhite, Color(0xFFE7EEFF)))
+                        } else {
+                            Brush.verticalGradient(listOf(Color(0xFF1A2542), Color(0xFF11192E)))
+                        },
                         shape = CircleShape
                     )
                     .border(
-                        width = if (isSelected) 0.dp else 0.7.dp,
-                        color = if (isSelected) Color.Transparent else Color.White.copy(alpha = 0.12f),
+                        width = if (isSelected) 0.dp else 0.75.dp,
+                        brush = if (isSelected) {
+                            Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                        } else {
+                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.05f)))
+                        },
                         shape = CircleShape
                     )
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                    .padding(horizontal = 13.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = tab,
                     style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
-                        fontSize = 12.5.sp,
-                        letterSpacing = 0.1.sp
+                        fontFamily = com.example.ui.theme.SoraFontFamily,
+                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        fontSize = 11.8.sp,
+                        letterSpacing = 0.05.sp
                     ),
-                    color = if (isSelected) OnPureWhite else TextSecondary
+                    color = if (isSelected) OnPureWhite else PureWhite.copy(alpha = 0.84f)
                 )
             }
         }

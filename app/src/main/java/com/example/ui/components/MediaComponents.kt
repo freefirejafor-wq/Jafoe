@@ -304,7 +304,7 @@ fun CinedorPosterImage(
     }
 }
 
-private val PosterCardShape = RoundedCornerShape(16.dp)
+private val PosterCardShape = RoundedCornerShape(12.dp)
 private val PosterCardSurfaceBrush = Brush.verticalGradient(
     colors = listOf(
         Color(0xFF17213B),
@@ -379,7 +379,7 @@ fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     rankNumber: Int? = null,
-    cardWidth: Dp? = 118.dp,
+    cardWidth: Dp? = 104.dp,
     showNewBadge: Boolean = false,
     highlightRating: Boolean = false,
     onFocused: (() -> Unit)? = null
@@ -389,10 +389,16 @@ fun PosterCard(
     val isLowRam = remember(context) { context.isLowRamHardware() }
     val isWideCard = cardWidth == null || isTvDevice
     val effectiveCardWidth = if (isTvDevice && cardWidth != null) maxOf(cardWidth, 108.dp) else cardWidth
-    val is4kBadge = remember(item.qualityBadge, item.title) {
+    val is4kBadge = remember(item.qualityBadge, item.title, item.source) {
         val q = item.qualityBadge.uppercase(Locale.US)
-        q.contains("4K") || q.contains("2160") || q.contains("UHD") ||
-            ULTRA_HD_REGEX.containsMatchIn(item.title)
+        val isDownscaled = q.contains("DS4K") || item.title.contains("DS4K", ignoreCase = true)
+        if (isDownscaled) {
+            false
+        } else {
+            val isMovieBoxOnly = item.source.equals("moviebox", ignoreCase = true)
+            q.contains("2160") ||
+                (!isMovieBoxOnly && (q.contains("4K") || q.contains("UHD") || ULTRA_HD_REGEX.containsMatchIn(item.title)))
+        }
     }
     val footerCode = remember(item.languageBadge, item.qualityBadge, is4kBadge) {
         val lang = formatCompactFooterCode(item.languageBadge)
@@ -533,9 +539,9 @@ fun PosterCard(
                         style = MaterialTheme.typography.displaySmall.copy(
                             fontFamily = SoraFontFamily,
                             fontWeight = FontWeight.Black,
-                            fontSize = 44.sp,
-                            lineHeight = 44.sp,
-                            letterSpacing = (-2).sp,
+                            fontSize = if (isWideCard) 42.sp else 36.sp,
+                            lineHeight = if (isWideCard) 42.sp else 36.sp,
+                            letterSpacing = (-1.8).sp,
                             shadow = if (isLightweight) null else Shadow(
                                 color = Color.Black.copy(alpha = 0.72f),
                                 offset = Offset(0f, 2f),
@@ -546,7 +552,7 @@ fun PosterCard(
                         maxLines = 1,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(end = 6.dp, bottom = 0.dp)
+                            .padding(end = 5.dp, bottom = 0.dp)
                     )
                 } else if (highlightRating && item.rating.isNotBlank()) {
                     // Frosted Glass Gold IMDb rating pill bottom-end for Top Rated showcase
@@ -590,20 +596,20 @@ fun PosterCard(
                 }
             }
 
-            // Unified Dark Glass Editorial Footer (Centered Outfit Title + Cyan Year + Outlined Language/4K Pill)
+            // Unified Dark Glass Editorial Footer (Centered Sora Title + Year + Outlined Language/4K Pill)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(
-                        horizontal = if (isWideCard) 9.dp else 6.dp,
-                        vertical = if (isWideCard) 9.dp else 7.dp
+                        horizontal = if (isWideCard) 8.dp else 5.dp,
+                        vertical = if (isWideCard) 7.5.dp else 5.5.dp
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(if (isWideCard) 36.dp else 31.dp),
+                        .height(if (isWideCard) 34.dp else 28.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -611,9 +617,9 @@ fun PosterCard(
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontFamily = SoraFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = if (isWideCard) 13.5.sp else 11.8.sp,
-                            lineHeight = if (isWideCard) 17.sp else 14.5.sp,
-                            letterSpacing = (-0.15).sp,
+                            fontSize = if (isWideCard) 13.sp else 11.2.sp,
+                            lineHeight = if (isWideCard) 16.5.sp else 13.8.sp,
+                            letterSpacing = (-0.18).sp,
                             shadow = if (isLightweight) null else Shadow(
                                 color = Color.Black.copy(alpha = 0.45f),
                                 offset = Offset(0f, 1f),
@@ -630,19 +636,19 @@ fun PosterCard(
                 val hasYear = displayYear.isNotBlank()
                 val hasBadge = footerCode.isNotBlank()
                 if (hasYear || hasBadge || item.rating.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(if (isWideCard) 5.dp else 4.dp))
+                    Spacer(modifier = Modifier.height(if (isWideCard) 4.dp else 3.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
                     ) {
                         if (hasYear) {
                             Text(
                                 text = displayYear,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = SoraFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = if (isWideCard) 11.5.sp else 10.sp,
-                                    letterSpacing = 0.2.sp
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = if (isWideCard) 11.sp else 9.5.sp,
+                                    letterSpacing = 0.15.sp
                                 ),
                                 color = com.example.ui.theme.TextSecondary,
                                 maxLines = 1,
@@ -654,7 +660,7 @@ fun PosterCard(
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = SoraFontFamily,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = if (isWideCard) 11.sp else 9.8.sp
+                                    fontSize = if (isWideCard) 10.8.sp else 9.5.sp
                                 ),
                                 color = CinemaGold,
                                 maxLines = 1,
@@ -667,17 +673,17 @@ fun PosterCard(
                                     .clip(CircleShape)
                                     .background(if (isUltraHd) Color(0xFF282010) else Color(0xFF152038))
                                     .border(
-                                        width = 0.8.dp,
+                                        width = 0.75.dp,
                                         color = if (isUltraHd) {
                                             CinemaGold.copy(alpha = 0.72f)
                                         } else {
-                                            Color.White.copy(alpha = 0.26f)
+                                            Color.White.copy(alpha = 0.24f)
                                         },
                                         shape = CircleShape
                                     )
                                     .padding(
-                                        horizontal = if (isWideCard) 7.5.dp else 5.5.dp,
-                                        vertical = 1.5.dp
+                                        horizontal = if (isWideCard) 6.5.dp else 5.dp,
+                                        vertical = 1.dp
                                     )
                             ) {
                                 Text(
@@ -685,9 +691,9 @@ fun PosterCard(
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = SoraFontFamily,
                                         fontWeight = FontWeight.ExtraBold,
-                                        fontSize = if (isWideCard) 9.sp else 8.sp,
-                                        lineHeight = if (isWideCard) 11.sp else 10.sp,
-                                        letterSpacing = 0.4.sp
+                                        fontSize = if (isWideCard) 8.8.sp else 7.8.sp,
+                                        lineHeight = if (isWideCard) 10.5.sp else 9.5.sp,
+                                        letterSpacing = 0.35.sp
                                     ),
                                     color = if (isUltraHd) CinemaGold else PureWhite.copy(alpha = 0.92f),
                                     maxLines = 1,
@@ -1105,7 +1111,7 @@ fun SectionHeaderRow(
             Box(
                 modifier = Modifier
                     .width(3.dp)
-                    .height(if (!subtitle.isNullOrBlank()) 32.dp else 20.dp)
+                    .height(if (!subtitle.isNullOrBlank()) 28.dp else 18.dp)
                     .clip(CircleShape)
                     .background(
                         Brush.verticalGradient(
@@ -1116,32 +1122,32 @@ fun SectionHeaderRow(
                         )
                     )
             )
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Column {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge.copy(
                         fontFamily = SoraFontFamily,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 19.sp,
-                        lineHeight = 23.sp,
-                        letterSpacing = (-0.45).sp
+                        fontSize = 17.5.sp,
+                        lineHeight = 21.sp,
+                        letterSpacing = (-0.35).sp
                     ),
                     color = PureWhite,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (!subtitle.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(1.5.dp))
+                    Spacer(modifier = Modifier.height(1.dp))
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.5.sp,
-                            lineHeight = 15.sp,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
                             fontWeight = FontWeight.Medium,
                             letterSpacing = 0.1.sp
                         ),
-                        color = TextSecondary.copy(alpha = 0.86f),
+                        color = TextSecondary.copy(alpha = 0.84f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1151,7 +1157,7 @@ fun SectionHeaderRow(
         if (actionLabel != null && onActionClick != null) {
             Box(
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 32.dp)
                     .tvFocusHighlight(SectionSeeAllShape, PureWhite)
                     .cinemaClickable(shape = SectionSeeAllShape, pressedScale = 0.94f, onClick = onActionClick),
                 contentAlignment = Alignment.Center
@@ -1159,18 +1165,12 @@ fun SectionHeaderRow(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .shadow(
-                            elevation = 4.dp,
-                            shape = SectionSeeAllShape,
-                            ambientColor = Color.Black,
-                            spotColor = Color(0xFF0A1430)
-                        )
                         .clip(SectionSeeAllShape)
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color(0xFF2D3D64),
-                                    Color(0xFF162038)
+                                    Color(0xFF28395E),
+                                    Color(0xFF152038)
                                 )
                             )
                         )
@@ -1178,18 +1178,19 @@ fun SectionHeaderRow(
                             width = 0.75.dp,
                             brush = Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = 0.30f),
+                                    Color.White.copy(alpha = 0.28f),
                                     Color.White.copy(alpha = 0.06f)
                                 )
                             ),
                             shape = SectionSeeAllShape
                         )
-                        .padding(start = 12.dp, end = 7.dp, top = 5.5.dp, bottom = 5.5.dp)
+                        .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
                 ) {
                     Text(
                         text = if (actionLabel.equals("See all", ignoreCase = true)) "All" else actionLabel,
                         style = MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 11.5.sp,
+                            fontFamily = SoraFontFamily,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.15.sp
                         ),
@@ -1199,7 +1200,7 @@ fun SectionHeaderRow(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                         contentDescription = null,
                         tint = PureWhite.copy(alpha = 0.85f),
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }

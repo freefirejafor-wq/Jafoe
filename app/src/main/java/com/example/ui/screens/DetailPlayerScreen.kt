@@ -11,9 +11,15 @@ import android.os.Build
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -50,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,16 +68,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -314,17 +328,41 @@ fun DetailPlayerScreen(
     val isLandscapeInline = !isFullscreen && !isInPipMode && !isMinimized &&
         configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    val effectivePlayerFull = (isFullscreen || isInPipMode) && !isMinimized
+    val effectivePlayerFull = isInPipMode || (isFullscreen && !isMinimized)
+    val showInAppMiniPopup = isMinimized && !isInPipMode
     val detailForMiniHeader: MediaDetail? = (state.detailState as? UiState.Success)?.data
     val miniDisplayTitle = (detailForMiniHeader?.item ?: item).title
-    val miniSubtitle = buildString {
-        if (!state.isMovie && (detailForMiniHeader?.seasons?.isNotEmpty() == true || state.selectedSeason > 1 || state.selectedEpisode > 1)) {
-            append("S${state.selectedSeason} E${state.selectedEpisode} • ")
+
+    // Draggable floating 16:9 mini-popup state (reset cleanly when expanded/closed)
+    var rootSizePx by remember { mutableStateOf(IntSize.Zero) }
+    var miniPopupSizePx by remember { mutableStateOf(IntSize.Zero) }
+    var miniDragOffsetX by remember { mutableFloatStateOf(0f) }
+    var miniDragOffsetY by remember { mutableFloatStateOf(0f) }
+    var miniControlsVisible by remember { mutableStateOf(false) }
+    var miniControlsHideTick by remember { mutableIntStateOf(0) }
+    var miniPlaybackFraction by remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current
+
+    LaunchedEffect(showInAppMiniPopup) {
+        if (!showInAppMiniPopup) {
+            miniDragOffsetX = 0f
+            miniDragOffsetY = 0f
+            miniControlsVisible = false
         }
-        append(if (isMiniPlaying) "Playing • Tap to expand" else "Paused • Tap to expand")
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    LaunchedEffect(showInAppMiniPopup, miniControlsVisible, isMiniPlaying, miniControlsHideTick) {
+        if (showInAppMiniPopup && miniControlsVisible && isMiniPlaying) {
+            delay(3200L)
+            miniControlsVisible = false
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { rootSizePx = it }
+    ) {
         // Layer 1: Background + detail list (only composed when expanded & not fullscreen/PiP)
         if (!isMinimized && !effectivePlayerFull) {
             Column(
@@ -611,93 +649,57 @@ fun DetailPlayerScreen(
         }
         }
 
-        // Layer 2: Floating Mini-Player Bar chrome (only visible when minimized)
-        if (isMinimized) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = ObsidianCard.copy(alpha = 0.96f),
-                border = BorderStroke(0.8.dp, GlassHairline),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(start = 12.dp, end = 12.dp, bottom = miniBottomPadding)
-                    .navigationBarsPadding()
-                    .fillMaxWidth()
-                    .height(72.dp)
-                    .shadow(14.dp, RoundedCornerShape(16.dp))
-                    .testTag("mini_player_bar")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(onClick = onExpandFromMini)
-                        .padding(start = 124.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 4.dp),
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = miniDisplayTitle,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.5.sp
-                            ),
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = miniSubtitle,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            color = TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(
-                        onClick = { PipPlaybackBridge.onTogglePlayPause?.invoke() },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("mini_player_toggle_play")
-                    ) {
-                        Icon(
-                            imageVector = if (isMiniPlaying) CinedorIcons.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isMiniPlaying) "Pause" else "Play",
-                            tint = PureWhite
-                        )
-                    }
-                    IconButton(
-                        onClick = onCloseMini,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("mini_player_close")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close mini player",
-                            tint = TextPrimary
-                        )
-                    }
-                }
-            }
-        }
-
-        // Layer 3: Single persistent Media3 Video Player surface (NEVER recreated when toggling mini-player!)
+        // Layer 2 & 3: Single persistent Media3 Video Player surface (NEVER recreated when toggling mini-popup / PiP!)
+        val miniEdgeMarginPx = with(density) { 10.dp.toPx() }
+        val miniTopSafePx = with(density) { 44.dp.toPx() }
+        val miniBottomAnchorPx = with(density) { (miniBottomPadding + 8.dp).toPx() }
         val playerOuterModifier = when {
             effectivePlayerFull -> Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-            isMinimized -> Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 16.dp, bottom = miniBottomPadding + 6.dp)
+            showInAppMiniPopup -> Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 12.dp, bottom = miniBottomPadding + 8.dp)
                 .navigationBarsPadding()
-                .size(width = 108.dp, height = 60.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .offset {
+                    IntOffset(
+                        x = miniDragOffsetX.roundToInt(),
+                        y = miniDragOffsetY.roundToInt()
+                    )
+                }
+                .onSizeChanged { miniPopupSizePx = it }
+                .width(228.dp)
+                .aspectRatio(16f / 9f)
+                .shadow(
+                    elevation = 16.dp,
+                    shape = RoundedCornerShape(14.dp),
+                    ambientColor = Color.Black,
+                    spotColor = Color(0xFF060E24)
+                )
+                .clip(RoundedCornerShape(14.dp))
                 .background(Color.Black)
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.28f),
+                            Color.White.copy(alpha = 0.09f)
+                        )
+                    ),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                .pointerInput(rootSizePx, miniPopupSizePx, miniBottomAnchorPx) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        val minX = -(rootSizePx.width - miniPopupSizePx.width - miniEdgeMarginPx * 2f)
+                            .coerceAtLeast(0f)
+                        val minY = -(rootSizePx.height - miniPopupSizePx.height - miniBottomAnchorPx - miniTopSafePx)
+                            .coerceAtLeast(0f)
+                        miniDragOffsetX = (miniDragOffsetX + dragAmount.x).coerceIn(minX, 0f)
+                        miniDragOffsetY = (miniDragOffsetY + dragAmount.y).coerceIn(minY, 0f)
+                    }
+                }
+                .testTag("mini_player_bar")
             isLandscapeInline -> Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
@@ -786,7 +788,12 @@ fun DetailPlayerScreen(
                             streamDialogueTranslateEnabled = true
                             onTranslateMovieToBangla()
                         },
-                        onProgressUpdate = onProgressUpdate,
+                        onProgressUpdate = { pos, dur, force ->
+                            if (dur > 0L) {
+                                miniPlaybackFraction = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                            }
+                            onProgressUpdate(pos, dur, force)
+                        },
                         onStreamExhausted = onStreamExhausted,
                         onRefreshStream = onRetryStream,
                         hasNextEpisode = nextEpisodeTarget != null,
@@ -872,14 +879,171 @@ fun DetailPlayerScreen(
                     }
                 }
 
-                // Tapping the minimized live video smoothly re-expands to full player
-                if (isMinimized) {
+                // Floating 16:9 mini-popup interactive controls overlay (tap to toggle, double-tap to expand)
+                if (showInAppMiniPopup) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clickable(onClick = onExpandFromMini)
-                            .testTag("mini_player_expand")
-                    )
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onTap = {
+                                        miniControlsVisible = !miniControlsVisible
+                                        if (miniControlsVisible) miniControlsHideTick++
+                                    },
+                                    onDoubleTap = { onExpandFromMini() }
+                                )
+                            }
+                    ) {
+                        AnimatedVisibility(
+                            visible = miniControlsVisible,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.50f))
+                            ) {
+                                // Top bar: compact title + close (X)
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .fillMaxWidth()
+                                        .padding(start = 8.dp, end = 4.dp, top = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = miniDisplayTitle,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 10.sp
+                                        ),
+                                        color = PureWhite.copy(alpha = 0.90f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.45f))
+                                            .clickable(onClick = onCloseMini)
+                                            .testTag("mini_player_close"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Close mini player",
+                                            tint = PureWhite,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+
+                                // Center expand button (re-opens full DetailPlayerScreen)
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.52f))
+                                        .border(0.8.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                                        .clickable(onClick = onExpandFromMini)
+                                        .testTag("mini_player_expand"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = CinedorIcons.Fullscreen,
+                                        contentDescription = "Expand player",
+                                        tint = PureWhite,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                // Bottom control row: -10s, Play/Pause, +10s
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                PipPlaybackBridge.onSeekBy?.invoke(-10_000L)
+                                                miniControlsHideTick++
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = CinedorIcons.Replay10,
+                                            contentDescription = "Rewind 10 seconds",
+                                            tint = PureWhite,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(PureWhite.copy(alpha = 0.16f))
+                                            .clickable {
+                                                PipPlaybackBridge.onTogglePlayPause?.invoke()
+                                                miniControlsHideTick++
+                                            }
+                                            .testTag("mini_player_toggle_play"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isMiniPlaying) CinedorIcons.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = if (isMiniPlaying) "Pause" else "Play",
+                                            tint = PureWhite,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                PipPlaybackBridge.onSeekBy?.invoke(10_000L)
+                                                miniControlsHideTick++
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = CinedorIcons.Forward10,
+                                            contentDescription = "Forward 10 seconds",
+                                            tint = PureWhite,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Always-visible sleek hairline progress bar along bottom edge
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .height(2.5.dp)
+                                .background(Color.White.copy(alpha = 0.18f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(miniPlaybackFraction)
+                                    .height(2.5.dp)
+                                    .background(CinemaRed)
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -1244,7 +1244,7 @@ fun CinedorMainShell(
                     }
                 }
 
-                if (!useNavRail) {
+                if (!useNavRail && !(isInPipMode && selectedDetail != null)) {
                     val activeDestination = when (currentTab) {
                         CinedorTab.HOME -> CinedorNavDestination.HOME
                         CinedorTab.EXPLORE -> CinedorNavDestination.EXPLORE

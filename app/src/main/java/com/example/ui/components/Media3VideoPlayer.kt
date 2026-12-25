@@ -1142,13 +1142,14 @@ fun CinePulseVideoPlayer(
                     }
                 }
             }
-            // Enable FFmpeg extension on fallback OR safely on Android TV 4K/MKV progressive streams
-            // (after checking native library availability so HLS/Anime/x86 devices never crash).
-            val tvFfmpegReady = isTvDevice && (is4kStream || isMkvOrLargeDirect) && isProgressiveRemote && isBundledFfmpegAudioAvailable()
-            val extensionMode = if (preferSoftwareAudioDecoder || tvFfmpegReady) {
-                DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-            } else {
-                DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+            // Enable bundled FFmpeg audio decoder on BOTH Phone and Android TV so AC-3, E-AC-3,
+            // DTS, TrueHD, and 5.1/7.1 4K/MKV audio tracks always play with crisp sound instead of silence.
+            val ffmpegAvailable = isBundledFfmpegAudioAvailable()
+            val extensionMode = when {
+                !ffmpegAvailable -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+                preferSoftwareAudioDecoder || is4kStream || isMkvOrLargeDirect ->
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
             }
             val renderersFactory = object : DefaultRenderersFactory(context) {
                 override fun buildAudioSink(
@@ -1156,8 +1157,8 @@ fun CinePulseVideoPlayer(
                     enableFloatOutput: Boolean,
                     enableAudioTrackPlaybackParams: Boolean
                 ): AudioSink {
-                    // On Android TV, disable float output so 4K multi-channel downmix stays clean 16-bit PCM.
-                    val useFloat = if (isTvDevice) false else enableFloatOutput
+                    // Disable float output on TV and 4K/MKV streams so multi-channel audio downmixes cleanly to 16-bit PCM.
+                    val useFloat = if (isTvDevice || is4kStream || isMkvOrLargeDirect) false else enableFloatOutput
                     return DefaultAudioSink.Builder(context)
                         .setEnableFloatOutput(useFloat)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
@@ -1201,16 +1202,18 @@ fun CinePulseVideoPlayer(
                         .setForceHighestSupportedBitrate(false)
                         .setAllowVideoMixedMimeTypeAdaptiveness(true)
                         .setAllowAudioMixedMimeTypeAdaptiveness(!isTvDevice)
-                        .setExceedRendererCapabilitiesIfNecessary(false)
+                        .setExceedAudioConstraintsIfNecessary(true)
+                        .setExceedRendererCapabilitiesIfNecessary(true)
                         .apply {
-                            if (isTvDevice) {
-                                // Prefer clean stereo-compatible AAC/MP3 before AC-3/E-AC-3 when multiple tracks exist on TV.
+                            if (isTvDevice || is4kStream || isMkvOrLargeDirect) {
+                                // Prefer broadly compatible AAC/MP3 first, then AC-3/E-AC-3/Opus/FLAC via FFmpeg fallback.
                                 setPreferredAudioMimeTypes(
                                     MimeTypes.AUDIO_AAC,
                                     MimeTypes.AUDIO_MPEG,
                                     MimeTypes.AUDIO_AC3,
                                     MimeTypes.AUDIO_E_AC3,
-                                    MimeTypes.AUDIO_OPUS
+                                    MimeTypes.AUDIO_OPUS,
+                                    MimeTypes.AUDIO_FLAC
                                 )
                             }
                         }

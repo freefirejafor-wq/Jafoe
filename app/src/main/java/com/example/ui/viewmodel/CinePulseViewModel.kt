@@ -130,9 +130,6 @@ class CinePulseViewModel(
     private val _exploreState = MutableStateFlow(ExploreUiState())
     val exploreState: StateFlow<ExploreUiState> = _exploreState.asStateFlow()
 
-    private val _reelsState = MutableStateFlow(ReelsUiState())
-    val reelsState: StateFlow<ReelsUiState> = _reelsState.asStateFlow()
-
     private val _detailState = MutableStateFlow(DetailUiState())
     val detailState: StateFlow<DetailUiState> = _detailState.asStateFlow()
 
@@ -155,7 +152,6 @@ class CinePulseViewModel(
     private var seriesSubTabJob: Job? = null
     private var exploreMetaJob: Job? = null
     private var exploreCatalogJob: Job? = null
-    private var reelsJob: Job? = null
     private var remoteConfigJob: Job? = null
     private var suggestJob: Job? = null
     private var detailJob: Job? = null
@@ -1524,53 +1520,6 @@ class CinePulseViewModel(
                 _exploreState.update {
                     it.copy(
                         itemsState = if (reset) UiState.Error(e.localizedMessage ?: "Failed to load catalog") else it.itemsState,
-                        isLoadingMore = false
-                    )
-                }
-            }
-        }
-    }
-
-    fun ensureReelsLoaded() {
-        val current = _reelsState.value.reelsState
-        if (current is UiState.Success && current.data.isNotEmpty()) return
-        loadReels(reset = true)
-    }
-
-    fun loadReels(reset: Boolean) {
-        val current = _reelsState.value
-        if (!reset && current.isLoadingMore) return
-        reelsJob?.cancel()
-        reelsJob = viewModelScope.launch {
-            val nextPage = if (reset) 1 else current.page + 1
-            if (reset) {
-                _reelsState.update { it.copy(reelsState = UiState.Loading, page = 1, isLoadingMore = false) }
-            } else {
-                _reelsState.update { it.copy(isLoadingMore = true) }
-            }
-            try {
-                val items = apiClient.getReels(nextPage, preferences.value.safeMode, preferences.value.language.code)
-                val existing = if (reset) emptyList() else (_reelsState.value.reelsState as? UiState.Success)?.data.orEmpty()
-                _reelsState.update {
-                    it.copy(
-                        reelsState = UiState.Success((existing + items).distinctBy { r -> r.id.ifBlank { r.videoUrl } }),
-                        page = nextPage,
-                        isLoadingMore = false
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: CinePulseApiException) {
-                _reelsState.update {
-                    it.copy(
-                        reelsState = if (reset) UiState.Error(e.message ?: "Reels error", e.isAuthMissing) else it.reelsState,
-                        isLoadingMore = false
-                    )
-                }
-            } catch (e: Exception) {
-                _reelsState.update {
-                    it.copy(
-                        reelsState = if (reset) UiState.Error(e.localizedMessage ?: "Failed to load reels") else it.reelsState,
                         isLoadingMore = false
                     )
                 }
