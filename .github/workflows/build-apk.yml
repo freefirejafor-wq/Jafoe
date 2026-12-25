@@ -20,7 +20,7 @@ on:
       target_platform:
         description: "Which Android APK to build (tv = Android TV only; mobile = Phone only; all = Mobile + TV)"
         required: true
-        default: "tv"
+        default: "mobile"
         type: choice
         options:
           - tv
@@ -137,7 +137,7 @@ jobs:
 
       - name: Resolve target platform
         env:
-          DEFAULT_PUSH_PLATFORM: tv
+          DEFAULT_PUSH_PLATFORM: mobile
           EVENT_NAME: ${{ github.event_name }}
           INPUT_PLATFORM: ${{ inputs.target_platform }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
@@ -145,11 +145,12 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             TARGET="$INPUT_PLATFORM"
           else
-            # Pushes from AI Studio default to TV-ONLY so Mobile users never get TV update prompts.
-            # Include [all] or [mobile] in a commit message to override when intentionally releasing Mobile.
+            # Pushes from AI Studio default to MOBILE-ONLY so TV users don't get unintended updates.
+            # Include [all] or [tv] in a commit message to override when intentionally releasing TV.
             TARGET="$DEFAULT_PUSH_PLATFORM"
             case "$COMMIT_MSG" in
               *"[all]"*) TARGET="all" ;;
+              *"[tv]"*) TARGET="tv" ;;
               *"[mobile]"*) TARGET="mobile" ;;
             esac
           fi
