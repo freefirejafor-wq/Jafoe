@@ -519,9 +519,9 @@ private val DEDUPE_TRAILING_TAGS_REGEX = Regex(
 )
 private val DEDUPE_NON_ALNUM_REGEX = Regex("""[^\p{L}\p{N}]+""")
 private val DEDUPE_INLINE_DUB_REGEX = Regex("""\b(dub|dubbed|subbed|english dub|hindi dub|japanese dub)\b""")
-private val DEDUPE_SEASON_MARK_REGEXES = Array(100) { n ->
-    Regex("""\b(?:s|season)\s*0*$n\b""")
-}
+private val DEDUPE_SEASON_MARK_REGEX_CACHE = java.util.concurrent.ConcurrentHashMap<Int, Regex>()
+private fun dedupeSeasonMarkRegex(seasonNum: Int): Regex =
+    DEDUPE_SEASON_MARK_REGEX_CACHE.getOrPut(seasonNum) { Regex("""\b(?:s|season)\s*0*$seasonNum\b""") }
 
 /**
  * Canonical title key that strips dub/language/quality/year brackets & suffixes so
@@ -541,7 +541,7 @@ fun MediaItem.canonicalDedupeKey(): String {
     val base = DEDUPE_NON_ALNUM_REGEX.replace(cleaned.lowercase(java.util.Locale.US), " ").trim()
     val seasonNum = seasonMatch?.toIntOrNull()
     val hasSeasonMark = if (seasonNum != null && seasonNum in 1..99) {
-        DEDUPE_SEASON_MARK_REGEXES[seasonNum].containsMatchIn(base)
+        dedupeSeasonMarkRegex(seasonNum).containsMatchIn(base)
     } else if (!seasonMatch.isNullOrBlank()) {
         base.contains(" s$seasonMatch ") || base.endsWith(" s$seasonMatch") ||
             base.contains(" season$seasonMatch ") || base.endsWith(" season $seasonMatch")

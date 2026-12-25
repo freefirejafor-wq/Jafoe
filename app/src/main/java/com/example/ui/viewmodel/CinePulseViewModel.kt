@@ -554,10 +554,11 @@ class CinePulseViewModel(
                             }
                         }
                     }
-                    // Load extra curated shelves quickly right after primary feed renders
+                    // Load extra curated shelves quickly right after primary feed renders (deferred on TV to keep cold start smooth)
                     curatedShelvesJob?.cancel()
                     curatedShelvesJob = viewModelScope.launch {
-                        delay(120L)
+                        delay(if (isTvDevice) 2_500L else 120L)
+                        val emitThrottleMs = if (isTvDevice) 1_200L else 450L
                         val streamed = mutableListOf<com.example.data.model.HomeSection>()
                         var lastEmitMs = 0L
                         runCatching {
@@ -568,7 +569,7 @@ class CinePulseViewModel(
                                 onShelfReady = { shelf ->
                                     streamed.add(shelf)
                                     val nowMs = System.currentTimeMillis()
-                                    if (streamed.size == 1 || nowMs - lastEmitMs >= 450L) {
+                                    if (streamed.size == 1 || nowMs - lastEmitMs >= emitThrottleMs) {
                                         lastEmitMs = nowMs
                                         val snapshot = streamed.toList()
                                         _homeState.update { cur -> cur.copy(curatedShelves = snapshot) }
@@ -584,7 +585,7 @@ class CinePulseViewModel(
                     // Pre-warm top Hero Banner item streams + CDN DNS silently after feed renders so tapping Play starts instantly
                     val heroCandidate = feed.banners.firstOrNull() ?: feed.trendingItems.firstOrNull()
                     if (heroCandidate != null) {
-                        schedulePrewarmMediaItem(heroCandidate, initialDelayMs = 450L)
+                        schedulePrewarmMediaItem(heroCandidate, initialDelayMs = if (isTvDevice) 2_200L else 450L)
                     }
                     updatesJob.join()
                     supplementJob.join()
@@ -2397,27 +2398,29 @@ class CinePulseViewModel(
                         ServerHealthScorer.getScore(stream.url) >= 40 &&
                             rankedStreams.firstOrNull()?.url == stream.url
                     }
+                val fullLengthPool = rankedStreams.filterNot { it.label.contains("15m Preview", ignoreCase = true) }
+                val probePool = fullLengthPool.ifEmpty { rankedStreams }
                 val selectedBest = when {
-                    rankedStreams.isEmpty() -> null
-                    freshRemembered != null -> {
+                    probePool.isEmpty() -> null
+                    freshRemembered != null && (fullLengthPool.isEmpty() || !freshRemembered.label.contains("15m Preview", ignoreCase = true)) -> {
                         // Verified recently (e.g. by next-episode/pre-open FastLoad prefetch) -> zero probe wait
                         withContext(Dispatchers.IO) { CineNovaNetworkEngine.prewarmHost(freshRemembered.url) }
                         freshRemembered
                     }
                     else -> {
-                        // FastLoad: probe top distinct-host candidates in parallel, quality + health aware
-                        val distinctHostTop = rankedStreams
+                        // FastLoad: probe top distinct-host full-length candidates in parallel so a fast 15m preview can never beat a full stream
+                        val distinctHostTop = probePool
                             .distinctBy { CineNovaNetworkEngine.extractHost(it.url).ifBlank { it.url } }
                             .take(5)
-                        val probeCandidates = if (distinctHostTop.size >= 2) distinctHostTop else rankedStreams.take(2)
+                        val probeCandidates = if (distinctHostTop.size >= 2) distinctHostTop else probePool.take(2)
                         if (probeCandidates.size >= 2) {
                             ServerHealthScorer.probeBestStream(
                                 candidates = probeCandidates,
-                                preferredUrl = rememberedEntry?.streamUrl?.takeIf { rankedStreams.firstOrNull()?.url == it },
+                                preferredUrl = rememberedEntry?.streamUrl?.takeIf { probePool.firstOrNull()?.url == it },
                                 maxProbes = 4,
                                 timeoutMs = 2_400L,
                                 qualityHoldMs = 1_100L
-                            ) ?: rankedStreams.firstOrNull()
+                            ) ?: probePool.firstOrNull()
                         } else {
                             probeCandidates.firstOrNull()?.also { top ->
                                 withContext(Dispatchers.IO) { CineNovaNetworkEngine.prewarmHost(top.url) }
@@ -2426,8 +2429,13 @@ class CinePulseViewModel(
                     }
                 }
                 if (activeDetailSeq != reqSeq) return@launch
-                if (selectedBest != null && fastKey.isNotBlank()) {
+                if (selectedBest != null && fastKey.isNotBlank() &&
+                    !selectedBest.label.contains("15m Preview", ignoreCase = true)
+                ) {
                     FastLoadCache.remember(fastKey, selectedBest, verified = true)
+                }
+                if (rankedStreams.isNotEmpty() && fullLengthPool.isEmpty()) {
+                    emitToast("This title is VIP-locked on MovieBox (15 min preview only). Checking backup servers via Server menu.")
                 }
 
                 val orderedCaptions = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(captions)
@@ -2616,15 +2624,20 @@ class CinePulseViewModel(
             }
             emitToast(switchMsg)
             true
-        } else if (httpCode == 451 && current.selectedItem != null) {
+        } else if ((httpCode == 451 || httpCode == 402) && current.selectedItem != null) {
             val item = current.selectedItem
-            val attemptKey = "${item.id}:${current.selectedSeason}:${current.selectedEpisode}:${current.isMovie}"
+            val isPreviewOnlyFail = httpCode == 402
+            val attemptKey = "${if (isPreviewOnlyFail) "p" else "d"}:${item.id}:${current.selectedSeason}:${current.selectedEpisode}:${current.isMovie}"
             if (decoyFallbackTriedKeys.add(attemptKey)) {
                 val reqSeq = activeDetailSeq
-                val blockedMovieBoxUrls = current.streams
-                    .filter { CinePulseJsonParser.isMovieBoxCdnUrl(it.url) }
-                    .map { it.url }
-                    .toSet()
+                val blockedMovieBoxUrls = if (isPreviewOnlyFail) {
+                    emptySet()
+                } else {
+                    current.streams
+                        .filter { CinePulseJsonParser.isMovieBoxCdnUrl(it.url) }
+                        .map { it.url }
+                        .toSet()
+                }
                 val failedAllMb = updatedFailed + blockedMovieBoxUrls
                 _detailState.update {
                     it.copy(
@@ -2634,7 +2647,13 @@ class CinePulseViewModel(
                         streamError = null
                     )
                 }
-                emitToast("MovieBox notice clip blocked — searching backup servers…")
+                emitToast(
+                    if (isPreviewOnlyFail) {
+                        "15 min preview detected — searching full-length backup servers…"
+                    } else {
+                        "MovieBox notice clip blocked — searching backup servers…"
+                    }
+                )
                 streamJob?.cancel()
                 streamJob = viewModelScope.launch {
                     val (backupStreams, backupCaptions) = runCatching {
@@ -2669,10 +2688,20 @@ class CinePulseViewModel(
                         _detailState.update {
                             it.copy(
                                 isStreamLoading = false,
-                                streamError = "Upstream returned a discontinued-version notice video and no backup server has this title yet."
+                                streamError = if (isPreviewOnlyFail) {
+                                    "This episode is VIP-locked on MovieBox (15 min preview only) and no backup server has the full episode yet."
+                                } else {
+                                    "Upstream returned a discontinued-version notice video and no backup server has this title yet."
+                                }
                             )
                         }
-                        emitToast("Notice clip blocked. No backup server available right now.")
+                        emitToast(
+                            if (isPreviewOnlyFail) {
+                                "No full-length backup server found yet (15 min preview only)."
+                            } else {
+                                "Notice clip blocked. No backup server available right now."
+                            }
+                        )
                     }
                 }
                 true
@@ -2680,10 +2709,20 @@ class CinePulseViewModel(
                 _detailState.update {
                     it.copy(
                         failedStreamUrls = updatedFailed,
-                        streamError = "Upstream returned a discontinued-version notice clip. Tap Retry or try another server."
+                        streamError = if (isPreviewOnlyFail) {
+                            "This server only has a 15 min preview right now. Tap Retry or try another server."
+                        } else {
+                            "Upstream returned a discontinued-version notice clip. Tap Retry or try another server."
+                        }
                     )
                 }
-                emitToast("Upstream returned a notice clip. Tap Server to switch source.")
+                emitToast(
+                    if (isPreviewOnlyFail) {
+                        "This server only has a 15 min preview right now. Tap Server to try another source."
+                    } else {
+                        "Upstream returned a notice clip. Tap Server to switch source."
+                    }
+                )
                 false
             }
         } else {

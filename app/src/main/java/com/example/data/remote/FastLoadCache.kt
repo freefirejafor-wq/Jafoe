@@ -136,6 +136,10 @@ object FastLoadCache {
         if (idx <= 0) return rankedStreams
 
         val target = rankedStreams[idx]
+        val hasFullLength = rankedStreams.any { !it.label.contains("15m Preview", ignoreCase = true) }
+        if (hasFullLength && target.label.contains("15m Preview", ignoreCase = true)) {
+            return rankedStreams
+        }
         val topHeight = resolutionHeight(rankedStreams.first())
         val targetHeight = resolutionHeight(target)
         val destination = if (remembered.pinned || topHeight == null || targetHeight == null || targetHeight >= topHeight) {
@@ -154,9 +158,14 @@ object FastLoadCache {
     /** Returns the matching StreamOption if this key has a recently verified winner. */
     fun freshStream(key: String, streams: List<StreamOption>, maxAgeMs: Long = FRESH_VERIFIED_MS): StreamOption? {
         val entry = getFresh(key, maxAgeMs) ?: return null
-        return streams.firstOrNull {
+        val match = streams.firstOrNull {
             it.url.trim().equals(entry.streamUrl.trim(), ignoreCase = true)
+        } ?: return null
+        val hasFullLength = streams.any { !it.label.contains("15m Preview", ignoreCase = true) }
+        if (hasFullLength && match.label.contains("15m Preview", ignoreCase = true)) {
+            return null
         }
+        return match
     }
 
     @Synchronized

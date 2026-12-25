@@ -42,6 +42,8 @@
 -dontwarn kotlinx.coroutines.**
 
 # Keep safe package access boundaries for 32-bit Android TV / Projector ART runtimes (avoids IllegalAccessError/VerifyError)
+-keep class androidx.tvprovider.** { *; }
+-dontwarn androidx.tvprovider.**
 
 # Strip debug/verbose/info logs in release builds
 -assumenosideeffects class android.util.Log {

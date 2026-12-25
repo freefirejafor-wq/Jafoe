@@ -1969,10 +1969,19 @@ object CinePulseJsonParser {
                     ?: data.optLong("durationSeconds", 0L).takeIf { it > 0L }
                     ?: 0L
                 val durSec = if (rawDur > 100_000L) rawDur / 1000L else rawDur
+                val itemLimitedCode = obj.firstNonBlank("limitedCode", "limitCode", "freeType")
+                    .ifBlank { data.firstNonBlank("limitedCode", "limitCode", "freeType") }
+                    .lowercase()
+                val codeSuggestsLimited = itemLimitedCode in setOf("1", "limited", "preview", "trial", "vip", "paid", "locked")
                 val itemLimited = obj.optBoolean("limited", false) ||
                     obj.optBoolean("hasLimited", false) ||
+                    obj.optBoolean("preview", false) ||
+                    obj.optBoolean("isPreview", false) ||
                     data.optBoolean("limited", false) ||
-                    data.optBoolean("hasLimited", false)
+                    data.optBoolean("hasLimited", false) ||
+                    data.optBoolean("preview", false) ||
+                    data.optBoolean("isPreview", false) ||
+                    codeSuggestsLimited
                 val headers = extractHeaders(obj)
                 val proxyUrl = obj.firstNonBlank("proxyUrl", "proxy", "streamProxy", "proxyStreamUrl", "workerUrl")
                 val url = obj.firstNonBlank(
@@ -2062,7 +2071,17 @@ object CinePulseJsonParser {
         }
 
         return out.sortedWith(
-            compareByDescending<StreamOption> {
+            compareByDescending<StreamOption> { opt ->
+                val isTrailer = opt.quality.contains("trailer", ignoreCase = true) ||
+                    opt.label.contains("trailer", ignoreCase = true)
+                val isPreview = opt.label.contains("15m Preview", ignoreCase = true) ||
+                    opt.label.contains("preview", ignoreCase = true)
+                when {
+                    isTrailer -> 0
+                    isPreview -> 1
+                    else -> 2
+                }
+            }.thenByDescending {
                 if (it.quality.contains("trailer", ignoreCase = true) ||
                     it.label.contains("trailer", ignoreCase = true)
                 ) {

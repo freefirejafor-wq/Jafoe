@@ -2147,7 +2147,7 @@ class CinePulseApiClient(
             val bestMbHeight = collectedStreams.maxOfOrNull(::streamHeightOf) ?: 0
             val allowCrossSourceHdUpgrade = hasOnlyPreviewStreams || isMovie || requestedDubToken.isBlank() || requestedDubToken == "dual"
             val shouldTryHdUpgrade = hasOnlyPreviewStreams || (bestMbHeight in 1..719) || (isMovie && bestMbHeight in 1..999)
-            val hdUpgradeTimeoutMs = if (hasOnlyPreviewStreams) 3800L else if (bestMbHeight <= 540) 3000L else 2600L
+            val hdUpgradeTimeoutMs = if (hasOnlyPreviewStreams) 5200L else if (bestMbHeight <= 540) 3000L else 2600L
             if (shouldTryHdUpgrade && cleanTitle.length >= 2 && !looksMusicOrYouTubeResolvable && allowCrossSourceHdUpgrade) {
                 val targetKey = canonicalMatchKey(item.title)
                 if (targetKey.length >= 2) {
@@ -2175,7 +2175,7 @@ class CinePulseApiClient(
                     }
                     hdUpDef.await()?.let { (s, c) ->
                         val picked = if (hasOnlyPreviewStreams) {
-                            s.filter { streamHeightOf(it) >= 480 }
+                            s.filterNot { it.label.contains("15m Preview", ignoreCase = true) }
                         } else {
                             s.filter { streamHeightOf(it) >= 720 && streamHeightOf(it) > bestMbHeight }
                         }.map(::decorateStream)
@@ -2186,7 +2186,7 @@ class CinePulseApiClient(
                     }
                     mlUpDef.await()?.let { (s, c) ->
                         val picked = if (hasOnlyPreviewStreams) {
-                            s.filter { streamHeightOf(it) >= 480 }
+                            s.filterNot { it.label.contains("15m Preview", ignoreCase = true) }
                         } else {
                             s.filter { streamHeightOf(it) >= 720 && streamHeightOf(it) > bestMbHeight }
                         }.map(::decorateStream)
@@ -2285,7 +2285,8 @@ class CinePulseApiClient(
         val dedupedCaptions = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(collectedCaptions)
 
         val result = rankedStreams to dedupedCaptions
-        if (rankedStreams.isNotEmpty()) {
+        val hasFullLengthStream = rankedStreams.any { !it.label.contains("15m Preview", ignoreCase = true) }
+        if (hasFullLengthStream) {
             streamCache[streamCacheKey] = TimedCacheEntry(result, System.currentTimeMillis() + CACHE_TTL_MS)
         }
         result
