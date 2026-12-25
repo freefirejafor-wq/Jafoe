@@ -214,6 +214,34 @@ class MainActivity : ComponentActivity() {
         @Volatile
         private var sharedImageLoader: ImageLoader? = null
 
+        @Volatile
+        private var crashHandlerInstalled: Boolean = false
+
+        private fun installCrashLogRecorder(appContext: Context) {
+            if (crashHandlerInstalled) return
+            synchronized(this) {
+                if (crashHandlerInstalled) return
+                crashHandlerInstalled = true
+                val previous = Thread.getDefaultUncaughtExceptionHandler()
+                Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                    runCatching {
+                        val stackSummary = throwable.stackTrace
+                            .take(12)
+                            .joinToString(" | ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+                        val record = "ts=${System.currentTimeMillis()} thread=${thread.name} " +
+                            "err=${throwable.javaClass.name}: ${throwable.message.orEmpty().take(180)} " +
+                            "trace=[$stackSummary]"
+                        android.util.Log.e("CineNovaCrash", record, throwable)
+                        appContext.getSharedPreferences("cinenova_crash_log", Context.MODE_PRIVATE)
+                            .edit()
+                            .putString("last_crash", record)
+                            .commit()
+                    }
+                    previous?.uncaughtException(thread, throwable)
+                }
+            }
+        }
+
         private fun getOrCreateImageLoader(context: android.content.Context): ImageLoader {
             sharedImageLoader?.let { return it }
             return synchronized(this) {
@@ -389,6 +417,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installCrashLogRecorder(applicationContext)
         super.onCreate(savedInstanceState)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !pipReceiverRegistered) {

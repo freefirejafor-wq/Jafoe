@@ -59,6 +59,7 @@ import javax.crypto.spec.SecretKeySpec
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SNIHostName
@@ -562,7 +563,7 @@ class MovieBoxDirectClient {
         var lastError: Exception? = null
         var refreshedToken = false
 
-        for ((hostIdx, host) in orderedMobileHosts()) {
+        for ((hostIdx, host) in orderedMobileHosts().take(3)) {
             val url = try {
                 val builder = (host + path).toHttpUrl().newBuilder()
                 queryParams.forEach { (k, v) ->
@@ -1564,20 +1565,22 @@ class MovieBoxDirectClient {
         lang: String,
         hostIndex: Int
     ): Boolean = withContext(Dispatchers.IO) {
-        // 1) Signed mobile play-info/v2 probe (works where legacy /play is blocked)
-        val mobileOk = runCatching {
-            val response = mobileRequest(
-                path = "/wefeed-mobile-bff/subject-api/play-info/v2",
-                queryParams = mapOf(
-                    "subjectId" to subjectId,
-                    "se" to se.toString(),
-                    "ep" to ep.toString(),
-                    "isVip" to "true"
+        // 1) Signed mobile play-info/v2 probe (short-bounded so multi-episode probing never stalls detail load)
+        val mobileOk = withTimeoutOrNull(1_600L) {
+            runCatching {
+                val response = mobileRequest(
+                    path = "/wefeed-mobile-bff/subject-api/play-info/v2",
+                    queryParams = mapOf(
+                        "subjectId" to subjectId,
+                        "se" to se.toString(),
+                        "ep" to ep.toString(),
+                        "isVip" to "true"
+                    )
                 )
-            )
-            val data = JSONObject(response.first).optJSONObject("data")
-            (data?.optJSONArray("streams")?.length() ?: 0) > 0
-        }.getOrDefault(false)
+                val data = JSONObject(response.first).optJSONObject("data")
+                (data?.optJSONArray("streams")?.length() ?: 0) > 0
+            }.getOrDefault(false)
+        } ?: false
         if (mobileOk) return@withContext true
         // 2) Legacy /subject/download probe (real IP first, rotating BD IP on LIMIT_EXCEED)
 
@@ -1927,19 +1930,13 @@ class MovieBoxDirectClient {
         }
         val queries = listOf(
             baseTitle,
-            "$baseTitle English",
-            "$baseTitle Dub",
             "$baseTitle Hindi",
-            "$baseTitle Bengali",
-            "$baseTitle Tamil",
-            "$baseTitle Telugu",
-            "$baseTitle Malayalam",
-            "$baseTitle Kannada",
-            "$baseTitle Spanish"
+            "$baseTitle English",
+            "$baseTitle Dub"
         )
         val allCandidates = queries.map { q ->
             async {
-                withTimeoutOrNull(4200L) {
+                withTimeoutOrNull(2_400L) {
                     runCatching { search(q, 1, lang, safeMode) }.getOrDefault(emptyList())
                 }.orEmpty()
             }
@@ -1997,30 +1994,32 @@ class MovieBoxDirectClient {
         val cleanPath = item.detailPath.trim().trimStart('/').ifBlank { "movie" }
         val detailDeferred = async {
             val mobileDetail = if (item.id.isNotBlank()) {
-                runCatching {
-                    coroutineScope {
-                        val detailDef = async {
-                            runCatching {
-                                mobileRequest(
-                                    path = "/wefeed-mobile-bff/subject-api/get",
-                                    queryParams = mapOf("subjectId" to item.id)
-                                ).first
-                            }.getOrNull()
+                withTimeoutOrNull(3_200L) {
+                    runCatching {
+                        coroutineScope {
+                            val detailDef = async {
+                                runCatching {
+                                    mobileRequest(
+                                        path = "/wefeed-mobile-bff/subject-api/get",
+                                        queryParams = mapOf("subjectId" to item.id)
+                                    ).first
+                                }.getOrNull()
+                            }
+                            val seasonDef = async {
+                                runCatching {
+                                    mobileRequest(
+                                        path = "/wefeed-mobile-bff/subject-api/season-info/v2",
+                                        queryParams = mapOf(
+                                            "subjectId" to item.id,
+                                            "isVip" to "true"
+                                        )
+                                    ).first
+                                }.getOrNull()
+                            }
+                            detailDef.await() to seasonDef.await()
                         }
-                        val seasonDef = async {
-                            runCatching {
-                                mobileRequest(
-                                    path = "/wefeed-mobile-bff/subject-api/season-info/v2",
-                                    queryParams = mapOf(
-                                        "subjectId" to item.id,
-                                        "isVip" to "true"
-                                    )
-                                ).first
-                            }.getOrNull()
-                        }
-                        detailDef.await() to seasonDef.await()
-                    }
-                }.getOrNull()
+                    }.getOrNull()
+                }
             } else {
                 null
             }
@@ -2083,16 +2082,18 @@ class MovieBoxDirectClient {
             likelySeriesOrAnime &&
             baseDetail.seasons.isEmpty()
         ) {
-            val probed = runCatching {
-                probePlaySeasons(
-                    subjectId = item.id,
-                    detailPath = cleanPath,
-                    lang = lang,
-                    titleHint = item.title,
-                    maxSeHint = item.maxSeasonHint,
-                    maxEpHint = item.maxEpisodeHint
-                )
-            }.getOrDefault(emptyList())
+            val probed = withTimeoutOrNull(3_800L) {
+                runCatching {
+                    probePlaySeasons(
+                        subjectId = item.id,
+                        detailPath = cleanPath,
+                        lang = lang,
+                        titleHint = item.title,
+                        maxSeHint = item.maxSeasonHint,
+                        maxEpHint = item.maxEpisodeHint
+                    )
+                }.getOrDefault(emptyList())
+            }.orEmpty()
             if (probed.isNotEmpty()) {
                 baseDetail.copy(seasons = probed, seasonCount = probed.size)
             } else {
@@ -2101,14 +2102,18 @@ class MovieBoxDirectClient {
         } else {
             baseDetail
         }
+        val extrasDeadlineMs = System.currentTimeMillis() + 1_400L
+        fun remainingExtrasMs(capMs: Long): Long =
+            (extrasDeadlineMs - System.currentTimeMillis()).coerceIn(80L, capMs)
         val finalDubs = if (withSeasons.dubs.size > 1) {
+            dubsDeferred.cancel()
             withSeasons.dubs
         } else {
-            val fastDubs = withTimeoutOrNull(2_200L) { dubsDeferred.await() }.orEmpty()
+            val fastDubs = withTimeoutOrNull(remainingExtrasMs(1_200L)) { dubsDeferred.await() }.orEmpty()
             if (fastDubs.isEmpty()) dubsDeferred.cancel()
             fastDubs.ifEmpty { withSeasons.dubs }
         }
-        val (commentsList, commentsTotal) = withTimeoutOrNull(1_100L) { commentsDeferred.await() }
+        val (commentsList, commentsTotal) = withTimeoutOrNull(remainingExtrasMs(700L)) { commentsDeferred.await() }
             ?: run {
                 commentsDeferred.cancel()
                 emptyList<CommentItem>() to 0
@@ -2117,7 +2122,7 @@ class MovieBoxDirectClient {
             relatedDeferred.cancel()
             withSeasons.related
         } else {
-            val fastRel = withTimeoutOrNull(900L) { relatedDeferred.await() }.orEmpty()
+            val fastRel = withTimeoutOrNull(remainingExtrasMs(600L)) { relatedDeferred.await() }.orEmpty()
             if (fastRel.isEmpty()) relatedDeferred.cancel()
             fastRel
         }
@@ -2156,10 +2161,12 @@ class MovieBoxDirectClient {
         val pathWithQuery = "/wefeed-h5api-bff/subject/play?$query"
         // Verified live: movieboxhd.net / moviebox01.com / themoviebox.xyz return HTTP 200 with 1080p + DASH;
         // h5-api.aoneroom.com and movie-box.co currently return 403 PLAY_V2_REQUIRED on /subject/play.
-        val playHosts = listOf(
+        val healthyHosts = listOf(
             "movieboxhd.net",
             "moviebox01.com",
-            "themoviebox.xyz",
+            "themoviebox.xyz"
+        )
+        val backupHosts = listOf(
             "h5-api.aoneroom.com",
             "movie-box.co"
         )
@@ -2171,15 +2178,14 @@ class MovieBoxDirectClient {
         val bearer = sessionBearerToken
         val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
         val hostnameVerifier = HttpsURLConnection.getDefaultHostnameVerifier()
-        var fallbackPreviewBody: String? = null
 
-        for (host in playHosts) {
+        fun querySingleHost(host: String): Pair<String, Boolean>? {
             try {
                 val addr = runCatching { CineNovaNetworkEngine.dohDns.lookup(host).firstOrNull() }.getOrNull()
                     ?: InetAddress.getByName(host)
                 Socket().use { raw ->
-                    raw.connect(InetSocketAddress(addr, 443), 2_500)
-                    raw.soTimeout = 4_200
+                    raw.connect(InetSocketAddress(addr, 443), 1_800)
+                    raw.soTimeout = 2_800
                     (factory.createSocket(raw, host, 443, true) as SSLSocket).use { ssl ->
                         val params = ssl.sslParameters
                         params.serverNames = listOf(SNIHostName(host))
@@ -2229,7 +2235,7 @@ class MovieBoxDirectClient {
                         }
                         val all = responseBytes.toByteArray()
                         val sepIdx = findHeaderBodySeparator(all)
-                        if (sepIdx < 0) continue
+                        if (sepIdx < 0) return null
                         val headStr = String(all, 0, sepIdx, Charsets.ISO_8859_1)
                         val statusLine = headStr.substringBefore("\r\n")
                         val statusCode = Regex("""HTTP/\d\.\d\s+(\d{3})""").find(statusLine)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
@@ -2246,28 +2252,85 @@ class MovieBoxDirectClient {
                         val body = String(bodyBytes, Charsets.UTF_8)
                         if (statusCode != 200 || body.isBlank()) {
                             Log.w(TAG, "PLAY h5sec fail on $host HTTP=$statusCode body=${body.take(160)}")
-                            continue
+                            return null
                         }
-                        val parsed = runCatching { JSONObject(body) }.getOrNull() ?: continue
+                        val parsed = runCatching { JSONObject(body) }.getOrNull() ?: return null
                         val validPayload = parsed.optInt("code", -1) == 0 || parsed.has("data")
                         if (validPayload && acceptPayload(parsed)) {
-                            if (isFullLengthPayload(parsed)) {
-                                return@withContext body
+                            val isFull = isFullLengthPayload(parsed)
+                            if (!isFull) {
+                                Log.w(TAG, "PLAY h5sec preview/limited on $host; checking remaining mirrors")
                             }
-                            if (fallbackPreviewBody == null) {
-                                fallbackPreviewBody = body
-                            }
-                            Log.w(TAG, "PLAY h5sec preview/limited on $host; checking remaining mirrors")
-                            continue
+                            return body to isFull
                         }
                         Log.w(TAG, "PLAY h5sec empty on $host code=${parsed.optInt("code", -1)} msg=${parsed.optString("message").take(80)}")
+                        return null
                     }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "PLAY h5sec error on $host: ${e.message}")
+                return null
             }
         }
-        fallbackPreviewBody
+
+        // Race the 3 healthy H5 mirrors in parallel so a single slow or 15m-preview host never adds 15-30s!
+        val fallbackPreviewBody = AtomicReference<String?>(null)
+        val fullWinner = CompletableDeferred<String?>()
+        withTimeoutOrNull(4_200L) {
+            supervisorScope {
+                val jobs = healthyHosts.map { host ->
+                    async(Dispatchers.IO) {
+                        val hit = querySingleHost(host) ?: return@async null
+                        if (hit.second) {
+                            fullWinner.complete(hit.first)
+                            hit.first
+                        } else {
+                            fallbackPreviewBody.compareAndSet(null, hit.first)
+                            null
+                        }
+                    }
+                }
+                val watcher = launch {
+                    jobs.forEach { runCatching { it.await() } }
+                    if (!fullWinner.isCompleted) fullWinner.complete(null)
+                }
+                val winner = fullWinner.await()
+                watcher.cancel()
+                jobs.forEach { it.cancel() }
+                winner
+            }
+        }?.let { return@withContext it }
+
+        fallbackPreviewBody.get()?.let { return@withContext it }
+
+        // Quick fallback wave on legacy hosts only when all 3 healthy mirrors returned nothing
+        val backupWinner = CompletableDeferred<String?>()
+        withTimeoutOrNull(2_400L) {
+            supervisorScope {
+                val jobs = backupHosts.map { host ->
+                    async(Dispatchers.IO) {
+                        val hit = querySingleHost(host) ?: return@async null
+                        if (hit.second) {
+                            backupWinner.complete(hit.first)
+                            hit.first
+                        } else {
+                            fallbackPreviewBody.compareAndSet(null, hit.first)
+                            null
+                        }
+                    }
+                }
+                val watcher = launch {
+                    jobs.forEach { runCatching { it.await() } }
+                    if (!backupWinner.isCompleted) backupWinner.complete(null)
+                }
+                val winner = backupWinner.await()
+                watcher.cancel()
+                jobs.forEach { it.cancel() }
+                winner
+            }
+        }?.let { return@withContext it }
+
+        fallbackPreviewBody.get()
     }
 
     private fun findHeaderBodySeparator(bytes: ByteArray): Int {
@@ -2427,14 +2490,35 @@ class MovieBoxDirectClient {
         val allStreams = mutableListOf<StreamOption>()
         val allCaptions = mutableListOf<CaptionTrack>()
 
-        val playRes = playDeferred?.await()
+        val playRes = if (playDeferred != null) {
+            withTimeoutOrNull(4_500L) { playDeferred.await() }
+        } else null
         if (playRes != null) {
             allStreams.addAll(playRes.first)
             allCaptions.addAll(playRes.second)
         }
-        // Retry /subject/play with rotating BD IP if real IP was rate-limited or empty
+        // Check fast parallel mobile & download responses BEFORE burning extra retry seconds on /subject/play
+        val mobilePlayRes = if (allStreams.isNotEmpty()) {
+            withTimeoutOrNull(500L) { mobilePlayDeferred.await() }
+        } else {
+            withTimeoutOrNull(3_200L) { mobilePlayDeferred.await() }
+        }
+        if (mobilePlayRes != null) {
+            allStreams.addAll(mobilePlayRes.first)
+            allCaptions.addAll(mobilePlayRes.second)
+        }
+        val resourceRes = if (allStreams.isNotEmpty()) {
+            withTimeoutOrNull(260L) { mobileResourceDeferred.await() }
+        } else {
+            withTimeoutOrNull(2_200L) { mobileResourceDeferred.await() }
+        }
+        if (resourceRes != null) {
+            allStreams.addAll(resourceRes.first)
+            allCaptions.addAll(resourceRes.second)
+        }
+        // Retry /subject/play with rotating BD IP only when every fast primary path came back empty
         if (allStreams.isEmpty()) {
-            val playRetryRotated = withTimeoutOrNull(2_800L) {
+            val playRetryRotated = withTimeoutOrNull(2_600L) {
                 runCatching {
                     val body = fetchPlayWithH5Sec(
                         subjectId = subjectId,
@@ -2479,25 +2563,6 @@ class MovieBoxDirectClient {
                 allCaptions.addAll(playRetryNoSignType.second)
             }
         }
-        // Signed mobile play-info/v2 fallback (adaptive DASH/HLS manifests when H5 path is limited).
-        val mobilePlayRes = if (allStreams.isNotEmpty()) {
-            withTimeoutOrNull(600L) { mobilePlayDeferred.await() }
-        } else {
-            mobilePlayDeferred.await()
-        }
-        if (mobilePlayRes != null) {
-            allStreams.addAll(mobilePlayRes.first)
-            allCaptions.addAll(mobilePlayRes.second)
-        }
-        val resourceRes = if (allStreams.isNotEmpty()) {
-            withTimeoutOrNull(260L) { mobileResourceDeferred.await() }
-        } else {
-            mobileResourceDeferred.await()
-        }
-        if (resourceRes != null) {
-            allStreams.addAll(resourceRes.first)
-            allCaptions.addAll(resourceRes.second)
-        }
 
         val hasOnlyPreviewStreams = allStreams.isNotEmpty() &&
             allStreams.all { it.label.contains("15m Preview", ignoreCase = true) }
@@ -2505,8 +2570,8 @@ class MovieBoxDirectClient {
             Regex("(\\d{3,4})").find(opt.quality)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
         } ?: 0
         val downloadRes = when {
-            allStreams.isEmpty() -> downloadDeferred.await()
-            hasOnlyPreviewStreams || bestPlayHeight < 1000 -> withTimeoutOrNull(1_500L) { downloadDeferred.await() }
+            allStreams.isEmpty() -> withTimeoutOrNull(3_200L) { downloadDeferred.await() }
+            hasOnlyPreviewStreams || bestPlayHeight < 1000 -> withTimeoutOrNull(1_400L) { downloadDeferred.await() }
             else -> withTimeoutOrNull(250L) { downloadDeferred.await() }
         }
         if (downloadRes != null) {

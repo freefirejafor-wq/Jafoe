@@ -1232,38 +1232,74 @@ fun CinePulseVideoPlayer(
                 .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_NEVER)
                 .build()
 
-            ExoPlayer.Builder(context, renderersFactory)
-                .setMediaSourceFactory(mediaSourceFactory)
-                .setTrackSelector(trackSelector)
-                .setBandwidthMeter(highQualityBandwidthMeter)
-                .setLoadControl(fastLoadControl)
-                .setAudioAttributes(mediaAudioAttributes, true)
-                .setHandleAudioBecomingNoisy(true)
-                .setWakeMode(C.WAKE_MODE_NETWORK)
-                .apply {
-                    if (isTvDevice) {
-                        // Avoid HDMI frame-rate re-sync pauses/audio glitches during 4K startup on TVs.
-                        setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+            runCatching {
+                ExoPlayer.Builder(context, renderersFactory)
+                    .setMediaSourceFactory(mediaSourceFactory)
+                    .setTrackSelector(trackSelector)
+                    .setBandwidthMeter(highQualityBandwidthMeter)
+                    .setLoadControl(fastLoadControl)
+                    .setAudioAttributes(mediaAudioAttributes, true)
+                    .setHandleAudioBecomingNoisy(true)
+                    .setWakeMode(C.WAKE_MODE_NETWORK)
+                    .apply {
+                        if (isTvDevice) {
+                            // Avoid HDMI frame-rate re-sync pauses/audio glitches during 4K startup on TVs.
+                            setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+                        }
                     }
-                }
-                .build()
-                .apply {
-                    volume = 1f
-                    if (isTvDevice || is4kStream || isMkvOrLargeDirect) {
-                        setSeekParameters(SeekParameters.CLOSEST_SYNC)
-                    } else {
-                        setSeekParameters(SeekParameters.PREVIOUS_SYNC)
+                    .build()
+                    .apply {
+                        volume = 1f
+                        if (isTvDevice || is4kStream || isMkvOrLargeDirect) {
+                            setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                        } else {
+                            setSeekParameters(SeekParameters.PREVIOUS_SYNC)
+                        }
+                        runCatching { applyCaptionTrackSelection(this, effectiveCaption, streamDialogueTranslateEnabled) }
+                        setMediaItem(buildConfiguredMediaItem(activeProfile, stream, effectiveCaption))
+                        val seekTarget = preservedPositionMs
+                        if (seekTarget > 0L) {
+                            seekTo(seekTarget)
+                        }
+                        playbackParameters = PlaybackParameters(playbackSpeed)
+                        playWhenReady = true
+                        prepare()
                     }
-                    applyCaptionTrackSelection(this, effectiveCaption, streamDialogueTranslateEnabled)
-                    setMediaItem(buildConfiguredMediaItem(activeProfile, stream, effectiveCaption))
-                    val seekTarget = preservedPositionMs
-                    if (seekTarget > 0L) {
-                        seekTo(seekTarget)
-                    }
-                    playbackParameters = PlaybackParameters(playbackSpeed)
-                    playWhenReady = true
-                    prepare()
-                }
+            }.getOrElse { primaryErr ->
+                Log.e(PLAYER_TAG, "Primary ExoPlayer init failed (${primaryErr.javaClass.simpleName}): ${primaryErr.message}")
+                runCatching {
+                    ExoPlayer.Builder(context)
+                        .setMediaSourceFactory(mediaSourceFactory)
+                        .build()
+                        .apply {
+                            volume = 1f
+                            setMediaItem(buildConfiguredMediaItem(activeProfile, stream, null))
+                            val seekTarget = preservedPositionMs
+                            if (seekTarget > 0L) seekTo(seekTarget)
+                            playWhenReady = true
+                            prepare()
+                        }
+                }.onFailure { fallbackErr ->
+                    Log.e(PLAYER_TAG, "Fallback ExoPlayer init failed (${fallbackErr.javaClass.simpleName}): ${fallbackErr.message}")
+                }.getOrNull()
+            }
+        }
+    }
+
+    // Never leave the user on an infinite spinner if OEM ExoPlayer init threw and returned null.
+    LaunchedEffect(exoPlayer, isWebViewMode, isYouTubeMode, stream.url, profileIndex, retryNonce) {
+        if (exoPlayer == null && !isWebViewMode && !isYouTubeMode) {
+            if (profileIndex < profiles.lastIndex) {
+                profileIndex += 1
+            } else if (!latestOnStreamExhausted(stream, null)) {
+                isBuffering = false
+                isPlaying = false
+                playbackError = Triple(
+                    "Player Error",
+                    "Unable to initialize video player on this device. Tap Retry to try again.",
+                    null
+                )
+            }
         }
     }
 
@@ -1596,30 +1632,38 @@ fun CinePulseVideoPlayer(
         }
         exoPlayer.addListener(listener)
         PipPlaybackBridge.onTogglePlayPause = {
-            if (exoPlayer.isPlaying) {
-                exoPlayer.pause()
-            } else {
-                if (exoPlayer.playbackState == Player.STATE_ENDED) {
-                    exoPlayer.seekTo(0L)
+            runCatching {
+                if (exoPlayer.isPlaying) {
+                    exoPlayer.pause()
+                } else {
+                    if (exoPlayer.playbackState == Player.STATE_ENDED) {
+                        exoPlayer.seekTo(0L)
+                    }
+                    exoPlayer.play()
                 }
-                exoPlayer.play()
             }
         }
         PipPlaybackBridge.onSeekBy = { deltaMs ->
-            val dur = exoPlayer.duration
-            val rawTarget = (exoPlayer.currentPosition + deltaMs).coerceAtLeast(0L)
-            val clamped = if (dur > 0L) rawTarget.coerceAtMost(dur) else rawTarget
-            exoPlayer.seekTo(clamped)
+            runCatching {
+                val dur = exoPlayer.duration
+                val rawTarget = (exoPlayer.currentPosition + deltaMs).coerceAtLeast(0L)
+                val clamped = if (dur > 0L) rawTarget.coerceAtMost(dur) else rawTarget
+                exoPlayer.seekTo(clamped)
+            }
         }
         PipPlaybackBridge.onSeekTo = { targetMs ->
-            val dur = exoPlayer.duration
-            val clamped = if (dur > 0L) targetMs.coerceIn(0L, dur) else targetMs.coerceAtLeast(0L)
-            exoPlayer.seekTo(clamped)
+            runCatching {
+                val dur = exoPlayer.duration
+                val clamped = if (dur > 0L) targetMs.coerceIn(0L, dur) else targetMs.coerceAtLeast(0L)
+                exoPlayer.seekTo(clamped)
+            }
         }
         PipPlaybackBridge.onStopBackgroundPlayback = {
-            exoPlayer.pause()
+            runCatching { exoPlayer.pause() }
         }
-        PipPlaybackBridge.onPlaybackStateChanged?.invoke(exoPlayer.isPlaying || exoPlayer.playWhenReady)
+        runCatching {
+            PipPlaybackBridge.onPlaybackStateChanged?.invoke(exoPlayer.isPlaying || exoPlayer.playWhenReady)
+        }
 
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             var ctxRef: Context = context
@@ -1633,32 +1677,36 @@ fun CinePulseVideoPlayer(
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
                     // Save playback position on pause, NEVER pause here so PiP plays continuously
-                    val pos = exoPlayer.currentPosition
-                    val dur = exoPlayer.duration
-                    if (dur > 0L && pos > 0L) {
-                        latestOnProgressUpdate(pos, dur, true)
+                    runCatching {
+                        val pos = exoPlayer.currentPosition
+                        val dur = exoPlayer.duration
+                        if (dur > 0L && pos > 0L) {
+                            latestOnProgressUpdate(pos, dur, true)
+                        }
                     }
                 }
                 Lifecycle.Event.ON_STOP -> {
-                    val pos = exoPlayer.currentPosition
-                    val dur = exoPlayer.duration
-                    if (dur > 0L && pos > 0L) {
-                        latestOnProgressUpdate(pos, dur, true)
-                    }
-                    // Keep playing with Foreground Media Service when Screen-Off Audio is ON
-                    if (!inAndroidPip && !latestBackgroundAudio) {
-                        exoPlayer.pause()
-                        BackgroundPlaybackService.stop(context)
-                    } else if (!inAndroidPip && latestBackgroundAudio && (exoPlayer.isPlaying || exoPlayer.playWhenReady)) {
-                        BackgroundPlaybackService.startOrUpdate(
-                            context = context,
-                            title = latestTitle,
-                            subtitle = latestSubtitle,
-                            isPlaying = exoPlayer.isPlaying,
-                            artworkUrl = latestArtworkUrl,
-                            positionMs = pos.coerceAtLeast(0L),
-                            durationMs = dur.coerceAtLeast(0L)
-                        )
+                    runCatching {
+                        val pos = exoPlayer.currentPosition
+                        val dur = exoPlayer.duration
+                        if (dur > 0L && pos > 0L) {
+                            latestOnProgressUpdate(pos, dur, true)
+                        }
+                        // Keep playing with Foreground Media Service when Screen-Off Audio is ON
+                        if (!inAndroidPip && !latestBackgroundAudio) {
+                            exoPlayer.pause()
+                            BackgroundPlaybackService.stop(context)
+                        } else if (!inAndroidPip && latestBackgroundAudio && (exoPlayer.isPlaying || exoPlayer.playWhenReady)) {
+                            BackgroundPlaybackService.startOrUpdate(
+                                context = context,
+                                title = latestTitle,
+                                subtitle = latestSubtitle,
+                                isPlaying = exoPlayer.isPlaying,
+                                artworkUrl = latestArtworkUrl,
+                                positionMs = pos.coerceAtLeast(0L),
+                                durationMs = dur.coerceAtLeast(0L)
+                            )
+                        }
                     }
                 }
                 else -> Unit
@@ -2088,7 +2136,13 @@ fun CinePulseVideoPlayer(
                                 useTextureViewFallback -> R.layout.cinedor_player_view_texture
                                 else -> R.layout.cinedor_player_view
                             }
-                            (LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView).apply {
+                            val inflatedPlayerView = runCatching {
+                                LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView
+                            }.getOrElse { err ->
+                                Log.e(PLAYER_TAG, "PlayerView inflate failed (${err.javaClass.simpleName}): ${err.message}")
+                                PlayerView(ctx)
+                            }
+                            inflatedPlayerView.apply {
                                 player = exoPlayer
                                 keepScreenOn = true
                                 useController = false
