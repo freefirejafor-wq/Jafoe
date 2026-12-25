@@ -1868,7 +1868,8 @@ class CinePulseApiClient(
         season: Int,
         episode: Int,
         lang: String = "en",
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        awaitOnlineCaptions: Boolean = false
     ): Pair<List<StreamOption>, List<CaptionTrack>> = withContext(Dispatchers.Default) {
         if (item.source.equals("youtube", ignoreCase = true) || item.id.startsWith("yt_")) {
             return@withContext youTubeFeed.buildStreams(item) to emptyList()
@@ -1885,7 +1886,11 @@ class CinePulseApiClient(
 
         val streamCacheKey = "${item.source}:${item.id}:${item.title}:$effectiveSe:$effectiveEp:$lang"
         if (!forceRefresh) {
-            streamCache.getFresh(streamCacheKey)?.let { return@supervisorScope it }
+            streamCache.getFresh(streamCacheKey)?.let { cached ->
+                if (!awaitOnlineCaptions || cached.second.isNotEmpty()) {
+                    return@supervisorScope cached
+                }
+            }
         }
 
         fun decorateStream(option: StreamOption): StreamOption {
@@ -2137,10 +2142,12 @@ class CinePulseApiClient(
             // selected dub language on series/anime (e.g. English Dub anime must never be overridden by 1080p Japanese/Hindi!).
             // For movies, allow HD/4K upgrade because highQualityScore keeps matching dub audio preferred while
             // unlocking 1080p/4K when MovieBox locks HD behind VIP (leaving only 480p free).
+            val hasOnlyPreviewStreams = collectedStreams.isNotEmpty() &&
+                collectedStreams.all { it.label.contains("15m Preview", ignoreCase = true) }
             val bestMbHeight = collectedStreams.maxOfOrNull(::streamHeightOf) ?: 0
-            val allowCrossSourceHdUpgrade = isMovie || requestedDubToken.isBlank() || requestedDubToken == "dual"
-            val shouldTryHdUpgrade = (bestMbHeight in 1..719) || (isMovie && bestMbHeight in 1..999)
-            val hdUpgradeTimeoutMs = if (bestMbHeight <= 540) 5500L else 5000L
+            val allowCrossSourceHdUpgrade = hasOnlyPreviewStreams || isMovie || requestedDubToken.isBlank() || requestedDubToken == "dual"
+            val shouldTryHdUpgrade = hasOnlyPreviewStreams || (bestMbHeight in 1..719) || (isMovie && bestMbHeight in 1..999)
+            val hdUpgradeTimeoutMs = if (hasOnlyPreviewStreams) 3800L else if (bestMbHeight <= 540) 3000L else 2600L
             if (shouldTryHdUpgrade && cleanTitle.length >= 2 && !looksMusicOrYouTubeResolvable && allowCrossSourceHdUpgrade) {
                 val targetKey = canonicalMatchKey(item.title)
                 if (targetKey.length >= 2) {
@@ -2167,16 +2174,24 @@ class CinePulseApiClient(
                         }
                     }
                     hdUpDef.await()?.let { (s, c) ->
-                        val hdOnly = s.filter { streamHeightOf(it) >= 720 && streamHeightOf(it) > bestMbHeight }.map(::decorateStream)
-                        if (hdOnly.isNotEmpty()) {
-                            collectedStreams.addAll(hdOnly)
+                        val picked = if (hasOnlyPreviewStreams) {
+                            s.filter { streamHeightOf(it) >= 480 }
+                        } else {
+                            s.filter { streamHeightOf(it) >= 720 && streamHeightOf(it) > bestMbHeight }
+                        }.map(::decorateStream)
+                        if (picked.isNotEmpty()) {
+                            collectedStreams.addAll(picked)
                             collectedCaptions.addAll(c)
                         }
                     }
                     mlUpDef.await()?.let { (s, c) ->
-                        val hdOnly = s.filter { streamHeightOf(it) >= 720 && streamHeightOf(it) > bestMbHeight }.map(::decorateStream)
-                        if (hdOnly.isNotEmpty()) {
-                            collectedStreams.addAll(hdOnly)
+                        val picked = if (hasOnlyPreviewStreams) {
+                            s.filter { streamHeightOf(it) >= 480 }
+                        } else {
+                            s.filter { streamHeightOf(it) >= 720 && streamHeightOf(it) > bestMbHeight }
+                        }.map(::decorateStream)
+                        if (picked.isNotEmpty()) {
+                            collectedStreams.addAll(picked)
                             collectedCaptions.addAll(c)
                         }
                     }
@@ -2223,44 +2238,48 @@ class CinePulseApiClient(
                 !isMovieLinkBdItem && option.url.contains("hakunaymatata", ignoreCase = true) -> 70
                 else -> 40
             }
-            return dubMatchBonus + qualityScore + formatBonus + sourceBonus
+            val previewPenalty = if (option.label.contains("15m Preview", ignoreCase = true)) -2000 else 0
+            return dubMatchBonus + qualityScore + formatBonus + sourceBonus + previewPenalty
         }
 
         val rankedStreams = collectedStreams
             .distinctBy { it.url }
             .sortedByDescending { highQualityScore(it) }
 
-        // If MovieBox returned streams without inline captions, explicitly query /subject/caption before online fallback
-        if (collectedCaptions.isEmpty() && isMovieBoxItem && hasDirectId) {
-            val firstStreamId = rankedStreams.firstOrNull { !it.id.startsWith("stream_") }?.id.orEmpty()
-            if (firstStreamId.isNotBlank()) {
-                val directCaps = withTimeoutOrNull(2500L) {
-                    runCatching { movieBoxDirect.getCaptions(item.id, firstStreamId, item.detailPath) }
-                        .getOrDefault(emptyList())
-                }.orEmpty()
-                if (directCaps.isNotEmpty()) {
-                    collectedCaptions.addAll(directCaps)
+        // Only block getStreams() on external caption/OpenSubtitles lookups when explicitly requested
+        // (e.g., offline downloads). During live playback, CinePulseViewModel loads captions in the
+        // background via startBanglaCaptionResolution() so the video starts immediately (saves up to 8s!).
+        if (awaitOnlineCaptions || rankedStreams.isEmpty()) {
+            if (collectedCaptions.isEmpty() && isMovieBoxItem && hasDirectId) {
+                val firstStreamId = rankedStreams.firstOrNull { !it.id.startsWith("stream_") }?.id.orEmpty()
+                if (firstStreamId.isNotBlank()) {
+                    val directCaps = withTimeoutOrNull(2500L) {
+                        runCatching { movieBoxDirect.getCaptions(item.id, firstStreamId, item.detailPath) }
+                            .getOrDefault(emptyList())
+                    }.orEmpty()
+                    if (directCaps.isNotEmpty()) {
+                        collectedCaptions.addAll(directCaps)
+                    }
                 }
             }
-        }
 
-        // Auto-enrich missing or non-Bangla subtitles from OpenSubtitles v3 + REST (clean season-free base title, 5.5s cap for anime!)
-        val hasRealBangla = collectedCaptions.any { BanglaSubtitleEngine.isBengaliTrack(it) }
-        val subtitleLookupTitle = MovieBoxDirectClient.cleanDubBaseTitle(item.title).ifBlank { cleanTitle }
-        if ((collectedCaptions.isEmpty() || !hasRealBangla) && subtitleLookupTitle.length >= 2) {
-            val onlineSubs = withTimeoutOrNull(5500L) {
-                runCatching {
-                    BanglaSubtitleEngine.fetchOnlineSubtitles(
-                        title = subtitleLookupTitle,
-                        year = item.year,
-                        isMovie = isMovie,
-                        season = effectiveSe,
-                        episode = effectiveEp
-                    )
-                }.getOrDefault(emptyList())
-            }.orEmpty()
-            if (onlineSubs.isNotEmpty()) {
-                collectedCaptions.addAll(onlineSubs)
+            val hasRealBangla = collectedCaptions.any { BanglaSubtitleEngine.isBengaliTrack(it) }
+            val subtitleLookupTitle = MovieBoxDirectClient.cleanDubBaseTitle(item.title).ifBlank { cleanTitle }
+            if ((collectedCaptions.isEmpty() || !hasRealBangla) && subtitleLookupTitle.length >= 2) {
+                val onlineSubs = withTimeoutOrNull(5500L) {
+                    runCatching {
+                        BanglaSubtitleEngine.fetchOnlineSubtitles(
+                            title = subtitleLookupTitle,
+                            year = item.year,
+                            isMovie = isMovie,
+                            season = effectiveSe,
+                            episode = effectiveEp
+                        )
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+                if (onlineSubs.isNotEmpty()) {
+                    collectedCaptions.addAll(onlineSubs)
+                }
             }
         }
         val dedupedCaptions = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(collectedCaptions)

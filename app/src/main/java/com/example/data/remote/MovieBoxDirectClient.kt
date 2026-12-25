@@ -98,14 +98,14 @@ class MovieBoxDirectClient {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
         const val MOBILE_USER_AGENT =
-            "com.community.oneroom/50020117 (Linux; U; Android 12; en_US; 2201117TG; Build/S1B.220414.015; Cronet/135.0.7012.3)"
+            "com.community.oneroom/50020126 (Linux; U; Android 12; en_US; 2201117TG; Build/S1B.220414.015; Cronet/135.0.7012.3)"
 
         const val SIGNED_STREAM_REFERER = "https://sportslive.wine/"
 
         private const val MOBILE_SIGNING_KEY_B64 = "76iRl07s0xSN9jqmEWAt79EBJZulIQIsV64FZr2O"
         private const val MOBILE_CLIENT_CERT = "03d4b741632d136bc23e2de4c6adcdb7712f1980b619c183221801730bbd0410"
-        private const val MOBILE_VERSION_NAME = "4.0.01.0813.03"
-        private const val MOBILE_VERSION_CODE = 50020117
+        private const val MOBILE_VERSION_NAME = "4.0.02"
+        private const val MOBILE_VERSION_CODE = 50020126
         private const val MOBILE_PACKAGE_NAME = "com.community.oneroom"
 
         // Verified primary playback Referer (movie-box.co triggers CDN HTTP 429; movieboxhd/moviebox01/themoviebox return HTTP 206)
@@ -496,6 +496,7 @@ class MovieBoxDirectClient {
             .header("x-tr-signature", mobileSignature(method, url, body, ts))
             .header("x-client-build", buildTag)
             .header("x-client-info", info.toString())
+            .header("X-M-Version", MOBILE_VERSION_NAME)
             .header("x-client-status", "0")
             .header("x-forwarded-for", "103.108.140.23")
         if (token.isNotBlank()) {
@@ -2141,7 +2142,8 @@ class MovieBoxDirectClient {
         lang: String,
         includeStreamSignType: Boolean,
         forceBdGeo: Boolean,
-        acceptPayload: (JSONObject) -> Boolean
+        acceptPayload: (JSONObject) -> Boolean,
+        isFullLengthPayload: (JSONObject) -> Boolean = acceptPayload
     ): String? = withContext(Dispatchers.IO) {
         val encodedPath = runCatching { URLEncoder.encode(detailPath, "UTF-8") }.getOrDefault(detailPath)
         val query = buildString {
@@ -2169,14 +2171,15 @@ class MovieBoxDirectClient {
         val bearer = sessionBearerToken
         val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
         val hostnameVerifier = HttpsURLConnection.getDefaultHostnameVerifier()
+        var fallbackPreviewBody: String? = null
 
         for (host in playHosts) {
             try {
                 val addr = runCatching { CineNovaNetworkEngine.dohDns.lookup(host).firstOrNull() }.getOrNull()
                     ?: InetAddress.getByName(host)
                 Socket().use { raw ->
-                    raw.connect(InetSocketAddress(addr, 443), 4_500)
-                    raw.soTimeout = 7_000
+                    raw.connect(InetSocketAddress(addr, 443), 2_500)
+                    raw.soTimeout = 4_200
                     (factory.createSocket(raw, host, 443, true) as SSLSocket).use { ssl ->
                         val params = ssl.sslParameters
                         params.serverNames = listOf(SNIHostName(host))
@@ -2248,7 +2251,14 @@ class MovieBoxDirectClient {
                         val parsed = runCatching { JSONObject(body) }.getOrNull() ?: continue
                         val validPayload = parsed.optInt("code", -1) == 0 || parsed.has("data")
                         if (validPayload && acceptPayload(parsed)) {
-                            return@withContext body
+                            if (isFullLengthPayload(parsed)) {
+                                return@withContext body
+                            }
+                            if (fallbackPreviewBody == null) {
+                                fallbackPreviewBody = body
+                            }
+                            Log.w(TAG, "PLAY h5sec preview/limited on $host; checking remaining mirrors")
+                            continue
                         }
                         Log.w(TAG, "PLAY h5sec empty on $host code=${parsed.optInt("code", -1)} msg=${parsed.optString("message").take(80)}")
                     }
@@ -2257,7 +2267,7 @@ class MovieBoxDirectClient {
                 Log.w(TAG, "PLAY h5sec error on $host: ${e.message}")
             }
         }
-        null
+        fallbackPreviewBody
     }
 
     private fun findHeaderBodySeparator(bytes: ByteArray): Int {
@@ -2319,6 +2329,26 @@ class MovieBoxDirectClient {
                 (d.optJSONArray(key)?.length() ?: 0) > 0
             }
         }
+        val hasFullLengthStreamPayload: (JSONObject) -> Boolean = { root ->
+            val d = root.optJSONObject("data") ?: root
+            val rootLimited = d.optBoolean("limited", false) || d.optBoolean("hasLimited", false)
+            if (rootLimited) {
+                false
+            } else {
+                listOf("streams", "downloads", "dash", "hls", "processedSources", "sources", "links", "urls", "files", "items").any { key ->
+                    val arr = d.optJSONArray(key) ?: return@any false
+                    (0 until arr.length()).any { i ->
+                        val obj = arr.optJSONObject(i) ?: return@any false
+                        val rawDur = obj.optLong("duration", 0L).takeIf { it > 0L }
+                            ?: obj.optLong("durationSeconds", 0L).takeIf { it > 0L }
+                            ?: 0L
+                        val durSec = if (rawDur > 100_000L) rawDur / 1000L else rawDur
+                        val limited = obj.optBoolean("limited", false) || obj.optBoolean("hasLimited", false)
+                        !limited && durSec !in 1L..45L && durSec !in 895L..905L
+                    }
+                }
+            }
+        }
 
         // Verified live: /wefeed-h5api-bff/subject/play now requires header `x-fetc-url: h5sec` + exact raw
         // Latin-1 byte 0xA0 (NOT trimmed, NOT 0x20, NOT UTF-8 0xC2 0xA0) to return 1080p + DASH streams.
@@ -2334,7 +2364,8 @@ class MovieBoxDirectClient {
                         lang = lang,
                         includeStreamSignType = true,
                         forceBdGeo = false,
-                        acceptPayload = hasAnyStreamPayload
+                        acceptPayload = hasAnyStreamPayload,
+                        isFullLengthPayload = hasFullLengthStreamPayload
                     ) ?: return@runCatching null
                     val (raw, caps) = CinePulseJsonParser.parseStreams(body)
                     attachPlaybackHeaders(raw, subjectId, cleanPath, DEFAULT_REFERER) to caps
@@ -2403,7 +2434,7 @@ class MovieBoxDirectClient {
         }
         // Retry /subject/play with rotating BD IP if real IP was rate-limited or empty
         if (allStreams.isEmpty()) {
-            val playRetryRotated = withTimeoutOrNull(5_000L) {
+            val playRetryRotated = withTimeoutOrNull(2_800L) {
                 runCatching {
                     val body = fetchPlayWithH5Sec(
                         subjectId = subjectId,
@@ -2413,7 +2444,8 @@ class MovieBoxDirectClient {
                         lang = lang,
                         includeStreamSignType = true,
                         forceBdGeo = true,
-                        acceptPayload = hasAnyStreamPayload
+                        acceptPayload = hasAnyStreamPayload,
+                        isFullLengthPayload = hasFullLengthStreamPayload
                     ) ?: return@runCatching null
                     val (raw, caps) = CinePulseJsonParser.parseStreams(body)
                     attachPlaybackHeaders(raw, subjectId, cleanPath, DEFAULT_REFERER) to caps
@@ -2425,7 +2457,7 @@ class MovieBoxDirectClient {
             }
         }
         if (allStreams.isEmpty()) {
-            val playRetryNoSignType = withTimeoutOrNull(4_000L) {
+            val playRetryNoSignType = withTimeoutOrNull(2_200L) {
                 runCatching {
                     val body = fetchPlayWithH5Sec(
                         subjectId = subjectId,
@@ -2435,7 +2467,8 @@ class MovieBoxDirectClient {
                         lang = lang,
                         includeStreamSignType = false,
                         forceBdGeo = true,
-                        acceptPayload = hasAnyStreamPayload
+                        acceptPayload = hasAnyStreamPayload,
+                        isFullLengthPayload = hasFullLengthStreamPayload
                     ) ?: return@runCatching null
                     val (raw, caps) = CinePulseJsonParser.parseStreams(body)
                     attachPlaybackHeaders(raw, subjectId, cleanPath, DEFAULT_REFERER) to caps
@@ -2466,13 +2499,15 @@ class MovieBoxDirectClient {
             allCaptions.addAll(resourceRes.second)
         }
 
+        val hasOnlyPreviewStreams = allStreams.isNotEmpty() &&
+            allStreams.all { it.label.contains("15m Preview", ignoreCase = true) }
         val bestPlayHeight = allStreams.maxOfOrNull { opt ->
             Regex("(\\d{3,4})").find(opt.quality)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
         } ?: 0
         val downloadRes = when {
             allStreams.isEmpty() -> downloadDeferred.await()
-            bestPlayHeight < 1000 -> withTimeoutOrNull(2_400L) { downloadDeferred.await() }
-            else -> withTimeoutOrNull(550L) { downloadDeferred.await() }
+            hasOnlyPreviewStreams || bestPlayHeight < 1000 -> withTimeoutOrNull(1_500L) { downloadDeferred.await() }
+            else -> withTimeoutOrNull(250L) { downloadDeferred.await() }
         }
         if (downloadRes != null) {
             allStreams.addAll(downloadRes.first)

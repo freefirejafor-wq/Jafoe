@@ -1894,13 +1894,18 @@ class CinePulseViewModel(
             preferredQuality = preferred,
             isTvDevice = isTvDevice
         )
-        if (audioMatched.isEmpty() || audioMatched.size == streams.size) return rankedPrimary
-        val remainder = HardwareCodecCapabilities.rankStreamsForDevice(
-            streams = streams.filter { it !in audioMatched },
-            preferredQuality = preferred,
-            isTvDevice = isTvDevice
-        )
-        return rankedPrimary + remainder
+        val combined = if (audioMatched.isEmpty() || audioMatched.size == streams.size) {
+            rankedPrimary
+        } else {
+            val remainder = HardwareCodecCapabilities.rankStreamsForDevice(
+                streams = streams.filter { it !in audioMatched },
+                preferredQuality = preferred,
+                isTvDevice = isTvDevice
+            )
+            rankedPrimary + remainder
+        }
+        val (previewOnly, fullLength) = combined.partition { it.label.contains("15m Preview", ignoreCase = true) }
+        return if (fullLength.isNotEmpty() && previewOnly.isNotEmpty()) fullLength + previewOnly else combined
     }
 
     private fun pickPreferredStream(streams: List<StreamOption>, item: MediaItem? = null): StreamOption? {
@@ -2596,10 +2601,20 @@ class CinePulseViewModel(
                     selectedStream = next
                 )
             }
-            emitToast("Switching server to ${next.label}…")
+            val switchMsg = when (httpCode) {
+                451 -> "Notice video skipped — switching to ${next.label}…"
+                402 -> "15 min preview detected — trying full server (${next.label})…"
+                else -> "Switching server to ${next.label}…"
+            }
+            emitToast(switchMsg)
             true
         } else {
             _detailState.update { it.copy(failedStreamUrls = updatedFailed) }
+            if (httpCode == 402) {
+                emitToast("This server only has a 15 min preview right now. Tap Server to try another source.")
+            } else if (httpCode == 451) {
+                emitToast("Upstream returned a notice clip. Tap Server to switch source.")
+            }
             false
         }
     }
@@ -3194,7 +3209,8 @@ class CinePulseViewModel(
                             season = seasonSnap,
                             episode = episodeSnap,
                             lang = langSnap,
-                            forceRefresh = false
+                            forceRefresh = false,
+                            awaitOnlineCaptions = true
                         ).second
                     }.getOrDefault(emptyList())
                     if (fetchedCaptions.isNotEmpty()) {
@@ -3274,7 +3290,8 @@ class CinePulseViewModel(
                         season = ep.season,
                         episode = ep.episode,
                         lang = lang,
-                        forceRefresh = false
+                        forceRefresh = false,
+                        awaitOnlineCaptions = true
                     )
                 }.getOrDefault(emptyList<StreamOption>() to emptyList())
 

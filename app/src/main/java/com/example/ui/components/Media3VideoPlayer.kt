@@ -807,6 +807,7 @@ fun CinePulseVideoPlayer(
     var profileIndex by remember(stream.url, stream.headers) { mutableIntStateOf(0) }
     var captionBypassed by remember(stream.url, caption?.url) { mutableStateOf(false) }
     var retryNonce by remember(stream.url) { mutableIntStateOf(0) }
+    val checkedTrapOrPreviewUrls = remember(title, subtitle) { mutableSetOf<String>() }
     var isBuffering by remember(stream.url, profileIndex, retryNonce) { mutableStateOf(true) }
     var isPlaying by remember(stream.url, profileIndex, retryNonce) { mutableStateOf(true) }
     var isEnded by remember(stream.url, profileIndex, retryNonce) { mutableStateOf(false) }
@@ -1434,7 +1435,33 @@ fun CinePulseVideoPlayer(
                         lastWorkingHakunaEngine = activeProfile.engine
                     }
                     val dur = exoPlayer.duration
-                    if (dur > 0L) durationMs = dur
+                    if (dur > 0L) {
+                        durationMs = dur
+                        val isOffline = stream.format.equals("OFFLINE", ignoreCase = true)
+                        val isLive = stream.format.equals("LIVE", ignoreCase = true)
+                        val isMbCdn = isHakuna ||
+                            activeProfile.url.contains("inmoviebox.com", ignoreCase = true) ||
+                            stream.url.contains("hakunaymatata.com", ignoreCase = true) ||
+                            stream.url.contains("aoneroom.com", ignoreCase = true)
+                        val isTrailerOrShort = stream.label.contains("Trailer", ignoreCase = true) ||
+                            latestTitle.contains("Trailer", ignoreCase = true)
+                        if (isMbCdn && !isOffline && !isLive && !isYouTubeMode && !isWebViewMode && !isTrailerOrShort &&
+                            checkedTrapOrPreviewUrls.add(stream.url)
+                        ) {
+                            when {
+                                // MovieBox 21-23s anti-scraper "This version will be discontinued soon" decoy clip
+                                dur in 10_000L..38_000L -> {
+                                    Log.w(PLAYER_TAG, "Detected MovieBox decoy notice clip (${dur}ms); switching server")
+                                    latestOnStreamExhausted(stream, 451)
+                                }
+                                // MovieBox exact 15:00 (900s) limited guest preview
+                                dur in 895_000L..905_000L -> {
+                                    Log.w(PLAYER_TAG, "Detected MovieBox 15:00 limited preview (${dur}ms); trying full server")
+                                    latestOnStreamExhausted(stream, 402)
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

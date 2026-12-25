@@ -1709,10 +1709,19 @@ object CinePulseJsonParser {
         url.contains("hakunaymatata.com", ignoreCase = true) ||
             url.contains("aoneroom.com", ignoreCase = true)
 
-    private fun isTrapStreamUrl(url: String): Boolean {
+    private fun isTrapStreamUrl(url: String, label: String = ""): Boolean {
         val lower = url.lowercase()
+        val labelLower = label.lowercase()
         return lower.contains("macdn.aoneroom.com/other/") ||
             lower.contains("/notice.mp4") ||
+            lower.contains("/notice_") ||
+            lower.contains("discontinued") ||
+            lower.contains("old_version") ||
+            lower.contains("legacy_app") ||
+            lower.contains("support_ending") ||
+            lower.contains("upgrade_notice") ||
+            labelLower.contains("discontinued") ||
+            labelLower.contains("old version") ||
             trapStreamHashes.any { lower.contains(it) }
     }
 
@@ -1886,7 +1895,7 @@ object CinePulseJsonParser {
                 rawUrl
             }
             val url = normalizeUrl(target)
-            if (url.isBlank() || isTrapStreamUrl(url)) return
+            if (url.isBlank() || isTrapStreamUrl(url, label)) return
             val resolvedFormat = format.ifBlank {
                 when {
                     url.contains(".m3u8", ignoreCase = true) -> "HLS"
@@ -1951,12 +1960,24 @@ object CinePulseJsonParser {
                 }
                 val streamId = obj.firstNonBlank("id", "streamId")
                 val size = obj.firstNonBlank("size", "fileSize")
+                val rawDur = obj.optLong("duration", 0L).takeIf { it > 0L }
+                    ?: obj.optLong("durationSeconds", 0L).takeIf { it > 0L }
+                    ?: 0L
+                val durSec = if (rawDur > 100_000L) rawDur / 1000L else rawDur
+                val itemLimited = obj.optBoolean("limited", false) ||
+                    obj.optBoolean("hasLimited", false) ||
+                    data.optBoolean("limited", false) ||
+                    data.optBoolean("hasLimited", false)
                 val headers = extractHeaders(obj)
                 val proxyUrl = obj.firstNonBlank("proxyUrl", "proxy", "streamProxy", "proxyStreamUrl", "workerUrl")
                 val url = obj.firstNonBlank(
                     "url", "streamUrl", "playUrl", "file", "src", "hls", "mp4", "downloadUrl", "resourceLink"
                 )
                 if (url.isBlank() && proxyUrl.isBlank()) continue
+                // Drop MovieBox 21-23s anti-scraper "old version discontinued" decoy videos
+                if (durSec in 1L..45L && (isMovieBoxCdnUrl(url) || isMovieBoxCdnUrl(proxyUrl))) continue
+                val isPreview15m = (isMovieBoxCdnUrl(url) || isMovieBoxCdnUrl(proxyUrl)) &&
+                    (itemLimited || durSec in 895L..905L)
 
                 for (qualityPart in qualityParts) {
                     val quality = normalizeQualityString(qualityPart)
@@ -1966,7 +1987,8 @@ object CinePulseJsonParser {
                         quality.startsWith("4K", ignoreCase = true) -> "Ultra HD"
                         else -> ""
                     }
-                    val baseLabel = listOf(quality, adaptiveTag, codecTag, audio, sourceTag)
+                    val previewTag = if (isPreview15m) "15m Preview" else ""
+                    val baseLabel = listOf(quality, adaptiveTag, codecTag, audio, sourceTag, previewTag)
                         .filter { it.isNotBlank() }
                         .distinct()
                         .joinToString(" • ")
