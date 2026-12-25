@@ -169,14 +169,14 @@ fun CinedorPosterImage(
     val isLiteMode = isLowRam || CineNovaPerf.liteModeEnabled
     val effWidthPx = remember(targetWidthPx, isTvDevice, isLiteMode) {
         if (isTvDevice) {
-            if (targetWidthPx <= 600) minOf(targetWidthPx, if (isLiteMode) 200 else 260) else minOf(targetWidthPx, if (isLiteMode) 680 else 920)
+            if (targetWidthPx <= 600) minOf(targetWidthPx, 190) else minOf(targetWidthPx, 640)
         } else {
             if (targetWidthPx <= 600) minOf(targetWidthPx, if (isLiteMode) 240 else 320) else minOf(targetWidthPx, if (isLiteMode) 820 else 1080)
         }
     }
     val effHeightPx = remember(targetHeightPx, isTvDevice, isLiteMode) {
         if (isTvDevice) {
-            if (targetHeightPx <= 800) minOf(targetHeightPx, if (isLiteMode) 300 else 390) else minOf(targetHeightPx, if (isLiteMode) 380 else 520)
+            if (targetHeightPx <= 800) minOf(targetHeightPx, 285) else minOf(targetHeightPx, 360)
         } else {
             if (targetHeightPx <= 800) minOf(targetHeightPx, if (isLiteMode) 360 else 480) else minOf(targetHeightPx, if (isLiteMode) 480 else 640)
         }
@@ -193,7 +193,7 @@ fun CinedorPosterImage(
         contentAlignment = Alignment.Center
     ) {
         if (activeUrl != null) {
-            val request = remember(activeUrl, effWidthPx, effHeightPx, isLowRam) {
+            val request = remember(activeUrl, effWidthPx, effHeightPx, isLowRam, isTvDevice) {
                 ImageRequest.Builder(context)
                     .data(activeUrl)
                     // Include the decoded size in the memory key so a small grid thumbnail can
@@ -203,7 +203,7 @@ fun CinedorPosterImage(
                     .size(effWidthPx, effHeightPx)
                     .precision(Precision.INEXACT)
                     .allowRgb565(true)
-                    .allowHardware(!isLowRam)
+                    .allowHardware(!isLowRam && !isTvDevice)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .crossfade(false)
@@ -302,7 +302,7 @@ private val PosterGlassBadgeRimBrush = Brush.verticalGradient(
         Color.White.copy(alpha = 0.10f)
     )
 )
-private val ULTRA_HD_REGEX = Regex("""(?i)\b(4k|2160p|ds4k|uhd)\b""")
+private val ULTRA_HD_REGEX = Regex("""(?i)\b(4k|2160p|uhd)\b""")
 private val PosterBottomVignetteBrush = Brush.verticalGradient(
     listOf(Color.Transparent, ObsidianBackground.copy(alpha = 0.90f))
 )
@@ -328,7 +328,8 @@ internal fun Modifier.tvFocusableCard(
     onFocused: (() -> Unit)? = null
 ): Modifier {
     val context = LocalContext.current
-    if (!context.isAndroidTvDevice()) return this
+    val isTv = remember(context) { context.isAndroidTvDevice() }
+    if (!isTv) return this
     var isFocused by remember { mutableStateOf(false) }
     return this
         .onFocusChanged { state ->
@@ -365,7 +366,7 @@ fun PosterCard(
     val effectiveCardWidth = if (isTvDevice && cardWidth != null) maxOf(cardWidth, 108.dp) else cardWidth
     val is4kBadge = remember(item.qualityBadge, item.title) {
         val q = item.qualityBadge.uppercase(Locale.US)
-        q.contains("4K") || q.contains("2160") || q.contains("UHD") || q.contains("DS4K") ||
+        q.contains("4K") || q.contains("2160") || q.contains("UHD") ||
             ULTRA_HD_REGEX.containsMatchIn(item.title)
     }
     val footerCode = remember(item.languageBadge, item.qualityBadge, is4kBadge) {
@@ -398,7 +399,6 @@ fun PosterCard(
             )
             .tvFocusableCard(PosterCardShape, onFocused = onFocused)
             .cinemaClickable(shape = PosterCardShape, pressedScale = if (isLightweight) 1f else 0.96f, onClick = onClick)
-            .clip(PosterCardShape)
             .background(PosterCardSurfaceBrush)
             .border(
                 width = if (isTvDevice) 0.85.dp else 1.dp,

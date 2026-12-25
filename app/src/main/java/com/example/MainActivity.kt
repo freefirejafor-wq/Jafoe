@@ -40,8 +40,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -131,9 +133,10 @@ import com.example.ui.components.MaintenanceOverlayScreen
 import com.example.ui.components.PipPlaybackBridge
 import com.example.ui.components.RemoteUpdateDialog
 import com.example.ui.components.SecretControlBottomSheet
+import com.example.ui.components.TvCategoryPillSpec
+import com.example.ui.components.TvCategoryTopBar
 import com.example.ui.components.TvNavRail
 import com.example.ui.components.TvRailItem
-import com.example.ui.components.TvTopNavBar
 import com.example.ui.components.isAndroidTvDevice
 import com.example.ui.components.isLowRamHardware
 import com.example.ui.components.tvFocusHighlight
@@ -221,8 +224,8 @@ class MainActivity : ComponentActivity() {
                 val imageOkHttp = OkHttpClient.Builder()
                     .dispatcher(
                         Dispatcher().apply {
-                            maxRequests = if (isLowRam) 6 else if (isTv) 12 else 24
-                            maxRequestsPerHost = if (isLowRam) 3 else if (isTv) 5 else 10
+                            maxRequests = if (isLowRam) 4 else if (isTv) 6 else 24
+                            maxRequestsPerHost = if (isLowRam) 2 else if (isTv) 3 else 10
                         }
                     )
                     .connectionPool(com.example.data.remote.CineNovaNetworkEngine.sharedConnectionPool)
@@ -255,16 +258,18 @@ class MainActivity : ComponentActivity() {
                 ImageLoader.Builder(appCtx)
                     .okHttpClient(imageOkHttp)
                     .allowRgb565(true)
-                    .allowHardware(!isLowRam)
+                    // Many budget Android TV boxes report >2.3GB RAM with flaky hardware bitmap GPU drivers.
+                    // Always use software RGB_565 on TV to eliminate GPU crashes, black frames, and OOM spikes.
+                    .allowHardware(!isLowRam && !isTv)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            .maxSizePercent(if (isLowRam) 0.12 else if (isTv) 0.16 else 0.24)
+                            .maxSizePercent(if (isLowRam) 0.10 else if (isTv) 0.12 else 0.24)
                             .build()
                     }
                     .diskCache {
                         DiskCache.Builder()
                             .directory(appCtx.cacheDir.resolve("cinedor_image_cache"))
-                            .maxSizeBytes(if (isLowRam) 80L * 1024L * 1024L else if (isTv) 160L * 1024L * 1024L else 220L * 1024L * 1024L)
+                            .maxSizeBytes(if (isLowRam) 60L * 1024L * 1024L else if (isTv) 96L * 1024L * 1024L else 220L * 1024L * 1024L)
                             .build()
                     }
                     .respectCacheHeaders(false)
@@ -385,8 +390,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        com.example.data.remote.ServerHealthScorer.init(applicationContext)
-        com.example.data.remote.FastLoadCache.init(applicationContext)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !pipReceiverRegistered) {
             runCatching {
@@ -414,13 +417,16 @@ class MainActivity : ComponentActivity() {
         val loader = getOrCreateImageLoader(applicationContext)
         Coil.setImageLoader(loader)
 
-        // Keep Firebase init, FCM topic subscribe and JobScheduler setup off the main thread so
-        // the first frame / Home hero is not delayed by startup bookkeeping.
+        // Keep SharedPrefs JSON parsing, Firebase init, FCM topic subscribe, and JobScheduler off the
+        // main thread and slightly deferred so cold start enters Home immediately with zero jank.
         lifecycleScope.launch(Dispatchers.IO) {
-            CineNovaAnalytics.initialize(applicationContext)
-            ContentAlertScheduler.ensureNotificationChannel(applicationContext)
-            ContentAlertScheduler.schedule(applicationContext)
-            ContentAlertScheduler.catchUpIfDue(applicationContext)
+            runCatching { com.example.data.remote.ServerHealthScorer.init(applicationContext) }
+            runCatching { com.example.data.remote.FastLoadCache.init(applicationContext) }
+            delay(if (applicationContext.isAndroidTvDevice()) 3_000L else 1_200L)
+            runCatching { CineNovaAnalytics.initialize(applicationContext) }
+            runCatching { ContentAlertScheduler.ensureNotificationChannel(applicationContext) }
+            runCatching { ContentAlertScheduler.schedule(applicationContext) }
+            runCatching { ContentAlertScheduler.catchUpIfDue(applicationContext) }
         }
 
         pendingTvDeepLink = TvHomeChannelManager.parseWatchDeepLink(intent)
@@ -456,9 +462,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
-            runCatching {
-                sharedImageLoader?.memoryCache?.clear()
+        runCatching {
+            when {
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+                    level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
+                    sharedImageLoader?.memoryCache?.clear()
+                }
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
+                    sharedImageLoader?.memoryCache?.trimMemory(level)
+                }
             }
         }
     }
@@ -540,18 +552,21 @@ fun CinedorMainShell(
     val reminders = (remindersState as? UiState.Success)?.data.orEmpty()
     val activeDownloadCount = remember(downloads) { downloads.count { it.isActive } }
     val readyOfflineCount = remember(downloads) { downloads.count { it.status == DownloadStatus.COMPLETED } }
-    val liveRecommendations = remember(homeState.feedState) {
-        val feed = (homeState.feedState as? UiState.Success)?.data
-        if (feed == null) {
+    var currentTab by rememberSaveable { mutableStateOf(CinedorTab.HOME) }
+    val liveRecommendations = remember(homeState.feedState, currentTab) {
+        if (currentTab != CinedorTab.DOWNLOADS) {
             emptyList()
         } else {
-            (feed.trendingItems + feed.sections.flatMap { it.items })
-                .distinctBy { "${it.source.lowercase()}:${it.id}" }
-                .take(12)
+            val feed = (homeState.feedState as? UiState.Success)?.data
+            if (feed == null) {
+                emptyList()
+            } else {
+                (feed.trendingItems + feed.sections.flatMap { it.items })
+                    .distinctBy { "${it.source.lowercase()}:${it.id}" }
+                    .take(12)
+            }
         }
     }
-
-    var currentTab by rememberSaveable { mutableStateOf(CinedorTab.HOME) }
     var homeScrollToTopTick by remember { mutableIntStateOf(0) }
     var isDetailMinimized by remember { mutableStateOf(false) }
     LaunchedEffect(currentTab) {
@@ -576,6 +591,7 @@ fun CinedorMainShell(
     val snackbarHostState = remember { SnackbarHostState() }
     val shellHaptics = LocalHapticFeedback.current
     val initialTvNavFocusRequester = remember { FocusRequester() }
+    val tvTopBarFocusRequester = remember { FocusRequester() }
     val tvContentFocusRequester = remember { FocusRequester() }
     var hasDoneInitialTvFocus by rememberSaveable { mutableStateOf(false) }
 
@@ -593,19 +609,21 @@ fun CinedorMainShell(
         onConsumeTvDeepLink()
     }
 
-    // Sync CineNova's Android TV Home Screen Recommendation Channel whenever live feed updates
+    // Sync CineNova's Android TV Home Screen Recommendation Channel (debounced so startup never thrashes SQLite)
     val successHomeFeed = (homeState.feedState as? UiState.Success)?.data
     LaunchedEffect(isTvDevice, successHomeFeed) {
         if (isTvDevice && successHomeFeed != null) {
+            delay(3_500L)
             withContext(Dispatchers.IO) {
                 runCatching { TvHomeChannelManager.syncHomeChannel(shellContext, successHomeFeed) }
             }
         }
     }
 
-    // Sync unfinished Continue Watching items to Android TV / Google TV Play Next shelf
+    // Sync unfinished Continue Watching items to Android TV / Google TV Play Next shelf (debounced)
     LaunchedEffect(isTvDevice, history) {
         if (isTvDevice) {
+            delay(2_500L)
             withContext(Dispatchers.IO) {
                 runCatching { TvHomeChannelManager.syncWatchNext(shellContext, history) }
             }
@@ -677,35 +695,45 @@ fun CinedorMainShell(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Fast foreground polling (every 30s) so Admin Panel Maintenance Mode / Notices / Push toggles apply rapidly
-    LaunchedEffect(lifecycleOwner, isOnline) {
+    // Foreground polling: relaxed to 120s on Android TV to avoid unnecessary JSON/GC churn while watching
+    LaunchedEffect(lifecycleOwner, isOnline, isTvDevice) {
         if (!isOnline) return@LaunchedEffect
+        val pollIntervalMs = if (isTvDevice) 120_000L else 30_000L
         while (true) {
-            kotlinx.coroutines.delay(30_000L)
+            kotlinx.coroutines.delay(pollIntervalMs)
             if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                 viewModel.refreshRemoteConfig(showToast = false)
             }
         }
     }
 
-    // Seed 28-item local auto-notification pool whenever Home finishes loading (works offline / weak network)
-    LaunchedEffect(homeState.feedState, homeState.curatedShelves, preferences.safeMode) {
+    // Seed 28-item local auto-notification pool whenever Home finishes loading (off main thread!)
+    LaunchedEffect(homeState.feedState, homeState.curatedShelves, preferences.safeMode, isTvDevice) {
         val feed = (homeState.feedState as? UiState.Success)?.data ?: return@LaunchedEffect
-        val poolCandidates = buildList {
-            addAll(feed.banners)
-            addAll(feed.trendingItems)
-            homeState.curatedShelves.forEach { addAll(it.items.take(6)) }
-            feed.sections.filterNot { it.isUpcoming }.forEach { addAll(it.items.take(4)) }
-        }
-        if (poolCandidates.isNotEmpty()) {
-            com.example.data.local.ContentAlertScheduler.seedLocalPushPool(shellContext, poolCandidates)
+        if (isTvDevice) delay(4_000L)
+        withContext(Dispatchers.IO) {
+            val poolCandidates = buildList {
+                addAll(feed.banners)
+                addAll(feed.trendingItems)
+                homeState.curatedShelves.forEach { addAll(it.items.take(6)) }
+                feed.sections.filterNot { it.isUpcoming }.forEach { addAll(it.items.take(4)) }
+            }
+            if (poolCandidates.isNotEmpty()) {
+                runCatching {
+                    com.example.data.local.ContentAlertScheduler.seedLocalPushPool(shellContext, poolCandidates)
+                }
+            }
         }
     }
 
     // Sync Admin Panel auto-push settings (ON/OFF, daily cap 0..50, interval) & fire instant new notices
     LaunchedEffect(remoteConfigState.config, remoteConfigState.isLiveSynced) {
         if (remoteConfigState.isLiveSynced) {
-            com.example.data.local.ContentAlertScheduler.applyRemotePushSettings(shellContext, remoteConfigState.config)
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    com.example.data.local.ContentAlertScheduler.applyRemotePushSettings(shellContext, remoteConfigState.config)
+                }
+            }
         }
     }
 
@@ -799,34 +827,16 @@ fun CinedorMainShell(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (isTvDevice) {
-                    val tvCategoryTabs = remember(
-                        preferences.safeMode,
-                        remoteConfig.adultTabEnabled,
-                        remoteConfig.hiddenCategoryTabs,
-                        remoteConfig.categoryTabOrder
-                    ) {
-                        val base = listOf("Movies", "Series", "Anime", "Dramas", "4K", "18+", "Upcoming")
-                        val adultAllowed = !preferences.safeMode && remoteConfig.adultTabEnabled
-                        val hidden = remoteConfig.hiddenCategoryTabs
-                        fun adminKey(tab: String): String = if (tab == "18+") "adult" else tab.lowercase()
-                        val filtered = base.filter { tab ->
-                            if (tab == "18+" && !adultAllowed) return@filter false
-                            adminKey(tab) !in hidden
-                        }
-                        val order = remoteConfig.categoryTabOrder
-                        if (order.isEmpty()) filtered else {
-                            val rank = order.withIndex().associate { (i, k) -> k to i }
-                            filtered.sortedBy { tab -> rank[adminKey(tab)] ?: (order.size + base.indexOf(tab)) }
-                        }
-                    }
-                    val tvTopTabs = buildList {
-                        add(
+                Row(
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (isTvDevice) {
+                        val tvSidebarItems = listOf(
                             TvRailItem(
                                 label = stringResource(CinedorTab.HOME.labelRes),
                                 selectedIcon = CinedorTab.HOME.selectedIcon,
                                 unselectedIcon = CinedorTab.HOME.unselectedIcon,
-                                selected = currentTab == CinedorTab.HOME && homeState.selectedTab == "All",
+                                selected = currentTab == CinedorTab.HOME,
                                 tag = "tv_nav_home",
                                 onClick = {
                                     if (currentTab == CinedorTab.HOME && homeState.selectedTab == "All") {
@@ -836,69 +846,39 @@ fun CinedorMainShell(
                                     currentTab = CinedorTab.HOME
                                 },
                                 modifier = Modifier.focusRequester(initialTvNavFocusRequester)
+                            ),
+                            TvRailItem(
+                                label = stringResource(CinedorTab.EXPLORE.labelRes),
+                                selectedIcon = CinedorTab.EXPLORE.selectedIcon,
+                                unselectedIcon = CinedorTab.EXPLORE.unselectedIcon,
+                                selected = currentTab == CinedorTab.EXPLORE,
+                                tag = "tv_nav_explore",
+                                onClick = { currentTab = CinedorTab.EXPLORE }
+                            ),
+                            TvRailItem(
+                                label = stringResource(CinedorTab.DOWNLOADS.labelRes),
+                                selectedIcon = CinedorTab.DOWNLOADS.selectedIcon,
+                                unselectedIcon = CinedorTab.DOWNLOADS.unselectedIcon,
+                                selected = currentTab == CinedorTab.DOWNLOADS,
+                                tag = "tv_nav_downloads",
+                                onClick = { currentTab = CinedorTab.DOWNLOADS }
+                            ),
+                            TvRailItem(
+                                label = stringResource(CinedorTab.ME.labelRes),
+                                selectedIcon = CinedorTab.ME.selectedIcon,
+                                unselectedIcon = CinedorTab.ME.unselectedIcon,
+                                selected = currentTab == CinedorTab.ME,
+                                tag = "tv_nav_me",
+                                onClick = { currentTab = CinedorTab.ME }
                             )
                         )
-                        tvCategoryTabs.forEach { catTab ->
-                            val (selIcon, unselIcon) = when (catTab) {
-                                "Movies" -> CinedorIcons.Movie to CinedorIcons.Movie
-                                "Series" -> CinedorIcons.LiveTv to CinedorIcons.LiveTv
-                                "4K" -> CinedorIcons.HighQuality to CinedorIcons.HighQuality
-                                "Anime" -> Icons.Rounded.Star to Icons.Outlined.Star
-                                "Dramas" -> Icons.Rounded.Favorite to Icons.Outlined.FavoriteBorder
-                                "18+" -> Icons.Rounded.Lock to Icons.Outlined.Lock
-                                "Upcoming" -> Icons.Rounded.DateRange to Icons.Outlined.DateRange
-                                else -> CinedorIcons.NewReleases to CinedorIcons.NewReleases
+                        TvNavRail(
+                            items = tvSidebarItems,
+                            rightFocusRequester = tvContentFocusRequester.takeIf {
+                                currentTab == CinedorTab.HOME || currentTab == CinedorTab.DOWNLOADS
                             }
-                            add(
-                                TvRailItem(
-                                    label = catTab,
-                                    selectedIcon = selIcon,
-                                    unselectedIcon = unselIcon,
-                                    selected = currentTab == CinedorTab.HOME && homeState.selectedTab == catTab,
-                                    tag = "tv_nav_${catTab.lowercase().replace("+", "plus")}",
-                                    onClick = {
-                                        if (currentTab == CinedorTab.HOME && homeState.selectedTab == catTab) {
-                                            homeScrollToTopTick++
-                                        }
-                                        viewModel.selectHomeTab(catTab)
-                                        currentTab = CinedorTab.HOME
-                                    }
-                                )
-                            )
-                        }
-                    }
-                    TvTopNavBar(
-                        categoryItems = tvTopTabs,
-                        searchSelected = currentTab == CinedorTab.EXPLORE,
-                        searchTag = "tv_nav_explore",
-                        searchIcon = if (currentTab == CinedorTab.EXPLORE) Icons.Rounded.Search else Icons.Outlined.Search,
-                        onSearchClick = { currentTab = CinedorTab.EXPLORE },
-                        sourceLabel = preferences.source.label,
-                        onCycleSource = {
-                            val values = ContentSource.entries
-                            viewModel.updateSource(values[(preferences.source.ordinal + 1) % values.size])
-                        },
-                        downloadsSelected = currentTab == CinedorTab.DOWNLOADS,
-                        downloadsIcon = if (currentTab == CinedorTab.DOWNLOADS) CinedorTab.DOWNLOADS.selectedIcon else CinedorTab.DOWNLOADS.unselectedIcon,
-                        downloadsTag = "tv_nav_downloads",
-                        onDownloadsClick = { currentTab = CinedorTab.DOWNLOADS },
-                        meSelected = currentTab == CinedorTab.ME,
-                        meIcon = if (currentTab == CinedorTab.ME) CinedorTab.ME.selectedIcon else CinedorTab.ME.unselectedIcon,
-                        meTag = "tv_nav_me",
-                        onMeClick = { currentTab = CinedorTab.ME },
-                        downFocusRequester = tvContentFocusRequester.takeIf {
-                            currentTab == CinedorTab.HOME || currentTab == CinedorTab.DOWNLOADS
-                        },
-                        modifier = Modifier.align(Alignment.TopCenter)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = if (isTvDevice && currentTab != CinedorTab.HOME) 58.dp else 0.dp)
-                ) {
-                    if (!isTvDevice && useNavRail) {
+                        )
+                    } else if (useNavRail) {
                         NavigationRail(
                             containerColor = ObsidianBackground,
                             contentColor = TextPrimary,
@@ -946,10 +926,70 @@ fun CinedorMainShell(
                         }
                     }
 
-                    Box(modifier = Modifier.weight(1f)) {
-                        // Direct switch: avoids composing two heavy tabs at once during a fade,
-                        // which caused visible jank on low-RAM phones and Android TV boxes.
-                        when (currentTab) {
+                    Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        if (isTvDevice && currentTab == CinedorTab.HOME) {
+                            val tvCategoryTabs = remember(
+                                preferences.safeMode,
+                                remoteConfig.adultTabEnabled,
+                                remoteConfig.hiddenCategoryTabs,
+                                remoteConfig.categoryTabOrder
+                            ) {
+                                // Exact order from the user's screenshots — no Home and no 4K buttons here.
+                                val base = listOf("All", "Movies", "Series", "Anime", "Dramas", "Natok", "Music", "18+", "Upcoming")
+                                val adultAllowed = !preferences.safeMode && remoteConfig.adultTabEnabled
+                                val hidden = remoteConfig.hiddenCategoryTabs
+                                fun adminKey(tab: String): String = when (tab) {
+                                    "All" -> "trending"
+                                    "18+" -> "adult"
+                                    else -> tab.lowercase()
+                                }
+                                val filtered = base.filter { tab ->
+                                    if (tab == "18+" && !adultAllowed) return@filter false
+                                    val k = adminKey(tab)
+                                    k == "trending" || k !in hidden
+                                }
+                                val order = remoteConfig.categoryTabOrder
+                                if (order.isEmpty()) filtered else {
+                                    val rank = order.withIndex().associate { (i, k) -> k to i }
+                                    filtered.sortedBy { tab -> rank[adminKey(tab)] ?: (order.size + base.indexOf(tab)) }
+                                }
+                            }
+                            val tvPills = tvCategoryTabs.mapIndexed { idx, tabKey ->
+                                val label = if (tabKey == "All") "Trending" else tabKey
+                                TvCategoryPillSpec(
+                                    tabKey = tabKey,
+                                    label = label,
+                                    selected = homeState.selectedTab == tabKey,
+                                    showDot = tabKey == "18+",
+                                    tag = "tv_cat_${label.lowercase().replace("+", "plus")}",
+                                    onClick = {
+                                        if (homeState.selectedTab == tabKey) {
+                                            homeScrollToTopTick++
+                                        }
+                                        viewModel.selectHomeTab(tabKey)
+                                    },
+                                    modifier = if (idx == 0) {
+                                        Modifier.focusRequester(tvTopBarFocusRequester)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                            }
+                            TvCategoryTopBar(
+                                pills = tvPills,
+                                sourceLabel = preferences.source.label,
+                                onCycleSource = {
+                                    val values = ContentSource.entries
+                                    viewModel.updateSource(values[(preferences.source.ordinal + 1) % values.size])
+                                },
+                                leftFocusRequester = initialTvNavFocusRequester,
+                                downFocusRequester = tvContentFocusRequester
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            // Direct switch: avoids composing two heavy tabs at once during a fade,
+                            // which caused visible jank on low-RAM phones and Android TV boxes.
+                            when (currentTab) {
                                 CinedorTab.HOME -> HomeScreen(
                                 homeState = homeState,
                                 preferences = preferences,
@@ -997,7 +1037,7 @@ fun CinedorMainShell(
                                 onRemoveHistory = { viewModel.removeHistoryItem(it) },
                                 onClearHistory = { viewModel.clearAllHistory() },
                                 contentEntryFocusRequester = if (isTvDevice) tvContentFocusRequester else null,
-                                railFocusRequester = if (isTvDevice) initialTvNavFocusRequester else null,
+                                railFocusRequester = if (isTvDevice) tvTopBarFocusRequester else null,
                                 scrollToTopTick = homeScrollToTopTick
                             )
 
@@ -1083,6 +1123,7 @@ fun CinedorMainShell(
                                 onCheckForUpdates = { viewModel.checkForAppUpdates() },
                                 onOpenSecretControl = { showSecretControl = true }
                             )
+                        }
                         }
                     }
                 }

@@ -92,8 +92,8 @@ fun CineNovaLaunchSplash(
     val audioDisposed = remember { AtomicBoolean(false) }
     val audioPlayerRef = remember { AtomicReference<MediaPlayer?>(null) }
 
-    LaunchedEffect(context, isLowRam) {
-        if (isLowRam) return@LaunchedEffect
+    LaunchedEffect(context, isLowRam, isTvDevice) {
+        if (isLowRam || isTvDevice) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             if (audioDisposed.get()) return@withContext
             runCatching {
@@ -147,10 +147,10 @@ fun CineNovaLaunchSplash(
         }
     }
 
-    // Hard failsafe timer: guarantees splash always exits cleanly without cutting off the ident
+    // Hard failsafe timer: guarantees splash always exits cleanly without blocking startup
     LaunchedEffect(isTvDevice) {
         runCatching { splashFocusRequester.requestFocus() }
-        delay(if (isTvDevice) 2200L else 3800L)
+        delay(if (isTvDevice) 1_100L else 3_800L)
         triggerFinished()
     }
 
@@ -159,17 +159,17 @@ fun CineNovaLaunchSplash(
             progress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
-                    durationMillis = if (isTvDevice) 1250 else 2200,
+                    durationMillis = if (isTvDevice) 580 else 2200,
                     easing = FastOutSlowInEasing
                 )
             )
-            delay(if (isTvDevice) 280L else 450L)
+            delay(if (isTvDevice) 100L else 450L)
             isExiting = true
         } else {
             exitFade.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
-                    durationMillis = if (isTvDevice) 220 else 350,
+                    durationMillis = if (isTvDevice) 160 else 350,
                     easing = CrispEase
                 )
             )

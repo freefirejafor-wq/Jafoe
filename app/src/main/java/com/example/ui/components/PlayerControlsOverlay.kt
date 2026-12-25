@@ -2781,29 +2781,36 @@ internal fun Modifier.cinemaClickable(
     shape: Shape = RoundedCornerShape(10.dp),
     pressedScale: Float = 0.965f,
     onClick: () -> Unit
-): Modifier = composed {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (isPressed) pressedScale else 1f,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = 0.75f,
-            stiffness = 620f
-        ),
-        label = "cinema_press_scale"
-    )
-    this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
-        .clip(shape)
-        .clickable(
-            interactionSource = interactionSource,
-            indication = androidx.compose.material3.ripple(
-                bounded = true,
-                color = PureWhite.copy(alpha = 0.24f)
+): Modifier {
+    // Zero-allocation fast path for TV, low-RAM, and Lite Mode: avoids composed{},
+    // MutableInteractionSource, animateFloatAsState, and per-card graphicsLayer GPU layers.
+    if (pressedScale >= 0.999f) {
+        return this.clip(shape).clickable(onClick = onClick)
+    }
+    return composed {
+        val interactionSource = remember { MutableInteractionSource() }
+        val isPressed by interactionSource.collectIsPressedAsState()
+        val scale by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = if (isPressed) pressedScale else 1f,
+            animationSpec = androidx.compose.animation.core.spring(
+                dampingRatio = 0.75f,
+                stiffness = 620f
             ),
-            onClick = onClick
+            label = "cinema_press_scale"
         )
+        this
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(
+                    bounded = true,
+                    color = PureWhite.copy(alpha = 0.24f)
+                ),
+                onClick = onClick
+            )
+    }
 }
