@@ -321,6 +321,7 @@ class CinePulseViewModel(
                     ContentSource.MOVIEBOX -> "Catalog: Server 1"
                     ContentSource.MOVIELINKBD -> "Catalog: Server 2"
                     ContentSource.HDHUB4U -> "Catalog: 4K Server"
+                    ContentSource.FLIXVISION -> "Catalog: Server 4"
                 }
             )
             loadHome(forceRefresh = true, prefsOverride = updated)
@@ -1197,7 +1198,7 @@ class CinePulseViewModel(
                 }
                 val primaryMoviesJob = launch {
                     val fetchedPrimary = runCatching {
-                        apiClient.quickSuggestPrimaryMovies(trimmed, prefs.safeMode, prefs.language.code)
+                        apiClient.quickSuggestPrimaryMovies(trimmed, prefs.safeMode, prefs.language.code, prefs.source)
                     }.getOrDefault(emptyList())
                     if (fetchedPrimary.isNotEmpty()) {
                         accumulatedMovies.addAll(0, fetchedPrimary)
@@ -1206,7 +1207,7 @@ class CinePulseViewModel(
                 }
                 val secondaryMoviesJob = launch {
                     val fetchedSecondary = runCatching {
-                        apiClient.quickSuggestSecondaryMovies(trimmed, prefs.safeMode)
+                        apiClient.quickSuggestSecondaryMovies(trimmed, prefs.safeMode, prefs.source)
                     }.getOrDefault(emptyList())
                     if (fetchedSecondary.isNotEmpty()) {
                         accumulatedMovies.addAll(fetchedSecondary)
