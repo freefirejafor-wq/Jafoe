@@ -6,7 +6,8 @@ enum class ContentSource(val apiValue: String, val label: String) {
     ALL("all", "All Servers"),
     MOVIEBOX("moviebox", "Server 1"),
     MOVIELINKBD("movielinkbd", "Server 2"),
-    HDHUB4U("hdhub4u", "4K Server");
+    HDHUB4U("hdhub4u", "4K Server"),
+    FLIXVISION("flixvision", "Server 4");
 
     companion object {
         fun fromApi(value: String?): ContentSource =
@@ -19,12 +20,13 @@ object BrandSanitizer {
         """(?i)(?:\s*[•|·\-–—]\s*)?(?:movielink\s*bd|movielinkbd|movie\s*box|moviebox|hdhub4u|hdhub|mlbd|mbox)(?:\s*[•|·\-–—]\s*)?"""
     )
     private val extraSeparatorsRegex = Regex("""(?:\s*[•|·]\s*){2,}""")
+    private val whitespaceRegex = Regex("""\s+""")
 
     fun cleanText(raw: String, fallback: String = ""): String {
         val cleaned = raw
             .replace(thirdPartyBrandRegex, " ")
             .replace(extraSeparatorsRegex, " • ")
-            .replace(Regex("""\s+"""), " ")
+            .replace(whitespaceRegex, " ")
             .trim(' ', '•', '|', '-', '–', '—', '·')
         return cleaned.ifBlank { fallback }
     }
@@ -247,6 +249,12 @@ object AdultContentFilter {
     )
 
     private val wordAdultRegex = Regex("""(?i)\b(adult|erotic|erotica|uncut|uncensored|hentai|ecchi|softcore|xxx|ullu|kooku|vivamax|altbalaji|primeshots|primeplay|atrangii|hotshots|moodx|voovi|besharams|nuefliks|fliz|hunters)\b""")
+    private val kidsAndFamilyBlockRegex = Regex(
+        kidsAndFamilyBlockTerms.joinToString("|") { Regex.escape(it) }
+    )
+    private val strictAdultTokenRegex = Regex(
+        strictAdultTokens.joinToString("|") { Regex.escape(it) }
+    )
 
     fun isBlockedKidsOrFamily(item: MediaItem): Boolean {
         val haystack = buildString {
@@ -256,7 +264,7 @@ object AdultContentFilter {
             append(item.genres.joinToString(" "))
         }.lowercase(java.util.Locale.US)
 
-        if (kidsAndFamilyBlockTerms.any { haystack.contains(it) }) return true
+        if (kidsAndFamilyBlockRegex.containsMatchIn(haystack)) return true
 
         val lowerGenres = item.genres.map { it.trim().lowercase(java.util.Locale.US) }.toSet()
         if (lowerGenres.any { it in blockedGenres }) return true
@@ -282,7 +290,7 @@ object AdultContentFilter {
             append(item.description)
         }.lowercase(java.util.Locale.US)
 
-        if (strictAdultTokens.any { haystack.contains(it) }) return true
+        if (strictAdultTokenRegex.containsMatchIn(haystack)) return true
         if (wordAdultRegex.containsMatchIn(haystack)) return true
         return false
     }
@@ -349,6 +357,15 @@ object MainstreamRegionFilter {
     private val frenchTitlePrefixRegex = Regex(
         """(?i)^(d'un|d'une|l'histoire|l'amour|la femme|le fils|les |un homme|une femme|le secret|la revanche|mon mari|ma femme)\b"""
     )
+    private val blockedCountryRegex = Regex(
+        blockedCountryTerms.joinToString("|") { Regex.escape(it) }
+    )
+    private val blockedTitleOrGenreRegex = Regex(
+        blockedTitleOrGenreTerms.joinToString("|") { Regex.escape(it) }
+    )
+    private val blockedSpamMarkersRegex = Regex(
+        blockedSpamChannelMarkers.joinToString("|") { Regex.escape(it) }
+    )
 
     private fun hasBlockedScript(text: String): Boolean {
         // Block non-South-Asian / non-English scripts that leak in raw regional feeds:
@@ -370,7 +387,7 @@ object MainstreamRegionFilter {
         // MovieLinkBD is curated specifically for Bangladesh & South Asian cinema/OTT audiences
         if (item.source.equals("movielinkbd", ignoreCase = true)) {
             val lowerTitle = item.title.lowercase(java.util.Locale.US)
-            return blockedSpamChannelMarkers.any { lowerTitle.contains(it) } || hasBlockedScript(item.title)
+            return blockedSpamMarkersRegex.containsMatchIn(lowerTitle) || hasBlockedScript(item.title)
         }
 
         val countryLower = item.country.trim().lowercase(java.util.Locale.US)
@@ -378,7 +395,7 @@ object MainstreamRegionFilter {
         val titleLower = item.title.trim().lowercase(java.util.Locale.US)
         val badgeLower = "${item.languageBadge} ${item.qualityBadge}".lowercase(java.util.Locale.US)
 
-        if (blockedSpamChannelMarkers.any { titleLower.contains(it) || badgeLower.contains(it) }) {
+        if (blockedSpamMarkersRegex.containsMatchIn(titleLower) || blockedSpamMarkersRegex.containsMatchIn(badgeLower)) {
             return true
         }
         if (frenchTitlePrefixRegex.containsMatchIn(titleLower) || hasBlockedScript(item.title)) {
@@ -404,13 +421,13 @@ object MainstreamRegionFilter {
                 countryLower.contains("taiwan") || countryLower.contains("pakistan") ||
                 countryLower.contains("nepal") || countryLower.contains("sri lanka") ||
                 countryLower.contains("new zealand") || countryLower.contains("ireland")
-            if (!isMainstreamCountry && blockedCountryTerms.any { countryLower.contains(it) }) {
+            if (!isMainstreamCountry && blockedCountryRegex.containsMatchIn(countryLower)) {
                 return true
             }
         }
-        if (blockedTitleOrGenreTerms.any { term ->
-                genresLower.contains(term) || titleLower.contains(term) || badgeLower.contains(term)
-            }
+        if (blockedTitleOrGenreRegex.containsMatchIn(genresLower) ||
+            blockedTitleOrGenreRegex.containsMatchIn(titleLower) ||
+            blockedTitleOrGenreRegex.containsMatchIn(badgeLower)
         ) {
             return true
         }
@@ -502,6 +519,10 @@ private val DEDUPE_TRAILING_TAGS_REGEX = Regex(
     """(?i)(?:\s*[-:|/•]\s*|\s+)(hindi\s*dub(?:bed)?|tamil\s*dub(?:bed)?|telugu\s*dub(?:bed)?|bengali\s*dub(?:bed)?|bangla\s*dub(?:bed)?|english\s*dub(?:bed)?|japanese\s*dub(?:bed)?|malayalam\s*dub(?:bed)?|kannada\s*dub(?:bed)?|spanish\s*dub(?:bed)?|dual\s*audio|multi\s*audio|eng\s*dub|hin\s*dub|jpn\s*dub|subbed|dubbed|english\s*sub|eng\s*sub|hindi|tamil|telugu|malayalam|kannada|bengali|bangla|urdu|punjabi|marathi|gujarati|english|japanese|korean|chinese|french|spanish|arabic|camrip|hdtc|hdts|cam|web-dl|webrip|bluray|hdrip|4k|1080p|720p|480p|uncut|unrated|extended|dub|sub)\s*$"""
 )
 private val DEDUPE_NON_ALNUM_REGEX = Regex("""[^\p{L}\p{N}]+""")
+private val DEDUPE_INLINE_DUB_REGEX = Regex("""\b(dub|dubbed|subbed|english dub|hindi dub|japanese dub)\b""")
+private val DEDUPE_SEASON_MARK_REGEXES = Array(100) { n ->
+    Regex("""\b(?:s|season)\s*0*$n\b""")
+}
 
 /**
  * Canonical title key that strips dub/language/quality/year brackets & suffixes so
@@ -519,7 +540,16 @@ fun MediaItem.canonicalDedupeKey(): String {
         cleaned = next
     }
     val base = DEDUPE_NON_ALNUM_REGEX.replace(cleaned.lowercase(java.util.Locale.US), " ").trim()
-    val withSeason = if (!seasonMatch.isNullOrBlank() && !Regex("""\bs\s*$seasonMatch\b""").containsMatchIn(base) && !Regex("""\bseason\s*$seasonMatch\b""").containsMatchIn(base)) {
+    val seasonNum = seasonMatch?.toIntOrNull()
+    val hasSeasonMark = if (seasonNum != null && seasonNum in 1..99) {
+        DEDUPE_SEASON_MARK_REGEXES[seasonNum].containsMatchIn(base)
+    } else if (!seasonMatch.isNullOrBlank()) {
+        base.contains(" s$seasonMatch ") || base.endsWith(" s$seasonMatch") ||
+            base.contains(" season$seasonMatch ") || base.endsWith(" season $seasonMatch")
+    } else {
+        false
+    }
+    val withSeason = if (!seasonMatch.isNullOrBlank() && !hasSeasonMark) {
         "$base s$seasonMatch"
     } else {
         base
@@ -541,7 +571,7 @@ private fun MediaItem.dedupePreferenceScore(): Int {
     if (rating.isNotBlank()) score += 5
     // Prefer original / clean unbracketed title as the single card (dubs appear cleanly inside Details)
     val hasBracketDub = t.contains('[')
-    val hasInlineDubTag = Regex("""\b(dub|dubbed|subbed|english dub|hindi dub|japanese dub)\b""").containsMatchIn(t)
+    val hasInlineDubTag = DEDUPE_INLINE_DUB_REGEX.containsMatchIn(t)
     if (!hasBracketDub && !hasInlineDubTag) {
         score += 34
     } else if (t.contains("[english]") || t.contains("english dub")) {
@@ -574,6 +604,7 @@ fun List<MediaItem>.deduplicateByCanonicalTitle(): List<MediaItem> {
     if (size <= 1) return this
     val orderKeys = ArrayList<String>(size)
     val bestByKey = LinkedHashMap<String, MediaItem>(size)
+    val bestScoreByKey = HashMap<String, Int>(size)
     val posterToKey = HashMap<String, String>(size)
 
     for (item in this) {
@@ -586,11 +617,17 @@ fun List<MediaItem>.deduplicateByCanonicalTitle(): List<MediaItem> {
         }
         val existing = bestByKey[matchedKey]
         if (existing == null) {
+            val score = item.dedupePreferenceScore()
             orderKeys.add(matchedKey)
             bestByKey[matchedKey] = item
+            bestScoreByKey[matchedKey] = score
             if (posterKey.isNotEmpty()) posterToKey[posterKey] = matchedKey
-        } else if (item.dedupePreferenceScore() > existing.dedupePreferenceScore()) {
-            bestByKey[matchedKey] = item
+        } else {
+            val score = item.dedupePreferenceScore()
+            if (score > (bestScoreByKey[matchedKey] ?: 0)) {
+                bestByKey[matchedKey] = item
+                bestScoreByKey[matchedKey] = score
+            }
         }
     }
     return orderKeys.mapNotNull { bestByKey[it] }

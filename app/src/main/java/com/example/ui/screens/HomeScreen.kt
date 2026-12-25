@@ -440,6 +440,7 @@ fun HomeScreen(
                     !sec.id.startsWith("yt_") &&
                     !sec.id.startsWith("movielinkbd:") &&
                     !sec.id.startsWith("hdhub4u:") &&
+                    !sec.id.startsWith("flixvision:") &&
                     sec.items.any { it.source.equals("moviebox", ignoreCase = true) }
             }
             .distinctBy { it.title.lowercase().trim() }
@@ -457,6 +458,7 @@ fun HomeScreen(
                     !sec.title.contains("4k ultra hd", ignoreCase = true) &&
                     sec.title.lowercase().trim() !in mbTitles &&
                     (sec.id.startsWith("movielinkbd:") || sec.id.startsWith("hdhub4u:") ||
+                        sec.id.startsWith("flixvision:") ||
                         sec.items.none { it.source.equals("moviebox", ignoreCase = true) })
             }
             .distinctBy { it.title.lowercase().trim() }

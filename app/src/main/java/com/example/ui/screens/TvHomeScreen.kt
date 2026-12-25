@@ -1573,12 +1573,18 @@ private fun TvDynamicBackdropLayer(
     listState: androidx.compose.foundation.lazy.LazyListState
 ) {
     val safeIndex = if (heroBanners.isNotEmpty()) spotlightState.heroBannerIndex.coerceIn(0, heroBanners.lastIndex) else 0
-    val activeItem = spotlightState.focusedItem ?: heroBanners.getOrNull(safeIndex)
+    val context = LocalContext.current
+    val isLowRamTv = remember(context) { context.isLowRamHardware() }
+    // On low-RAM TV boxes, avoid swapping the full-screen backdrop on every card focus.
+    // Follow only the hero banner index there; full per-focus backdrops stay enabled elsewhere.
+    val activeItem = if (isLowRamTv) {
+        heroBanners.getOrNull(safeIndex)
+    } else {
+        spotlightState.focusedItem ?: heroBanners.getOrNull(safeIndex)
+    }
     val rawUrl = remember(activeItem?.id, activeItem?.backdropUrl, activeItem?.posterUrl) {
         activeItem?.let { it.backdropUrl.ifBlank { it.posterUrl } }.orEmpty().trim()
     }
-    val context = LocalContext.current
-    val isLowRamTv = remember(context) { context.isLowRamHardware() }
     var settledUrl by remember { mutableStateOf("") }
     LaunchedEffect(rawUrl, isLowRamTv, listState) {
         if (rawUrl.isBlank()) return@LaunchedEffect

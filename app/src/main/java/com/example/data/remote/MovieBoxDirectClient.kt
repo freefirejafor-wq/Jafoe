@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import android.util.Base64
 import android.util.Log
 import com.example.data.model.AdultContentFilter
 import com.example.data.model.ApiStatusInfo
@@ -30,7 +31,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -48,8 +51,11 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.MessageDigest
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -76,10 +82,31 @@ class MovieBoxDirectClient {
             "https://movie-box.co"
         )
 
+        // Signed Mobile BFF hosts (replacement for legacy H5 Web API)
+        val MOBILE_HOSTS = listOf(
+            "https://api6.aoneroom.com",
+            "https://api5.aoneroom.com",
+            "https://api4.aoneroom.com",
+            "https://api4sg.aoneroom.com",
+            "https://api3.aoneroom.com",
+            "https://api.inmoviebox.com"
+        )
+
         const val SPORTS_HOST = "https://h5-sport-api.aoneroom.com"
 
         const val CHROME_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+        const val MOBILE_USER_AGENT =
+            "com.community.oneroom/50020117 (Linux; U; Android 12; en_US; 2201117TG; Build/S1B.220414.015; Cronet/135.0.7012.3)"
+
+        const val SIGNED_STREAM_REFERER = "https://sportslive.wine/"
+
+        private const val MOBILE_SIGNING_KEY_B64 = "76iRl07s0xSN9jqmEWAt79EBJZulIQIsV64FZr2O"
+        private const val MOBILE_CLIENT_CERT = "03d4b741632d136bc23e2de4c6adcdb7712f1980b619c183221801730bbd0410"
+        private const val MOBILE_VERSION_NAME = "4.0.01.0813.03"
+        private const val MOBILE_VERSION_CODE = 50020117
+        private const val MOBILE_PACKAGE_NAME = "com.community.oneroom"
 
         // Verified primary playback Referer (movie-box.co triggers CDN HTTP 429; movieboxhd/moviebox01/themoviebox return HTTP 206)
         const val DEFAULT_REFERER = "https://movieboxhd.net/"
@@ -209,6 +236,14 @@ class MovieBoxDirectClient {
     private var sessionBearerToken: String = ""
 
     @Volatile
+    private var mobileBearerToken: String = ""
+
+    @Volatile
+    private var preferredMobileHostIndex: Int = 0
+
+    private val mobileTokenMutex = Mutex()
+
+    @Volatile
     private var playV2Required: Boolean = false
 
     private fun randomBdIp(): String {
@@ -254,6 +289,11 @@ class MovieBoxDirectClient {
 
     private val probedSeasonsCache = ConcurrentHashMap<String, List<SeasonInfo>>()
     private val dubsCache = ConcurrentHashMap<String, List<DubOption>>()
+
+    private val memberRightsMutex = Mutex()
+
+    @Volatile
+    private var memberRightsCache: JSONObject? = null
 
     fun rotatePreferredHost() {
         preferredHostIndex = (preferredHostIndex + 1) % PRIMARY_HOSTS.size
@@ -348,6 +388,433 @@ class MovieBoxDirectClient {
             }
         }
         return rotated.sortedByDescending { (_, host) -> ServerHealthScorer.getScore(host) }
+    }
+
+    private fun orderedMobileHosts(): List<Pair<Int, String>> {
+        val start = preferredMobileHostIndex.coerceIn(0, MOBILE_HOSTS.lastIndex)
+        return buildList {
+            for (offset in MOBILE_HOSTS.indices) {
+                val idx = (start + offset) % MOBILE_HOSTS.size
+                add(idx to MOBILE_HOSTS[idx])
+            }
+        }
+    }
+
+    private fun md5Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private fun valueAfter(source: String, key: String, delimiter: Char): String? {
+        val at = source.indexOf(key)
+        if (at < 0) return null
+        val start = at + key.length
+        val end = source.indexOf(delimiter, start)
+        return if (end < 0) source.substring(start) else source.substring(start, end)
+    }
+
+    /**
+     * Matches the live-verified mobile gateway canonical URL:
+     * path + "?" + sorted(decoded query key/value pairs).
+     */
+    private fun canonicalPathAndQuery(url: okhttp3.HttpUrl): String {
+        val path = url.encodedPath.ifBlank { "/" }
+        val rawQuery = url.encodedQuery ?: return path
+        val pairs = rawQuery.split('&').filter { it.isNotEmpty() }.map { part ->
+            val idx = part.indexOf('=')
+            val rawKey = if (idx >= 0) part.substring(0, idx) else part
+            val rawValue = if (idx >= 0) part.substring(idx + 1) else ""
+            val key = runCatching { URLDecoder.decode(rawKey, "UTF-8") }.getOrDefault(rawKey)
+            val value = runCatching { URLDecoder.decode(rawValue, "UTF-8") }.getOrDefault(rawValue)
+            key to value
+        }.sortedBy { it.first }
+        if (pairs.isEmpty()) return path
+        return path + "?" + pairs.joinToString("&") { "${it.first}=${it.second}" }
+    }
+
+    private fun mobileSignature(method: String, url: okhttp3.HttpUrl, body: String?, ts: Long): String {
+        val bodyBytes = body?.toByteArray(Charsets.UTF_8)
+        val bodyLen = bodyBytes?.size?.toString().orEmpty()
+        val bodyHash = if (bodyBytes != null) {
+            md5Hex(bodyBytes.copyOfRange(0, minOf(bodyBytes.size, 102400)))
+        } else {
+            ""
+        }
+        val canonical = buildString {
+            append(method.uppercase()).append('\n')
+            append("application/json").append('\n')
+            append("application/json").append('\n')
+            append(bodyLen).append('\n')
+            append(ts).append('\n')
+            append(bodyHash).append('\n')
+            append(canonicalPathAndQuery(url))
+        }
+        val key = Base64.decode(MOBILE_SIGNING_KEY_B64, Base64.DEFAULT)
+        val mac = Mac.getInstance("HmacMD5")
+        mac.init(SecretKeySpec(key, "HmacMD5"))
+        val digest = Base64.encodeToString(mac.doFinal(canonical.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+        return "$ts|2|$digest"
+    }
+
+    private fun buildMobileRequest(
+        url: okhttp3.HttpUrl,
+        method: String,
+        body: String?,
+        token: String
+    ): Request {
+        val ts = System.currentTimeMillis()
+        val reversedTs = ts.toString().reversed()
+        val clientToken = "$ts,${md5Hex(reversedTs.toByteArray(Charsets.UTF_8))}"
+        val rand = kotlin.random.Random.nextInt(0, 1000)
+        val stamp = "${ts / 1000}${(ts % 1000).toString().padStart(3, '0')}000$rand"
+        val buildTag = "$stamp.${md5Hex((MOBILE_CLIENT_CERT + "oneroom" + stamp).toByteArray(Charsets.UTF_8))}"
+        val info = JSONObject().apply {
+            put("package_name", MOBILE_PACKAGE_NAME)
+            put("version_name", MOBILE_VERSION_NAME)
+            put("version_code", MOBILE_VERSION_CODE)
+            put("os", "android")
+            put("os_version", "12")
+            put("install_ch", "ps")
+            put("device_id", java.util.UUID.randomUUID().toString().replace("-", ""))
+            put("install_store", "ps")
+            put("gaid", "12345678-1234-1234-1234-123456789012")
+            put("brand", "Redmi")
+            put("model", "2201117TG")
+            put("system_language", "en")
+            put("net", "NETWORK_WIFI")
+            put("region", "US")
+            put("timezone", "Asia/Dhaka")
+            put("sp_code", "40401")
+            put("X-Play-Mode", "2")
+            put("X-Client-Build", buildTag)
+        }
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", MOBILE_USER_AGENT)
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .header("Connection", "keep-alive")
+            .header("x-client-token", clientToken)
+            .header("x-tr-signature", mobileSignature(method, url, body, ts))
+            .header("x-client-build", buildTag)
+            .header("x-client-info", info.toString())
+            .header("x-client-status", "0")
+            .header("x-forwarded-for", "103.108.140.23")
+        if (token.isNotBlank()) {
+            builder.header("Authorization", "Bearer $token")
+        }
+        if (method.equals("POST", ignoreCase = true)) {
+            builder.post((body ?: "{}").toRequestBody(JSON_MEDIA_TYPE))
+        } else {
+            builder.get()
+        }
+        return builder.build()
+    }
+
+    private suspend fun fetchMobileToken(): String {
+        for ((idx, host) in orderedMobileHosts()) {
+            try {
+                val url = "$host/wefeed-mobile-bff/user-api/visitor-login".toHttpUrl()
+                val req = buildMobileRequest(url, "POST", "{}", "")
+                httpClient.newCall(req).execute().use { res ->
+                    val body = res.body?.string().orEmpty()
+                    if (res.isSuccessful) {
+                        val token = runCatching {
+                            JSONObject(body).optJSONObject("data")?.optString("token").orEmpty()
+                        }.getOrDefault("")
+                        if (token.isNotBlank()) {
+                            preferredMobileHostIndex = idx
+                            return token
+                        }
+                    }
+                    Log.d(TAG, "Mobile visitor-login failed on $host: HTTP ${res.code}")
+                }
+            } catch (e: Exception) {
+                Log.d(TAG, "Mobile visitor-login failed on $host: ${e.message}")
+            }
+        }
+        return ""
+    }
+
+    private suspend fun ensureMobileToken(force: Boolean = false) {
+        if (!force && mobileBearerToken.isNotBlank()) return
+        mobileTokenMutex.withLock {
+            if (!force && mobileBearerToken.isNotBlank()) return@withLock
+            val token = fetchMobileToken()
+            if (token.isNotBlank()) {
+                mobileBearerToken = token
+            } else if (force) {
+                mobileBearerToken = ""
+            }
+        }
+    }
+
+    private suspend fun mobileRequest(
+        path: String,
+        queryParams: Map<String, String> = emptyMap(),
+        method: String = "GET",
+        jsonBody: JSONObject? = null
+    ): Pair<String, Long> = withContext(Dispatchers.IO) {
+        if (mobileBearerToken.isBlank()) {
+            runCatching { ensureMobileToken() }
+        }
+        val methodUpper = method.uppercase()
+        val bodyStr = if (methodUpper == "POST") (jsonBody ?: JSONObject()).toString() else null
+        var lastError: Exception? = null
+        var refreshedToken = false
+
+        for ((hostIdx, host) in orderedMobileHosts()) {
+            val url = try {
+                val builder = (host + path).toHttpUrl().newBuilder()
+                queryParams.forEach { (k, v) ->
+                    if (v.isNotBlank()) builder.addQueryParameter(k, v)
+                }
+                builder.build()
+            } catch (e: Exception) {
+                lastError = e
+                continue
+            }
+
+            var attempt = 0
+            while (attempt < 2) {
+                attempt++
+                val started = System.currentTimeMillis()
+                try {
+                    val req = buildMobileRequest(url, methodUpper, bodyStr, mobileBearerToken)
+                    var hit: Pair<String, Long>? = null
+                    var retryForToken = false
+                    httpClient.newCall(req).execute().use { res ->
+                        val latency = System.currentTimeMillis() - started
+                        val body = res.body?.string().orEmpty()
+                        val parsed = runCatching { JSONObject(body) }.getOrNull()
+                        if (res.isSuccessful && body.isNotBlank() && parsed != null &&
+                            (parsed.optInt("code", -1) == 0 || parsed.has("data"))
+                        ) {
+                            if (hostIdx in MOBILE_HOSTS.indices) preferredMobileHostIndex = hostIdx
+                            hit = body to latency
+                            return@use
+                        }
+                        val tokenIssue = res.code == 401 ||
+                            body.contains("invalid token", ignoreCase = true) ||
+                            body.contains("token expired", ignoreCase = true) ||
+                            body.contains("TOKEN_INVALID", ignoreCase = true) ||
+                            body.contains("UNAUTHORIZED", ignoreCase = true)
+                        if (tokenIssue) {
+                            retryForToken = true
+                        } else {
+                            if (res.code == 403 && body.contains("PLAY_V2_REQUIRED", ignoreCase = true)) {
+                                playV2Required = true
+                            }
+                            lastError = IOException("Mobile host $host returned HTTP ${res.code}")
+                        }
+                    }
+                    val result = hit
+                    if (result != null) return@withContext result
+                    if (retryForToken) {
+                        if (!refreshedToken) {
+                            refreshedToken = true
+                            ensureMobileToken(force = true)
+                            if (mobileBearerToken.isNotBlank()) continue
+                        }
+                        lastError = IOException("Mobile token rejected by $host")
+                        break
+                    }
+                    break
+                } catch (e: Exception) {
+                    lastError = e
+                    Log.d(TAG, "Mobile host $host failed for $path: ${e.message}")
+                    break
+                }
+            }
+        }
+        throw lastError ?: IOException("All MovieBox mobile hosts failed for $path")
+    }
+
+    private fun currentMobileHostParam(): String =
+        MOBILE_HOSTS[preferredMobileHostIndex.coerceIn(0, MOBILE_HOSTS.lastIndex)]
+            .removePrefix("https://")
+            .removePrefix("http://")
+
+    private suspend fun mobileDataOrNull(
+        path: String,
+        queryParams: Map<String, String> = emptyMap(),
+        method: String = "GET",
+        jsonBody: JSONObject? = null
+    ): JSONObject? = runCatching {
+        val (body, _) = mobileRequest(
+            path = path,
+            queryParams = queryParams,
+            method = method,
+            jsonBody = jsonBody
+        )
+        JSONObject(body).optJSONObject("data")
+    }.getOrNull()
+
+    /**
+     * Fetches the MovieBox VIP feature/rights map (basic, pro, features) from the signed mobile API.
+     */
+    suspend fun getAllMemberRights(forceRefresh: Boolean = false): JSONObject? {
+        if (!forceRefresh) memberRightsCache?.let { return it }
+        return memberRightsMutex.withLock {
+            if (!forceRefresh) memberRightsCache?.let { return@withLock it }
+            val rights = mobileDataOrNull(
+                path = "/wefeed-mobile-bff/vip/all-member-rights",
+                queryParams = mapOf("host" to currentMobileHostParam())
+            )?.optJSONObject("rightsMap")
+            if (rights != null) memberRightsCache = rights
+            rights
+        }
+    }
+
+    /**
+     * Non-destructive VIP entitlement check. Returns null if the endpoint fails.
+     * Watch gating uses key=subject_watch / property=free_watch_count.
+     * Download gating uses key=subject_download / property=free_download_count and resolution.
+     */
+    suspend fun checkVipAccess(
+        subjectId: String,
+        entitlementKey: String = "subject_watch",
+        entitlementProperty: String = "free_watch_count",
+        se: Int? = null,
+        ep: Int? = null,
+        eps: List<Int>? = null,
+        resolution: Int? = null,
+        verifyValue: String? = null
+    ): Boolean? {
+        if (subjectId.isBlank()) return null
+        val payload = JSONObject().apply {
+            put("subjectId", subjectId)
+            put("entitlementKey", entitlementKey)
+            put("entitlementProperty", entitlementProperty)
+            if (!verifyValue.isNullOrBlank()) put("verifyValue", verifyValue)
+            se?.let { put("se", it) }
+            ep?.let { put("ep", it) }
+            if (!eps.isNullOrEmpty()) {
+                put("eps", org.json.JSONArray().apply { eps.forEach { put(it) } })
+            }
+            resolution?.let { put("resolution", it) }
+        }
+        val data = mobileDataOrNull(
+            path = "/wefeed-mobile-bff/vip/check-access",
+            queryParams = mapOf("host" to currentMobileHostParam()),
+            method = "POST",
+            jsonBody = payload
+        ) ?: return null
+        return data.optBoolean("hasAccess", false)
+    }
+
+    /**
+     * Consumes one VIP/free entitlement unit. Callers should only invoke this after a download
+     * succeeds, since this mutates the account's remaining free download count.
+     */
+    suspend fun consumeVipEntitlement(
+        subjectId: String,
+        entitlementKey: String = "subject_download",
+        entitlementProperty: String = "free_download_count",
+        count: Int? = 1
+    ): Pair<Boolean, Int?>? {
+        if (subjectId.isBlank()) return null
+        val payload = JSONObject().apply {
+            put("subjectId", subjectId)
+            put("entitlementKey", entitlementKey)
+            put("entitlementProperty", entitlementProperty)
+            count?.let { put("count", it) }
+        }
+        val data = mobileDataOrNull(
+            path = "/wefeed-mobile-bff/vip/entitlement-consume",
+            queryParams = mapOf("host" to currentMobileHostParam()),
+            method = "POST",
+            jsonBody = payload
+        ) ?: return null
+        val success = data.optBoolean("success", false)
+        val remaining = if (data.has("remaining")) data.optInt("remaining") else null
+        return success to remaining
+    }
+
+    private suspend fun fetchMobileResourceStreams(
+        subjectId: String,
+        detailPath: String,
+        se: Int,
+        ep: Int,
+        resolution: Int
+    ): Pair<List<StreamOption>, List<CaptionTrack>>? {
+        if (subjectId.isBlank()) return null
+        val query = LinkedHashMap<String, String>().apply {
+            put("host", currentMobileHostParam())
+            put("subjectId", subjectId)
+            put("page", "1")
+            put("perPage", "20")
+            put("all", "1")
+            put("startPosition", "1")
+            put("endPosition", "1")
+            put("pagerMode", "2")
+            put("resolution", resolution.toString())
+            if (se > 0 || ep > 0) {
+                val epNum = ep.coerceAtLeast(1)
+                put("se", se.coerceAtLeast(0).toString())
+                put("epFrom", epNum.toString())
+                put("epTo", epNum.toString())
+            }
+            put("isVip", "true")
+        }
+        return runCatching {
+            val (body, _) = mobileRequest(
+                path = "/wefeed-mobile-bff/subject-api/resource/v2",
+                queryParams = query
+            )
+            val (raw, caps) = CinePulseJsonParser.parseStreams(body)
+            attachPlaybackHeaders(raw, subjectId, detailPath) to caps
+        }.getOrNull()
+    }
+
+    /**
+     * Lists direct download/stream resources from signed mobile resource/v2.
+     * Locked HD rows are omitted by the upstream as empty links for guest tokens.
+     */
+    suspend fun getMobileResourceStreams(
+        subjectId: String,
+        detailPath: String = "movie",
+        se: Int = 0,
+        ep: Int = 0,
+        resolution: Int = 480
+    ): Pair<List<StreamOption>, List<CaptionTrack>> {
+        val cleanPath = detailPath.trim().trimStart('/').ifBlank { "movie" }
+        return fetchMobileResourceStreams(subjectId, cleanPath, se, ep, resolution)
+            ?: (emptyList<StreamOption>() to emptyList())
+    }
+
+    /**
+     * Resolves mobile resources through VIP check-access. If HD is not permitted it falls back
+     * to the free 480p tier. Set consumeOnSuccess only when the caller actually downloads a file.
+     */
+    suspend fun getVipGatedDownloadStreams(
+        subjectId: String,
+        detailPath: String = "movie",
+        se: Int = 0,
+        ep: Int = 0,
+        preferredResolution: Int = 1080,
+        consumeOnSuccess: Boolean = false
+    ): Pair<List<StreamOption>, List<CaptionTrack>> {
+        val cleanPath = detailPath.trim().trimStart('/').ifBlank { "movie" }
+        val seArg = se.takeIf { it > 0 }
+        val epArg = ep.takeIf { it > 0 }
+        val canUsePreferred = checkVipAccess(
+            subjectId = subjectId,
+            entitlementKey = "subject_download",
+            entitlementProperty = "free_download_count",
+            se = seArg,
+            ep = epArg,
+            resolution = preferredResolution
+        ) == true
+        val resolution = if (canUsePreferred || preferredResolution <= 480) {
+            preferredResolution
+        } else {
+            480
+        }
+        val result = fetchMobileResourceStreams(subjectId, cleanPath, se, ep, resolution)
+            ?: return emptyList<StreamOption>() to emptyList()
+        if (consumeOnSuccess && result.first.isNotEmpty()) {
+            consumeVipEntitlement(subjectId = subjectId, count = 1)
+        }
+        return result
     }
 
     private suspend fun mbRequest(
@@ -744,6 +1211,17 @@ class MovieBoxDirectClient {
             put("perPage", 50)
             put("subjectType", 0)
         }
+        val response = runCatching {
+            mobileRequest(
+                path = "/wefeed-mobile-bff/subject-api/search/v2",
+                method = "POST",
+                jsonBody = payload
+            )
+        }.getOrNull()
+        if (response != null) {
+            return CinePulseJsonParser.parseMediaList(response.first, safeMode, "moviebox")
+        }
+        // Legacy H5 fallback while old hosts remain available
         val (body, _) = mbRequest(
             path = "/wefeed-h5api-bff/subject/search",
             method = "POST",
@@ -1085,6 +1563,23 @@ class MovieBoxDirectClient {
         lang: String,
         hostIndex: Int
     ): Boolean = withContext(Dispatchers.IO) {
+        // 1) Signed mobile play-info/v2 probe (works where legacy /play is blocked)
+        val mobileOk = runCatching {
+            val response = mobileRequest(
+                path = "/wefeed-mobile-bff/subject-api/play-info/v2",
+                queryParams = mapOf(
+                    "subjectId" to subjectId,
+                    "se" to se.toString(),
+                    "ep" to ep.toString(),
+                    "isVip" to "true"
+                )
+            )
+            val data = JSONObject(response.first).optJSONObject("data")
+            (data?.optJSONArray("streams")?.length() ?: 0) > 0
+        }.getOrDefault(false)
+        if (mobileOk) return@withContext true
+        // 2) Legacy /subject/download probe (real IP first, rotating BD IP on LIMIT_EXCEED)
+
         val host = PRIMARY_HOSTS.getOrElse(hostIndex) { PRIMARY_HOSTS[0] }
         val hostReferer = "$host/movies/$cleanPath?id=$subjectId"
         val endpoints = if (playV2Required) {
@@ -1500,7 +1995,56 @@ class MovieBoxDirectClient {
     suspend fun getDetails(item: MediaItem, lang: String = "en", safeMode: Boolean = true): MediaDetail = supervisorScope {
         val cleanPath = item.detailPath.trim().trimStart('/').ifBlank { "movie" }
         val detailDeferred = async {
-            runCatching {
+            val mobileDetail = if (item.id.isNotBlank()) {
+                runCatching {
+                    coroutineScope {
+                        val detailDef = async {
+                            runCatching {
+                                mobileRequest(
+                                    path = "/wefeed-mobile-bff/subject-api/get",
+                                    queryParams = mapOf("subjectId" to item.id)
+                                ).first
+                            }.getOrNull()
+                        }
+                        val seasonDef = async {
+                            runCatching {
+                                mobileRequest(
+                                    path = "/wefeed-mobile-bff/subject-api/season-info/v2",
+                                    queryParams = mapOf(
+                                        "subjectId" to item.id,
+                                        "isVip" to "true"
+                                    )
+                                ).first
+                            }.getOrNull()
+                        }
+                        detailDef.await() to seasonDef.await()
+                    }
+                }.getOrNull()
+            } else {
+                null
+            }
+            if (mobileDetail != null) {
+                val (detailBody, seasonBody) = mobileDetail
+                if (detailBody != null) {
+                    val parsed = CinePulseJsonParser.parseMediaDetail(detailBody, item)
+                    val mobileSeasons = seasonBody?.let { body ->
+                        runCatching { CinePulseJsonParser.parseMediaDetail(body, item).seasons }.getOrDefault(emptyList())
+                    }.orEmpty()
+                    if (mobileSeasons.isNotEmpty()) {
+                        parsed.copy(
+                            seasons = mobileSeasons,
+                            seasonCount = maxOf(parsed.seasonCount, mobileSeasons.size)
+                        )
+                    } else {
+                        parsed
+                    }
+                } else {
+                    null
+                }
+            } else {
+                null
+            } ?: runCatching {
+                // Legacy H5 fallback while old hosts remain available
                 val (body, _) = mbRequest(
                     path = "/wefeed-h5api-bff/detail",
                     queryParams = mapOf(
@@ -1778,6 +2322,7 @@ class MovieBoxDirectClient {
 
         // Verified live: /wefeed-h5api-bff/subject/play now requires header `x-fetc-url: h5sec` + exact raw
         // Latin-1 byte 0xA0 (NOT trimmed, NOT 0x20, NOT UTF-8 0xC2 0xA0) to return 1080p + DASH streams.
+        // Query /subject/play (skipped automatically once PLAY_V2_REQUIRED is detected) in parallel
         val playDeferred = if (!playV2Required) {
             async {
                 runCatching {
@@ -1797,6 +2342,37 @@ class MovieBoxDirectClient {
             }
         } else null
 
+        // Signed mobile play-info/v2 returns adaptive DASH/HLS manifests (HD where available).
+        val mobilePlayDeferred = async {
+            runCatching {
+                val (body, _) = mobileRequest(
+                    path = "/wefeed-mobile-bff/subject-api/play-info/v2",
+                    queryParams = mapOf(
+                        "subjectId" to subjectId,
+                        "se" to se.toString(),
+                        "ep" to ep.toString(),
+                        "isVip" to "true"
+                    )
+                )
+                val (raw, caps) = CinePulseJsonParser.parseStreams(body)
+                attachPlaybackHeaders(raw, subjectId, cleanPath) to caps
+            }.getOrNull()
+        }
+
+        // Signed mobile resource/v2 direct MP4 fallback (free 480p tier; VIP HD when entitlement allows).
+        val mobileResourceDeferred = async {
+            runCatching {
+                fetchMobileResourceStreams(
+                    subjectId = subjectId,
+                    detailPath = cleanPath,
+                    se = se,
+                    ep = ep,
+                    resolution = 480
+                )
+            }.getOrNull()
+        }
+
+        // Direct MP4 download fallback (legacy H5 endpoint still returns some unlocked files).
         val downloadDeferred = async {
             runCatching {
                 val (body, _) = mbRequest(
@@ -1870,6 +2446,25 @@ class MovieBoxDirectClient {
                 allCaptions.addAll(playRetryNoSignType.second)
             }
         }
+        // Signed mobile play-info/v2 fallback (adaptive DASH/HLS manifests when H5 path is limited).
+        val mobilePlayRes = if (allStreams.isNotEmpty()) {
+            withTimeoutOrNull(600L) { mobilePlayDeferred.await() }
+        } else {
+            mobilePlayDeferred.await()
+        }
+        if (mobilePlayRes != null) {
+            allStreams.addAll(mobilePlayRes.first)
+            allCaptions.addAll(mobilePlayRes.second)
+        }
+        val resourceRes = if (allStreams.isNotEmpty()) {
+            withTimeoutOrNull(260L) { mobileResourceDeferred.await() }
+        } else {
+            mobileResourceDeferred.await()
+        }
+        if (resourceRes != null) {
+            allStreams.addAll(resourceRes.first)
+            allCaptions.addAll(resourceRes.second)
+        }
 
         val bestPlayHeight = allStreams.maxOfOrNull { opt ->
             Regex("(\\d{3,4})").find(opt.quality)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
@@ -1936,17 +2531,33 @@ class MovieBoxDirectClient {
 
     suspend fun getCaptions(subjectId: String, streamId: String, detailPath: String = "movie"): List<CaptionTrack> {
         val cleanPath = detailPath.trim().trimStart('/').ifBlank { "movie" }
-        val (body, _) = mbRequest(
-            path = "/wefeed-h5api-bff/subject/caption",
-            queryParams = mapOf(
-                "format" to "MP4",
-                "id" to streamId,
-                "subjectId" to subjectId,
-                "detailPath" to cleanPath
-            ),
-            referer = buildDetailReferer(subjectId, cleanPath)
-        )
-        return CinePulseJsonParser.parseCaptions(body)
+        val mobileCaptions = runCatching {
+            val (body, _) = mobileRequest(
+                path = "/wefeed-mobile-bff/subject-api/get-stream-captions",
+                queryParams = mapOf(
+                    "host" to "api6.aoneroom.com",
+                    "subjectId" to subjectId,
+                    "streamId" to streamId
+                )
+            )
+            CinePulseJsonParser.parseCaptions(body)
+        }.getOrDefault(emptyList())
+        if (mobileCaptions.isNotEmpty()) return mobileCaptions
+
+        // Legacy H5 caption fallback while old hosts remain available
+        return runCatching {
+            val (body, _) = mbRequest(
+                path = "/wefeed-h5api-bff/subject/caption",
+                queryParams = mapOf(
+                    "format" to "MP4",
+                    "id" to streamId,
+                    "subjectId" to subjectId,
+                    "detailPath" to cleanPath
+                ),
+                referer = buildDetailReferer(subjectId, cleanPath)
+            )
+            CinePulseJsonParser.parseCaptions(body)
+        }.getOrDefault(emptyList())
     }
 
     suspend fun getRelated(subjectId: String, safeMode: Boolean = true): List<MediaItem> = supervisorScope {

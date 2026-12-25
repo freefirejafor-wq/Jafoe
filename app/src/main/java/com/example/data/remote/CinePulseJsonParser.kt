@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import android.util.Base64
 import com.example.data.model.ApiStatusInfo
 import com.example.data.model.CaptionTrack
 import com.example.data.model.CastMember
@@ -57,6 +58,18 @@ object CinePulseJsonParser {
         }
     }
 
+    private fun normalizeDetailPath(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            val afterDetail = trimmed.substringAfter("/detail/", "")
+            if (afterDetail.isNotBlank()) return afterDetail.substringBefore('?').substringBefore('#').trim('/')
+            val afterMovies = trimmed.substringAfter("/movies/", "")
+            if (afterMovies.isNotBlank()) return afterMovies.substringBefore('?').substringBefore('#').trim('/')
+        }
+        return trimmed
+    }
+
     private fun JSONObject.extractImageUrl(vararg keys: String): String {
         for (key in keys) {
             val raw = opt(key)
@@ -105,7 +118,7 @@ object CinePulseJsonParser {
             "backdrop", "backdropUrl", "banner", "bannerUrl", "horizontalCover", "still", "cover", "image"
         ).ifBlank { poster }
 
-        val detailPath = obj.firstNonBlank("detailPath", "url", "link", "slug", "href")
+        val detailPath = normalizeDetailPath(rawDetailPath.ifBlank { obj.firstNonBlank("detailUrl") })
         val rawSource = obj.firstNonBlank("source", "provider", "site")
         val lowerPath = detailPath.lowercase()
         val looksLikeMlbdPath = lowerPath.contains("movielinkbd") ||
@@ -221,8 +234,9 @@ object CinePulseJsonParser {
 
         val rankVal = obj.optInt("rank", obj.optInt("ranking", -1)).takeIf { it > 0 }
         val updateObj = obj.optJSONObject("updateInfo")
-        val maxSeasonHint = updateObj?.optInt("maxSe", 0)?.coerceAtLeast(0)
-            ?: obj.optInt("maxSe", 0).coerceAtLeast(0)
+        val maxSeasonHint = updateObj?.optInt("maxSe", 0)?.takeIf { it > 0 }
+            ?: obj.optInt("maxSe", 0).takeIf { it > 0 }
+            ?: obj.optInt("seNum", 0).coerceAtLeast(0)
         val maxEpisodeHint = updateObj?.optInt("maxEp", 0)?.coerceAtLeast(0)
             ?: obj.optInt("maxEp", 0).coerceAtLeast(0)
         val hasResource = when {
@@ -263,6 +277,11 @@ object CinePulseJsonParser {
         fun collectFromArray(arr: JSONArray, sourceHint: String) {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
+                val nestedSubjects = obj.optJSONArray("subjects")
+                if (nestedSubjects != null && nestedSubjects.length() > 0) {
+                    collectFromArray(nestedSubjects, sourceHint)
+                    continue
+                }
                 val nested = obj.optJSONObject("subject") ?: obj.optJSONObject("item") ?: obj
                 val item = parseMediaItem(nested, sourceHint) ?: continue
                 if (safeMode && (!isSafeText(item.title) || !isSafeText(item.detailPath) || !isSafeText(item.genres.joinToString(" ")))) {
@@ -1194,9 +1213,15 @@ object CinePulseJsonParser {
             .ifBlank { data.firstNonBlank("description", "overview", "synopsis") }
             .ifBlank { fallbackItem.description }
 
-        val durationSeconds = subject.optInt("duration", 0)
+        val rawDuration = subject.firstNonBlank("duration")
+        val durationSeconds = subject.optInt("durationSeconds", 0).takeIf { it > 0 }
+            ?: subject.optInt("duration", 0)
         val durationText = subject.firstNonBlank("durationText", "runtime").ifBlank {
-            if (durationSeconds > 60) "${durationSeconds / 60} min" else ""
+            when {
+                rawDuration.isNotBlank() && !rawDuration.all(Char::isDigit) -> rawDuration
+                durationSeconds > 60 -> "${durationSeconds / 60} min"
+                else -> ""
+            }
         }
 
         // Parse seasons & episodes
@@ -1386,8 +1411,10 @@ object CinePulseJsonParser {
         val seenCastKeys = HashSet<String>()
         val castArr = data.optJSONArray("stars")
             ?: data.optJSONArray("cast")
+            ?: data.optJSONArray("staffList")
             ?: subject.optJSONArray("stars")
             ?: subject.optJSONArray("cast")
+            ?: subject.optJSONArray("staffList")
         if (castArr != null) {
             for (i in 0 until castArr.length()) {
                 val cObj = castArr.optJSONObject(i) ?: continue
@@ -1527,18 +1554,36 @@ object CinePulseJsonParser {
                 )
             )
         }
-        val embeddedCaptions = parseCaptionsFromObject(data)
+        val detectorCaptions = mutableListOf<CaptionTrack>()
+        fun collectDetectorCaptions(detector: JSONObject) {
+            detector.optJSONArray("extCaptions")?.let { detectorCaptions.addAll(parseCaptionArray(it)) }
+            val resolutionList = detector.optJSONArray("resolutionList")
+            if (resolutionList != null) {
+                for (ri in 0 until resolutionList.length()) {
+                    resolutionList.optJSONObject(ri)?.optJSONArray("extCaptions")?.let {
+                        detectorCaptions.addAll(parseCaptionArray(it))
+                    }
+                }
+            }
+        }
+        data.optJSONArray("resourceDetectors")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let(::collectDetectorCaptions)
+        }
+        val embeddedCaptions = (parseCaptionsFromObject(data) + detectorCaptions).distinctBy { it.url }
 
         val uploaderObj = data.optJSONObject("uploader")
             ?: resourceObj?.optJSONObject("uploader")
             ?: data.optJSONObject("pubParam")
             ?: subject.optJSONObject("uploader")
+        val detectorObj = data.optJSONArray("resourceDetectors")?.optJSONObject(0)
+            ?: subject.optJSONArray("resourceDetectors")?.optJSONObject(0)
         val rawUploader = resourceObj?.firstNonBlank("uploadBy", "uploaderName", "uploader", "author", "nickname")
             ?.ifBlank { null }
             ?: uploaderObj?.firstNonBlank("nickname", "nickName", "name", "username", "uploadBy")
                 ?.ifBlank { null }
             ?: subject.firstNonBlank("uploadBy", "uploaderName", "uploader")
                 .ifBlank { data.firstNonBlank("uploadBy", "uploaderName", "uploader") }
+                .ifBlank { detectorObj?.firstNonBlank("uploadBy", "uploaderName", "uploader").orEmpty() }
         val uploadedBy = com.example.data.model.BrandSanitizer.cleanText(rawUploader)
 
         val rawResourceTitle = resourceObj?.firstNonBlank("title", "name", "resourceTitle", "postTitle", "fileName")
@@ -1654,12 +1699,105 @@ object CinePulseJsonParser {
         return parseStreamsFromObject(data, workerBaseUrl) to parseCaptionsFromObject(data)
     }
 
+    private val trapStreamHashes = listOf(
+        "1c7de0bd3393702d9191801f15f88f8d",
+        "9a0461bc39da389663bf3dbb17091d3f",
+        "b164fbfb4347792950bdfbfb563d39d9"
+    )
+
+    private fun isMovieBoxCdnUrl(url: String): Boolean =
+        url.contains("hakunaymatata.com", ignoreCase = true) ||
+            url.contains("aoneroom.com", ignoreCase = true)
+
+    private fun isTrapStreamUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("macdn.aoneroom.com/other/") ||
+            lower.contains("/notice.mp4") ||
+            trapStreamHashes.any { lower.contains(it) }
+    }
+
+    private fun valueAfter(source: String, key: String, delimiter: Char): String? {
+        val at = source.indexOf(key)
+        if (at < 0) return null
+        val start = at + key.length
+        val end = source.indexOf(delimiter, start)
+        return if (end < 0) source.substring(start) else source.substring(start, end)
+    }
+
+    private fun sanitizeCookieHeader(raw: String): String =
+        raw.replace("\r", ";")
+            .replace("\n", ";")
+            .split(';')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .joinToString("; ")
+
+    private fun decodeBase64UrlSafe(encoded: String): ByteArray {
+        val core = encoded.trim().trim('"').trimEnd('=')
+        val padded = core + "=".repeat((4 - core.length % 4) % 4)
+        return runCatching {
+            Base64.decode(padded, Base64.URL_SAFE or Base64.NO_WRAP)
+        }.getOrElse {
+            Base64.decode(padded.replace('-', '+').replace('_', '/'), Base64.DEFAULT or Base64.NO_WRAP)
+        }
+    }
+
+    private fun decodeCloudFrontPolicy(encoded: String): ByteArray {
+        val normalized = encoded.trim().trim('"')
+            .replace('-', '+')
+            .replace('_', '=')
+            .replace('~', '/')
+            .trimEnd('=')
+        val padded = normalized + "=".repeat((4 - normalized.length % 4) % 4)
+        return Base64.decode(padded, Base64.DEFAULT or Base64.NO_WRAP)
+    }
+
+    private fun resolveSignedManifestUrl(rawUrl: String, rawCookie: String): String {
+        if (rawCookie.isBlank()) return rawUrl
+        val cookie = sanitizeCookieHeader(rawCookie)
+
+        val policy = valueAfter(cookie, "CloudFront-Policy=", ';')
+        if (!policy.isNullOrBlank()) {
+            val resolved = runCatching {
+                val json = String(decodeCloudFrontPolicy(policy), Charsets.UTF_8)
+                val resource = JSONObject(json).optJSONArray("Statement")
+                    ?.optJSONObject(0)
+                    ?.optString("Resource")
+                    .orEmpty()
+                if (resource.startsWith("https://") && resource.endsWith("/*")) {
+                    resource.dropLast(2) + "/index.mpd"
+                } else {
+                    null
+                }
+            }.getOrNull()
+            if (!resolved.isNullOrBlank()) return resolved
+        }
+
+        val edgeValue = valueAfter(cookie, "Edge-Cache-Cookie=", ';')
+        if (!edgeValue.isNullOrBlank()) {
+            val encodedPrefix = valueAfter(edgeValue, "urlprefix=", ':')
+            if (!encodedPrefix.isNullOrBlank()) {
+                val resolved = runCatching {
+                    val prefix = String(decodeBase64UrlSafe(encodedPrefix), Charsets.UTF_8)
+                    if (prefix.startsWith("https://")) {
+                        val directory = if (prefix.endsWith("/")) prefix else "$prefix/"
+                        directory + "index.mpd"
+                    } else {
+                        null
+                    }
+                }.getOrNull()
+                if (!resolved.isNullOrBlank()) return resolved
+            }
+        }
+        return rawUrl
+    }
+
     private fun parseStreamsFromObject(
         data: JSONObject,
         workerBaseUrl: String = ""
     ): List<StreamOption> {
         val out = mutableListOf<StreamOption>()
-        val seenUrls = mutableSetOf<String>()
+        val seenKeys = mutableSetOf<String>()
 
         fun normalizeUrl(raw: String): String {
             val trimmed = raw.trim()
@@ -1706,10 +1844,11 @@ object CinePulseJsonParser {
             val objRef = obj.firstNonBlank("referer", "Referer")
             if (objRef.startsWith("http")) map["Referer"] = objRef
             val signCookie = obj.firstNonBlank("signCookie")
-            val signHeaderKey = obj.firstNonBlank("signHeaderKey")
             if (signCookie.isNotBlank()) {
-                val headerName = signHeaderKey.ifBlank { "X-MB-Token" }
-                map[headerName] = signCookie
+                val cleaned = sanitizeCookieHeader(signCookie)
+                if (cleaned.isNotBlank()) {
+                    map["Cookie"] = cleaned
+                }
             }
             val hObj = obj.optJSONObject("headers") ?: data.optJSONObject("headers")
             if (hObj != null) {
@@ -1733,8 +1872,21 @@ object CinePulseJsonParser {
             size: String,
             headers: Map<String, String>
         ) {
-            val url = normalizeUrl(rawUrl)
-            if (url.isBlank() || !seenUrls.add(url)) return
+            if (rawUrl.isBlank()) return
+            val cookieHeader = headers["Cookie"].orEmpty()
+            val shouldResolveManifest = !format.equals("HLS", ignoreCase = true) &&
+                (format.equals("DASH", ignoreCase = true) ||
+                    format.isBlank() ||
+                    rawUrl.contains(".mpd", ignoreCase = true) ||
+                    cookieHeader.contains("Edge-Cache-Cookie=") ||
+                    cookieHeader.contains("CloudFront-Policy="))
+            val target = if (shouldResolveManifest) {
+                resolveSignedManifestUrl(rawUrl, cookieHeader)
+            } else {
+                rawUrl
+            }
+            val url = normalizeUrl(target)
+            if (url.isBlank() || isTrapStreamUrl(url)) return
             val resolvedFormat = format.ifBlank {
                 when {
                     url.contains(".m3u8", ignoreCase = true) -> "HLS"
@@ -1742,11 +1894,25 @@ object CinePulseJsonParser {
                     else -> "MP4"
                 }
             }
+            val finalFormat = if (url.contains(".mpd", ignoreCase = true) &&
+                (format.isBlank() || format.equals("DASH", ignoreCase = true))
+            ) "DASH" else resolvedFormat
             val cleanQuality = normalizeQualityString(quality).ifBlank { "HD" }
+            val dedupeKey = "$url|$cleanQuality|$audio|$finalFormat"
+            if (!seenKeys.add(dedupeKey)) return
+            val finalHeaders = if (headers["Referer"].isNullOrBlank() &&
+                (headers.containsKey("Cookie") || isMovieBoxCdnUrl(url))
+            ) {
+                LinkedHashMap(headers).apply {
+                    put("Referer", MovieBoxDirectClient.SIGNED_STREAM_REFERER)
+                }
+            } else {
+                headers
+            }
             val cleanLabel = com.example.data.model.BrandSanitizer.cleanStreamLabel(
                 raw = label,
                 quality = cleanQuality,
-                format = resolvedFormat
+                format = finalFormat
             )
             out.add(
                 StreamOption(
@@ -1754,10 +1920,10 @@ object CinePulseJsonParser {
                     label = cleanLabel,
                     quality = cleanQuality,
                     url = url,
-                    format = resolvedFormat,
+                    format = finalFormat,
                     audioLanguage = audio,
                     sizeText = formatReadableSize(size),
-                    headers = headers
+                    headers = finalHeaders
                 )
             )
         }
@@ -1765,11 +1931,16 @@ object CinePulseJsonParser {
         fun parseArray(arr: JSONArray, sourceTag: String = "", defaultFormat: String = "") {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                if (obj.optBoolean("vipLocked", false) && obj.firstNonBlank("url", "streamUrl", "playUrl").isBlank()) {
+                if (obj.optBoolean("vipLocked", false) &&
+                    obj.firstNonBlank("url", "streamUrl", "playUrl", "downloadUrl", "resourceLink").isBlank()
+                ) {
                     continue
                 }
                 val rawQuality = obj.firstNonBlank("resolutions", "resolution", "quality", "label", "name")
-                val quality = normalizeQualityString(rawQuality)
+                val qualityParts = rawQuality.split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .ifEmpty { listOf("") }
                 val audio = obj.firstNonBlank("audio", "language", "lanName", "dub")
                 val format = obj.firstNonBlank("format", "type").ifBlank { defaultFormat }
                 val codecRaw = obj.firstNonBlank("codecName", "codec").lowercase()
@@ -1778,54 +1949,59 @@ object CinePulseJsonParser {
                     "av1" in codecRaw || "av01" in codecRaw -> "AV1"
                     else -> ""
                 }
-                val adaptiveTag = when {
-                    format.equals("DASH", ignoreCase = true) -> "Adaptive DASH"
-                    format.equals("HLS", ignoreCase = true) -> "Adaptive HLS"
-                    quality.startsWith("4K", ignoreCase = true) -> "Ultra HD"
-                    else -> ""
-                }
-                val baseLabel = listOf(quality, adaptiveTag, codecTag, audio, sourceTag)
-                    .filter { it.isNotBlank() }
-                    .distinct()
-                    .joinToString(" • ")
                 val streamId = obj.firstNonBlank("id", "streamId")
                 val size = obj.firstNonBlank("size", "fileSize")
                 val headers = extractHeaders(obj)
-
                 val proxyUrl = obj.firstNonBlank("proxyUrl", "proxy", "streamProxy", "proxyStreamUrl", "workerUrl")
-                if (proxyUrl.isNotBlank()) {
-                    addStream(
-                        rawUrl = proxyUrl,
-                        quality = quality,
-                        label = listOf(quality.ifBlank { "HD" }, "Proxy").joinToString(" • "),
-                        id = streamId,
-                        format = format,
-                        audio = audio,
-                        size = size,
-                        headers = headers
-                    )
-                }
+                val url = obj.firstNonBlank(
+                    "url", "streamUrl", "playUrl", "file", "src", "hls", "mp4", "downloadUrl", "resourceLink"
+                )
+                if (url.isBlank() && proxyUrl.isBlank()) continue
 
-                val url = obj.firstNonBlank("url", "streamUrl", "playUrl", "file", "src", "hls", "mp4")
-                if (url.isNotBlank()) {
-                    addStream(
-                        rawUrl = url,
-                        quality = quality,
-                        label = baseLabel,
-                        id = streamId,
-                        format = format,
-                        audio = audio,
-                        size = size,
-                        headers = headers
-                    )
+                for (qualityPart in qualityParts) {
+                    val quality = normalizeQualityString(qualityPart)
+                    val adaptiveTag = when {
+                        format.equals("DASH", ignoreCase = true) -> "Adaptive DASH"
+                        format.equals("HLS", ignoreCase = true) -> "Adaptive HLS"
+                        quality.startsWith("4K", ignoreCase = true) -> "Ultra HD"
+                        else -> ""
+                    }
+                    val baseLabel = listOf(quality, adaptiveTag, codecTag, audio, sourceTag)
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString(" • ")
+                    if (proxyUrl.isNotBlank()) {
+                        addStream(
+                            rawUrl = proxyUrl,
+                            quality = quality,
+                            label = listOf(quality.ifBlank { "HD" }, "Proxy").joinToString(" • "),
+                            id = streamId,
+                            format = format,
+                            audio = audio,
+                            size = size,
+                            headers = headers
+                        )
+                    }
+                    if (url.isNotBlank()) {
+                        addStream(
+                            rawUrl = url,
+                            quality = quality,
+                            label = baseLabel,
+                            id = streamId,
+                            format = format,
+                            audio = audio,
+                            size = size,
+                            headers = headers
+                        )
+                    }
                 }
             }
         }
 
-        listOf("streams", "processedSources", "sources", "links", "downloads", "qualities", "urls", "files", "items").forEach { k ->
+        listOf("streams", "processedSources", "sources", "links", "downloads", "qualities", "urls", "files", "items", "list").forEach { k ->
             data.optJSONArray(k)?.let { parseArray(it) }
         }
-        // MovieBox Adaptive HEVC DASH & HLS servers (authenticated via signHeaderKey/X-MB-Token)
+        // MovieBox Adaptive HEVC DASH & HLS servers (signed via signCookie)
         data.optJSONArray("dash")?.let { parseArray(it, defaultFormat = "DASH") }
         data.optJSONArray("hls")?.let { parseArray(it, defaultFormat = "HLS") }
 
@@ -1883,14 +2059,9 @@ object CinePulseJsonParser {
         return parseCaptionsFromObject(data)
     }
 
-    private fun parseCaptionsFromObject(data: JSONObject): List<CaptionTrack> {
+    private fun parseCaptionArray(arr: JSONArray): List<CaptionTrack> {
         val out = mutableListOf<CaptionTrack>()
         val seen = mutableSetOf<String>()
-        val arr = data.optJSONArray("captions")
-            ?: data.optJSONArray("subtitles")
-            ?: data.optJSONArray("tracks")
-            ?: return emptyList()
-
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
             val url = obj.firstNonBlank("url", "src", "file", "subtitleUrl")
@@ -1907,6 +2078,15 @@ object CinePulseJsonParser {
             )
         }
         return out
+    }
+
+    private fun parseCaptionsFromObject(data: JSONObject): List<CaptionTrack> {
+        val arr = data.optJSONArray("extCaptions")
+            ?: data.optJSONArray("captions")
+            ?: data.optJSONArray("subtitles")
+            ?: data.optJSONArray("tracks")
+            ?: return emptyList()
+        return parseCaptionArray(arr)
     }
 
     fun parseComments(jsonString: String): List<CommentItem> = parseCommentsWithTotal(jsonString).first

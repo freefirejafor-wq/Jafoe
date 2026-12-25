@@ -84,13 +84,12 @@ fun TvNavRail(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             CineNovaBrandMark(size = 34.dp, cornerRadius = 10.dp)
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Top),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 items.forEach { item ->
