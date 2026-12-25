@@ -1949,7 +1949,7 @@ class CinePulseApiClient(
         val directDeferred = async {
             if (isMovieBoxItem && hasDirectId) {
                 val primary = runCatching {
-                    movieBoxDirect.getStreams(item.id, item.detailPath, effectiveSe, effectiveEp, lang)
+                    movieBoxDirect.getStreams(item.id, item.detailPath, effectiveSe, effectiveEp, lang, titleHint = item.title)
                 }.getOrNull()
                 if (primary != null && primary.first.isNotEmpty()) return@async primary
 
@@ -1957,7 +1957,7 @@ class CinePulseApiClient(
                     val altSe = if (effectiveSe == 0) 1 else 0
                     val altEp = if (effectiveEp == 0) 1 else 0
                     runCatching {
-                        movieBoxDirect.getStreams(item.id, item.detailPath, altSe, altEp, lang)
+                        movieBoxDirect.getStreams(item.id, item.detailPath, altSe, altEp, lang, titleHint = item.title)
                     }.getOrNull()
                 } else {
                     null

@@ -251,6 +251,19 @@ class MovieBoxDirectClient {
     @Volatile
     private var playV2Required: Boolean = false
 
+    @Volatile
+    private var h5SecHeaders: Map<String, String> = linkedMapOf(
+        "x-fetc-url" to "h5sec\u00A0",
+        "x-fetch-thief" to "everyday\u00A0"
+    )
+
+    private val h5SecRefreshMutex = Mutex()
+
+    @Volatile
+    private var lastH5SecRefreshMs: Long = 0L
+
+    private val detailPathCache = ConcurrentHashMap<String, String>()
+
     private fun randomBdIp(): String {
         // 100% verified Bangladesh ISP /24 subnets (Carnival, AmberIT, Link3, DhakaCom, BTCL, Teletalk, Race, XeonBD)
         val subnets = listOf(
@@ -1210,32 +1223,95 @@ class MovieBoxDirectClient {
         return CinePulseJsonParser.parseSuggestions(body, safeMode)
     }
 
-    suspend fun search(keyword: String, page: Int = 1, lang: String = "en", safeMode: Boolean = true): List<MediaItem> {
+    private fun cacheDetailPaths(items: List<MediaItem>) {
+        for (it in items) {
+            val dp = it.detailPath.trim().trimStart('/')
+            if (it.id.isNotBlank() && dp.isNotBlank() && !dp.equals("movie", ignoreCase = true)) {
+                detailPathCache[it.id] = dp
+            }
+        }
+    }
+
+    private suspend fun resolveDetailPath(subjectId: String, titleHint: String, lang: String = "en"): String {
+        if (subjectId.isBlank()) return ""
+        detailPathCache[subjectId]?.let { return it }
+        val q = cleanSearchTitle(titleHint).ifBlank { titleHint.trim() }
+        if (q.length < 2) return ""
+        return runCatching {
+            val payload = JSONObject().apply {
+                put("keyword", q)
+                put("page", 1)
+                put("perPage", 12)
+                put("subjectType", 0)
+            }
+            val (body, _) = mbRequest(
+                path = "/wefeed-h5api-bff/subject/search",
+                method = "POST",
+                jsonBody = payload,
+                lang = lang,
+                requireBearer = true
+            )
+            val items = CinePulseJsonParser.parseMediaList(body, safeMode = false, defaultSource = "moviebox")
+            cacheDetailPaths(items)
+            detailPathCache[subjectId].orEmpty()
+        }.getOrDefault("")
+    }
+
+    suspend fun search(keyword: String, page: Int = 1, lang: String = "en", safeMode: Boolean = true): List<MediaItem> = supervisorScope {
         val payload = JSONObject().apply {
             put("keyword", keyword)
             put("page", page)
             put("perPage", 50)
             put("subjectType", 0)
         }
-        val response = runCatching {
-            mobileRequest(
-                path = "/wefeed-mobile-bff/subject-api/search/v2",
-                method = "POST",
-                jsonBody = payload
-            )
-        }.getOrNull()
-        if (response != null) {
-            return CinePulseJsonParser.parseMediaList(response.first, safeMode, "moviebox")
+        val h5Deferred = async {
+            runCatching {
+                val (body, _) = mbRequest(
+                    path = "/wefeed-h5api-bff/subject/search",
+                    method = "POST",
+                    jsonBody = payload,
+                    lang = lang,
+                    requireBearer = true
+                )
+                CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox").also(::cacheDetailPaths)
+            }.getOrNull()
         }
-        // Legacy H5 fallback while old hosts remain available
-        val (body, _) = mbRequest(
-            path = "/wefeed-h5api-bff/subject/search",
-            method = "POST",
-            jsonBody = payload,
-            lang = lang,
-            requireBearer = true
-        )
-        return CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox")
+        val mobileDeferred = async {
+            runCatching {
+                val (body, _) = mobileRequest(
+                    path = "/wefeed-mobile-bff/subject-api/search/v2",
+                    method = "POST",
+                    jsonBody = payload
+                )
+                CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox")
+            }.getOrNull()
+        }
+
+        // H5 search includes real detailPath needed by /subject/play for full non-preview 1080p streams.
+        val h5Items = withTimeoutOrNull(2_400L) { h5Deferred.await() }.orEmpty()
+        if (h5Items.isNotEmpty()) {
+            val mobileItems = withTimeoutOrNull(450L) { mobileDeferred.await() }.orEmpty()
+            if (mobileItems.isEmpty()) return@supervisorScope h5Items
+            val byId = LinkedHashMap<String, MediaItem>(h5Items.size + mobileItems.size)
+            for (it in h5Items) byId[it.id] = it
+            for (it in mobileItems) {
+                if (!byId.containsKey(it.id)) {
+                    val cachedDp = detailPathCache[it.id].orEmpty()
+                    byId[it.id] = if (it.detailPath.isBlank() && cachedDp.isNotBlank()) it.copy(detailPath = cachedDp) else it
+                }
+            }
+            return@supervisorScope byId.values.toList()
+        }
+
+        val mobileItems = mobileDeferred.await().orEmpty()
+        if (mobileItems.isNotEmpty()) {
+            withTimeoutOrNull(700L) { h5Deferred.await() }
+            return@supervisorScope mobileItems.map { it ->
+                val cachedDp = detailPathCache[it.id].orEmpty()
+                if (it.detailPath.isBlank() && cachedDp.isNotBlank()) it.copy(detailPath = cachedDp) else it
+            }
+        }
+        h5Deferred.await().orEmpty()
     }
 
     suspend fun suggest(keyword: String, lang: String = "en", safeMode: Boolean = true): List<String> {
@@ -1995,7 +2071,17 @@ class MovieBoxDirectClient {
     }
 
     suspend fun getDetails(item: MediaItem, lang: String = "en", safeMode: Boolean = true): MediaDetail = supervisorScope {
-        val cleanPath = item.detailPath.trim().trimStart('/').ifBlank { "movie" }
+        val rawPath = item.detailPath.trim().trimStart('/')
+        if (item.id.isNotBlank() && rawPath.isNotBlank() && !rawPath.equals("movie", ignoreCase = true)) {
+            detailPathCache[item.id] = rawPath
+        }
+        val resolvedDetailPathDeferred = if (item.id.isNotBlank() && (rawPath.isBlank() || rawPath.equals("movie", ignoreCase = true))) {
+            async { resolveDetailPath(item.id, item.title, lang) }
+        } else {
+            null
+        }
+        val cleanPath = detailPathCache[item.id]?.takeIf { it.isNotBlank() }
+            ?: rawPath.ifBlank { "movie" }
         val detailDeferred = async {
             val mobileDetail = if (item.id.isNotBlank()) {
                 withTimeoutOrNull(3_200L) {
@@ -2130,7 +2216,18 @@ class MovieBoxDirectClient {
             if (fastRel.isEmpty()) relatedDeferred.cancel()
             fastRel
         }
+        val resolvedPath = resolvedDetailPathDeferred?.let {
+            withTimeoutOrNull(1_400L) { it.await() }.orEmpty()
+        }.orEmpty().ifBlank { detailPathCache[item.id].orEmpty() }
+        val finalItem = if (resolvedPath.isNotBlank() &&
+            (withSeasons.item.detailPath.isBlank() || withSeasons.item.detailPath.equals("movie", ignoreCase = true))
+        ) {
+            withSeasons.item.copy(detailPath = resolvedPath)
+        } else {
+            withSeasons.item
+        }
         withSeasons.copy(
+            item = finalItem,
             dubs = finalDubs,
             related = finalRelated,
             comments = commentsList,
@@ -2138,10 +2235,109 @@ class MovieBoxDirectClient {
         )
     }
 
+    private fun decodeJsEscapes(raw: String): String {
+        val unescapedUnicode = Regex("""\\u([0-9a-fA-F]{4})""").replace(raw) { m ->
+            m.groupValues[1].toInt(16).toChar().toString()
+        }
+        return Regex("""\\x([0-9a-fA-F]{2})""").replace(unescapedUnicode) { m ->
+            m.groupValues[1].toInt(16).toChar().toString()
+        }
+    }
+
+    private fun containsOnlyTrapStreams(parsed: JSONObject): Boolean {
+        val d = parsed.optJSONObject("data") ?: parsed
+        val keys = listOf("streams", "downloads", "dash", "hls", "processedSources", "sources", "links", "urls", "files", "items")
+        var anyEntry = false
+        for (key in keys) {
+            val arr = d.optJSONArray(key) ?: continue
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val url = obj.optString("url")
+                    .ifBlank { obj.optString("streamUrl") }
+                    .ifBlank { obj.optString("playUrl") }
+                    .ifBlank { obj.optString("downloadUrl") }
+                    .ifBlank { obj.optString("resourceLink") }
+                    .trim()
+                if (url.isBlank()) continue
+                anyEntry = true
+                val label = obj.optString("label").ifBlank { obj.optString("name") }
+                if (!CinePulseJsonParser.isTrapStreamUrl(url, label)) return false
+            }
+        }
+        return anyEntry
+    }
+
     /**
-     * Fetches `/wefeed-h5api-bff/subject/play` over raw HTTP/1.1 TLS so we can emit the exact
-     * non-ASCII Latin-1 byte `0xA0` in `x-fetc-url: h5sec\xA0`. OkHttp encodes non-ASCII header
-     * values as UTF-8 (`0xC2 0xA0`), which MovieBox rejects with HTTP 403 `invalid request`.
+     * Auto-syncs MovieBox web client's custom `x-fetc*` / `x-*...\u00A0` headers from the live
+     * Nuxt entry bundle whenever an H5 mirror returns a decoy/trap stream or HTTP 403.
+     */
+    private suspend fun refreshH5SecHeadersFromWeb(force: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastH5SecRefreshMs < 300_000L) return@withContext false
+        h5SecRefreshMutex.withLock {
+            val lockedNow = System.currentTimeMillis()
+            if (!force && lockedNow - lastH5SecRefreshMs < 300_000L) return@withLock false
+            lastH5SecRefreshMs = lockedNow
+            val candidatePages = listOf("https://moviebox01.com/", "https://movieboxhd.net/")
+            for (pageUrl in candidatePages) {
+                try {
+                    val pageReq = Request.Builder()
+                        .url(pageUrl)
+                        .header("User-Agent", CHROME_USER_AGENT)
+                        .header("Accept", "text/html,*/*")
+                        .get()
+                        .build()
+                    val html = httpClient.newCall(pageReq).execute().use { res ->
+                        if (res.isSuccessful) res.body?.string().orEmpty() else ""
+                    }
+                    if (html.isBlank()) continue
+                    val scriptUrl = Regex("""src="(https://[^"]+/_nuxt/[^"]+\.js)"""")
+                        .find(html)?.groupValues?.getOrNull(1)
+                        .orEmpty()
+                    if (scriptUrl.isBlank()) continue
+                    val jsReq = Request.Builder()
+                        .url(scriptUrl)
+                        .header("User-Agent", CHROME_USER_AGENT)
+                        .header("Accept", "*/*")
+                        .get()
+                        .build()
+                    val js = httpClient.newCall(jsReq).execute().use { res ->
+                        if (res.isSuccessful) res.body?.string().orEmpty() else ""
+                    }
+                    if (js.isBlank()) continue
+
+                    val extracted = LinkedHashMap<String, String>()
+                    val fetcRegex = Regex(""""(x-fetc[a-z0-9_-]*)"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"""", RegexOption.IGNORE_CASE)
+                    val nbspHeaderRegex = Regex(""""(x-[a-z0-9_-]+)"\s*:\s*"([^"\\]*(?:\\u00a0|\\xa0|\u00A0))"""", RegexOption.IGNORE_CASE)
+                    for (m in fetcRegex.findAll(js)) {
+                        val k = m.groupValues[1].trim()
+                        val v = decodeJsEscapes(m.groupValues[2])
+                        if (k.isNotBlank() && v.isNotBlank()) extracted[k] = v
+                    }
+                    for (m in nbspHeaderRegex.findAll(js)) {
+                        val k = m.groupValues[1].trim()
+                        val v = decodeJsEscapes(m.groupValues[2])
+                        if (k.isNotBlank() && v.isNotBlank()) extracted[k] = v
+                    }
+                    if (extracted.isNotEmpty()) {
+                        val changed = extracted != h5SecHeaders
+                        h5SecHeaders = extracted
+                        Log.i(TAG, "Synced H5 sec headers from live web bundle: keys=${extracted.keys} changed=$changed")
+                        return@withLock changed
+                    }
+                } catch (e: Exception) {
+                    Log.d(TAG, "H5 sec header sync failed on $pageUrl: ${e.message}")
+                }
+            }
+            false
+        }
+    }
+
+    /**
+     * Fetches `/wefeed-h5api-bff/subject/play` or `/subject/download` over raw HTTP/1.1 TLS so we
+     * can emit exact non-ASCII Latin-1 `0xA0` bytes in MovieBox's custom headers
+     * (`x-fetc-url: h5sec\xA0`, `x-fetch-thief: everyday\xA0`, plus any newly synced headers).
+     * OkHttp encodes non-ASCII header values as UTF-8 (`0xC2 0xA0`), which MovieBox rejects.
      */
     private suspend fun fetchPlayWithH5Sec(
         subjectId: String,
@@ -2152,7 +2348,9 @@ class MovieBoxDirectClient {
         includeStreamSignType: Boolean,
         forceBdGeo: Boolean,
         acceptPayload: (JSONObject) -> Boolean,
-        isFullLengthPayload: (JSONObject) -> Boolean = acceptPayload
+        isFullLengthPayload: (JSONObject) -> Boolean = acceptPayload,
+        endpointPath: String = "/wefeed-h5api-bff/subject/play",
+        allowHeaderRefresh: Boolean = true
     ): String? = withContext(Dispatchers.IO) {
         val encodedPath = runCatching { URLEncoder.encode(detailPath, "UTF-8") }.getOrDefault(detailPath)
         val query = buildString {
@@ -2162,7 +2360,7 @@ class MovieBoxDirectClient {
             append("&detailPath=").append(encodedPath)
             if (includeStreamSignType) append("&streamSignType=1")
         }
-        val pathWithQuery = "/wefeed-h5api-bff/subject/play?$query"
+        val pathWithQuery = "$endpointPath?$query"
         // Verified live: movieboxhd.net / moviebox01.com / themoviebox.xyz return HTTP 200 with 1080p + DASH;
         // h5-api.aoneroom.com and movie-box.co currently return 403 PLAY_V2_REQUIRED on /subject/play.
         val healthyHosts = listOf(
@@ -2182,6 +2380,7 @@ class MovieBoxDirectClient {
         val bearer = sessionBearerToken
         val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
         val hostnameVerifier = HttpsURLConnection.getDefaultHostnameVerifier()
+        val sawTrapOrInvalidHeader = AtomicBoolean(false)
 
         fun querySingleHost(host: String): Pair<String, Boolean>? {
             try {
@@ -2223,9 +2422,10 @@ class MovieBoxDirectClient {
                         }
                         val out = ssl.outputStream
                         out.write(headerText.toByteArray(Charsets.ISO_8859_1))
-                        out.write("x-fetc-url: h5sec".toByteArray(Charsets.ISO_8859_1))
-                        out.write(byteArrayOf(0xA0.toByte()))
-                        out.write("\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
+                        for ((hk, hv) in h5SecHeaders) {
+                            out.write("$hk: $hv\r\n".toByteArray(Charsets.ISO_8859_1))
+                        }
+                        out.write("\r\n".toByteArray(Charsets.ISO_8859_1))
                         out.flush()
 
                         val responseBytes = ByteArrayOutputStream()
@@ -2255,11 +2455,19 @@ class MovieBoxDirectClient {
                         }
                         val body = String(bodyBytes, Charsets.UTF_8)
                         if (statusCode != 200 || body.isBlank()) {
+                            if (statusCode == 403 && body.contains("invalid request", ignoreCase = true)) {
+                                sawTrapOrInvalidHeader.set(true)
+                            }
                             Log.w(TAG, "PLAY h5sec fail on $host HTTP=$statusCode body=${body.take(160)}")
                             return null
                         }
                         val parsed = runCatching { JSONObject(body) }.getOrNull() ?: return null
                         val validPayload = parsed.optInt("code", -1) == 0 || parsed.has("data")
+                        if (validPayload && containsOnlyTrapStreams(parsed)) {
+                            sawTrapOrInvalidHeader.set(true)
+                            Log.w(TAG, "PLAY h5sec returned trap video on $host; headers may have rotated")
+                            return null
+                        }
                         if (validPayload && acceptPayload(parsed)) {
                             val isFull = isFullLengthPayload(parsed)
                             if (!isFull) {
@@ -2334,7 +2542,27 @@ class MovieBoxDirectClient {
             }
         }?.let { return@withContext it }
 
-        fallbackPreviewBody.get()
+        fallbackPreviewBody.get()?.let { return@withContext it }
+
+        if (sawTrapOrInvalidHeader.get() && allowHeaderRefresh) {
+            val updated = refreshH5SecHeadersFromWeb(force = false)
+            if (updated) {
+                return@withContext fetchPlayWithH5Sec(
+                    subjectId = subjectId,
+                    detailPath = detailPath,
+                    se = se,
+                    ep = ep,
+                    lang = lang,
+                    includeStreamSignType = includeStreamSignType,
+                    forceBdGeo = forceBdGeo,
+                    acceptPayload = acceptPayload,
+                    isFullLengthPayload = isFullLengthPayload,
+                    endpointPath = endpointPath,
+                    allowHeaderRefresh = false
+                )
+            }
+        }
+        null
     }
 
     private fun findHeaderBodySeparator(bytes: ByteArray): Int {
@@ -2378,9 +2606,23 @@ class MovieBoxDirectClient {
         detailPath: String,
         se: Int,
         ep: Int,
-        lang: String = "en"
+        lang: String = "en",
+        titleHint: String = ""
     ): Pair<List<StreamOption>, List<CaptionTrack>> = supervisorScope {
-        val cleanPath = detailPath.trim().trimStart('/').ifBlank { "movie" }
+        val rawPath = detailPath.trim().trimStart('/')
+        if (subjectId.isNotBlank() && rawPath.isNotBlank() && !rawPath.equals("movie", ignoreCase = true)) {
+            detailPathCache[subjectId] = rawPath
+        }
+        val cachedOrRaw = detailPathCache[subjectId]?.takeIf { it.isNotBlank() }
+            ?: rawPath.takeIf { it.isNotBlank() && !it.equals("movie", ignoreCase = true) }
+        val resolvedPath = cachedOrRaw
+            ?: if (subjectId.isNotBlank() && titleHint.isNotBlank()) {
+                withTimeoutOrNull(1_800L) { resolveDetailPath(subjectId, titleHint, lang) }
+                    ?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        val cleanPath = resolvedPath ?: "movie"
         val detailReferer = buildDetailReferer(subjectId, cleanPath)
         val queryParams = mapOf(
             "subjectId" to subjectId,
@@ -2487,17 +2729,21 @@ class MovieBoxDirectClient {
             }.getOrNull()
         }
 
-        // Direct MP4 download fallback (legacy H5 endpoint still returns some unlocked files).
+        // Direct MP4 download fallback (uses raw Latin-1 H5 sec headers so Fast CDN returns full MP4s + captions).
         val downloadDeferred = async {
             runCatching {
-                val (body, _) = mbRequest(
-                    path = "/wefeed-h5api-bff/subject/download",
-                    queryParams = queryParams,
+                val body = fetchPlayWithH5Sec(
+                    subjectId = subjectId,
+                    detailPath = cleanPath,
+                    se = se,
+                    ep = ep,
                     lang = lang,
-                    referer = detailReferer,
-                    useRealIp = true,
-                    acceptPayload = hasAnyStreamPayload
-                )
+                    includeStreamSignType = true,
+                    forceBdGeo = false,
+                    acceptPayload = hasAnyStreamPayload,
+                    isFullLengthPayload = hasFullLengthStreamPayload,
+                    endpointPath = "/wefeed-h5api-bff/subject/download"
+                ) ?: return@runCatching null
                 val (raw, caps) = CinePulseJsonParser.parseStreams(body)
                 attachPlaybackHeaders(
                     raw.map { it.copy(label = "${it.quality} • Fast CDN") },
@@ -2512,7 +2758,8 @@ class MovieBoxDirectClient {
         val allCaptions = mutableListOf<CaptionTrack>()
 
         fun isPreviewOnlyLabel(opt: StreamOption): Boolean =
-            opt.label.contains("15m Preview", ignoreCase = true)
+            opt.label.contains("15m Preview", ignoreCase = true) ||
+                opt.url.contains("/preview/", ignoreCase = true)
 
         fun needsFullLength(): Boolean =
             allStreams.isEmpty() || allStreams.all(::isPreviewOnlyLabel)
@@ -2620,15 +2867,18 @@ class MovieBoxDirectClient {
         if (needsFullLength()) {
             val rotatedRes = withTimeoutOrNull(3_000L) {
                 runCatching {
-                    val (body, _) = mbRequest(
-                        path = "/wefeed-h5api-bff/subject/download",
-                        queryParams = queryParams,
+                    val body = fetchPlayWithH5Sec(
+                        subjectId = subjectId,
+                        detailPath = cleanPath,
+                        se = se,
+                        ep = ep,
                         lang = lang,
-                        referer = detailReferer,
-                        useRealIp = false,
+                        includeStreamSignType = true,
                         forceBdGeo = true,
-                        acceptPayload = hasAnyStreamPayload
-                    )
+                        acceptPayload = hasAnyStreamPayload,
+                        isFullLengthPayload = hasFullLengthStreamPayload,
+                        endpointPath = "/wefeed-h5api-bff/subject/download"
+                    ) ?: return@runCatching null
                     val (raw, caps) = CinePulseJsonParser.parseStreams(body)
                     attachPlaybackHeaders(
                         raw.map { it.copy(label = "${it.quality} • Fast CDN") },
@@ -2642,6 +2892,10 @@ class MovieBoxDirectClient {
                 allStreams.addAll(rotatedRes.first)
                 allCaptions.addAll(rotatedRes.second)
             }
+        }
+
+        if (allStreams.any { !isPreviewOnlyLabel(it) }) {
+            allStreams.removeAll(::isPreviewOnlyLabel)
         }
 
         val seenUrls = HashSet<String>()
