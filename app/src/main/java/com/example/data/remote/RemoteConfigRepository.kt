@@ -434,7 +434,7 @@ class RemoteConfigRepository {
         val obj = JSONObject(rawJson)
         val rawSource = obj.optString("defaultSource", "").trim().lowercase()
         val validSource = when (rawSource) {
-            "all", "moviebox", "movielinkbd", "hdhub4u", "flixvision" -> rawSource
+            "all", "moviebox", "movielinkbd", "hdhub4u" -> rawSource
             else -> ""
         }
         val isTvBuild = isTvDevice
@@ -653,7 +653,7 @@ class RemoteConfigRepository {
         }
 
         val remoteSource = remoteString("default_source")?.lowercase()?.takeIf {
-            it in setOf("all", "moviebox", "movielinkbd", "hdhub4u", "flixvision")
+            it in setOf("all", "moviebox", "movielinkbd", "hdhub4u")
         }
         val preferDualAbi = isTvDevice || needsDualAbiApk
         val platformCodeKey = if (preferDualAbi) "tv_latest_version_code" else "mobile_latest_version_code"

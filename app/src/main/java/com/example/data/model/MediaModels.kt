@@ -6,8 +6,7 @@ enum class ContentSource(val apiValue: String, val label: String) {
     ALL("all", "All Servers"),
     MOVIEBOX("moviebox", "Server 1"),
     MOVIELINKBD("movielinkbd", "Server 2"),
-    HDHUB4U("hdhub4u", "4K Server"),
-    FLIXVISION("flixvision", "Server 4");
+    HDHUB4U("hdhub4u", "4K Server");
 
     companion object {
         fun fromApi(value: String?): ContentSource =
