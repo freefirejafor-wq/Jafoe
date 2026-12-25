@@ -1681,8 +1681,9 @@ private fun TvHeroSlot(
         if (!isHeroVisible || heroCount <= 1 || isThumbFocused || spotlightState.focusedHistory != null) return@LaunchedEffect
         delay(7_000L)
         val nextIdx = (safeIndex + 1) % heroCount
+        val nextItem = heroBanners.getOrNull(nextIdx) ?: return@LaunchedEffect
         spotlightState.focusedHistory = null
-        spotlightState.focusedItem = heroBanners[nextIdx]
+        spotlightState.focusedItem = nextItem
         spotlightState.heroBannerIndex = nextIdx
     }
 

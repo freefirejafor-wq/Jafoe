@@ -8,6 +8,7 @@ import com.example.data.model.MediaItem
 import com.google.android.gms.tasks.Task
 import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 import com.google.firebase.remoteconfig.FirebaseRemoteConfigSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -136,6 +137,7 @@ class RemoteConfigRepository {
         val baseUrl = sanitizeHttpsUrl(customUrl).ifBlank { DEFAULT_CONFIG_URL }
         val candidates = buildCandidateUrls(baseUrl)
 
+        try {
         coroutineScope {
             val releaseDeferred = async { fetchLatestGitHubRelease(isTvDevice) }
             val firebaseRcDeferred = async {
@@ -244,7 +246,9 @@ class RemoteConfigRepository {
                 baseConfig
             }
             val mergedConfig = if (firebaseRc != null) {
-                overlayFirebaseRemoteConfig(mergedRelease, firebaseRc, isTvDevice)
+                runCatching { overlayFirebaseRemoteConfig(mergedRelease, firebaseRc, isTvDevice) }
+                    .onFailure { Log.w(TAG, "Firebase Remote Config overlay skipped: ${it.message}") }
+                    .getOrDefault(mergedRelease)
             } else {
                 mergedRelease
             }
@@ -256,6 +260,18 @@ class RemoteConfigRepository {
                 fetchedAtMs = System.currentTimeMillis(),
                 isLiveSuccess = isLive,
                 errorMessage = if (isLive) null else lastError
+            )
+        }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Remote config fetch failed: ${e.message}", e)
+            RemoteConfigFetchResult(
+                config = RemoteAppConfig(),
+                resolvedUrl = baseUrl,
+                fetchedAtMs = System.currentTimeMillis(),
+                isLiveSuccess = false,
+                errorMessage = e.localizedMessage ?: "Remote config unavailable"
             )
         }
     }
@@ -620,37 +636,45 @@ class RemoteConfigRepository {
         rc: FirebaseRemoteConfig,
         isTvDevice: Boolean
     ): RemoteAppConfig {
-        fun remoteString(key: String): String? {
+        fun remoteString(key: String): String? = runCatching {
             val v = rc.getValue(key)
-            return if (v.source == FirebaseRemoteConfig.VALUE_SOURCE_REMOTE) {
+            if (v.source == FirebaseRemoteConfig.VALUE_SOURCE_REMOTE) {
                 v.asString().trim().takeIf { it.isNotBlank() }
             } else {
                 null
             }
-        }
+        }.getOrNull()
 
-        fun remoteBool(key: String): Boolean? {
+        fun remoteBool(key: String): Boolean? = runCatching {
             val v = rc.getValue(key)
-            return if (v.source == FirebaseRemoteConfig.VALUE_SOURCE_REMOTE) v.asBoolean() else null
-        }
-
-        fun remoteInt(key: String): Int? {
-            val v = rc.getValue(key)
-            return if (v.source == FirebaseRemoteConfig.VALUE_SOURCE_REMOTE) {
-                v.asLong().toInt().takeIf { it > 0 }
+            if (v.source == FirebaseRemoteConfig.VALUE_SOURCE_REMOTE) {
+                when (v.asString().trim().lowercase()) {
+                    "true", "1" -> true
+                    "false", "0" -> false
+                    else -> null
+                }
             } else {
                 null
             }
-        }
+        }.getOrNull()
 
-        fun remoteNonNegativeInt(key: String): Int? {
+        fun remoteInt(key: String): Int? = runCatching {
             val v = rc.getValue(key)
-            return if (v.source == FirebaseRemoteConfig.VALUE_SOURCE_REMOTE) {
-                v.asLong().toInt().takeIf { it >= 0 }
+            if (v.source == FirebaseRemoteConfig.VALUE_SOURCE_REMOTE) {
+                v.asString().trim().toLongOrNull()?.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())?.toInt()?.takeIf { it > 0 }
             } else {
                 null
             }
-        }
+        }.getOrNull()
+
+        fun remoteNonNegativeInt(key: String): Int? = runCatching {
+            val v = rc.getValue(key)
+            if (v.source == FirebaseRemoteConfig.VALUE_SOURCE_REMOTE) {
+                v.asString().trim().toLongOrNull()?.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())?.toInt()?.takeIf { it >= 0 }
+            } else {
+                null
+            }
+        }.getOrNull()
 
         val remoteSource = remoteString("default_source")?.lowercase()?.takeIf {
             it in setOf("all", "moviebox", "movielinkbd", "hdhub4u")

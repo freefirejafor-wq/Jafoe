@@ -3,13 +3,16 @@ package com.example.data.local
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.ContentLanguage
 import com.example.data.model.ContentSource
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 private val Context.cinePulseDataStore by preferencesDataStore(name = "cinepulse_prefs")
 
@@ -81,7 +84,11 @@ class UserPreferencesRepository(context: Context) {
         val HIDE_TELEGRAM_WELCOME_POPUP = booleanPreferencesKey("hide_telegram_welcome_popup")
     }
 
-    val preferencesFlow: Flow<UserPreferences> = dataStore.data.map { prefs ->
+    val preferencesFlow: Flow<UserPreferences> = dataStore.data
+        .catch { error ->
+            if (error is IOException) emit(emptyPreferences()) else throw error
+        }
+        .map { prefs ->
         val rawRecent = prefs[Keys.RECENT_SEARCHES].orEmpty()
         val parsedRecent = if (rawRecent.isBlank()) {
             emptyList()
@@ -89,7 +96,7 @@ class UserPreferencesRepository(context: Context) {
             rawRecent.split("\u001F").map { it.trim() }.filter { it.isNotBlank() }
         }
         UserPreferences(
-            source = ContentSource.ALL,
+            source = ContentSource.fromApi(prefs[Keys.SOURCE]),
             language = ContentLanguage.fromCode(prefs[Keys.LANGUAGE]),
             safeMode = prefs[Keys.SAFE_MODE] ?: false,
             remoteConfigUrl = prefs[Keys.REMOTE_CONFIG_URL].orEmpty(),

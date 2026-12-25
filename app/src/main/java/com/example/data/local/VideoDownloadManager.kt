@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
@@ -17,8 +18,10 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.example.data.model.CaptionTrack
 import com.example.data.model.MediaItem
 import com.example.data.model.StreamOption
+import com.example.data.remote.BanglaSubtitleEngine
 import com.example.data.remote.CinePulseApiClient
 import com.example.data.remote.MovieBoxDirectClient
 import com.example.data.remote.StreamSizeProbe
@@ -44,6 +47,8 @@ import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
@@ -71,6 +76,12 @@ class VideoDownloadManager(
     private val pausedIds = ConcurrentHashMap.newKeySet<String>()
     private val saveToGalleryPrefs = ConcurrentHashMap<String, Boolean>()
     private val concurrencySemaphore = Semaphore(permits = MAX_CONCURRENT_DOWNLOADS)
+    private val offlineSubsDir: File by lazy {
+        File(appContext.filesDir, "cinedor_offline_subs").apply { mkdirs() }
+    }
+    private val offlineSubsPrefs by lazy {
+        appContext.getSharedPreferences("cinedor_offline_subtitles", Context.MODE_PRIVATE)
+    }
 
     private fun registerCall(downloadId: String, call: Call) {
         val set = activeCalls.computeIfAbsent(downloadId) {
@@ -401,6 +412,7 @@ class VideoDownloadManager(
                 runCatching { File("${existing.localFilePath}.hls_idx").delete() }
                 runCatching { File("${existing.localFilePath}.ranges").delete() }
             }
+            removeOfflineSubtitleFiles(downloadId)
             repository.deleteDownloadRecord(downloadId)
             pausedIds.remove(downloadId)
         }
@@ -420,7 +432,209 @@ class VideoDownloadManager(
                     if (file.isFile) file.delete()
                 }
             }
+            runCatching {
+                offlineSubsDir.listFiles()?.forEach { file ->
+                    if (file.isFile) file.delete()
+                }
+                offlineSubsPrefs.edit().clear().apply()
+            }
             repository.clearDownloadRecords()
+        }
+    }
+
+    private fun offlineSubsKey(downloadId: String): String = "subs_$downloadId"
+
+    private fun readOfflineSubsArray(downloadId: String): JSONArray? = runCatching {
+        val raw = offlineSubsPrefs.getString(offlineSubsKey(downloadId), null) ?: return@runCatching null
+        JSONArray(raw)
+    }.getOrNull()
+
+    private fun materializeSubtitleBytes(downloadId: String, track: CaptionTrack, index: Int): String {
+        val url = track.url.trim()
+        if (url.isBlank()) return ""
+        val ext = when {
+            url.contains(".vtt", ignoreCase = true) -> "vtt"
+            url.contains(".ass", ignoreCase = true) -> "ass"
+            url.contains(".ssa", ignoreCase = true) -> "ssa"
+            else -> "srt"
+        }
+        val safeDl = sanitizeLocalDocId(downloadId, "download").take(48)
+        val safeTrack = sanitizeLocalDocId(track.id.ifBlank { "sub" }, "sub").take(20)
+        val target = File(offlineSubsDir, "${safeDl}_${index}_${safeTrack}.$ext")
+        if (target.exists() && target.length() > 0L) return target.absolutePath
+        val bytes = when {
+            url.startsWith("file://", ignoreCase = true) -> runCatching {
+                val path = Uri.parse(url).path ?: return@runCatching null
+                File(path).takeIf { it.exists() }?.readBytes()
+            }.getOrNull()
+            url.startsWith("content://", ignoreCase = true) -> runCatching {
+                appContext.contentResolver.openInputStream(Uri.parse(url))?.use { it.readBytes() }
+            }.getOrNull()
+            url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true) -> runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
+                    .header("Referer", MovieBoxDirectClient.DEFAULT_REFERER)
+                    .build()
+                downloadHttpClient.newCall(req).execute().use { res ->
+                    if (res.isSuccessful) res.body?.bytes() else null
+                }
+            }.getOrNull()
+            else -> null
+        } ?: return ""
+        if (bytes.isEmpty()) return ""
+        val ok = runCatching {
+            target.writeBytes(bytes)
+            target.exists() && target.length() > 0L
+        }.getOrDefault(false)
+        return if (ok) target.absolutePath else ""
+    }
+
+    /**
+     * Saves (or merges) subtitle tracks beside an offline download so the video keeps its
+     * captions without internet. Local/cached track files are copied and remote tracks fetched.
+     */
+    fun saveOfflineSubtitleTracks(
+        downloadId: String,
+        captions: List<CaptionTrack>,
+        selected: CaptionTrack?
+    ) {
+        if (downloadId.isBlank()) return
+        val snapshot = captions.filter { it.url.isNotBlank() }.distinctBy { it.url }.take(16)
+        if (snapshot.isEmpty()) return
+        val selectedUrl = selected?.url.orEmpty()
+        val selectedId = selected?.id.orEmpty()
+        scope.launch {
+            runCatching {
+                val out = JSONArray()
+                val knownUrls = HashSet<String>()
+                var idx = 0
+                fun addEntry(id: String, language: String, label: String, url: String) {
+                    if (url.isBlank() || url in knownUrls) return
+                    knownUrls.add(url)
+                    val isSelected = (selectedId.isNotBlank() && id == selectedId) || (selectedUrl.isNotBlank() && url == selectedUrl)
+                    out.put(
+                        JSONObject()
+                            .put("id", id)
+                            .put("language", language)
+                            .put("label", label)
+                            .put("url", url)
+                            .put("selected", isSelected)
+                    )
+                }
+                // Preserve already-saved tracks (with their local copies) first
+                readOfflineSubsArray(downloadId)?.let { prev ->
+                    for (i in 0 until prev.length()) {
+                        val o = prev.optJSONObject(i) ?: continue
+                        val localPath = o.optString("localPath", "")
+                        val existingUrl = o.optString("url", "")
+                        val displayUrl = if (localPath.isNotBlank() && File(localPath).exists()) {
+                            Uri.fromFile(File(localPath)).toString()
+                        } else {
+                            existingUrl
+                        }
+                        if (displayUrl.isBlank() || displayUrl in knownUrls) continue
+                        knownUrls.add(displayUrl)
+                        val effId = o.optString("id", "")
+                        val sel = (selectedId.isNotBlank() && effId == selectedId) ||
+                            (selectedUrl.isNotBlank() && (existingUrl == selectedUrl || displayUrl == selectedUrl))
+                        out.put(
+                            JSONObject()
+                                .put("id", effId)
+                                .put("language", o.optString("language", "und"))
+                                .put("label", o.optString("label", "Subtitle"))
+                                .put("url", existingUrl)
+                                .put("localPath", if (localPath.isNotBlank() && File(localPath).exists()) localPath else "")
+                                .put("selected", sel)
+                        )
+                    }
+                }
+                for (track in snapshot) {
+                    if (track.url in knownUrls) {
+                        // Update selection flags for existing entry
+                        for (i in 0 until out.length()) {
+                            val o = out.optJSONObject(i) ?: continue
+                            if (o.optString("url") == track.url || o.optString("id") == track.id) {
+                                o.put("selected", (track.id == selectedId) || (track.url == selectedUrl))
+                            }
+                        }
+                        continue
+                    }
+                    val localPath = materializeSubtitleBytes(downloadId, track, idx++)
+                    val effectiveUrl = track.url
+                    knownUrls.add(effectiveUrl)
+                    out.put(
+                        JSONObject()
+                            .put("id", track.id)
+                            .put("language", track.language)
+                            .put("label", track.label)
+                            .put("url", effectiveUrl)
+                            .put("localPath", localPath)
+                            .put("selected", (track.id == selectedId) || (track.url == selectedUrl))
+                    )
+                }
+                var anySelected = false
+                for (i in 0 until out.length()) {
+                    val o = out.optJSONObject(i) ?: continue
+                    if (o.optBoolean("selected", false)) {
+                        if (anySelected) o.put("selected", false) else anySelected = true
+                    }
+                }
+                offlineSubsPrefs.edit().putString(offlineSubsKey(downloadId), out.toString()).apply()
+            }.onFailure { Log.w(TAG, "Saving offline subtitles failed: ${it.message}") }
+        }
+    }
+
+    fun loadOfflineSubtitleTracks(downloadId: String): Pair<List<CaptionTrack>, CaptionTrack?> {
+        val arr = readOfflineSubsArray(downloadId) ?: return emptyList<CaptionTrack>() to null
+        val tracks = ArrayList<CaptionTrack>(arr.length())
+        var selectedUrlOrId: String? = null
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val localPath = o.optString("localPath", "")
+            val rawUrl = o.optString("url", "")
+            val effectiveUrl = if (localPath.isNotBlank() && File(localPath).exists()) {
+                Uri.fromFile(File(localPath)).toString()
+            } else if (rawUrl.startsWith("file://", ignoreCase = true)) {
+                // Missing local copy of a previously cached file
+                continue
+            } else {
+                rawUrl
+            }
+            if (effectiveUrl.isBlank()) continue
+            val id = o.optString("id", "").ifBlank { "offline_sub_$i" }
+            val track = CaptionTrack(
+                id = id,
+                language = o.optString("language", "und").ifBlank { "und" },
+                label = o.optString("label", "Subtitle").ifBlank { "Subtitle" },
+                url = effectiveUrl
+            )
+            tracks.add(track)
+            if (o.optBoolean("selected", false)) {
+                selectedUrlOrId = id
+            }
+        }
+        val ordered = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(tracks)
+        val selected = selectedUrlOrId?.let { key -> ordered.firstOrNull { it.id == key } }
+            ?: BanglaSubtitleEngine.pickPreferredBanglaTrack(ordered)
+            ?: ordered.firstOrNull()
+        return ordered to selected
+    }
+
+    fun attachOfflineSubtitle(downloadId: String, track: CaptionTrack, currentCaptions: List<CaptionTrack>) {
+        if (downloadId.isBlank() || track.url.isBlank()) return
+        saveOfflineSubtitleTracks(downloadId, listOf(track) + currentCaptions, track)
+    }
+
+    private fun removeOfflineSubtitleFiles(downloadId: String) {
+        runCatching {
+            readOfflineSubsArray(downloadId)?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val p = arr.optJSONObject(i)?.optString("localPath", "").orEmpty()
+                    if (p.isNotBlank()) runCatching { File(p).delete() }
+                }
+            }
+            offlineSubsPrefs.edit().remove(offlineSubsKey(downloadId)).apply()
         }
     }
 

@@ -43,6 +43,8 @@ import com.example.data.remote.CinePulseApiException
 import com.example.data.remote.CinePulseJsonParser
 import com.example.data.remote.FastLoadCache
 import com.example.data.remote.MovieBoxDirectClient
+import com.example.data.remote.RemoteAppConfig
+import com.example.data.remote.RemoteConfigFetchResult
 import com.example.data.remote.RemoteConfigRepository
 import com.example.data.remote.ServerHealthScorer
 import com.example.data.remote.YouTubeFeedClient
@@ -83,6 +85,11 @@ class CinePulseViewModel(
     val isDualSiteActive: StateFlow<Boolean> = _isDualSiteActive.asStateFlow()
 
     val preferences: StateFlow<UserPreferences> = preferencesRepository.preferencesFlow
+        .catch { error ->
+            if (error is CancellationException) throw error
+            Log.w(TAG, "Error observing preferences", error)
+            emit(UserPreferences())
+        }
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
 
     val watchlistState: StateFlow<UiState<List<WatchlistItem>>> = libraryRepository.observeWatchlist()
@@ -178,15 +185,23 @@ class CinePulseViewModel(
     init {
         viewModelScope.launch {
             var initialized = false
-            preferencesRepository.preferencesFlow.collect { prefs ->
-                _isDualSiteActive.value = prefs.source == ContentSource.ALL
-                if (!initialized) {
-                    initialized = true
-                    refreshRemoteConfig(showToast = false, prefsOverride = prefs)
-                    loadHome(forceRefresh = false, prefsOverride = prefs)
-                    // Explore metadata/charts are loaded lazily on first Explore open so they
-                    // never compete with the Home hero & poster requests during startup.
+            try {
+                preferencesRepository.preferencesFlow.collect { prefs ->
+                    _isDualSiteActive.value = prefs.source == ContentSource.ALL
+                    if (!initialized) {
+                        initialized = true
+                        runCatching { refreshRemoteConfig(showToast = false, prefsOverride = prefs) }
+                            .onFailure { Log.w(TAG, "Startup remote config failed", it) }
+                        runCatching { loadHome(forceRefresh = false, prefsOverride = prefs) }
+                            .onFailure { Log.w(TAG, "Startup home load failed", it) }
+                        // Explore metadata/charts are loaded lazily on first Explore open so they
+                        // never compete with the Home hero & poster requests during startup.
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Preferences collection failed", e)
             }
         }
     }
@@ -205,7 +220,20 @@ class CinePulseViewModel(
         remoteConfigJob = viewModelScope.launch(Dispatchers.Default) {
             val prefs = prefsOverride ?: preferences.value
             _remoteConfigState.update { it.copy(isLoading = true) }
-            val result = remoteConfigRepository.fetchConfig(prefs.remoteConfigUrl, isTvDevice = isTvDevice)
+            val result = try {
+                remoteConfigRepository.fetchConfig(prefs.remoteConfigUrl, isTvDevice = isTvDevice)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Remote config refresh failed", e)
+                RemoteConfigFetchResult(
+                    config = RemoteAppConfig(),
+                    resolvedUrl = "",
+                    fetchedAtMs = System.currentTimeMillis(),
+                    isLiveSuccess = false,
+                    errorMessage = e.localizedMessage ?: "Remote config unavailable"
+                )
+            }
             _remoteConfigState.update { prev ->
                 val noticeChanged = prev.config.noticeMessage != result.config.noticeMessage ||
                     prev.config.noticeTitle != result.config.noticeTitle
@@ -284,7 +312,20 @@ class CinePulseViewModel(
         remoteConfigJob?.cancel()
         remoteConfigJob = viewModelScope.launch(Dispatchers.Default) {
             _remoteConfigState.update { it.copy(isLoading = true) }
-            val result = remoteConfigRepository.fetchConfig(preferences.value.remoteConfigUrl, isTvDevice = isTvDevice)
+            val result = try {
+                remoteConfigRepository.fetchConfig(preferences.value.remoteConfigUrl, isTvDevice = isTvDevice)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Update check failed", e)
+                RemoteConfigFetchResult(
+                    config = RemoteAppConfig(),
+                    resolvedUrl = "",
+                    fetchedAtMs = System.currentTimeMillis(),
+                    isLiveSuccess = false,
+                    errorMessage = e.localizedMessage ?: "Update check failed"
+                )
+            }
             _remoteConfigState.update { prev ->
                 val nextConfig = if (result.isLiveSuccess) result.config else prev.config
                 val noticeChanged = prev.config.noticeMessage != result.config.noticeMessage ||
@@ -2679,6 +2720,16 @@ class CinePulseViewModel(
     fun selectCaptionTrack(track: CaptionTrack?) {
         userDisabledCaptionForSession = (track == null)
         _detailState.update { it.copy(selectedCaption = track) }
+        persistOfflineSubtitlesIfNeeded()
+    }
+
+    private fun persistOfflineSubtitlesIfNeeded() {
+        val cur = _detailState.value
+        val streamId = cur.selectedStream?.id.orEmpty()
+        if (!streamId.startsWith("offline_")) return
+        val dlId = streamId.removePrefix("offline_")
+        if (dlId.isBlank()) return
+        downloadManager.saveOfflineSubtitleTracks(dlId, cur.captions, cur.selectedCaption)
     }
 
     fun translateCaptionToBangla(context: Context, track: CaptionTrack) {
@@ -2959,6 +3010,7 @@ class CinePulseViewModel(
                     subtitleStatusMessage = null
                 )
             }
+            persistOfflineSubtitlesIfNeeded()
             emitToast("Subtitle ready: ${createdTrack.label}")
         }
     }
@@ -3022,6 +3074,7 @@ class CinePulseViewModel(
             }
             emitToast("Subtitle ready: ${rawTrack.label}")
         }
+        persistOfflineSubtitlesIfNeeded()
     }
 
     fun openStaff(member: CastMember) {
@@ -3183,7 +3236,13 @@ class CinePulseViewModel(
             wifiOnly = preferences.value.wifiOnlyDownloads,
             saveToGallery = saveToGallery
         )
-        result.onSuccess {
+        result.onSuccess { downloadId ->
+            val preferredCaption = current.selectedCaption
+                ?: BanglaSubtitleEngine.pickPreferredBanglaTrack(current.captions)
+                ?: current.captions.firstOrNull()
+            if (current.captions.isNotEmpty()) {
+                downloadManager.saveOfflineSubtitleTracks(downloadId, current.captions, preferredCaption)
+            }
             CineNovaAnalytics.logDownloadStarted(item.title, stream.quality)
             val epTag = if (!current.isMovie) " (S${current.selectedSeason} E${current.selectedEpisode})" else ""
             val destTag = if (saveToGallery) "Phone + App" else "App Vault"
@@ -3244,7 +3303,7 @@ class CinePulseViewModel(
                     skippedCount++
                     continue
                 }
-                val fetched = runCatching {
+                val (fetched, episodeCaptions) = runCatching {
                     apiClient.getStreams(
                         item = item,
                         isMovie = false,
@@ -3252,8 +3311,8 @@ class CinePulseViewModel(
                         episode = ep.episode,
                         lang = lang,
                         forceRefresh = false
-                    ).first
-                }.getOrDefault(emptyList())
+                    )
+                }.getOrElse { emptyList<com.example.data.model.StreamOption>() to emptyList<CaptionTrack>() }
 
                 val downloadable = fetched.filter { s ->
                     val url = s.url.trim()
@@ -3278,7 +3337,16 @@ class CinePulseViewModel(
                         wifiOnly = wifiOnly,
                         saveToGallery = saveToGallery
                     )
-                    if (res.isSuccess) queuedCount++ else failedCount++
+                    if (res.isSuccess) {
+                        queuedCount++
+                        if (episodeCaptions.isNotEmpty()) {
+                            val preferred = BanglaSubtitleEngine.pickPreferredBanglaTrack(episodeCaptions)
+                                ?: episodeCaptions.firstOrNull()
+                            downloadManager.saveOfflineSubtitleTracks(dlId, episodeCaptions, preferred)
+                        }
+                    } else {
+                        failedCount++
+                    }
                 } else {
                     failedCount++
                 }
@@ -3408,6 +3476,8 @@ class CinePulseViewModel(
         }
 
         val mediaItem = download.toMediaItem()
+        val (offlineCaptions, offlineSelectedCaption) = downloadManager.loadOfflineSubtitleTracks(download.id)
+        userDisabledCaptionForSession = offlineCaptions.isEmpty()
         val offlineOption = StreamOption(
             id = "offline_${download.id}",
             label = "Offline • ${download.quality.ifBlank { "HD" }}",
@@ -3430,6 +3500,8 @@ class CinePulseViewModel(
             selectedEpisode = targetEpisode,
             streams = listOf(offlineOption),
             selectedStream = offlineOption,
+            captions = offlineCaptions,
+            selectedCaption = offlineSelectedCaption,
             isStreamLoading = false,
             streamError = null,
             resumePositionMs = resumeMs
