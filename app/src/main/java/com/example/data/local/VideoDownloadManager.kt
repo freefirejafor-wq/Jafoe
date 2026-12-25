@@ -29,6 +29,8 @@ import com.example.ui.components.edgePopMediaOkHttpClient
 import com.example.ui.components.h2MediaOkHttpClient
 import com.example.ui.components.isAndroidTvDevice
 import com.example.ui.components.sharedMediaOkHttpClient
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,8 +49,6 @@ import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
@@ -76,12 +76,6 @@ class VideoDownloadManager(
     private val pausedIds = ConcurrentHashMap.newKeySet<String>()
     private val saveToGalleryPrefs = ConcurrentHashMap<String, Boolean>()
     private val concurrencySemaphore = Semaphore(permits = MAX_CONCURRENT_DOWNLOADS)
-    private val offlineSubsDir: File by lazy {
-        File(appContext.filesDir, "cinedor_offline_subs").apply { mkdirs() }
-    }
-    private val offlineSubsPrefs by lazy {
-        appContext.getSharedPreferences("cinedor_offline_subtitles", Context.MODE_PRIVATE)
-    }
 
     private fun registerCall(downloadId: String, call: Call) {
         val set = activeCalls.computeIfAbsent(downloadId) {
@@ -278,7 +272,9 @@ class VideoDownloadManager(
         season: Int,
         episode: Int,
         wifiOnly: Boolean = false,
-        saveToGallery: Boolean = true
+        saveToGallery: Boolean = true,
+        captions: List<CaptionTrack> = emptyList(),
+        selectedCaption: CaptionTrack? = null
     ): Result<String> {
         val cleanUrl = stream.url.trim()
         if (!cleanUrl.startsWith("http://", ignoreCase = true) &&
@@ -335,8 +331,268 @@ class VideoDownloadManager(
         } else {
             launchDownloadJob(initialRecord, stream.headers, resetPartIfStreamChanged = true)
         }
+        val combinedCaptions = buildList {
+            if (selectedCaption != null) add(selectedCaption)
+            addAll(captions)
+        }
+        if (combinedCaptions.isNotEmpty()) {
+            saveSubtitlesForDownload(
+                downloadId = downloadId,
+                captions = combinedCaptions,
+                preferredCaption = selectedCaption,
+                refererHeader = referer
+            )
+        }
         refreshForegroundService(initialRecord.title, progressPct = 0, detail = "Preparing download…")
         return Result.success(downloadId)
+    }
+
+    private fun subtitleDirForId(downloadId: String): File {
+        val baseId = sanitizeLocalDocId(downloadId, "video")
+        return File(offlineDir, "$baseId.subs")
+    }
+
+    private fun subtitleDirForFile(localFilePath: String): File? {
+        if (localFilePath.isBlank()) return null
+        val file = File(localFilePath)
+        val parent = file.parentFile ?: return null
+        val baseName = file.nameWithoutExtension.ifBlank { return null }
+        return File(parent, "$baseName.subs")
+    }
+
+    /**
+     * Best-effort sidecar subtitle saver: stores up to 6 subtitle tracks (preferred, Bangla,
+     * English, Hindi, etc.) next to the offline video as `<video_base>.subs/manifest.json`
+     * with zero Room database migration required.
+     */
+    fun saveSubtitlesForDownload(
+        downloadId: String,
+        captions: List<CaptionTrack>,
+        preferredCaption: CaptionTrack? = null,
+        refererHeader: String = ""
+    ) {
+        if (captions.isEmpty()) return
+        val preferredUrl = preferredCaption?.url?.trim().orEmpty()
+        val deduped = captions
+            .filter { it.url.isNotBlank() }
+            .distinctBy { it.url.trim() }
+            .sortedBy { track ->
+                when {
+                    preferredUrl.isNotBlank() && track.url.trim() == preferredUrl -> 0
+                    BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(track) -> 1
+                    BanglaSubtitleEngine.isBengaliTrack(track) -> 2
+                    BanglaSubtitleEngine.isEnglishTrack(track) -> 3
+                    track.language.startsWith("hi", ignoreCase = true) ||
+                        track.label.contains("hindi", ignoreCase = true) -> 4
+                    else -> 5
+                }
+            }
+            .take(MAX_OFFLINE_SUBTITLES)
+
+        if (deduped.isEmpty()) return
+
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val subsDir = subtitleDirForId(downloadId)
+                if (!subsDir.exists()) subsDir.mkdirs()
+
+                val manifestArray = JSONArray()
+                var savedCount = 0
+                val savedByUrl = HashMap<String, String>()
+
+                // Preserve any previously saved sidecar files if they exist and match URL
+                val existingManifestFile = File(subsDir, "manifest.json")
+                if (existingManifestFile.exists()) {
+                    runCatching {
+                        val oldArr = JSONArray(existingManifestFile.readText())
+                        for (i in 0 until oldArr.length()) {
+                            val obj = oldArr.optJSONObject(i) ?: continue
+                            val srcUrl = obj.optString("sourceUrl")
+                            val fName = obj.optString("fileName")
+                            if (srcUrl.isNotBlank() && fName.isNotBlank() && File(subsDir, fName).exists()) {
+                                savedByUrl[srcUrl] = fName
+                            }
+                        }
+                    }
+                }
+
+                deduped.forEachIndexed { idx, track ->
+                    val rawUrl = track.url.trim()
+                    val existingName = savedByUrl[rawUrl]
+                    val finalFileName: String? = if (existingName != null && File(subsDir, existingName).length() > 0L) {
+                        existingName
+                    } else {
+                        val bytes = fetchSubtitleBytes(rawUrl, refererHeader)
+                        if (bytes.isEmpty() || looksLikeHtmlDocument(bytes)) {
+                            null
+                        } else {
+                            val isVtt = rawUrl.substringBefore('?').endsWith(".vtt", ignoreCase = true) ||
+                                bytes.copyOfRange(0, minOf(bytes.size, 32))
+                                    .toString(Charsets.UTF_8)
+                                    .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+                                    .startsWith("WEBVTT", ignoreCase = true)
+                            val ext = if (isVtt) "vtt" else "srt"
+                            val safeLang = track.language
+                                .lowercase()
+                                .replace(Regex("[^a-z0-9_-]"), "")
+                                .take(12)
+                                .ifBlank { "sub" }
+                            val fileName = "${idx + 1}_${safeLang}.$ext"
+                            val outFile = File(subsDir, fileName)
+                            val tmpFile = File(subsDir, "$fileName.tmp")
+                            runCatching {
+                                tmpFile.writeBytes(bytes)
+                                if (outFile.exists()) outFile.delete()
+                                if (!tmpFile.renameTo(outFile)) {
+                                    tmpFile.copyTo(outFile, overwrite = true)
+                                    tmpFile.delete()
+                                }
+                                fileName
+                            }.getOrNull()
+                        }
+                    }
+
+                    if (finalFileName != null) {
+                        val isDef = (preferredUrl.isNotBlank() && rawUrl == preferredUrl) ||
+                            (preferredUrl.isBlank() && savedCount == 0)
+                        manifestArray.put(
+                            JSONObject().apply {
+                                put("id", track.id.ifBlank { "offline_sub_${idx + 1}" })
+                                put("language", track.language.ifBlank { "en" })
+                                put("label", track.label.ifBlank { track.language.ifBlank { "Subtitle" } })
+                                put("fileName", finalFileName)
+                                put("sourceUrl", rawUrl)
+                                put("isDefault", isDef)
+                            }
+                        )
+                        savedCount++
+                    }
+                }
+
+                if (manifestArray.length() > 0) {
+                    val tmpManifest = File(subsDir, "manifest.json.tmp")
+                    tmpManifest.writeText(manifestArray.toString())
+                    if (existingManifestFile.exists()) existingManifestFile.delete()
+                    if (!tmpManifest.renameTo(existingManifestFile)) {
+                        tmpManifest.copyTo(existingManifestFile, overwrite = true)
+                        tmpManifest.delete()
+                    }
+                } else if (subsDir.listFiles().isNullOrEmpty()) {
+                    subsDir.delete()
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Offline subtitle save failed for $downloadId: ${err.message}")
+            }
+        }
+    }
+
+    /**
+     * Loads saved offline subtitle sidecar tracks for a downloaded video.
+     * Returns (orderedCaptions, preferredDefaultCaption).
+     */
+    fun loadOfflineCaptions(download: DownloadedMediaItem): Pair<List<CaptionTrack>, CaptionTrack?> {
+        val subsDir = listOfNotNull(
+            subtitleDirForFile(download.localFilePath),
+            subtitleDirForId(download.id)
+        ).firstOrNull { it.isDirectory } ?: return emptyList<CaptionTrack>() to null
+
+        val manifestFile = File(subsDir, "manifest.json")
+        val loaded = mutableListOf<Pair<CaptionTrack, Boolean>>()
+
+        if (manifestFile.isFile) {
+            runCatching {
+                val arr = JSONArray(manifestFile.readText())
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val fileName = obj.optString("fileName").trim()
+                    if (fileName.isBlank() || fileName.contains("/") || fileName.contains("..")) continue
+                    val subFile = File(subsDir, fileName)
+                    if (!subFile.isFile || subFile.length() <= 0L) continue
+                    val track = CaptionTrack(
+                        id = obj.optString("id").ifBlank { "offline_sub_$i" },
+                        language = obj.optString("language").ifBlank { "en" },
+                        label = obj.optString("label").ifBlank { "Subtitle" },
+                        url = Uri.fromFile(subFile).toString()
+                    )
+                    loaded.add(track to obj.optBoolean("isDefault", false))
+                }
+            }
+        }
+
+        if (loaded.isEmpty()) {
+            // Fallback: scan any raw .srt/.vtt sidecar files present in the folder
+            subsDir.listFiles()
+                ?.filter { it.isFile && it.length() > 0L && (it.extension.equals("srt", true) || it.extension.equals("vtt", true)) }
+                ?.sortedBy { it.name }
+                ?.forEachIndexed { idx, file ->
+                    val guessLang = file.nameWithoutExtension.substringAfter('_', "en").take(12)
+                    val label = when {
+                        guessLang.startsWith("bn", true) -> "Bengali (Offline)"
+                        guessLang.startsWith("en", true) -> "English (Offline)"
+                        guessLang.startsWith("hi", true) -> "Hindi (Offline)"
+                        else -> "${guessLang.uppercase()} (Offline)"
+                    }
+                    loaded.add(
+                        CaptionTrack(
+                            id = "offline_scan_$idx",
+                            language = guessLang,
+                            label = label,
+                            url = Uri.fromFile(file).toString()
+                        ) to (idx == 0)
+                    )
+                }
+        }
+
+        if (loaded.isEmpty()) return emptyList<CaptionTrack>() to null
+
+        val defaultUrl = loaded.firstOrNull { it.second }?.first?.url
+        val ordered = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(loaded.map { it.first })
+        val defaultTrack = (defaultUrl?.let { u -> ordered.firstOrNull { it.url == u } })
+            ?: ordered.firstOrNull { BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(it) }
+            ?: ordered.firstOrNull { BanglaSubtitleEngine.isBengaliTrack(it) }
+            ?: ordered.firstOrNull { BanglaSubtitleEngine.isEnglishTrack(it) }
+            ?: ordered.firstOrNull()
+        return ordered to defaultTrack
+    }
+
+    private fun fetchSubtitleBytes(url: String, refererHeader: String): ByteArray {
+        return runCatching {
+            when {
+                url.startsWith("file://", ignoreCase = true) -> {
+                    val path = Uri.parse(url).path ?: return@runCatching ByteArray(0)
+                    File(path).takeIf { it.isFile && it.length() in 1L..MAX_SUBTITLE_BYTES }?.readBytes()
+                        ?: ByteArray(0)
+                }
+                url.startsWith("content://", ignoreCase = true) -> {
+                    appContext.contentResolver.openInputStream(Uri.parse(url))?.use { it.readBytes() }
+                        ?.takeIf { it.size in 1..MAX_SUBTITLE_BYTES.toInt() }
+                        ?: ByteArray(0)
+                }
+                url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true) -> {
+                    val reqBuilder = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
+                        .header("Accept", "*/*")
+                    if (refererHeader.isNotBlank()) {
+                        reqBuilder.header("Referer", refererHeader)
+                    }
+                    downloadHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use ByteArray(0)
+                        val bytes = resp.body?.bytes() ?: return@use ByteArray(0)
+                        if (bytes.size in 1..MAX_SUBTITLE_BYTES.toInt()) bytes else ByteArray(0)
+                    }
+                }
+                else -> ByteArray(0)
+            }
+        }.getOrDefault(ByteArray(0))
+    }
+
+    private fun looksLikeHtmlDocument(bytes: ByteArray): Boolean {
+        val sample = bytes.copyOfRange(0, minOf(bytes.size, 128))
+            .toString(Charsets.UTF_8)
+            .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+        return sample.startsWith("<!doctype", ignoreCase = true) ||
+            sample.startsWith("<html", ignoreCase = true)
     }
 
     fun retryDownload(item: DownloadedMediaItem, wifiOnly: Boolean = false): Result<Unit> {
@@ -411,8 +667,9 @@ class VideoDownloadManager(
                 runCatching { File("${existing.localFilePath}.part").delete() }
                 runCatching { File("${existing.localFilePath}.hls_idx").delete() }
                 runCatching { File("${existing.localFilePath}.ranges").delete() }
+                runCatching { subtitleDirForFile(existing.localFilePath)?.deleteRecursively() }
             }
-            removeOfflineSubtitleFiles(downloadId)
+            runCatching { subtitleDirForId(downloadId).deleteRecursively() }
             repository.deleteDownloadRecord(downloadId)
             pausedIds.remove(downloadId)
         }
@@ -429,212 +686,14 @@ class VideoDownloadManager(
             jobs.forEach { runCatching { it.join() } }
             runCatching {
                 offlineDir.listFiles()?.forEach { file ->
-                    if (file.isFile) file.delete()
+                    if (file.isFile) {
+                        file.delete()
+                    } else if (file.isDirectory && file.name.endsWith(".subs")) {
+                        file.deleteRecursively()
+                    }
                 }
-            }
-            runCatching {
-                offlineSubsDir.listFiles()?.forEach { file ->
-                    if (file.isFile) file.delete()
-                }
-                offlineSubsPrefs.edit().clear().apply()
             }
             repository.clearDownloadRecords()
-        }
-    }
-
-    private fun offlineSubsKey(downloadId: String): String = "subs_$downloadId"
-
-    private fun readOfflineSubsArray(downloadId: String): JSONArray? = runCatching {
-        val raw = offlineSubsPrefs.getString(offlineSubsKey(downloadId), null) ?: return@runCatching null
-        JSONArray(raw)
-    }.getOrNull()
-
-    private fun materializeSubtitleBytes(downloadId: String, track: CaptionTrack, index: Int): String {
-        val url = track.url.trim()
-        if (url.isBlank()) return ""
-        val ext = when {
-            url.contains(".vtt", ignoreCase = true) -> "vtt"
-            url.contains(".ass", ignoreCase = true) -> "ass"
-            url.contains(".ssa", ignoreCase = true) -> "ssa"
-            else -> "srt"
-        }
-        val safeDl = sanitizeLocalDocId(downloadId, "download").take(48)
-        val safeTrack = sanitizeLocalDocId(track.id.ifBlank { "sub" }, "sub").take(20)
-        val target = File(offlineSubsDir, "${safeDl}_${index}_${safeTrack}.$ext")
-        if (target.exists() && target.length() > 0L) return target.absolutePath
-        val bytes = when {
-            url.startsWith("file://", ignoreCase = true) -> runCatching {
-                val path = Uri.parse(url).path ?: return@runCatching null
-                File(path).takeIf { it.exists() }?.readBytes()
-            }.getOrNull()
-            url.startsWith("content://", ignoreCase = true) -> runCatching {
-                appContext.contentResolver.openInputStream(Uri.parse(url))?.use { it.readBytes() }
-            }.getOrNull()
-            url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true) -> runCatching {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
-                    .header("Referer", MovieBoxDirectClient.DEFAULT_REFERER)
-                    .build()
-                downloadHttpClient.newCall(req).execute().use { res ->
-                    if (res.isSuccessful) res.body?.bytes() else null
-                }
-            }.getOrNull()
-            else -> null
-        } ?: return ""
-        if (bytes.isEmpty()) return ""
-        val ok = runCatching {
-            target.writeBytes(bytes)
-            target.exists() && target.length() > 0L
-        }.getOrDefault(false)
-        return if (ok) target.absolutePath else ""
-    }
-
-    /**
-     * Saves (or merges) subtitle tracks beside an offline download so the video keeps its
-     * captions without internet. Local/cached track files are copied and remote tracks fetched.
-     */
-    fun saveOfflineSubtitleTracks(
-        downloadId: String,
-        captions: List<CaptionTrack>,
-        selected: CaptionTrack?
-    ) {
-        if (downloadId.isBlank()) return
-        val snapshot = captions.filter { it.url.isNotBlank() }.distinctBy { it.url }.take(16)
-        if (snapshot.isEmpty()) return
-        val selectedUrl = selected?.url.orEmpty()
-        val selectedId = selected?.id.orEmpty()
-        scope.launch {
-            runCatching {
-                val out = JSONArray()
-                val knownUrls = HashSet<String>()
-                var idx = 0
-                fun addEntry(id: String, language: String, label: String, url: String) {
-                    if (url.isBlank() || url in knownUrls) return
-                    knownUrls.add(url)
-                    val isSelected = (selectedId.isNotBlank() && id == selectedId) || (selectedUrl.isNotBlank() && url == selectedUrl)
-                    out.put(
-                        JSONObject()
-                            .put("id", id)
-                            .put("language", language)
-                            .put("label", label)
-                            .put("url", url)
-                            .put("selected", isSelected)
-                    )
-                }
-                // Preserve already-saved tracks (with their local copies) first
-                readOfflineSubsArray(downloadId)?.let { prev ->
-                    for (i in 0 until prev.length()) {
-                        val o = prev.optJSONObject(i) ?: continue
-                        val localPath = o.optString("localPath", "")
-                        val existingUrl = o.optString("url", "")
-                        val displayUrl = if (localPath.isNotBlank() && File(localPath).exists()) {
-                            Uri.fromFile(File(localPath)).toString()
-                        } else {
-                            existingUrl
-                        }
-                        if (displayUrl.isBlank() || displayUrl in knownUrls) continue
-                        knownUrls.add(displayUrl)
-                        val effId = o.optString("id", "")
-                        val sel = (selectedId.isNotBlank() && effId == selectedId) ||
-                            (selectedUrl.isNotBlank() && (existingUrl == selectedUrl || displayUrl == selectedUrl))
-                        out.put(
-                            JSONObject()
-                                .put("id", effId)
-                                .put("language", o.optString("language", "und"))
-                                .put("label", o.optString("label", "Subtitle"))
-                                .put("url", existingUrl)
-                                .put("localPath", if (localPath.isNotBlank() && File(localPath).exists()) localPath else "")
-                                .put("selected", sel)
-                        )
-                    }
-                }
-                for (track in snapshot) {
-                    if (track.url in knownUrls) {
-                        // Update selection flags for existing entry
-                        for (i in 0 until out.length()) {
-                            val o = out.optJSONObject(i) ?: continue
-                            if (o.optString("url") == track.url || o.optString("id") == track.id) {
-                                o.put("selected", (track.id == selectedId) || (track.url == selectedUrl))
-                            }
-                        }
-                        continue
-                    }
-                    val localPath = materializeSubtitleBytes(downloadId, track, idx++)
-                    val effectiveUrl = track.url
-                    knownUrls.add(effectiveUrl)
-                    out.put(
-                        JSONObject()
-                            .put("id", track.id)
-                            .put("language", track.language)
-                            .put("label", track.label)
-                            .put("url", effectiveUrl)
-                            .put("localPath", localPath)
-                            .put("selected", (track.id == selectedId) || (track.url == selectedUrl))
-                    )
-                }
-                var anySelected = false
-                for (i in 0 until out.length()) {
-                    val o = out.optJSONObject(i) ?: continue
-                    if (o.optBoolean("selected", false)) {
-                        if (anySelected) o.put("selected", false) else anySelected = true
-                    }
-                }
-                offlineSubsPrefs.edit().putString(offlineSubsKey(downloadId), out.toString()).apply()
-            }.onFailure { Log.w(TAG, "Saving offline subtitles failed: ${it.message}") }
-        }
-    }
-
-    fun loadOfflineSubtitleTracks(downloadId: String): Pair<List<CaptionTrack>, CaptionTrack?> {
-        val arr = readOfflineSubsArray(downloadId) ?: return emptyList<CaptionTrack>() to null
-        val tracks = ArrayList<CaptionTrack>(arr.length())
-        var selectedUrlOrId: String? = null
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val localPath = o.optString("localPath", "")
-            val rawUrl = o.optString("url", "")
-            val effectiveUrl = if (localPath.isNotBlank() && File(localPath).exists()) {
-                Uri.fromFile(File(localPath)).toString()
-            } else if (rawUrl.startsWith("file://", ignoreCase = true)) {
-                // Missing local copy of a previously cached file
-                continue
-            } else {
-                rawUrl
-            }
-            if (effectiveUrl.isBlank()) continue
-            val id = o.optString("id", "").ifBlank { "offline_sub_$i" }
-            val track = CaptionTrack(
-                id = id,
-                language = o.optString("language", "und").ifBlank { "und" },
-                label = o.optString("label", "Subtitle").ifBlank { "Subtitle" },
-                url = effectiveUrl
-            )
-            tracks.add(track)
-            if (o.optBoolean("selected", false)) {
-                selectedUrlOrId = id
-            }
-        }
-        val ordered = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(tracks)
-        val selected = selectedUrlOrId?.let { key -> ordered.firstOrNull { it.id == key } }
-            ?: BanglaSubtitleEngine.pickPreferredBanglaTrack(ordered)
-            ?: ordered.firstOrNull()
-        return ordered to selected
-    }
-
-    fun attachOfflineSubtitle(downloadId: String, track: CaptionTrack, currentCaptions: List<CaptionTrack>) {
-        if (downloadId.isBlank() || track.url.isBlank()) return
-        saveOfflineSubtitleTracks(downloadId, listOf(track) + currentCaptions, track)
-    }
-
-    private fun removeOfflineSubtitleFiles(downloadId: String) {
-        runCatching {
-            readOfflineSubsArray(downloadId)?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val p = arr.optJSONObject(i)?.optString("localPath", "").orEmpty()
-                    if (p.isNotBlank()) runCatching { File(p).delete() }
-                }
-            }
-            offlineSubsPrefs.edit().remove(offlineSubsKey(downloadId)).apply()
         }
     }
 
@@ -1655,5 +1714,7 @@ class VideoDownloadManager(
         const val PARALLEL_MIN_BYTES = 8L * 1024L * 1024L
         const val PARALLEL_CHUNKS_HAKUNA = 4
         const val PARALLEL_CHUNKS_DEFAULT = 6
+        const val MAX_OFFLINE_SUBTITLES = 6
+        const val MAX_SUBTITLE_BYTES = 8L * 1024L * 1024L
     }
 }

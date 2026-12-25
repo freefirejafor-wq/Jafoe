@@ -72,9 +72,21 @@ object TvHomeChannelManager {
         TvContractCompat.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID
     )
 
+    private const val TV_PROVIDER_AUTHORITY = "android.media.tv"
+
+    @Volatile
+    private var cachedHasTvProvider: Boolean? = null
+
     fun isSupportedOnDevice(context: Context): Boolean {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            context.applicationContext.isAndroidTvDevice()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val appCtx = context.applicationContext
+        if (!appCtx.isAndroidTvDevice()) return false
+        cachedHasTvProvider?.let { return it }
+        val hasProvider = runCatching {
+            appCtx.packageManager.resolveContentProvider(TV_PROVIDER_AUTHORITY, 0) != null
+        }.getOrDefault(false)
+        cachedHasTvProvider = hasProvider
+        return hasProvider
     }
 
     /**

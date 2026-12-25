@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -388,42 +389,55 @@ fun RemoteUpdateDialog(
             )
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .shadow(
-                    elevation = 22.dp,
-                    shape = cardShape,
-                    ambientColor = Color.Black,
-                    spotColor = CinemaRed.copy(alpha = 0.55f)
-                )
-                .clip(cardShape)
-                .background(cardBg, cardShape)
-                .border(1.dp, cardBorder, cardShape)
-                .testTag("remote_update_dialog")
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
         ) {
-            // Subtle top ambient Sapphire glow inside the glass card
+            val maxDialogHeight = (maxHeight * 0.88f).coerceAtLeast(320.dp)
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .height(110.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                ElectricCyan.copy(alpha = 0.16f),
-                                Color.Transparent
+                    .heightIn(max = maxDialogHeight)
+                    .shadow(
+                        elevation = 22.dp,
+                        shape = cardShape,
+                        ambientColor = Color.Black,
+                        spotColor = CinemaRed.copy(alpha = 0.55f)
+                    )
+                    .clip(cardShape)
+                    .background(cardBg, cardShape)
+                    .border(1.dp, cardBorder, cardShape)
+                    .testTag("remote_update_dialog")
+            ) {
+                // Subtle top ambient Sapphire glow inside the glass card
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(110.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    ElectricCyan.copy(alpha = 0.16f),
+                                    Color.Transparent
+                                )
                             )
                         )
-                    )
-            )
+                )
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                 // Glowing ambient halo + sculpted icon squircle
                 Box(
                     modifier = Modifier.size(76.dp),
@@ -534,9 +548,7 @@ fun RemoteUpdateDialog(
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color(0xFF091224).copy(alpha = 0.78f))
                         .border(0.8.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                        .heightIn(max = 170.dp)
-                        .verticalScroll(rememberScrollState()),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
@@ -649,7 +661,8 @@ fun RemoteUpdateDialog(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(22.dp))
+                    }
+                Spacer(modifier = Modifier.height(16.dp))
 
                 val readyApk = downloadedFile?.takeIf { it.exists() && it.length() > 500_000L }
                 val primaryEnabled = !isDownloading
@@ -783,6 +796,7 @@ fun RemoteUpdateDialog(
                         )
                     }
                 }
+            }
             }
         }
     }

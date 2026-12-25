@@ -108,6 +108,7 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -149,6 +150,7 @@ private val TvThumbScrimBrush = Brush.verticalGradient(
 
 @Immutable
 private data class TvHomeDerived(
+    val isReady: Boolean = false,
     val heroPool: List<MediaItem> = emptyList(),
     val movieBoxHomeSections: List<HomeSection> = emptyList(),
     val extraServerSections: List<HomeSection> = emptyList(),
@@ -179,7 +181,7 @@ private fun computeTvHomeDerived(
     pinnedHeroItems: List<MediaItem>
 ): TvHomeDerived {
     if (successFeed == null && curatedShelves.isEmpty() && updates24h.isEmpty()) {
-        return TvHomeDerived.Empty
+        return TvHomeDerived(isReady = true)
     }
     val allFeedSections = successFeed?.sections.orEmpty()
     val allFeedItems = allFeedSections.flatMap { it.items }
@@ -332,6 +334,7 @@ private fun computeTvHomeDerived(
 
     val lookupPool = heroBanners + newReleases + heroPool
     return TvHomeDerived(
+        isReady = true,
         heroPool = heroPool,
         movieBoxHomeSections = movieBoxHomeSections,
         extraServerSections = extraServerSections,
@@ -477,13 +480,19 @@ fun TvHomeScreen(
         homeState.updates24h,
         pinnedHeroItems
     ) {
-        value = withContext(Dispatchers.Default) {
-            computeTvHomeDerived(
-                successFeed = successFeed,
-                curatedShelves = homeState.curatedShelves,
-                updates24h = homeState.updates24h,
-                pinnedHeroItems = pinnedHeroItems
-            )
+        value = try {
+            withContext(Dispatchers.Default) {
+                computeTvHomeDerived(
+                    successFeed = successFeed,
+                    curatedShelves = homeState.curatedShelves,
+                    updates24h = homeState.updates24h,
+                    pinnedHeroItems = pinnedHeroItems
+                )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            TvHomeDerived(isReady = true)
         }
     }
 
@@ -521,9 +530,15 @@ fun TvHomeScreen(
         value = if (raw.isEmpty()) {
             emptyList()
         } else {
-            withContext(Dispatchers.Default) {
-                raw.filterNot { CategoryPurityFilter.isAdultLeak(it) }
-                    .deduplicateByCanonicalTitle()
+            try {
+                withContext(Dispatchers.Default) {
+                    raw.filterNot { CategoryPurityFilter.isAdultLeak(it) }
+                        .deduplicateByCanonicalTitle()
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emptyList()
             }
         }
     }
@@ -538,16 +553,22 @@ fun TvHomeScreen(
         value = if (raw.isEmpty()) {
             emptyList()
         } else {
-            withContext(Dispatchers.Default) {
-                val pure = CategoryPurityFilter
-                    .filterForCategory(raw, tab)
-                    .deduplicateByCanonicalTitle()
-                if (tab == "18+") {
-                    pure.filter { !AdultContentFilter.isBlockedKidsOrFamily(it) }
-                        .sortedByDescending { it.releaseDateSortKey() }
-                } else {
-                    pure.sortedByDescending { it.releaseDateSortKey() }
+            try {
+                withContext(Dispatchers.Default) {
+                    val pure = CategoryPurityFilter
+                        .filterForCategory(raw, tab)
+                        .deduplicateByCanonicalTitle()
+                    if (tab == "18+") {
+                        pure.filter { !AdultContentFilter.isBlockedKidsOrFamily(it) }
+                            .sortedByDescending { it.releaseDateSortKey() }
+                    } else {
+                        pure.sortedByDescending { it.releaseDateSortKey() }
+                    }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emptyList()
             }
         }
     }
@@ -1038,6 +1059,11 @@ fun TvHomeScreen(
                         }
 
                         else -> {
+                            if (!derived.isReady) {
+                                item(key = "tv_home_preparing") {
+                                    TvHomeLoadingState()
+                                }
+                            } else {
                             val hasHero = heroBanners.isNotEmpty() || history.isNotEmpty()
                             val firstRowTarget = when {
                                 history.isNotEmpty() -> "cw"
@@ -1375,6 +1401,7 @@ fun TvHomeScreen(
                                         onClick = onLoadMoreHomeDiscover
                                     )
                                 }
+                            }
                             }
                         }
                     }
@@ -1814,13 +1841,15 @@ private fun TvHero(
                 .clickable(onClick = onPlayClick)
                 .testTag("tv_hero_play")
         ) {
-            AsyncImage(
-                model = heroImageRequest,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                alignment = BiasAlignment(0f, -0.2f),
-                modifier = Modifier.fillMaxSize()
-            )
+            if (heroArtUrl.isNotBlank()) {
+                AsyncImage(
+                    model = heroImageRequest,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    alignment = BiasAlignment(0f, -0.2f),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             // Subtle bottom sheen only so artwork remains vivid and uncropped edge-to-edge
             Box(
                 modifier = Modifier
@@ -2039,12 +2068,14 @@ private fun TvHeroMiniPoster(
             .border(borderWidth, borderColor, shape)
             .clickable(onClick = onClick)
     ) {
-        AsyncImage(
-            model = thumbReq,
-            contentDescription = item.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
+        if (thumbUrl.isNotBlank()) {
+            AsyncImage(
+                model = thumbReq,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
         if (item.languageBadge.isNotBlank()) {
             Box(
                 modifier = Modifier
@@ -2250,7 +2281,7 @@ private fun TvContinueWatchingRow(
 
         itemsIndexed(
             history.take(15),
-            key = { _, entry -> "tv_cw_${entry.id}" },
+            key = { idx, entry -> "tv_cw_${entry.id}_$idx" },
             contentType = { _, _ -> "tv_continue_card" }
         ) { _, entry ->
             TvContinueWatchingCard(
@@ -2632,11 +2663,16 @@ private fun TvCategoryGradientCard(
         modifier = modifier
             .width(146.dp)
             .height(58.dp)
-            .graphicsLayer {
-                val s = if (focused) 1.07f else 1f
-                scaleX = s
-                scaleY = s
-            }
+            .then(
+                if (focused) {
+                    Modifier.graphicsLayer {
+                        scaleX = 1.05f
+                        scaleY = 1.05f
+                    }
+                } else {
+                    Modifier
+                }
+            )
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clip(shape)
             .background(brush, shape)
@@ -3029,7 +3065,7 @@ private fun TvHomeLoadingState() {
         modifier = Modifier
             .fillMaxWidth()
             .height(440.dp)
-            .background(ObsidianSurfaceVariant),
+            .background(Color(0xFF0A1020)),
         contentAlignment = Alignment.Center
     ) {
         Column(

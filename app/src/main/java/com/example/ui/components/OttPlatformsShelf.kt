@@ -421,11 +421,16 @@ private fun OttProviderTile(
                 .then(
                     if (isTvDevice) {
                         Modifier
-                            .graphicsLayer {
-                                val s = if (isFocused) 1.09f else 1f
-                                scaleX = s
-                                scaleY = s
-                            }
+                            .then(
+                                if (isFocused) {
+                                    Modifier.graphicsLayer {
+                                        scaleX = 1.07f
+                                        scaleY = 1.07f
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
                             .clip(tileShape)
                             .background(bgBrush, tileShape)

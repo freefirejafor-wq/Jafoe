@@ -224,8 +224,8 @@ class MainActivity : ComponentActivity() {
                 val imageOkHttp = OkHttpClient.Builder()
                     .dispatcher(
                         Dispatcher().apply {
-                            maxRequests = if (isLowRam) 4 else if (isTv) 6 else 24
-                            maxRequestsPerHost = if (isLowRam) 2 else if (isTv) 3 else 10
+                            maxRequests = if (isLowRam || isTv) 4 else 24
+                            maxRequestsPerHost = if (isLowRam || isTv) 2 else 10
                         }
                     )
                     .connectionPool(com.example.data.remote.CineNovaNetworkEngine.sharedConnectionPool)
@@ -263,15 +263,13 @@ class MainActivity : ComponentActivity() {
                     .allowHardware(!isLowRam && !isTv)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            // Keep the bitmap cache tight on ≤2GB TV boxes so the foreground app
-                            // is never killed by the low-memory killer while browsing Home.
-                            .maxSizePercent(if (isLowRam) 0.06 else if (isTv) 0.11 else 0.20)
+                            .maxSizePercent(if (isLowRam) 0.08 else if (isTv) 0.10 else 0.24)
                             .build()
                     }
                     .diskCache {
                         DiskCache.Builder()
                             .directory(appCtx.cacheDir.resolve("cinedor_image_cache"))
-                            .maxSizeBytes(if (isLowRam) 60L * 1024L * 1024L else if (isTv) 96L * 1024L * 1024L else 220L * 1024L * 1024L)
+                            .maxSizeBytes(if (isLowRam) 48L * 1024L * 1024L else if (isTv) 72L * 1024L * 1024L else 220L * 1024L * 1024L)
                             .build()
                     }
                     .respectCacheHeaders(false)
@@ -464,23 +462,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // React to foreground low-memory warnings too (RUNNING_LOW = 10), not just background trims.
         runCatching {
             when {
-                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+                    level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
                     sharedImageLoader?.memoryCache?.clear()
                 }
                 level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> {
                     sharedImageLoader?.memoryCache?.trimMemory(level)
                 }
             }
-        }
-    }
-
-    override fun onLowMemory() {
-        super.onLowMemory()
-        runCatching {
-            sharedImageLoader?.memoryCache?.clear()
         }
     }
 
@@ -530,8 +521,7 @@ fun CinedorMainShell(
                     preferencesRepository = UserPreferencesRepository(app),
                     downloadManager = VideoDownloadManager(app, libraryRepo),
                     remoteConfigRepository = RemoteConfigRepository(),
-                    isTvDevice = app.isAndroidTvDevice(),
-                    isLowRamDevice = app.isLowRamHardware()
+                    isTvDevice = app.isAndroidTvDevice()
                 )
             }
         }
@@ -571,14 +561,9 @@ fun CinedorMainShell(
             if (feed == null) {
                 emptyList()
             } else {
-                // Lazy sequence stops after 12 unique picks instead of materialising every shelf item
-                // into a combined list on the main thread whenever the Home feed updates.
-                sequence {
-                    yieldAll(feed.trendingItems)
-                    feed.sections.forEach { yieldAll(it.items) }
-                }.distinctBy { "${it.source.lowercase()}:${it.id}" }
+                (feed.trendingItems + feed.sections.flatMap { it.items })
+                    .distinctBy { "${it.source.lowercase()}:${it.id}" }
                     .take(12)
-                    .toList()
             }
         }
     }
@@ -630,9 +615,6 @@ fun CinedorMainShell(
         if (isTvDevice && successHomeFeed != null) {
             delay(3_500L)
             withContext(Dispatchers.IO) {
-                // Let the visible Home UI settle before touching the TV launcher provider on
-                // low-RAM boxes (ContentResolver + channel logo work competes with launch).
-                if (shellContext.isLowRamHardware()) delay(1800L)
                 runCatching { TvHomeChannelManager.syncHomeChannel(shellContext, successHomeFeed) }
             }
         }
@@ -643,7 +625,6 @@ fun CinedorMainShell(
         if (isTvDevice) {
             delay(2_500L)
             withContext(Dispatchers.IO) {
-                if (shellContext.isLowRamHardware()) delay(2200L)
                 runCatching { TvHomeChannelManager.syncWatchNext(shellContext, history) }
             }
         }

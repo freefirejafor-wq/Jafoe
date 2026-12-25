@@ -271,12 +271,12 @@ jobs:
           [ "${BUILT_MOBILE:-false}" = "true" ] && META_LINES="${META_LINES}mobileVersionCode=${APP_VERSION_CODE}\n"
           [ "${BUILT_TV:-false}" = "true" ] && META_LINES="${META_LINES}tvVersionCode=${APP_VERSION_CODE}\n"
           if [ "$IS_TV_ONLY" = "true" ]; then
-            CHANGELOG=$(printf "• New top navigation bar with all categories (Home, Movies, Series, Anime, Dramas, 4K, 18+, Upcoming)\n• Split auto-advancing hero banner with poster thumbnails\n• Sleek Categories cards and D-Pad clickable Browse by OTT shelf\n• Compact horizontal Continue Watching cards with clock tile & Clear button\n• Fixed 50%% black backdrop cutoff & smoother TV scrolling performance\n• Fixed DS4K titles falsely labeled as 4K\n• Strict TV vs Mobile update isolation")
+            CHANGELOG=$(printf "• New TV side rail & clean top categories\n• Smoother startup & fixed TV crash\n• Offline downloads now play with subtitles")
             RELEASE_TITLE="CineNova TV $RELEASE_TAG"
             NOTES=$(printf "CineNova Android TV v%s — TV-only update (Mobile app unaffected).\n\nWhat's New:\n%s\n\n• Android TV / Box: CineNova-TV-release.apk\n\nInstall directly inside CineNova TV to update without losing watchlist, watch history, or downloads.\n\n%b" "$CLEAN_VER" "$CHANGELOG" "$META_LINES")
             LATEST_FLAG="--latest=false"
           else
-            CHANGELOG=$(printf "• Restored MovieBox 1080p & DASH playback (x-fetc-url handshake fix)\n• Grouped downloaded series episodes in order (S01 E01, E02, E03...)\n• Offline Next Episode & auto-play countdown for downloaded episodes\n• Watch progress %% and Watched status on each downloaded episode\n• Improved What's New changelog box inside the update dialog\n• TV Home: new top nav, split auto-hero, compact Continue Watching & smoother scrolling")
+            CHANGELOG=$(printf "• Offline downloads now play with subtitles\n• Faster, smoother playback & stability fixes\n• Improved update dialog & episode sorting")
             RELEASE_TITLE="CineNova $RELEASE_TAG"
             NOTES=$(printf "CineNova v%s — Separate Mobile & Android TV APKs.\n\nWhat's New:\n%s\n\n• Phone & Tablet: CineNova-Mobile-release.apk\n• Android TV / Box: CineNova-TV-release.apk\n\nInstall directly inside CineNova to update without losing watchlist, watch history, or downloads.\n\n%b" "$CLEAN_VER" "$CHANGELOG" "$META_LINES")
             LATEST_FLAG="--latest"

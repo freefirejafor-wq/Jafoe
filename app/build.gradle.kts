@@ -155,7 +155,7 @@ dependencies {
   implementation(libs.androidx.media3.ui)
   implementation(libs.jellyfin.media3.ffmpeg.decoder)
   implementation(libs.androidx.tvprovider)
-  implementation(libs.androidx.profileinstaller)
+  // implementation(libs.androidx.profileinstaller) // Disabled to avoid t+5s startup dexopt/IO spikes on budget vendor TV ROMs
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.okhttp)
   testImplementation(libs.androidx.compose.ui.test.junit4)
