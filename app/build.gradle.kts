@@ -44,7 +44,6 @@ android {
       storePassword = System.getenv("STORE_PASSWORD")
       keyAlias = "upload"
       keyPassword = System.getenv("KEY_PASSWORD")
-      enableV1Signing = true
       enableV2Signing = true
     }
     create("debugConfig") {
@@ -52,7 +51,6 @@ android {
       storePassword = "android"
       keyAlias = "androiddebugkey"
       keyPassword = "android"
-      enableV1Signing = true
       enableV2Signing = true
     }
   }
@@ -155,7 +153,6 @@ dependencies {
   implementation(libs.androidx.media3.ui)
   implementation(libs.jellyfin.media3.ffmpeg.decoder)
   implementation(libs.androidx.tvprovider)
-  // implementation(libs.androidx.profileinstaller) // Disabled to avoid t+5s startup dexopt/IO spikes on budget vendor TV ROMs
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.okhttp)
   testImplementation(libs.androidx.compose.ui.test.junit4)
@@ -170,7 +167,5 @@ dependencies {
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
-  // debugImplementation(libs.androidx.compose.ui.tooling) // Unused in runtime APK
   "ksp"(libs.androidx.room.compiler)
-  // "ksp"(libs.moshi.kotlin.codegen)
 }

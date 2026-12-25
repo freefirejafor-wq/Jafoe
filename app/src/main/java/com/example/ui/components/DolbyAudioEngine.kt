@@ -245,8 +245,13 @@ internal object DolbyAudioEngine {
             .setInputGainAllChannelsTo(if (profile != DolbyAudioProfile.OFF) 1.5f else 0f)
             .build()
 
-        return DynamicsProcessing(0, audioSessionId, config).apply {
-            enabled = true
+        val dp = DynamicsProcessing(0, audioSessionId, config)
+        return try {
+            dp.enabled = true
+            dp
+        } catch (t: Throwable) {
+            runCatching { dp.release() }
+            throw t
         }
     }
 
@@ -254,13 +259,14 @@ internal object DolbyAudioEngine {
         audioSessionId: Int,
         profile: DolbyAudioProfile,
     ): Equalizer {
-        return Equalizer(0, audioSessionId).apply {
-            val range = bandLevelRange
+        val eq = Equalizer(0, audioSessionId)
+        return try {
+            val range = eq.bandLevelRange
             val minMb = range?.getOrNull(0)?.toInt() ?: -1500
             val maxMb = range?.getOrNull(1)?.toInt() ?: 1500
-            val bands = numberOfBands.toInt()
+            val bands = eq.numberOfBands.toInt()
             for (b in 0 until bands) {
-                val freqHz = getCenterFreq(b.toShort()) / 1000
+                val freqHz = eq.getCenterFreq(b.toShort()) / 1000
                 val targetMb = when (profile) {
                     DolbyAudioProfile.DOLBY_CINEMA -> when {
                         freqHz <= 120 -> 650
@@ -290,9 +296,13 @@ internal object DolbyAudioEngine {
                     }
                     DolbyAudioProfile.OFF -> 0
                 }
-                setBandLevel(b.toShort(), targetMb.coerceIn(minMb, maxMb).toShort())
+                eq.setBandLevel(b.toShort(), targetMb.coerceIn(minMb, maxMb).toShort())
             }
-            enabled = true
+            eq.enabled = true
+            eq
+        } catch (t: Throwable) {
+            runCatching { eq.release() }
+            throw t
         }
     }
 }

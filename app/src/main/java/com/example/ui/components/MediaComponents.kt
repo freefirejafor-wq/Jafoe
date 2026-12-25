@@ -4,9 +4,15 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -121,8 +127,34 @@ fun formatShortPosterBadge(rawBadge: String): String {
 }
 
 object CineNovaPerf {
-    @Volatile
-    var liteModeEnabled: Boolean = false
+    var liteModeEnabled: Boolean by mutableStateOf(false)
+}
+
+/**
+ * Crash-proof directional D-pad focus helper for Android TV.
+ * Unlike Modifier.focusProperties { down = requester }, this NEVER throws
+ * IllegalStateException when a target inside a LazyColumn/LazyRow or conditional
+ * loading/empty state is unattached or recycled — it cleanly falls back to
+ * Compose's built-in 2D spatial focus search.
+ */
+fun Modifier.safeDirectionalFocus(
+    up: FocusRequester? = null,
+    down: FocusRequester? = null,
+    left: FocusRequester? = null,
+    right: FocusRequester? = null
+): Modifier {
+    if (up == null && down == null && left == null && right == null) return this
+    return this.onPreviewKeyEvent { ev ->
+        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        val target = when (ev.key) {
+            Key.DirectionUp -> up
+            Key.DirectionDown -> down
+            Key.DirectionLeft -> left
+            Key.DirectionRight -> right
+            else -> null
+        } ?: return@onPreviewKeyEvent false
+        runCatching { target.requestFocus() }.isSuccess
+    }
 }
 
 private val POSTER_YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
@@ -273,7 +305,6 @@ fun CinedorPosterImage(
 }
 
 private val PosterCardShape = RoundedCornerShape(16.dp)
-private val PosterBadgeShape = RoundedCornerShape(7.dp)
 private val PosterCardSurfaceBrush = Brush.verticalGradient(
     colors = listOf(
         Color(0xFF17213B),
@@ -311,12 +342,6 @@ private val PosterBottomFadeBrush = Brush.verticalGradient(
         Color.Transparent,
         Color(0xFF121A30).copy(alpha = 0.88f)
     )
-)
-private val TvFocusRimBrush = Brush.verticalGradient(
-    listOf(PureWhite, PureWhite.copy(alpha = 0.72f))
-)
-private val SectionAccentBarBrush = Brush.verticalGradient(
-    listOf(PureWhite, PureWhite.copy(alpha = 0.35f))
 )
 private val SectionSeeAllShape = CircleShape
 

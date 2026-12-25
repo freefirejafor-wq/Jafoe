@@ -133,12 +133,8 @@ data class DownloadedMediaItem(
     val sizeSummary: String
         get() = when {
             status == DownloadStatus.COMPLETED -> {
-                val actualBytes = if (localFilePath.isNotBlank() && !localFilePath.startsWith("content://", ignoreCase = true)) {
-                    File(localFilePath).length()
-                } else {
-                    0L
-                }
-                val bytes = if (actualBytes > 0L) actualBytes else totalBytes.coerceAtLeast(downloadedBytes)
+                // Use persisted Room byte counts instead of synchronous File.length() on the Main thread during Compose render
+                val bytes = totalBytes.coerceAtLeast(downloadedBytes)
                 formatBytesDisplay(bytes)
             }
             totalBytes > 0L -> "${formatBytesDisplay(downloadedBytes)} / ${formatBytesDisplay(totalBytes)}"

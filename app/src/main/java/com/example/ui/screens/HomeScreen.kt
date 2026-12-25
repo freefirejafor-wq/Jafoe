@@ -114,6 +114,7 @@ import com.example.ui.components.UpcomingReleaseCard
 import com.example.ui.components.cinemaClickable
 import com.example.ui.components.formatPlayerTime
 import com.example.ui.components.isAndroidTvDevice
+import com.example.ui.components.isLowRamHardware
 import com.example.ui.components.openExternalHttpsUrl
 import com.example.ui.components.rememberPosterGridColumns
 import com.example.ui.components.tvFocusHighlight
@@ -251,6 +252,7 @@ fun HomeScreen(
     onClearHistory: () -> Unit = {},
     contentEntryFocusRequester: FocusRequester? = null,
     railFocusRequester: FocusRequester? = null,
+    sidebarFocusRequester: FocusRequester? = null,
     scrollToTopTick: Int = 0,
     modifier: Modifier = Modifier
 ) {
@@ -288,6 +290,7 @@ fun HomeScreen(
             onClearHistory = onClearHistory,
             contentEntryFocusRequester = contentEntryFocusRequester,
             railFocusRequester = railFocusRequester,
+            sidebarFocusRequester = sidebarFocusRequester,
             scrollToTopTick = scrollToTopTick,
             modifier = modifier
         )
@@ -504,35 +507,37 @@ fun HomeScreen(
     }
     val isFullHomeWithHero = homeState.selectedTab == "All" &&
         (homeState.feedState is UiState.Loading || heroBanners.isNotEmpty())
-    LaunchedEffect(successFeed, heroBanners, isTvDevice) {
+    val isLowRamHome = remember(context) { context.isLowRamHardware() }
+    val isLiteHome = isLowRamHome || com.example.ui.components.CineNovaPerf.liteModeEnabled
+    LaunchedEffect(successFeed, heroBanners, isLiteHome) {
         val feed = successFeed ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(if (isTvDevice) 350L else 250L)
+        kotlinx.coroutines.delay(250L)
         val loader = Coil.imageLoader(context)
-        if (!isTvDevice) {
-            heroBanners.take(1).forEach { banner ->
-                val heroUrl = banner.backdropUrl.ifBlank { banner.posterUrl }.trim()
-                if (heroUrl.isNotBlank()) {
-                    loader.enqueue(
-                        ImageRequest.Builder(context)
-                            .data(heroUrl)
-                            .memoryCacheKey("$heroUrl@1080x640")
-                            .diskCacheKey(heroUrl)
-                            .size(1080, 640)
-                            .precision(Precision.INEXACT)
-                            .allowRgb565(true)
-                            .allowHardware(true)
-                            .memoryCachePolicy(CachePolicy.ENABLED)
-                            .diskCachePolicy(CachePolicy.ENABLED)
-                            .build()
-                    )
-                }
+        val hw = if (isLiteHome) 820 else 1080
+        val hh = if (isLiteHome) 360 else 480
+        heroBanners.take(1).forEach { banner ->
+            val heroUrl = banner.backdropUrl.ifBlank { banner.posterUrl }.trim()
+            if (heroUrl.isNotBlank()) {
+                loader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(heroUrl)
+                        .memoryCacheKey("$heroUrl@${hw}x${hh}")
+                        .diskCacheKey(heroUrl)
+                        .size(hw, hh)
+                        .precision(Precision.INEXACT)
+                        .allowRgb565(true)
+                        .allowHardware(!isLowRamHome)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .build()
+                )
             }
         }
-        val pw = if (isTvDevice) 260 else 320
-        val ph = if (isTvDevice) 390 else 480
+        val pw = if (isLiteHome) 240 else 300
+        val ph = if (isLiteHome) 360 else 440
         val firstVisiblePosters = (feed.trendingItems + feed.sections.flatMap { it.items })
             .distinctBy { it.posterUrl }
-            .take(if (isTvDevice) 8 else 6)
+            .take(6)
         firstVisiblePosters.forEach { posterItem ->
             val url = posterItem.posterUrl.ifBlank { posterItem.backdropUrl }.trim()
             if (url.isNotBlank()) {
@@ -544,6 +549,7 @@ fun HomeScreen(
                         .size(pw, ph)
                         .precision(Precision.INEXACT)
                         .allowRgb565(true)
+                        .allowHardware(!isLowRamHome)
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .build()
@@ -935,11 +941,11 @@ fun HomeScreen(
                 .background(homeAmbientGlowBrush)
         )
 
-        // Dynamic selected/active movie backdrop behind Home canvas
+        // Dynamic selected/active movie backdrop behind Home canvas (disabled in Lite/Low-RAM mode to save RAM & GPU overdraw)
         val effectiveAmbientUrl = ambientBackdropUrl.ifBlank {
             heroBanners.firstOrNull()?.let { it.backdropUrl.ifBlank { it.posterUrl } }.orEmpty()
         }
-        if (effectiveAmbientUrl.isNotBlank()) {
+        if (effectiveAmbientUrl.isNotBlank() && !isLiteHome) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

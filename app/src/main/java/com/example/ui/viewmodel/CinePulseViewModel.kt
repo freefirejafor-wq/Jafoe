@@ -421,7 +421,7 @@ class CinePulseViewModel(
         if (_homeState.value.feedState !is UiState.Success) return
         lastHomeAutoSyncMs = now
         val prefs = preferences.value
-        viewModelScope.launch {
+        homeJob = viewModelScope.launch {
             runCatching {
                 supervisorScope {
                     launch {

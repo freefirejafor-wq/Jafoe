@@ -256,13 +256,9 @@ private fun buildMediaOkHttpClient(
     protocols: List<Protocol>,
     useChromeTls12: Boolean
 ): OkHttpClient {
-    return OkHttpClient.Builder()
-        .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
+    return directFastOkHttpClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .retryOnConnectionFailure(true)
         .protocols(protocols)
         .apply {
             if (useChromeTls12) {
@@ -1081,44 +1077,37 @@ fun CinePulseVideoPlayer(
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else if (is4kStream && isTvDevice) {
-                // TV 4K balanced profile: prevents 160MB RAM spikes / GC pauses on 1.5-2GB Android TV boxes
-                // while keeping smooth playback ahead without audio/video stutter.
+                // TV 4K anti-buffering profile: builds a generous 2.5s start cushion + 25-55s lookahead
+                // so high-bitrate 4K MKV/HEVC spikes play smoothly without mid-scene stalls on Android TV.
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        /* minBufferMs = */ if (isLowRamDevice) 15_000 else 20_000,
-                        /* maxBufferMs = */ if (isLowRamDevice) 30_000 else 42_000,
-                        /* bufferForPlaybackMs = */ 1_500,
-                        /* bufferForPlaybackAfterRebufferMs = */ 3_500
+                        /* minBufferMs = */ if (isLowRamDevice) 20_000 else 28_000,
+                        /* maxBufferMs = */ if (isLowRamDevice) 40_000 else 60_000,
+                        /* bufferForPlaybackMs = */ 2_200,
+                        /* bufferForPlaybackAfterRebufferMs = */ 4_500
                     )
-                    .setBackBuffer(if (isLowRamDevice) 6_000 else 10_000, true)
-                    .setTargetBufferBytes((if (isLowRamDevice) 48 else 80) * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .setBackBuffer(if (isLowRamDevice) 6_000 else 12_000, true)
+                    .setTargetBufferBytes((if (isLowRamDevice) 64 else 112) * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else if (is4kStream) {
-                // Mobile 4K anti-stall profile (unchanged).
+                // Mobile 4K anti-stall profile.
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
                         /* minBufferMs = */ if (isLowRamDevice) 24_000 else 35_000,
                         /* maxBufferMs = */ if (isLowRamDevice) 50_000 else 90_000,
-                        /* bufferForPlaybackMs = */ 2_000,
+                        /* bufferForPlaybackMs = */ 2_200,
                         /* bufferForPlaybackAfterRebufferMs = */ 5_000
                     )
                     .setBackBuffer(if (isLowRamDevice) 8_000 else 16_000, true)
                     .setTargetBufferBytes((if (isLowRamDevice) 72 else 160) * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(!isLowRamDevice)
+                    .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else if (isTvDevice) {
                 // TV fast-start profile: faster first frame + 25s RAM back-buffer so -10s/-20s rewind is instant.
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(20_000, 55_000, 350, 1_500)
                     .setBackBuffer(25_000, true)
-                    .setTargetBufferBytes(64 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(true)
-                    .build()
-            } else if (!isProgressiveRemote) {
-                DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(20_000, 55_000, 450, 1_800)
-                    .setBackBuffer(12_000, true)
                     .setTargetBufferBytes(64 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
@@ -1946,6 +1935,7 @@ fun CinePulseVideoPlayer(
         modifier = modifier
             .background(Color.Black)
     ) {
+        var lastWebProgressSaveMs by remember { mutableLongStateOf(0L) }
         if (isYouTubeMode) {
             YouTubeEmbedPlayerView(
                 embedUrl = activeProfile.url,
@@ -1972,7 +1962,11 @@ fun CinePulseVideoPlayer(
                     if (bufMs > 0L) bufferedPositionMs = bufMs
                     if (posMs > 0L) preservedPositionMs = posMs
                     if (posMs > 500L) ytHasPlayedOnce = true
-                    if (durMs > 0L && posMs > 0L) latestOnProgressUpdate(posMs, durMs, false)
+                    val nowMs = System.currentTimeMillis()
+                    if (durMs > 0L && posMs > 0L && nowMs - lastWebProgressSaveMs >= 8_000L) {
+                        lastWebProgressSaveMs = nowMs
+                        latestOnProgressUpdate(posMs, durMs, false)
+                    }
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -1999,10 +1993,11 @@ fun CinePulseVideoPlayer(
                 )
             }
         } else if (isWebViewMode) {
+            val webInitialPosMs = remember(activeProfile.url, retryNonce) { preservedPositionMs }
             ChromiumFallbackVideoView(
                 streamUrl = activeProfile.url,
                 referer = activeProfile.referer ?: MovieBoxDirectClient.DEFAULT_REFERER,
-                initialPositionMs = preservedPositionMs,
+                initialPositionMs = webInitialPosMs,
                 playbackSpeed = playbackSpeed,
                 onWebViewReady = { webViewRef = it },
                 onPlaying = {
@@ -2031,7 +2026,11 @@ fun CinePulseVideoPlayer(
                     if (durMs > 0L) durationMs = durMs
                     if (bufMs > 0L) bufferedPositionMs = bufMs
                     if (posMs > 0L) preservedPositionMs = posMs
-                    if (durMs > 0L && posMs > 0L) latestOnProgressUpdate(posMs, durMs, false)
+                    val nowMs = System.currentTimeMillis()
+                    if (durMs > 0L && posMs > 0L && nowMs - lastWebProgressSaveMs >= 8_000L) {
+                        lastWebProgressSaveMs = nowMs
+                        latestOnProgressUpdate(posMs, durMs, false)
+                    }
                 },
                 onError = { errDetail ->
                     Log.w(PLAYER_TAG, "Chromium fallback player failed on ${stream.url}: $errDetail | lastDiag=$lastCdnErrorDiagnostic")
@@ -3359,6 +3358,7 @@ private fun YouTubeEmbedPlayerView(
         onRelease = { view ->
             val wv = view as? WebView ?: return@AndroidView
             holderRef[0] = null
+            mainHandler.removeCallbacksAndMessages(null)
             latestOnWebViewReady(null)
             runCatching {
                 wv.removeJavascriptInterface("YtAndroid")
@@ -3377,7 +3377,12 @@ private var cachedFfmpegAudioAvailable: Boolean? = null
 private fun isBundledFfmpegAudioAvailable(): Boolean {
     cachedFfmpegAudioAvailable?.let { return it }
     val available = runCatching {
-        val cls = Class.forName("org.jellyfin.media3.decoder.ffmpeg.FfmpegLibrary")
+        // Jellyfin's media3-ffmpeg-decoder artifact exposes androidx.media3.decoder.ffmpeg.FfmpegLibrary
+        val cls = runCatching {
+            Class.forName("androidx.media3.decoder.ffmpeg.FfmpegLibrary")
+        }.getOrElse {
+            Class.forName("org.jellyfin.media3.decoder.ffmpeg.FfmpegLibrary")
+        }
         val method = cls.getMethod("isAvailable")
         method.invoke(null) as? Boolean ?: false
     }.getOrDefault(false)

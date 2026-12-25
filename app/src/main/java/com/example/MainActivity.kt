@@ -82,6 +82,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -175,7 +176,7 @@ class MainActivity : ComponentActivity() {
     private var isInPipModeState by mutableStateOf(false)
     private var pendingTvDeepLink by mutableStateOf<TvDeepLinkTarget?>(null)
     private var canAutoEnterPip: Boolean = false
-    private var isPipMediaPlaying: Boolean = false
+    private var isPipMediaPlaying by mutableStateOf(false)
     private var pipReceiverRegistered: Boolean = false
 
     @Deprecated("Platform permission callback avoids legacy Fragment dependency lint on ActivityResult")
@@ -608,7 +609,19 @@ fun CinedorMainShell(
     val isTvDevice = remember(shellContext) { shellContext.isAndroidTvDevice() }
     var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
     var showSecretControl by remember { mutableStateOf(false) }
+    var showTvAdultPinUnlock by remember { mutableStateOf(false) }
     var bypassMaintenanceForOffline by remember { mutableStateOf(false) }
+    var availableStorageBytes by remember { mutableLongStateOf(0L) }
+    val storageTick = remember(downloads) {
+        downloads.size * 31L + downloads.sumOf { it.downloadedBytes / (10L * 1024L * 1024L) }
+    }
+    LaunchedEffect(storageTick, currentTab) {
+        if (currentTab == CinedorTab.DOWNLOADS || availableStorageBytes == 0L) {
+            availableStorageBytes = withContext(Dispatchers.IO) {
+                viewModel.getAvailableStorageBytes()
+            }
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val shellHaptics = LocalHapticFeedback.current
     val initialTvNavFocusRequester = remember { FocusRequester() }
@@ -984,10 +997,17 @@ fun CinedorMainShell(
                                     showDot = tabKey == "18+",
                                     tag = "tv_cat_${label.lowercase().replace("+", "plus")}",
                                     onClick = {
-                                        if (homeState.selectedTab == tabKey) {
-                                            homeScrollToTopTick++
+                                        if (tabKey == "18+" &&
+                                            homeState.selectedTab != "18+" &&
+                                            com.example.data.local.AdultPinLock.isPinSet(shellContext)
+                                        ) {
+                                            showTvAdultPinUnlock = true
+                                        } else {
+                                            if (homeState.selectedTab == tabKey) {
+                                                homeScrollToTopTick++
+                                            }
+                                            viewModel.selectHomeTab(tabKey)
                                         }
-                                        viewModel.selectHomeTab(tabKey)
                                     },
                                     modifier = if (idx == 0) {
                                         Modifier.focusRequester(tvTopBarFocusRequester)
@@ -1059,6 +1079,7 @@ fun CinedorMainShell(
                                 onClearHistory = { viewModel.clearAllHistory() },
                                 contentEntryFocusRequester = if (isTvDevice) tvContentFocusRequester else null,
                                 railFocusRequester = if (isTvDevice) tvTopBarFocusRequester else null,
+                                sidebarFocusRequester = if (isTvDevice) initialTvNavFocusRequester else null,
                                 scrollToTopTick = homeScrollToTopTick
                             )
 
@@ -1083,9 +1104,7 @@ fun CinedorMainShell(
 
                             CinedorTab.DOWNLOADS -> DownloadsScreen(
                                 downloads = downloads,
-                                availableStorageBytes = remember(downloads.size) {
-                                    viewModel.getAvailableStorageBytes()
-                                },
+                                availableStorageBytes = availableStorageBytes,
                                 history = history,
                                 episodeProgress = episodeProgress,
                                 forYouRecommendations = liveRecommendations,
@@ -1258,7 +1277,7 @@ fun CinedorMainShell(
         if (selectedDetail != null) {
             val detailDocId = sanitizeLocalDocId(selectedDetail.id, selectedDetail.title)
             val inWatchlist = watchlist.any { it.id == detailDocId || it.contentId == selectedDetail.id }
-            val subtitleContext = LocalContext.current
+            val subtitleContext = LocalContext.current.applicationContext
             Box(modifier = Modifier.fillMaxSize()) {
                 DetailPlayerScreen(
                     state = detailState,
@@ -1344,6 +1363,16 @@ fun CinedorMainShell(
                 }
             )
         }
+    }
+
+    if (showTvAdultPinUnlock) {
+        com.example.ui.components.AdultPinUnlockDialog(
+            onUnlocked = {
+                showTvAdultPinUnlock = false
+                viewModel.selectHomeTab("18+")
+            },
+            onDismiss = { showTvAdultPinUnlock = false }
+        )
     }
 
     if (remoteConfig.hasUpdateAvailable && (remoteConfig.forceUpdate || !remoteConfigState.updateDismissed)) {

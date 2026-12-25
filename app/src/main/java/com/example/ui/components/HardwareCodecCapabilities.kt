@@ -140,33 +140,39 @@ object HardwareCodecCapabilities {
         return !isSoftware
     }
 
+    private val HEIGHT_2160_REGEX = Regex("""(?i)(?:\b2160p?\b|\b4k\b|\buhd\b|ultra\s*hd)""")
+    private val HEIGHT_1440_REGEX = Regex("""(?i)(?:\b1440p?\b|\b2k\b)""")
+    private val HEIGHT_1080_REGEX = Regex("""(?i)(?:\b1080p?\b|\bfhd\b|full\s*hd)""")
+    private val HEIGHT_720_REGEX = Regex("""(?i)\b720p?\b""")
+    private val HEIGHT_540_REGEX = Regex("""(?i)\b540p?\b""")
+    private val HEIGHT_480_REGEX = Regex("""(?i)(?:\b480p?\b|\bsd\b)""")
+    private val HEIGHT_360_REGEX = Regex("""(?i)\b360p?\b""")
+    private val HDR_10BIT_REGEX = Regex("""(?i)(?:\b10-?bit\b|\bhdr10\b|\bhdr\b|\bdovi\b|dolby\s*vision|\bds4k\b|\bmain10\b|\bdv\b)""")
+
     /** Extracts vertical resolution height (e.g. 2160, 1080, 720, 480) from a stream's metadata. */
     fun extractStreamHeight(opt: StreamOption): Int {
-        val text = "${opt.quality} ${opt.label} ${opt.url}".lowercase()
+        // Match metadata fields first to avoid false positives on CDN domains/hashes (e.g., hdhub4u, random URL tokens)
+        val metaText = "${opt.quality} ${opt.label}"
+        val urlPath = opt.url.substringBefore('?').substringAfter("://").substringAfter('/', "")
+        val text = "$metaText $urlPath"
         return when {
-            text.contains("2160") || text.contains("4k") || text.contains("uhd") || text.contains("ultra hd") -> 2160
-            text.contains("1440") || text.contains("2k") -> 1440
-            text.contains("1080") || text.contains("fhd") || text.contains("full hd") -> 1080
-            text.contains("720") -> 720
-            text.contains("540") -> 540
-            text.contains("480") || text.contains("sd") -> 480
-            text.contains("360") -> 360
-            text.contains("hd") -> 720
+            HEIGHT_2160_REGEX.containsMatchIn(text) -> 2160
+            HEIGHT_1440_REGEX.containsMatchIn(text) -> 1440
+            HEIGHT_1080_REGEX.containsMatchIn(text) -> 1080
+            HEIGHT_720_REGEX.containsMatchIn(text) -> 720
+            HEIGHT_540_REGEX.containsMatchIn(text) -> 540
+            HEIGHT_480_REGEX.containsMatchIn(metaText) -> 480
+            HEIGHT_360_REGEX.containsMatchIn(text) -> 360
+            metaText.contains("hd", ignoreCase = true) -> 720
             else -> 720
         }
     }
 
     /** True if the stream metadata indicates 10-bit HEVC, HDR10, Dolby Vision, or DS4K encoding. */
     fun is10BitOrHdrStream(opt: StreamOption): Boolean {
-        val combined = "${opt.label} ${opt.quality} ${opt.format} ${opt.url}".lowercase()
-        return combined.contains("10bit") ||
-            combined.contains("10-bit") ||
-            combined.contains("hdr10") ||
-            combined.contains("hdr") ||
-            combined.contains("dovi") ||
-            combined.contains("dolby vision") ||
-            combined.contains("ds4k") ||
-            Regex("""\bmain10\b|\bdv\b""").containsMatchIn(combined)
+        val urlPath = opt.url.substringBefore('?').substringAfter("://").substringAfter('/', "")
+        val combined = "${opt.label} ${opt.quality} ${opt.format} $urlPath"
+        return HDR_10BIT_REGEX.containsMatchIn(combined)
     }
 
     /** Checks if stream codec/resolution is smoothly supported by the device's hardware decoders. */
@@ -202,7 +208,7 @@ object HardwareCodecCapabilities {
         val isAuto = pref.isBlank() || pref == "auto"
         val targetHeight = when {
             pref == "4k" || pref.contains("2160") -> 2160
-            pref.contains("1080") -> minOf(1080, maxOf(1080, p.maxHardwareHeight))
+            pref.contains("1080") -> minOf(1080, p.maxHardwareHeight.coerceAtLeast(720))
             pref.contains("720") -> 720
             pref.contains("480") -> 480
             pref.contains("360") -> 360

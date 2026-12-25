@@ -321,17 +321,27 @@ object ServerHealthScorer {
                                 }
                             } ?: break
                         }
-                        pending.removeAll { it.second.isCompleted }
-                        if (outcome.ok) {
-                            val existing = best
-                            if (existing == null ||
-                                outcome.rankIndex < existing.rankIndex ||
-                                (outcome.rankIndex == existing.rankIndex && outcome.latencyMs < existing.latencyMs)
-                            ) {
-                                best = outcome
+                        // Drain ALL completed probes (including any higher-ranked probe that finished concurrently!)
+                        val completedEntries = pending.filter { it.second.isCompleted }
+                        pending.removeAll(completedEntries.toSet())
+                        val completedOutcomes = buildList {
+                            add(outcome)
+                            completedEntries.forEach { (_, def) ->
+                                runCatching { def.getCompleted() }.getOrNull()?.let { add(it) }
                             }
-                            if (best?.rankIndex == 0) break
                         }
+                        for (res in completedOutcomes) {
+                            if (res.ok) {
+                                val existing = best
+                                if (existing == null ||
+                                    res.rankIndex < existing.rankIndex ||
+                                    (res.rankIndex == existing.rankIndex && res.latencyMs < existing.latencyMs)
+                                ) {
+                                    best = res
+                                }
+                            }
+                        }
+                        if (best?.rankIndex == 0) break
                     }
                 } finally {
                     pending.forEach { it.second.cancel() }

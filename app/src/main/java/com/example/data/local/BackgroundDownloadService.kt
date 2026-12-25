@@ -27,22 +27,18 @@ class BackgroundDownloadService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isServiceRunning = true
         ensureChannel()
         acquireWakeLock()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null || intent.action == ACTION_STOP) {
-            stopForegroundSafely()
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        val activeCount = intent.getIntExtra(EXTRA_ACTIVE_COUNT, 1).coerceAtLeast(1)
-        val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Downloading video…" }
-        val progressPct = intent.getIntExtra(EXTRA_PROGRESS_PCT, -1)
-        val detail = intent.getStringExtra(EXTRA_DETAIL).orEmpty()
+        val activeCount = intent?.getIntExtra(EXTRA_ACTIVE_COUNT, 1)?.coerceAtLeast(1) ?: 1
+        val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Downloading video…" }
+        val progressPct = intent?.getIntExtra(EXTRA_PROGRESS_PCT, -1) ?: -1
+        val detail = intent?.getStringExtra(EXTRA_DETAIL).orEmpty()
         val notif = buildNotification(title, activeCount, progressPct, detail)
-        runCatching {
+        val startedFg = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     NOTIFICATION_ID,
@@ -52,21 +48,29 @@ class BackgroundDownloadService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notif)
             }
-        }.onFailure { err ->
+            true
+        }.getOrElse { err ->
             Log.w(TAG, "startForeground failed: ${err.message}")
+            false
+        }
+        if (!startedFg || intent == null || intent.action == ACTION_STOP) {
+            stopForegroundSafely()
             stopSelf()
+            return START_NOT_STICKY
         }
         return START_NOT_STICKY
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        Log.w(TAG, "Foreground service timeout reached (type=$fgsType), stopping gracefully.")
+        Log.w(TAG, "Foreground service timeout reached (type=$fgsType), pausing active downloads gracefully.")
+        runCatching { onTimeoutPauseCallback?.invoke() }
         releaseWakeLock()
         stopForegroundSafely()
         stopSelf(startId)
     }
 
     override fun onDestroy() {
+        isServiceRunning = false
         releaseWakeLock()
         super.onDestroy()
     }
@@ -173,6 +177,12 @@ class BackgroundDownloadService : Service() {
         private const val EXTRA_PROGRESS_PCT = "extra_progress_pct"
         private const val EXTRA_DETAIL = "extra_detail"
 
+        @Volatile
+        private var isServiceRunning: Boolean = false
+
+        @Volatile
+        var onTimeoutPauseCallback: (() -> Unit)? = null
+
         fun startOrUpdate(
             context: Context,
             title: String,
@@ -181,6 +191,47 @@ class BackgroundDownloadService : Service() {
             detail: String = ""
         ) {
             runCatching {
+                // Once the foreground service is already running, update its notification directly via
+                // NotificationManager instead of calling startForegroundService() every ~900ms (which
+                // throws ForegroundServiceStartNotAllowedException from the background on Android 12-15).
+                if (isServiceRunning) {
+                    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    if (nm != null) {
+                        val notif = NotificationCompat.Builder(context, CHANNEL_ID)
+                            .setSmallIcon(android.R.drawable.stat_sys_download)
+                            .setContentTitle(
+                                if (activeCount > 1) "$title (+${activeCount - 1} more)" else title
+                            )
+                            .setContentText(
+                                detail.ifBlank {
+                                    if (progressPct >= 0) String.format(Locale.US, "Downloading • %d%%", progressPct)
+                                    else "Downloading in background…"
+                                }
+                            )
+                            .setOngoing(true)
+                            .setOnlyAlertOnce(true)
+                            .setSilent(true)
+                            .setPriority(NotificationCompat.PRIORITY_LOW)
+                            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+                            .setContentIntent(
+                                PendingIntent.getActivity(
+                                    context,
+                                    0,
+                                    Intent(context, MainActivity::class.java).apply {
+                                        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                    },
+                                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                                )
+                            )
+                            .apply {
+                                if (progressPct in 0..100) setProgress(100, progressPct, false)
+                                else setProgress(0, 0, true)
+                            }
+                            .build()
+                        nm.notify(NOTIFICATION_ID, notif)
+                        return
+                    }
+                }
                 val intent = Intent(context, BackgroundDownloadService::class.java).apply {
                     action = ACTION_UPDATE
                     putExtra(EXTRA_TITLE, title)
@@ -197,6 +248,7 @@ class BackgroundDownloadService : Service() {
         }
 
         fun stop(context: Context) {
+            isServiceRunning = false
             runCatching {
                 val intent = Intent(context, BackgroundDownloadService::class.java).apply {
                     action = ACTION_STOP

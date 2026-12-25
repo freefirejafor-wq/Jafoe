@@ -150,6 +150,13 @@ fun TelegramWelcomePopup(
         }
     }
 
+    LaunchedEffect(visible) {
+        if (!visible && activeRun) {
+            delay(300L)
+            activeRun = false
+        }
+    }
+
     if (!activeRun && !visible) return
 
     val telegramBlue = Color(0xFF2AABEE)

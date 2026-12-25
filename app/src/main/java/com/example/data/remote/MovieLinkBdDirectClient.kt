@@ -1040,7 +1040,7 @@ class MovieLinkBdDirectClient {
 
         val (playerHtml, playerHost) = fetchHtml(playerUrl, referer = detailReferer)
         val payload = parsePlayerPayload(playerHtml, playerHost) ?: return null
-        val cacheKey = detailPath.substringAfterLast('/').substringBefore('?').lowercase()
+        val cacheKey = detailPath.trimEnd('/').substringAfterLast('/').substringBefore('?').lowercase()
         playerCache[cacheKey] = MlbdTimedCache(payload, System.currentTimeMillis() + CACHE_TTL_MS)
         return payload
     }
@@ -1157,7 +1157,7 @@ class MovieLinkBdDirectClient {
         episode: Int
     ): Pair<List<StreamOption>, List<CaptionTrack>> = withContext(Dispatchers.Default) {
         val detailPath = resolveDetailPath(item)
-        val cacheKey = detailPath.substringAfterLast('/').substringBefore('?').lowercase()
+        val cacheKey = detailPath.trimEnd('/').substringAfterLast('/').substringBefore('?').lowercase()
         val payload = playerCache[cacheKey]
             ?.takeIf { System.currentTimeMillis() < it.expiresAtMs }
             ?.value

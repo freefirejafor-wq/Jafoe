@@ -467,7 +467,14 @@ internal fun DownloadQualitySheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
-    var saveToGallery by remember(isTvDevice) { mutableStateOf(!isTvDevice) }
+    val dlLocationPrefs = remember(context) {
+        context.applicationContext.getSharedPreferences("cinenova_download_prefs", android.content.Context.MODE_PRIVATE)
+    }
+    var saveToGallery by remember(isTvDevice) {
+        mutableStateOf(
+            if (isTvDevice) false else dlLocationPrefs.getBoolean("save_to_gallery", true)
+        )
+    }
     val showEpisodePicker = !isMovie && episodes.size > 1
     var selectedEpisodes by remember(episodes, episode, defaultSelectAll) {
         mutableStateOf(
@@ -481,12 +488,15 @@ internal fun DownloadQualitySheet(
     val allSelected = showEpisodePicker && selectedEpisodes.size == episodes.size
     val isBatchMode = showEpisodePicker && (selectedEpisodes.size > 1 || (selectedEpisodes.size == 1 && !selectedEpisodes.contains(episode)))
 
-    // Real device free storage (zero fake values)
-    val freeStorageBytes = remember(context) {
-        runCatching {
-            val base = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
-            StatFs(base.absolutePath).availableBytes
-        }.getOrDefault(-1L)
+    // Real device free storage computed asynchronously off the main thread
+    var freeStorageBytes by remember { mutableStateOf(-1L) }
+    LaunchedEffect(context) {
+        freeStorageBytes = withContext(Dispatchers.IO) {
+            runCatching {
+                val base = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
+                StatFs(base.absolutePath).availableBytes
+            }.getOrDefault(-1L)
+        }
     }
     val freeStorageLabel = remember(freeStorageBytes) {
         if (freeStorageBytes >= 0L) formatBytesDisplay(freeStorageBytes) else ""
@@ -498,18 +508,25 @@ internal fun DownloadQualitySheet(
         else -> LiveEmerald
     }
 
-    // Real HTTP HEAD / Content-Range & HLS playlist size probing
+    // Real HTTP HEAD / Content-Range & HLS playlist size probing (bounded to 3 concurrent probes to avoid CDN 429)
     val probedSizes = remember { mutableStateMapOf<String, StreamSizeInfo>() }
     val probingUrls = remember { mutableStateMapOf<String, Boolean>() }
     LaunchedEffect(downloadableStreams) {
+        val probeSemaphore = kotlinx.coroutines.sync.Semaphore(3)
         downloadableStreams.forEach { opt ->
             val key = opt.url.trim()
             if (key.isNotBlank() && !probedSizes.containsKey(key) && probingUrls[key] != true) {
                 probingUrls[key] = true
                 launch {
-                    val info = withContext(Dispatchers.IO) {
-                        runCatching { StreamSizeProbe.probeStreamSize(opt) }
-                            .getOrElse { StreamSizeInfo(isUnavailable = true, label = "Size N/A") }
+                    val info = probeSemaphore.acquire().let {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                runCatching { StreamSizeProbe.probeStreamSize(opt) }
+                                    .getOrElse { StreamSizeInfo(isUnavailable = true, label = "Size N/A") }
+                            }
+                        } finally {
+                            probeSemaphore.release()
+                        }
                     }
                     probedSizes[key] = info
                     probingUrls[key] = false
@@ -654,7 +671,10 @@ internal fun DownloadQualitySheet(
                         ).forEach { (isGalleryOption, mainTitle, subHint) ->
                             val selected = saveToGallery == isGalleryOption
                             Surface(
-                                onClick = { saveToGallery = isGalleryOption },
+                                onClick = {
+                                    saveToGallery = isGalleryOption
+                                    dlLocationPrefs.edit().putBoolean("save_to_gallery", isGalleryOption).apply()
+                                },
                                 shape = RoundedCornerShape(10.dp),
                                 color = if (selected) PureWhite else Color.Transparent,
                                 modifier = Modifier.weight(1f)

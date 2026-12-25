@@ -30,7 +30,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -368,11 +367,11 @@ fun OttPlatformsShelf(
                                     Modifier
                                 }
                             )
-                            .focusProperties {
-                                if (upFocusRequester != null) up = upFocusRequester
-                                if (downFocusRequester != null) down = downFocusRequester
-                                if (idx == 0 && leftFocusRequester != null) left = leftFocusRequester
-                            }
+                            .safeDirectionalFocus(
+                                up = upFocusRequester,
+                                down = downFocusRequester,
+                                left = if (idx == 0) leftFocusRequester else null
+                            )
                     } else {
                         Modifier
                     }

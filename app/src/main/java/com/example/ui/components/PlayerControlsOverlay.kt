@@ -324,7 +324,9 @@ internal fun CinedorPlayerControlsOverlay(
     var brightnessLevel by remember(isTvDevice) {
         mutableFloatStateOf(if (isTvDevice) 1.0f else readInitialBrightness(context, activity))
     }
-    val initialSysVol = readNormalizedVolume(audioManager)
+    val initialSysVol = remember(audioManager) { readNormalizedVolume(audioManager) }
+    val latestAudioBoostLevel by rememberUpdatedState(audioBoostLevel)
+    val latestOnSelectAudioBoost by rememberUpdatedState(onSelectAudioBoost)
     var volumeLevel by remember {
         mutableFloatStateOf(
             if (initialSysVol >= 0.98f) 1f + boostExtraFromLevel(audioBoostLevel) else initialSysVol
@@ -421,6 +423,7 @@ internal fun CinedorPlayerControlsOverlay(
         isScrubbing,
         tvScrubActive,
         gestureSeekActive,
+        isDraggingVerticalHud,
         settingsDrawerOpen,
         interactionTick,
         isLocked
@@ -971,8 +974,8 @@ internal fun CinedorPlayerControlsOverlay(
                                             }
                                         }
                                         val targetBoost = boostLevelFromCombinedVolume(next)
-                                        if (targetBoost != audioBoostLevel) {
-                                            onSelectAudioBoost(targetBoost)
+                                        if (targetBoost != latestAudioBoostLevel) {
+                                            latestOnSelectAudioBoost(targetBoost)
                                         }
                                         activeHudType = GestureHudType.VOLUME
                                     }

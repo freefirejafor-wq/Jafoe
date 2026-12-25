@@ -58,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -734,8 +735,8 @@ fun LibraryProfileScreen(
                                         loader.memoryCache?.clear()
                                         loader.diskCache?.clear()
                                     }
-                                    runCatching { File(context.cacheDir, "cinedor_image_cache").deleteRecursively() }
                                     runCatching { File(context.cacheDir, "updates").deleteRecursively() }
+                                    runCatching { File(context.filesDir, "updates").deleteRecursively() }
                                 }
                                 cacheSizeBytes = 0L
                                 isClearingCache = false
@@ -1177,6 +1178,7 @@ fun LibraryProfileScreen(
                         // Subtitle Scale (Free 50%–300% + Fine Steppers + Live Preview)
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             val clampedSubScale = preferences.subtitleScale.coerceIn(0.50f, 3.00f)
+                            var sliderSubScale by remember(clampedSubScale) { mutableFloatStateOf(clampedSubScale) }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1188,14 +1190,15 @@ fun LibraryProfileScreen(
                                     color = TextPrimary
                                 )
                                 Text(
-                                    text = "${(clampedSubScale * 100f).roundToInt()}%",
+                                    text = "${(sliderSubScale * 100f).roundToInt()}%",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = PureWhite
                                 )
                             }
                             Slider(
-                                value = clampedSubScale,
-                                onValueChange = { onUpdateSubtitleScale(it.coerceIn(0.50f, 3.00f)) },
+                                value = sliderSubScale,
+                                onValueChange = { sliderSubScale = it.coerceIn(0.50f, 3.00f) },
+                                onValueChangeFinished = { onUpdateSubtitleScale(sliderSubScale.coerceIn(0.50f, 3.00f)) },
                                 valueRange = 0.50f..3.00f,
                                 colors = SliderDefaults.colors(
                                     thumbColor = PureWhite,
@@ -1271,6 +1274,29 @@ fun LibraryProfileScreen(
                             checked = preferences.wifiOnlyDownloads,
                             onCheckedChange = onUpdateWifiOnlyDownloads
                         )
+
+                        if (!remember(context) { context.isAndroidTvDevice() }) {
+                            HorizontalDivider(color = GlassSoftRim)
+                            val dlLocationPrefs = remember(context) {
+                                context.applicationContext.getSharedPreferences("cinenova_download_prefs", android.content.Context.MODE_PRIVATE)
+                            }
+                            var saveToPhoneGallery by remember {
+                                mutableStateOf(dlLocationPrefs.getBoolean("save_to_gallery", true))
+                            }
+                            SettingsToggleRow(
+                                title = "Save Downloads to Phone Gallery",
+                                subtitle = if (saveToPhoneGallery) {
+                                    "ON: Saves to Phone Gallery (Movies/CineNova) + App • 1× storage"
+                                } else {
+                                    "OFF: Saves inside CineNova Vault only (hidden from Gallery)"
+                                },
+                                checked = saveToPhoneGallery,
+                                onCheckedChange = { enabled ->
+                                    saveToPhoneGallery = enabled
+                                    dlLocationPrefs.edit().putBoolean("save_to_gallery", enabled).apply()
+                                }
+                            )
+                        }
 
                         HorizontalDivider(color = GlassSoftRim)
 
@@ -1479,6 +1505,7 @@ private fun WatchHistoryLandscapeCard(
         modifier = Modifier
             .width(122.dp)
             .clip(RoundedCornerShape(10.dp))
+            .tvFocusHighlight(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
     ) {
         Box(
@@ -1545,6 +1572,7 @@ private fun ProfileStatTile(
             .clip(RoundedCornerShape(14.dp))
             .background(ObsidianSurface.copy(alpha = 0.85f))
             .border(0.75.dp, GlassSoftRim, RoundedCornerShape(14.dp))
+            .tvFocusHighlight(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 11.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -1583,6 +1611,7 @@ private fun CleanMeRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusHighlight(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp)
             .testTag(testTag),

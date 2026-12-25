@@ -277,7 +277,7 @@ jobs:
             NOTES=$(printf "CineNova Android TV v%s — TV-only update (Mobile app unaffected).\n\nWhat's New:\n%s\n\n• Android TV / Box: CineNova-TV-release.apk\n\nInstall directly inside CineNova TV to update without losing watchlist, watch history, or downloads.\n\n%b" "$CLEAN_VER" "$CHANGELOG" "$META_LINES")
             LATEST_FLAG="--latest=false"
           else
-            CHANGELOG=$(printf "• Fixed MovieBox 15-minute preview bug — restored full-length 1080p & DASH episodes\n• Added live auto-sync for MovieBox stream headers so future server changes self-heal\n• Fixed missing detailPath on searched titles & prevented preview streams overriding full episodes\n• Offline downloads now play with subtitles & improved episode sorting")
+            CHANGELOG=$(printf "• Fixed Android TV startup & Down-button D-pad crash (crash-proof focus routing)\n• Smoother TV & Phone scrolling, fixed 4K buffering & restored FFmpeg audio decoder\n• Fixed HTTP 429 download errors, double downloads & kept series episodes grouped together\n• Remembered Phone Gallery vs In-App Vault download choice in both Download Sheet & Settings\n• Added 18+ PIN lock on Android TV & fixed live Mini-Player Play/Pause sync")
             RELEASE_TITLE="CineNova $RELEASE_TAG"
             NOTES=$(printf "CineNova v%s — Separate Mobile & Android TV APKs.\n\nWhat's New:\n%s\n\n• Phone & Tablet: CineNova-Mobile-release.apk\n• Android TV / Box: CineNova-TV-release.apk\n\nInstall directly inside CineNova to update without losing watchlist, watch history, or downloads.\n\n%b" "$CLEAN_VER" "$CHANGELOG" "$META_LINES")
             LATEST_FLAG="--latest"

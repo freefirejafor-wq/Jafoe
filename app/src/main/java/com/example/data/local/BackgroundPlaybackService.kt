@@ -82,25 +82,30 @@ class BackgroundPlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) {
+            if (!isForegroundActive) promoteToForegroundIfNeeded()
             stopSelfSafely()
             return START_NOT_STICKY
         }
         when (intent.action) {
             ACTION_STOP -> {
+                if (!isForegroundActive) promoteToForegroundIfNeeded()
                 PipPlaybackBridge.onStopBackgroundPlayback?.invoke()
                 stopSelfSafely()
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE_PLAY -> {
+                if (!isForegroundActive) promoteToForegroundIfNeeded()
                 val bridge = PipPlaybackBridge.onTogglePlayPause
                 bridge?.invoke()
                 return START_NOT_STICKY
             }
             ACTION_REWIND -> {
+                if (!isForegroundActive) promoteToForegroundIfNeeded()
                 PipPlaybackBridge.onSeekBy?.invoke(-10_000L)
                 return START_NOT_STICKY
             }
             ACTION_FORWARD -> {
+                if (!isForegroundActive) promoteToForegroundIfNeeded()
                 PipPlaybackBridge.onSeekBy?.invoke(10_000L)
                 return START_NOT_STICKY
             }
@@ -226,33 +231,56 @@ class BackgroundPlaybackService : Service() {
         loadingArtworkUrl = url
         artworkExecutor.execute {
             val bmp = runCatching {
-                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5000
-                    readTimeout = 6000
-                    setRequestProperty("User-Agent", com.example.data.remote.MovieBoxDirectClient.CHROME_USER_AGENT)
-                    setRequestProperty("Referer", com.example.data.remote.MovieBoxDirectClient.DEFAULT_REFERER)
-                    doInput = true
-                }
-                conn.inputStream.use { stream ->
-                    BitmapFactory.decodeStream(stream)
-                }?.let { raw ->
-                    // Center-crop cleanly to crisp square 256x256 for MediaStyle lock-screen artwork
-                    val size = minOf(raw.width, raw.height).coerceAtLeast(1)
-                    val x = (raw.width - size) / 2
-                    val y = (raw.height - size) / 2
-                    val square = Bitmap.createBitmap(raw, x, y, size, size)
-                    val scaled = if (size > 256) Bitmap.createScaledBitmap(square, 256, 256, true) else square
-                    if (square !== raw && square !== scaled) square.recycle()
-                    if (raw !== scaled) raw.recycle()
-                    scaled
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 5000
+                        readTimeout = 6000
+                        setRequestProperty("User-Agent", com.example.data.remote.MovieBoxDirectClient.CHROME_USER_AGENT)
+                        setRequestProperty("Referer", com.example.data.remote.MovieBoxDirectClient.DEFAULT_REFERER)
+                        doInput = true
+                    }
+                    val bytes = conn.inputStream.use { stream ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var total = 0
+                        while (total < 2 * 1024 * 1024) {
+                            val n = stream.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            total += n
+                        }
+                        out.toByteArray()
+                    }
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    var sample = 1
+                    while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) {
+                        sample *= 2
+                    }
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.let { raw ->
+                        val size = minOf(raw.width, raw.height).coerceAtLeast(1)
+                        val x = (raw.width - size) / 2
+                        val y = (raw.height - size) / 2
+                        val square = Bitmap.createBitmap(raw, x, y, size, size)
+                        val scaled = if (size > 256) Bitmap.createScaledBitmap(square, 256, 256, true) else square
+                        if (square !== raw && square !== scaled) square.recycle()
+                        if (raw !== scaled) raw.recycle()
+                        scaled
+                    }
+                } finally {
+                    runCatching { conn?.disconnect() }
                 }
             }.getOrNull()
             if (bmp != null) {
                 mainHandler.post {
-                    if (loadingArtworkUrl == url) {
+                    if (isServiceRunning && loadingArtworkUrl == url) {
                         currentArtworkUrl = url
                         currentArtworkBitmap = bmp
                         updateSessionAndNotification()
+                    } else {
+                        runCatching { bmp.recycle() }
                     }
                 }
             }
@@ -450,6 +478,7 @@ class BackgroundPlaybackService : Service() {
 
     override fun onDestroy() {
         isServiceRunning = false
+        mainHandler.removeCallbacksAndMessages(null)
         if (activeInstance?.get() === this) activeInstance = null
         updateWakeLock(false)
         runCatching {

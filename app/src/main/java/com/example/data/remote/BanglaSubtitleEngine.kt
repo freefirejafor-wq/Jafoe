@@ -1190,6 +1190,7 @@ object BanglaSubtitleEngine {
         val msPart = (mainAndMs.getOrNull(1) ?: "000").padEnd(3, '0').take(3)
         val parts = mainAndMs[0].split(':')
         return when (parts.size) {
+            1 -> "00:00:${parts[0].padStart(2, '0')}.$msPart"
             2 -> "00:${parts[0].padStart(2, '0')}:${parts[1].padStart(2, '0')}.$msPart"
             else -> "${parts[0].padStart(2, '0')}:${parts[1].padStart(2, '0')}:${parts[2].padStart(2, '0')}.$msPart"
         }
@@ -1200,6 +1201,7 @@ object BanglaSubtitleEngine {
         val cs = mainAndCs.getOrNull(1)?.take(3)?.padEnd(3, '0') ?: "000"
         val parts = mainAndCs[0].split(':')
         return when (parts.size) {
+            1 -> "00:00:${parts[0].padStart(2, '0')}.$cs"
             2 -> "00:${parts[0].padStart(2, '0')}:${parts[1].padStart(2, '0')}.$cs"
             else -> "${parts[0].padStart(2, '0')}:${parts[1].padStart(2, '0')}:${parts[2].padStart(2, '0')}.$cs"
         }
@@ -1213,7 +1215,8 @@ object BanglaSubtitleEngine {
     }
 
     private suspend fun translateCuesToBengali(cues: List<SubtitleCue>): List<SubtitleCue> = coroutineScope {
-        val resultTexts = MutableList(cues.size) { cues[it].text }
+        val resultTexts = Array(cues.size) { cues[it].text }
+        val resultLock = Any()
 
         // Only translate cues that don't already have Bengali script and contain translatable letters
         val pendingIndices = cues.indices.filter { idx ->
@@ -1245,8 +1248,8 @@ object BanglaSubtitleEngine {
                 semaphore.withPermit {
                     val translatedMap = translateBatchRobust(batch)
                     translatedMap.forEach { (idx, bnText) ->
-                        if (bnText.isNotBlank()) {
-                            resultTexts[idx] = bnText
+                        if (idx in resultTexts.indices && bnText.isNotBlank()) {
+                            synchronized(resultLock) { resultTexts[idx] = bnText }
                         }
                     }
                 }
@@ -1334,7 +1337,8 @@ object BanglaSubtitleEngine {
     }
 
     private suspend fun translateCuesToLanguage(cues: List<SubtitleCue>, targetLangCode: String): List<SubtitleCue> = coroutineScope {
-        val resultTexts = MutableList(cues.size) { cues[it].text }
+        val resultTexts = Array(cues.size) { cues[it].text }
+        val resultLock = Any()
         val pendingIndices = cues.indices.filter { idx ->
             latinOrForeignLetterRegex.containsMatchIn(cues[idx].text)
         }

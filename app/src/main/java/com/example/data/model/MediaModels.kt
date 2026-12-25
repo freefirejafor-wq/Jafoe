@@ -235,11 +235,11 @@ object AdultContentFilter {
     private val strictAdultTokens = listOf(
         "18+", "18 plus", "18plus", "adult18plus", "adults only", "adult only",
         "nc-17", "nc17", "xxx", "erotic", "erotica", "softcore", "uncensored",
-        "uncut", "nsfw", "hentai", "ecchi", "b-grade", "b grade",
+        "nsfw", "hentai", "ecchi", "b-grade", "b grade",
         "ullu", "kooku", "altbalaji", "alt balaji", "altt", "vivamax",
         "primeshots", "prime shots", "primeplay", "prime play", "atrangii",
-        "hotshots", "hot shots", "moodx", "mood x", "fliz", "nuefliks",
-        "rabbit movies", "hunters", "besharams", "voovi", "hitprime", "xprime",
+        "hotshots", "hot shots", "moodx", "mood x", "fliz movies", "nuefliks",
+        "rabbit movies", "hunters ott", "besharams", "voovi", "hitprime", "xprime",
         "cineprime", "wow originals", "boom movies", "cheekuflix", "desiflix",
         "hotmasti", "kangan", "bindastimes", "digimovieplex", "feneo", "fugi",
         "pinoy bold", "hot web series", "bold web series", "desi uncut",
@@ -247,7 +247,7 @@ object AdultContentFilter {
         "bangla 18+", "18+ web", "18+ movie", "18+ series"
     )
 
-    private val wordAdultRegex = Regex("""(?i)\b(adult|erotic|erotica|uncut|uncensored|hentai|ecchi|softcore|xxx|ullu|kooku|vivamax|altbalaji|primeshots|primeplay|atrangii|hotshots|moodx|voovi|besharams|nuefliks|fliz|hunters)\b""")
+    private val wordAdultRegex = Regex("""(?i)\b(adult|erotic|erotica|uncensored|hentai|ecchi|softcore|xxx|ullu|kooku|vivamax|altbalaji|primeshots|primeplay|atrangii|hotshots|moodx|voovi|besharams|nuefliks)\b""")
     private val kidsAndFamilyBlockRegex = Regex(
         kidsAndFamilyBlockTerms.joinToString("|") { Regex.escape(it) }
     )

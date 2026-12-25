@@ -167,18 +167,6 @@ fun DetailPlayerScreen(
     val gridColumns = rememberPosterGridColumns(isTvDevice)
     var isFullscreen by rememberSaveable { mutableStateOf(isTvDevice) }
     val activeItemKey = state.selectedItem?.id
-    var showInPlayerResumeBanner by remember(activeItemKey, state.selectedSeason, state.selectedEpisode, state.resumePositionMs) {
-        mutableStateOf(state.resumePositionMs >= 10_000L)
-    }
-    LaunchedEffect(activeItemKey, state.selectedSeason, state.selectedEpisode, state.resumePositionMs) {
-        if (state.resumePositionMs >= 10_000L) {
-            showInPlayerResumeBanner = true
-            delay(8_000L)
-            showInPlayerResumeBanner = false
-        } else {
-            showInPlayerResumeBanner = false
-        }
-    }
     var infoExpanded by remember(activeItemKey) { mutableStateOf(false) }
     var subtitlesExpanded by remember(activeItemKey) { mutableStateOf(false) }
     var allEpisodesExpanded by remember(activeItemKey) { mutableStateOf(false) }
@@ -372,7 +360,11 @@ fun DetailPlayerScreen(
         val currentDownloadRecord = remember(downloads, currentDownloadId) {
             downloads.firstOrNull { it.id == currentDownloadId }
         }
-        val isPlayingOfflineNow = state.selectedStream?.url?.startsWith("file://", ignoreCase = true) == true
+        val isPlayingOfflineNow = state.selectedStream?.let { sel ->
+            sel.format.equals("OFFLINE", ignoreCase = true) ||
+                sel.url.startsWith("file://", ignoreCase = true) ||
+                sel.url.startsWith("content://", ignoreCase = true)
+        } == true
         val detail: MediaDetail? = (state.detailState as? UiState.Success)?.data
         val displayItem = detail?.item ?: item
         val isSportsLiveItem = displayItem.source.equals("sports", ignoreCase = true)
@@ -409,12 +401,10 @@ fun DetailPlayerScreen(
                         resumePositionMs = state.resumePositionMs,
                         onResumeFromPrevious = {
                             PipPlaybackBridge.onSeekTo?.invoke(state.resumePositionMs)
-                            showInPlayerResumeBanner = false
                             if (isTvDevice) isFullscreen = true
                         },
                         onStartOver = {
                             PipPlaybackBridge.onSeekTo?.invoke(0L)
-                            showInPlayerResumeBanner = false
                             if (isTvDevice) isFullscreen = true
                         },
                         onToggleWatchlist = { onToggleWatchlist(displayItem) },

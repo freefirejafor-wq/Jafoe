@@ -41,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +51,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -76,11 +76,13 @@ import com.example.data.local.buildEpisodeProgressKey
 import com.example.data.local.formatBytesDisplay
 import com.example.data.local.sanitizeLocalDocId
 import com.example.data.model.MediaItem
+import com.example.data.remote.MovieBoxDirectClient
 import com.example.ui.components.CinedorPosterImage
 import com.example.ui.components.PosterCard
 import com.example.ui.components.SectionHeaderRow
 import com.example.ui.components.isAndroidTvDevice
 import com.example.ui.components.rememberPosterGridColumns
+import com.example.ui.components.safeDirectionalFocus
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaRed
@@ -129,6 +131,11 @@ fun DownloadsScreen(
     val activeCount = remember(downloads) { downloads.count { it.isActive } }
     val pausedOrFailedCount = remember(downloads) {
         downloads.count { it.status == DownloadStatus.PAUSED || it.status == DownloadStatus.FAILED }
+    }
+    LaunchedEffect(pausedOrFailedCount, selectedFilter) {
+        if (selectedFilter == 3 && pausedOrFailedCount == 0) {
+            selectedFilter = 0
+        }
     }
     val usedBytes = remember(downloads) {
         downloads.sumOf {
@@ -213,15 +220,7 @@ fun DownloadsScreen(
                             .background(ObsidianCard)
                             .border(0.8.dp, ErrorRed.copy(alpha = 0.35f), CircleShape)
                             .tvFocusHighlight(CircleShape, PureWhite)
-                            .then(
-                                if (isTvDevice) {
-                                    Modifier.focusProperties {
-                                        down = firstFilterFocusRequester
-                                    }
-                                } else {
-                                    Modifier
-                                }
-                            )
+                            .safeDirectionalFocus(down = if (isTvDevice) firstFilterFocusRequester else null)
                             .clickable { showClearConfirm = true }
                             .padding(horizontal = 14.dp, vertical = 9.dp)
                             .testTag("downloads_clear_all_button"),
@@ -247,15 +246,7 @@ fun DownloadsScreen(
                             .background(ObsidianCard)
                             .border(0.8.dp, GlassSoftRim, CircleShape)
                             .tvFocusHighlight(CircleShape, PureWhite)
-                            .then(
-                                if (isTvDevice) {
-                                    Modifier.focusProperties {
-                                        down = firstFilterFocusRequester
-                                    }
-                                } else {
-                                    Modifier
-                                }
-                            )
+                            .safeDirectionalFocus(down = if (isTvDevice) firstFilterFocusRequester else null)
                             .clickable(onClick = onExploreClick)
                             .padding(horizontal = 14.dp, vertical = 9.dp)
                             .testTag("downloads_top_explore_pill"),
@@ -356,16 +347,12 @@ fun DownloadsScreen(
                                                 Modifier
                                             }
                                         )
-                                        .focusProperties {
-                                            if (railFocusRequester != null) {
-                                                left = railFocusRequester
-                                            }
+                                        .safeDirectionalFocus(
+                                            left = railFocusRequester,
                                             down = firstBodyFocusRequester
-                                        }
+                                        )
                                 } else if (isTvDevice) {
-                                    Modifier.focusProperties {
-                                        down = firstBodyFocusRequester
-                                    }
+                                    Modifier.safeDirectionalFocus(down = firstBodyFocusRequester)
                                 } else {
                                     Modifier
                                 }
@@ -441,12 +428,10 @@ fun DownloadsScreen(
                                     if (isTvDevice) {
                                         Modifier
                                             .focusRequester(firstBodyFocusRequester)
-                                            .focusProperties {
-                                                up = firstFilterFocusRequester
-                                                if (railFocusRequester != null) {
-                                                    left = railFocusRequester
-                                                }
-                                            }
+                                            .safeDirectionalFocus(
+                                                up = firstFilterFocusRequester,
+                                                left = railFocusRequester
+                                            )
                                     } else {
                                         Modifier
                                     }
@@ -477,16 +462,12 @@ fun DownloadsScreen(
                 val focusMod = if (isTvDevice && idx == 0) {
                     Modifier
                         .focusRequester(firstBodyFocusRequester)
-                        .focusProperties {
-                            up = firstFilterFocusRequester
-                            if (railFocusRequester != null) {
-                                left = railFocusRequester
-                            }
-                        }
+                        .safeDirectionalFocus(
+                            up = firstFilterFocusRequester,
+                            left = railFocusRequester
+                        )
                 } else if (isTvDevice && railFocusRequester != null) {
-                    Modifier.focusProperties {
-                        left = railFocusRequester
-                    }
+                    Modifier.safeDirectionalFocus(left = railFocusRequester)
                 } else {
                     Modifier
                 }
@@ -674,11 +655,21 @@ private sealed class DownloadListEntry(val key: String) {
     ) : DownloadListEntry("group_$groupKey")
 }
 
+private val MULTI_SPACE_REGEX = Regex("""\s+""")
+
 private fun buildDownloadEntries(list: List<DownloadedMediaItem>): List<DownloadListEntry> {
     val buckets = LinkedHashMap<String, MutableList<DownloadedMediaItem>>()
     for (item in list) {
-        val normTitle = item.title.trim().lowercase().replace(Regex("""\s+"""), " ")
-        val showKey = item.contentId.trim().ifBlank { normTitle }
+        val normTitle = item.title.trim().lowercase().replace(MULTI_SPACE_REGEX, " ")
+        val canonicalBase = MovieBoxDirectClient.cleanDubBaseTitle(item.title).ifBlank { normTitle }
+        val isEpisode = item.season > 0 && item.episode > 0
+        // Group series episodes by canonical series title so episodes downloaded across different
+        // mirrors, dubs, or search cards always stay unified in one expandable series group!
+        val showKey = if (isEpisode && canonicalBase.length >= 2) {
+            "series:$canonicalBase"
+        } else {
+            item.contentId.trim().ifBlank { canonicalBase }
+        }
         buckets.getOrPut(showKey) { mutableListOf() }.add(item)
     }
     return buckets.entries.map { (showKey, items) ->
@@ -694,7 +685,7 @@ private fun buildDownloadEntries(list: List<DownloadedMediaItem>): List<Download
             val rep = sortedEps.first()
             DownloadListEntry.SeriesGroup(
                 groupKey = showKey,
-                title = rep.title,
+                title = MovieBoxDirectClient.cleanSearchTitle(rep.title).ifBlank { rep.title },
                 posterUrl = sortedEps.firstOrNull { it.posterUrl.isNotBlank() }?.posterUrl.orEmpty(),
                 episodes = sortedEps
             )

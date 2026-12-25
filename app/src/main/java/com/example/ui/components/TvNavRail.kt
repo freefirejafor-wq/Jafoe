@@ -32,7 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -129,13 +128,7 @@ private fun TvRailRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(item.modifier)
-            .then(
-                if (rightFocusRequester != null) {
-                    Modifier.focusProperties { right = rightFocusRequester }
-                } else {
-                    Modifier
-                }
-            )
+            .safeDirectionalFocus(right = rightFocusRequester)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clip(shape)
             .then(bgModifier)
@@ -274,10 +267,10 @@ private fun TvCategoryPill(
     Row(
         modifier = spec.modifier
             .height(36.dp)
-            .focusProperties {
-                if (leftFocusRequester != null) left = leftFocusRequester
-                if (downFocusRequester != null) down = downFocusRequester
-            }
+            .safeDirectionalFocus(
+                left = leftFocusRequester,
+                down = downFocusRequester
+            )
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clip(CircleShape)
             .background(bgColor, CircleShape)
@@ -322,13 +315,7 @@ private fun TvTopBarServerPill(
     Box(
         modifier = Modifier
             .height(34.dp)
-            .then(
-                if (downFocusRequester != null) {
-                    Modifier.focusProperties { down = downFocusRequester }
-                } else {
-                    Modifier
-                }
-            )
+            .safeDirectionalFocus(down = downFocusRequester)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clip(CircleShape)
             .background(bg, CircleShape)

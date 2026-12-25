@@ -359,7 +359,7 @@ fun ExploreScreen(
                                     if (!isTvDevice) focusManager.clearFocus()
                                     onExecuteSearch(state.query)
                                 } else {
-                                    searchFocusRequester.requestFocus()
+                                    runCatching { searchFocusRequester.requestFocus() }
                                 }
                             }
                         ),

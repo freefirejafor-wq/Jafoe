@@ -63,10 +63,12 @@ import java.util.Locale
 class ContentAlertJobService : JobService() {
 
     private val jobScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val runningJobs = java.util.concurrent.ConcurrentHashMap<Int, kotlinx.coroutines.Job>()
 
     override fun onStartJob(params: JobParameters?): Boolean {
         val appCtx = applicationContext
-        val isFirstShot = params?.jobId == ContentAlertScheduler.FIRST_JOB_ID
+        val jobId = params?.jobId ?: ContentAlertScheduler.JOB_ID
+        val isFirstShot = jobId == ContentAlertScheduler.FIRST_JOB_ID
         if (!ContentAlertScheduler.isAlertsEnabled(appCtx) ||
             !ContentAlertScheduler.isRemotePushEnabled(appCtx) ||
             !ContentAlertScheduler.canPostNotifications(appCtx)
@@ -75,7 +77,8 @@ class ContentAlertJobService : JobService() {
             return false
         }
 
-        jobScope.launch {
+        runningJobs.remove(jobId)?.cancel()
+        val job = jobScope.launch {
             try {
                 if (isFirstShot) {
                     val posted = ContentAlertScheduler.postNextFromPoolOrRemote(appCtx, fromDismiss = false)
@@ -88,14 +91,22 @@ class ContentAlertJobService : JobService() {
             } catch (e: Exception) {
                 Log.w(TAG, "Background content alert check failed: ${e.message}")
             } finally {
+                runningJobs.remove(jobId)
                 jobFinished(params, false)
             }
         }
+        runningJobs[jobId] = job
         return true
     }
 
     override fun onStopJob(params: JobParameters?): Boolean {
-        jobScope.cancel()
+        val jobId = params?.jobId
+        if (jobId != null) {
+            runningJobs.remove(jobId)?.cancel()
+        } else {
+            runningJobs.values.forEach { it.cancel() }
+            runningJobs.clear()
+        }
         return true
     }
 

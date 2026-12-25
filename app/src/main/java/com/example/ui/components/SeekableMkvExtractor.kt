@@ -145,13 +145,24 @@ internal class SeekableMkvExtractor(
                 }
             }
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                if (resp.code != 206 && resp.code != 200) return null
+                if (resp.code != 206 && !(resp.code == 200 && start == 0L)) return null
                 val contentRange = resp.header("Content-Range").orEmpty()
                 val totalLen = contentRange.substringAfter('/', "").trim().toLongOrNull()
                     ?: resp.header("Content-Length")?.trim()?.toLongOrNull()
                     ?: -1L
-                val bytes = resp.body?.bytes() ?: return null
-                return RangeResult(bytes, totalLen)
+                val maxAllowedBytes = ((endInclusive - start + 1L) + 4096L).coerceIn(4096L, 2L * 1024L * 1024L).toInt()
+                val bodyStream = resp.body?.byteStream() ?: return null
+                val out = java.io.ByteArrayOutputStream(minOf(maxAllowedBytes, 65536))
+                val buf = ByteArray(8192)
+                var totalRead = 0
+                while (totalRead < maxAllowedBytes) {
+                    val toRead = minOf(buf.size, maxAllowedBytes - totalRead)
+                    val n = bodyStream.read(buf, 0, toRead)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                    totalRead += n
+                }
+                return RangeResult(out.toByteArray(), totalLen)
             }
         }
 
@@ -289,7 +300,8 @@ internal class SeekableMkvExtractor(
             var cuesRelPos: Long? = null
             var infoRelPos: Long? = null
 
-            for (entry in parseSeekHeadEntries(head, sh0Sz.second, (sh0Sz.second + sh0Sz.first).toInt())) {
+            val sh0End = (sh0Sz.second.toLong() + sh0Sz.first).coerceAtMost(head.size.toLong()).toInt()
+            for (entry in parseSeekHeadEntries(head, sh0Sz.second, sh0End)) {
                 when (entry.first) {
                     ID_CUES -> cuesRelPos = entry.second
                     ID_INFO -> infoRelPos = entry.second
@@ -313,7 +325,8 @@ internal class SeekableMkvExtractor(
                 val nId = readVint(buf, 0, false) ?: continue
                 if (nId.first != ID_SEEK_HEAD) continue
                 val nSz = readVint(buf, nId.second, true) ?: continue
-                val entries = parseSeekHeadEntries(buf, nSz.second, (nSz.second + nSz.first).toInt())
+                val nEnd = (nSz.second.toLong() + nSz.first).coerceAtMost(buf.size.toLong()).toInt()
+                val entries = parseSeekHeadEntries(buf, nSz.second, nEnd)
                 for (entry in entries) {
                     when (entry.first) {
                         ID_CUES -> {
