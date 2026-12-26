@@ -904,7 +904,7 @@ fun CinedorMainShell(
                                 label = stringResource(CinedorTab.EXPLORE.labelRes),
                                 selectedIcon = CinedorTab.EXPLORE.selectedIcon,
                                 unselectedIcon = CinedorTab.EXPLORE.unselectedIcon,
-                                selected = currentTab == CinedorTab.EXPLORE,
+                                selected = currentTab == CinedorTab.EXPLORE && exploreState.query.isBlank(),
                                 tag = "tv_nav_explore",
                                 onClick = { currentTab = CinedorTab.EXPLORE }
                             ),
@@ -1018,7 +1018,8 @@ fun CinedorMainShell(
                                     onClick = {
                                         if (tabKey == "18+" &&
                                             homeState.selectedTab != "18+" &&
-                                            com.example.data.local.AdultPinLock.isPinSet(shellContext)
+                                            com.example.data.local.AdultPinLock.isPinSet(shellContext) &&
+                                            !com.example.data.local.AdultPinLock.isUnlockedThisSession()
                                         ) {
                                             showTvAdultPinUnlock = true
                                         } else {
@@ -1041,10 +1042,6 @@ fun CinedorMainShell(
                                 onCycleSource = {
                                     val values = ContentSource.entries
                                     viewModel.updateSource(values[(preferences.source.ordinal + 1) % values.size])
-                                },
-                                onOpenSearch = {
-                                    viewModel.resetExploreToHub()
-                                    currentTab = CinedorTab.EXPLORE
                                 },
                                 leftFocusRequester = initialTvNavFocusRequester,
                                 downFocusRequester = tvContentFocusRequester

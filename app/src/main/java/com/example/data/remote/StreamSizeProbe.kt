@@ -233,7 +233,7 @@ object StreamSizeProbe {
                 masterOrMediaUrl = stream.url,
                 headers = stream.headers,
                 preferredHeight = targetHeight,
-                client = probeClient
+                client = clientForUrl(stream.url)
             )
         }.getOrNull() ?: return StreamSizeInfo(isUnavailable = true, label = "HLS stream")
 

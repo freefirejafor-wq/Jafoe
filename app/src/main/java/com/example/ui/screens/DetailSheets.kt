@@ -477,6 +477,9 @@ internal fun DownloadQualitySheet(
         )
     }
     val showEpisodePicker = !isMovie && episodes.size > 1
+    var multiSelectMode by remember(episodes, episode, defaultSelectAll) {
+        mutableStateOf(showEpisodePicker && defaultSelectAll)
+    }
     var selectedEpisodes by remember(episodes, episode, defaultSelectAll) {
         mutableStateOf(
             if (showEpisodePicker && defaultSelectAll) {
@@ -590,24 +593,26 @@ internal fun DownloadQualitySheet(
                             modifier = Modifier.size(19.dp)
                         )
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Download for Offline",
+                            text = "Download Offline",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = 16.5.sp,
+                                fontSize = 16.sp,
                                 letterSpacing = (-0.2).sp
                             ),
-                            color = TextPrimary
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         val epLabel = when {
                             isMovie -> "Full Movie"
-                            isBatchMode -> "Season $season • ${selectedEpisodes.size} ep"
-                            else -> "Season $season • Episode $episode"
+                            selectedEpisodes.size > 1 -> "S${season.toString().padStart(2, '0')} • ${selectedEpisodes.size} Episodes"
+                            else -> "S${season.toString().padStart(2, '0')} • Ep ${selectedEpisodes.firstOrNull() ?: episode}"
                         }
                         Text(
                             text = "$title • $epLabel",
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
                             color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -667,8 +672,8 @@ internal fun DownloadQualitySheet(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         listOf(
-                            Triple(true, "Phone + App (1×)", "Gallery + App"),
-                            Triple(false, "App Only (1×)", "Private Vault")
+                            Triple(true, "Phone", "Gallery Only • 1×"),
+                            Triple(false, "In-App", "Private Vault • 1×")
                         ).forEach { (isGalleryOption, mainTitle, subHint) ->
                             val selected = saveToGallery == isGalleryOption
                             Surface(
@@ -724,30 +729,63 @@ internal fun DownloadQualitySheet(
                         ),
                         color = TextMuted
                     )
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (allSelected) PureWhite else Color(0xFF131D33),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .border(
-                                0.7.dp,
-                                if (allSelected) PureWhite else Color.White.copy(alpha = 0.10f),
-                                RoundedCornerShape(50)
-                            )
-                            .clickable {
-                                selectedEpisodes = if (allSelected) {
-                                    setOf(episode)
-                                } else {
-                                    episodes.map { it.episode }.toSet()
-                                }
-                            }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (allSelected) "✓ All Ep (${episodes.size})" else "All Ep (${episodes.size})",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (allSelected) OnPureWhite else PureWhite,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (multiSelectMode && !allSelected) Color(0xFF233B6B) else Color(0xFF131D33),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .border(
+                                    0.7.dp,
+                                    if (multiSelectMode && !allSelected) Color(0xFF5D95FF) else Color.White.copy(alpha = 0.10f),
+                                    RoundedCornerShape(50)
+                                )
+                                .tvFocusHighlight(RoundedCornerShape(50))
+                                .clickable {
+                                    multiSelectMode = !multiSelectMode
+                                    if (!multiSelectMode && selectedEpisodes.size > 1) {
+                                        selectedEpisodes = setOf(selectedEpisodes.minOrNull() ?: episode)
+                                    }
+                                }
+                        ) {
+                            Text(
+                                text = if (multiSelectMode) "✓ Multi" else "Multi",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = PureWhite,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (allSelected) PureWhite else Color(0xFF131D33),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .border(
+                                    0.7.dp,
+                                    if (allSelected) PureWhite else Color.White.copy(alpha = 0.10f),
+                                    RoundedCornerShape(50)
+                                )
+                                .tvFocusHighlight(RoundedCornerShape(50))
+                                .clickable {
+                                    if (allSelected) {
+                                        multiSelectMode = false
+                                        selectedEpisodes = setOf(episode)
+                                    } else {
+                                        multiSelectMode = true
+                                        selectedEpisodes = episodes.map { it.episode }.toSet()
+                                    }
+                                }
+                        ) {
+                            Text(
+                                text = if (allSelected) "✓ All Ep (${episodes.size})" else "All Ep (${episodes.size})",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (allSelected) OnPureWhite else PureWhite,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(7.dp))
@@ -771,11 +809,17 @@ internal fun DownloadQualitySheet(
                                     if (picked) PureWhite else Color.White.copy(alpha = 0.08f),
                                     RoundedCornerShape(9.dp)
                                 )
+                                .tvFocusHighlight(RoundedCornerShape(9.dp))
                                 .clickable {
-                                    selectedEpisodes = if (picked) {
-                                        (selectedEpisodes - ep.episode).ifEmpty { setOf(ep.episode) }
+                                    selectedEpisodes = if (multiSelectMode) {
+                                        if (picked) {
+                                            (selectedEpisodes - ep.episode).ifEmpty { setOf(ep.episode) }
+                                        } else {
+                                            selectedEpisodes + ep.episode
+                                        }
                                     } else {
-                                        selectedEpisodes + ep.episode
+                                        // 1-tap instant switch to the tapped episode (no double-tap needed!)
+                                        setOf(ep.episode)
                                     }
                                 }
                         ) {
@@ -839,6 +883,7 @@ internal fun DownloadQualitySheet(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(11.dp))
                                     .background(PureWhite)
+                                    .tvFocusHighlight(RoundedCornerShape(11.dp))
                                     .clickable {
                                         onDismiss()
                                         onRetryStream()

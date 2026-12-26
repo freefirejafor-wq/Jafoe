@@ -741,7 +741,7 @@ internal fun CinedorPlayerControlsOverlay(
                     }
                     nativeCode == AndroidKeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> {
                         if (!latestIsLocked) {
-                            openPlayerPanel(SmartPanelTab.ALL)
+                            openPlayerPanel(if (audioTracks.size > 1) SmartPanelTab.AUDIO else SmartPanelTab.ALL)
                             true
                         } else {
                             false
@@ -1642,7 +1642,7 @@ internal fun CinedorPlayerControlsOverlay(
                             modifier = Modifier
                                 .then(
                                     if (!isFullscreen) {
-                                        Modifier.focusProperties { down = fullscreenFocusRequester }
+                                        Modifier.safeDirectionalFocus(down = fullscreenFocusRequester)
                                     } else {
                                         Modifier
                                     }
@@ -2119,10 +2119,10 @@ internal fun CinedorPlayerControlsOverlay(
                                         onSelectResize(nextMode)
                                     },
                                     modifier = Modifier
-                                        .focusProperties {
-                                            right = fullscreenFocusRequester
+                                        .safeDirectionalFocus(
+                                            right = fullscreenFocusRequester,
                                             down = seekBarFocusRequester
-                                        }
+                                        )
                                         .tvFocusHighlight(CircleShape)
                                         .testTag("player_resize_button")
                                 ) {
@@ -2142,10 +2142,10 @@ internal fun CinedorPlayerControlsOverlay(
                                     },
                                     modifier = Modifier
                                         .focusRequester(fullscreenFocusRequester)
-                                        .focusProperties {
-                                            up = playPauseFocusRequester
+                                        .safeDirectionalFocus(
+                                            up = playPauseFocusRequester,
                                             down = seekBarFocusRequester
-                                        }
+                                        )
                                         .tvFocusHighlight(CircleShape, CinemaRed)
                                         .testTag("player_fullscreen_button")
                                 ) {

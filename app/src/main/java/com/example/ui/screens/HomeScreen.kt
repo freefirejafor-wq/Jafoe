@@ -859,7 +859,7 @@ fun HomeScreen(
     val canJumpDownToContent = isTvDevice && successFeed != null && isAtTopOfList && when (homeState.selectedTab) {
         "Live Sports" -> leagueTabs.size > 1 || filteredMatches.isNotEmpty()
         "Upcoming" -> successFeed.upcomingItems.isNotEmpty()
-        "Bangla", "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
+        "Bangla", "Movies", "4K", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
             !homeState.isCategoryLoading && sortedFilteredTabItems.isNotEmpty()
         else -> heroBanners.isNotEmpty()
     }
@@ -892,7 +892,7 @@ fun HomeScreen(
                     "All" -> if (homeState.canLoadMoreDiscover && !homeState.isLoadingDiscoverMore) {
                         onLoadMoreHomeDiscover()
                     }
-                    "Bangla", "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
+                    "Bangla", "Movies", "4K", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
                         if (homeState.canLoadMoreHomeTab && !homeState.isLoadingMoreHomeTab) {
                             onLoadMoreHomeTab()
                         }

@@ -337,6 +337,9 @@ class CinePulseViewModel(
             )
             loadHome(forceRefresh = true, prefsOverride = updated)
             refreshExploreMetadataIfLoaded(updated)
+            if (_exploreState.value.filteredItems.isNotEmpty() || _exploreState.value.selectedCategoryChip != null) {
+                loadFilteredCatalog(reset = true, prefsOverride = updated)
+            }
             val curTab = _homeState.value.selectedTab
             if (curTab in setOf("Movies", "Series", "Anime", "Dramas", "Bangla", "4K", "Natok", "Music", "18+")) {
                 selectHomeTab(curTab, prefsOverride = updated)
@@ -352,6 +355,9 @@ class CinePulseViewModel(
             emitToast("Content language: ${language.label}")
             loadHome(forceRefresh = true, prefsOverride = updated)
             refreshExploreMetadataIfLoaded(updated)
+            if (_exploreState.value.filteredItems.isNotEmpty() || _exploreState.value.selectedCategoryChip != null) {
+                loadFilteredCatalog(reset = true, prefsOverride = updated)
+            }
             val curTab = _homeState.value.selectedTab
             if (curTab in setOf("Movies", "Series", "Anime", "Dramas", "Bangla", "4K", "Natok", "Music", "18+")) {
                 selectHomeTab(curTab, prefsOverride = updated)
@@ -383,6 +389,10 @@ class CinePulseViewModel(
             loadHome(forceRefresh = true, prefsOverride = updated)
             refreshExploreMetadataIfLoaded(updated)
             loadFilteredCatalog(reset = true, prefsOverride = updated)
+            val curTab = _homeState.value.selectedTab
+            if (curTab in setOf("Movies", "Series", "Anime", "Dramas", "Bangla", "4K", "Natok", "Music")) {
+                selectHomeTab(curTab, prefsOverride = updated)
+            }
         }
     }
 
@@ -480,8 +490,17 @@ class CinePulseViewModel(
         prefsOverride: UserPreferences? = null
     ) {
         homeJob?.cancel()
+        if (forceRefresh) {
+            homeTabCache.clear()
+        }
         homeJob = viewModelScope.launch {
             val prefs = prefsOverride ?: preferences.value
+            if (forceRefresh && prefsOverride == null) {
+                val curTab = _homeState.value.selectedTab
+                if (curTab in setOf("Movies", "Series", "Anime", "Dramas", "Bangla", "4K", "Natok", "Music", "18+")) {
+                    selectHomeTab(curTab, prefsOverride = prefs)
+                }
+            }
             val cachedFeed = if (!forceRefresh) {
                 runCatching { apiClient.getCachedHome(prefs.source, prefs.language, prefs.safeMode) }.getOrNull()
             } else {
@@ -2359,8 +2378,14 @@ class CinePulseViewModel(
                 dubSubjectId = dub.subjectId,
                 dubDetailPath = targetPath
             )
+            val cleanedTitle = currentItem.title
+                .replace(Regex("""\s*\[[^]]*(?:dub|sub|hindi|english|bengali|bangla|tamil|telugu|dual|multi)[^]]*]""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\s*\([^)]*(?:dub|sub|hindi|english|bengali|bangla|tamil|telugu|dual|multi)[^)]*\)""", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .ifBlank { currentItem.title }
             val targetItem = currentItem.copy(
                 id = dub.subjectId,
+                title = cleanedTitle,
                 detailPath = targetPath,
                 languageBadge = dub.label
             )
@@ -2375,16 +2400,39 @@ class CinePulseViewModel(
             )
             return
         }
-        val langToken = dub.label.removeSuffix(" dub").trim()
+        val langToken = dub.label
+            .replace(Regex("""(?i)\s+(?:dub|sub|audio)$"""), "")
+            .trim()
         preferencesRepository.saveResumeAudioHint(
             contentId = currentItem.id,
             title = currentItem.title,
             detailPath = currentItem.detailPath,
             audioLabel = dub.label
         )
+        // Always update UI selected dub state so dropdown/sheet reflects user's choice immediately
+        _detailState.update { st ->
+            val curDetail = (st.detailState as? UiState.Success)?.data
+            val updatedDetailState = if (curDetail != null && curDetail.dubs.isNotEmpty()) {
+                UiState.Success(
+                    curDetail.copy(
+                        dubs = curDetail.dubs.map { opt ->
+                            opt.copy(isCurrent = opt.label.equals(dub.label, ignoreCase = true))
+                        }
+                    )
+                )
+            } else {
+                st.detailState
+            }
+            st.copy(
+                selectedItem = st.selectedItem?.copy(languageBadge = dub.label),
+                detailState = updatedDetailState
+            )
+        }
         val matchingStream = current.streams.firstOrNull { opt ->
-            opt.audioLanguage.contains(langToken, ignoreCase = true) ||
-                opt.label.contains(langToken, ignoreCase = true)
+            langToken.isNotBlank() && (
+                opt.audioLanguage.contains(langToken, ignoreCase = true) ||
+                    opt.label.contains(langToken, ignoreCase = true)
+                )
         }
         if (matchingStream != null && matchingStream.url != current.selectedStream?.url) {
             selectStreamOption(matchingStream)
@@ -2418,13 +2466,20 @@ class CinePulseViewModel(
                 it.season == season &&
                 it.episode == episode
         }
-        val savedPos = epSaved?.let { e ->
-            val finished = e.durationMs > 60_000L && e.positionMs >= (e.durationMs * 95L) / 100L
-            if (finished) 0L else e.positionMs.coerceAtLeast(0L)
-        } ?: historyMatch?.let { h ->
-            val finished = h.durationMs > 60_000L && h.positionMs >= (h.durationMs * 95L) / 100L
-            if (finished) 0L else h.positionMs.coerceAtLeast(0L)
-        } ?: 0L
+        // Pick whichever of local per-episode progress vs synced WatchHistory has the newer timestamp
+        val preferHistory = historyMatch != null &&
+            (epSaved == null || historyMatch.updatedAtMillis > epSaved.updatedAtMillis)
+        val savedPos = if (preferHistory) {
+            historyMatch!!.let { h ->
+                val finished = h.durationMs > 60_000L && h.positionMs >= (h.durationMs * 95L) / 100L
+                if (finished) 0L else h.positionMs.coerceAtLeast(0L)
+            }
+        } else {
+            epSaved?.let { e ->
+                val finished = e.durationMs > 60_000L && e.positionMs >= (e.durationMs * 95L) / 100L
+                if (finished) 0L else e.positionMs.coerceAtLeast(0L)
+            } ?: 0L
+        }
         lastSavedProgressMs = savedPos
         // Guard against old player onDispose writing previous episode's timestamp onto the newly selected episode
         _detailState.update {
@@ -2617,6 +2672,7 @@ class CinePulseViewModel(
         _detailState.update {
             it.copy(
                 selectedStream = option,
+                resumePositionMs = lastSavedProgressMs.takeIf { pos -> pos > 0L } ?: it.resumePositionMs,
                 failedStreamUrls = it.failedStreamUrls - option.url
             )
         }
@@ -3365,15 +3421,12 @@ class CinePulseViewModel(
                 val pulled = CloudSyncManager.pullSync(normalized)
                 pulled.onSuccess { payload ->
                     preferencesRepository.setCloudSyncCode(payload.code)
-                    mergeCloudPayload(payload)
-                    // Push merged local+remote state back so every linked device stays identical
-                    val hist = (historyState.value as? UiState.Success)?.data.orEmpty()
-                    val wl = (watchlistState.value as? UiState.Success)?.data.orEmpty()
-                    val eps = _episodeProgress.value
-                    val ts = CloudSyncManager.pushSync(payload.code, hist, wl, eps)
+                    val (mergedHist, mergedWl, mergedEps) = mergeCloudPayload(payload)
+                    // Push merged local+remote snapshot directly (never stale Room StateFlow!)
+                    val ts = CloudSyncManager.pushSync(payload.code, mergedHist, mergedWl, mergedEps)
                         .getOrDefault(System.currentTimeMillis())
                     preferencesRepository.setLastCloudSyncAtMs(ts)
-                    emitToast("Linked ${payload.code} • ${payload.history.size} watched & ${payload.watchlist.size} saved synced!")
+                    emitToast("Linked ${payload.code} • ${mergedHist.size} watched & ${mergedWl.size} saved synced!")
                 }.onFailure { err ->
                     emitToast(err.localizedMessage ?: "Could not link sync code")
                 }
@@ -3404,11 +3457,8 @@ class CinePulseViewModel(
             try {
                 val pulled = CloudSyncManager.pullSync(code)
                 pulled.onSuccess { payload ->
-                    mergeCloudPayload(payload)
-                    val hist = (historyState.value as? UiState.Success)?.data.orEmpty()
-                    val wl = (watchlistState.value as? UiState.Success)?.data.orEmpty()
-                    val eps = _episodeProgress.value
-                    val ts = CloudSyncManager.pushSync(code, hist, wl, eps)
+                    val (mergedHist, mergedWl, mergedEps) = mergeCloudPayload(payload)
+                    val ts = CloudSyncManager.pushSync(code, mergedHist, mergedWl, mergedEps)
                         .getOrDefault(System.currentTimeMillis())
                     preferencesRepository.setLastCloudSyncAtMs(ts)
                     if (!silent) emitToast("Cloud Sync updated across devices")
@@ -3421,25 +3471,60 @@ class CinePulseViewModel(
         }
     }
 
-    private suspend fun mergeCloudPayload(payload: CloudSyncPayload) {
-        val localHistory = (historyState.value as? UiState.Success)?.data.orEmpty().associateBy { it.id }
-        val localWatchlist = (watchlistState.value as? UiState.Success)?.data.orEmpty().associateBy { it.id }
+    private suspend fun mergeCloudPayload(
+        payload: CloudSyncPayload
+    ): Triple<List<WatchHistoryItem>, List<WatchlistItem>, Map<String, com.example.data.local.EpisodeWatchProgress>> {
+        val mergedHistoryMap = LinkedHashMap<String, WatchHistoryItem>()
+        (historyState.value as? UiState.Success)?.data.orEmpty().forEach { mergedHistoryMap[it.id] = it }
+        val mergedWatchlistMap = LinkedHashMap<String, WatchlistItem>()
+        (watchlistState.value as? UiState.Success)?.data.orEmpty().forEach { mergedWatchlistMap[it.id] = it }
+        val incomingEpisodeMap = LinkedHashMap<String, com.example.data.local.EpisodeWatchProgress>()
+        incomingEpisodeMap.putAll(payload.episodeProgress)
+
         for (remote in payload.history) {
-            val existing = localHistory[remote.id]
+            val existing = mergedHistoryMap[remote.id]
             if (existing == null || remote.updatedAtMillis > existing.updatedAtMillis) {
                 libraryRepository.upsertSyncedHistory(remote)
+                mergedHistoryMap[remote.id] = remote
+                // Mirror newer synced history timestamp into per-episode progress so selectEpisode resumes accurately
+                if (remote.durationMs > 0L) {
+                    val isMovie = remote.mediaType.equals(MediaCategoryType.MOVIE.wireValue, ignoreCase = true)
+                    val epKey = com.example.data.local.buildEpisodeProgressKey(
+                        contentId = remote.contentId.ifBlank { remote.id },
+                        title = remote.title,
+                        season = if (isMovie) 0 else remote.season,
+                        episode = if (isMovie) 0 else remote.episode
+                    )
+                    val prevEp = incomingEpisodeMap[epKey]
+                    if (prevEp == null || remote.updatedAtMillis > prevEp.updatedAtMillis) {
+                        incomingEpisodeMap[epKey] = com.example.data.local.EpisodeWatchProgress(
+                            positionMs = remote.positionMs,
+                            durationMs = remote.durationMs,
+                            updatedAtMillis = remote.updatedAtMillis
+                        )
+                    }
+                }
             }
         }
         for (remote in payload.watchlist) {
-            val existing = localWatchlist[remote.id]
+            val existing = mergedWatchlistMap[remote.id]
             if (existing == null || remote.updatedAtMillis > existing.updatedAtMillis) {
                 libraryRepository.upsertSyncedWatchlist(remote)
+                mergedWatchlistMap[remote.id] = remote
             }
         }
-        if (payload.episodeProgress.isNotEmpty()) {
-            val mergedEps = preferencesRepository.mergeSyncedEpisodeProgress(payload.episodeProgress)
-            _episodeProgress.value = mergedEps
+        val mergedEps = if (incomingEpisodeMap.isNotEmpty()) {
+            preferencesRepository.mergeSyncedEpisodeProgress(incomingEpisodeMap).also {
+                _episodeProgress.value = it
+            }
+        } else {
+            _episodeProgress.value
         }
+        return Triple(
+            mergedHistoryMap.values.sortedByDescending { it.updatedAtMillis },
+            mergedWatchlistMap.values.sortedByDescending { it.updatedAtMillis },
+            mergedEps
+        )
     }
 
     private fun scheduleCloudPush(immediate: Boolean = false) {
@@ -3475,7 +3560,9 @@ class CinePulseViewModel(
 
     fun removeHistoryItem(docId: String) {
         viewModelScope.launch {
-            libraryRepository.removeHistoryItem(docId).onFailure { err ->
+            libraryRepository.removeHistoryItem(docId).onSuccess {
+                scheduleCloudPush(immediate = true)
+            }.onFailure { err ->
                 emitToast(err.localizedMessage ?: "Could not remove history item")
             }
         }
@@ -3484,6 +3571,7 @@ class CinePulseViewModel(
     fun clearAllHistory() {
         viewModelScope.launch {
             libraryRepository.clearAllHistory().onSuccess {
+                scheduleCloudPush(immediate = true)
                 emitToast("Watch history cleared")
             }.onFailure { err ->
                 emitToast(err.localizedMessage ?: "Could not clear history")
@@ -3576,7 +3664,7 @@ class CinePulseViewModel(
             }
             CineNovaAnalytics.logDownloadStarted(item.title, stream.quality)
             val epTag = if (!current.isMovie) " (S${current.selectedSeason} E${current.selectedEpisode})" else ""
-            val destTag = if (saveToGallery) "Phone + App (1×)" else "App Only (1×)"
+            val destTag = if (saveToGallery) "Phone" else "In-App"
             emitToast("Downloading \"${item.title}\"$epTag • ${stream.quality.ifBlank { "HD" }} ($destTag)")
         }.onFailure { err ->
             emitToast(err.localizedMessage ?: "Cannot download this stream")
@@ -3615,7 +3703,7 @@ class CinePulseViewModel(
         }
         val wifiOnly = preferences.value.wifiOnlyDownloads
         val lang = preferences.value.language.code
-        val destTag = if (saveToGallery) "Phone + App (1×)" else "App Only (1×)"
+        val destTag = if (saveToGallery) "Phone" else "In-App"
         emitToast("Preparing ${episodes.size} episode(s) → $destTag…")
 
         val targetHeight = when {
@@ -3629,7 +3717,9 @@ class CinePulseViewModel(
 
         viewModelScope.launch(Dispatchers.IO) {
             val existingIds = downloadsState.value
-                .filter { it.status == DownloadStatus.COMPLETED || it.isActive }
+                .filter {
+                    it.isActive || (it.status == DownloadStatus.COMPLETED && isOfflinePathAvailable(it.localFilePath))
+                }
                 .map { it.id }
                 .toSet()
 

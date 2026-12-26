@@ -133,9 +133,9 @@ import com.example.ui.theme.CinedorIcons
 import com.example.ui.viewmodel.HomeUiState
 import com.example.ui.viewmodel.UiState
 
-private val TvBaseTabs = listOf("All", "Bangla", "Movies", "Series", "4K", "Anime", "Dramas", "18+", "Upcoming")
+private val TvBaseTabs = listOf("All", "Bangla", "Movies", "Series", "Anime", "Dramas", "4K", "Natok", "Music", "18+", "Upcoming")
 private val TV_4K_TITLE_REGEX = Regex("""(?i)\b(4k|2160p|uhd)\b""")
-private val TvBanglaSubTabs = listOf("Bangla", "Natok", "Music", "Dramas")
+private val TvBanglaSubTabs = listOf("Bangla", "Natok", "Music")
 private val TvMovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Bollywood", "Hollywood", "South Indian")
 private val TvSeriesSubTabs = listOf("Top Series", "Anime", "Asian Drama", "Indian Drama")
 private val TvGridColumns = 6
@@ -150,10 +150,32 @@ private val TvThumbScrimBrush = Brush.verticalGradient(
     )
 )
 
+private data class TvDerivedCacheKey(
+    val feed: HomeFeed?,
+    val curated: List<HomeSection>,
+    val updates: List<MediaItem>,
+    val pinned: List<MediaItem>
+) {
+    fun matches(other: TvDerivedCacheKey?): Boolean =
+        other != null &&
+            feed === other.feed &&
+            curated === other.curated &&
+            updates === other.updates &&
+            pinned == other.pinned
+}
+
+private data class TvFilteredCacheKey(
+    val items: List<MediaItem>,
+    val tab: String
+) {
+    fun matches(other: TvFilteredCacheKey?): Boolean =
+        other != null && items === other.items && tab == other.tab
+}
+
 private object TvHomeUiMemoryCache {
-    @Volatile var derivedKey: Int = 0
+    @Volatile var derivedKey: TvDerivedCacheKey? = null
     @Volatile var derivedValue: TvHomeDerived? = null
-    @Volatile var filteredKey: Int = 0
+    @Volatile var filteredKey: TvFilteredCacheKey? = null
     @Volatile var filteredValue: List<MediaItem> = emptyList()
 }
 
@@ -575,7 +597,7 @@ fun TvHomeScreen(
     LaunchedEffect(preferences.safeMode, remoteConfig?.adultTabEnabled, visibleTabs, homeState.selectedTab) {
         val current = homeState.selectedTab
         val adultBlocked = current == "18+" && (preferences.safeMode || remoteConfig?.adultTabEnabled == false)
-        val hiddenOnTv = current != "All" && current != "Live Sports" && current !in TvBanglaSubTabs && current !in visibleTabs
+        val hiddenOnTv = current != "All" && current != "Live Sports" && current !in visibleTabs
         if (adultBlocked || hiddenOnTv) {
             onSelectTab("All")
         }
@@ -599,14 +621,10 @@ fun TvHomeScreen(
 
     val pinnedHeroItems = remoteConfig?.pinnedHeroItems.orEmpty()
     val derivedInputKey = remember(successFeed, homeState.curatedShelves, homeState.updates24h, pinnedHeroItems) {
-        var h = System.identityHashCode(successFeed)
-        h = 31 * h + System.identityHashCode(homeState.curatedShelves)
-        h = 31 * h + System.identityHashCode(homeState.updates24h)
-        h = 31 * h + pinnedHeroItems.size
-        h
+        TvDerivedCacheKey(successFeed, homeState.curatedShelves, homeState.updates24h, pinnedHeroItems)
     }
     val initialDerived = remember(derivedInputKey) {
-        if (TvHomeUiMemoryCache.derivedKey == derivedInputKey) {
+        if (derivedInputKey.matches(TvHomeUiMemoryCache.derivedKey)) {
             TvHomeUiMemoryCache.derivedValue ?: TvHomeDerived.Empty
         } else {
             TvHomeDerived.Empty
@@ -616,7 +634,7 @@ fun TvHomeScreen(
         initialValue = initialDerived,
         derivedInputKey
     ) {
-        if (TvHomeUiMemoryCache.derivedKey == derivedInputKey && TvHomeUiMemoryCache.derivedValue != null) {
+        if (derivedInputKey.matches(TvHomeUiMemoryCache.derivedKey) && TvHomeUiMemoryCache.derivedValue != null) {
             value = TvHomeUiMemoryCache.derivedValue!!
             return@produceState
         }
@@ -691,16 +709,16 @@ fun TvHomeScreen(
     }
 
     val filteredInputKey = remember(homeState.filteredItems, homeState.selectedTab) {
-        31 * System.identityHashCode(homeState.filteredItems) + homeState.selectedTab.hashCode()
+        TvFilteredCacheKey(homeState.filteredItems, homeState.selectedTab)
     }
     val initialFiltered = remember(filteredInputKey) {
-        if (TvHomeUiMemoryCache.filteredKey == filteredInputKey) TvHomeUiMemoryCache.filteredValue else emptyList()
+        if (filteredInputKey.matches(TvHomeUiMemoryCache.filteredKey)) TvHomeUiMemoryCache.filteredValue else emptyList()
     }
     val filteredTabItems by produceState(
         initialValue = initialFiltered,
         key1 = filteredInputKey
     ) {
-        if (TvHomeUiMemoryCache.filteredKey == filteredInputKey && TvHomeUiMemoryCache.filteredValue.isNotEmpty()) {
+        if (filteredInputKey.matches(TvHomeUiMemoryCache.filteredKey) && TvHomeUiMemoryCache.filteredValue.isNotEmpty()) {
             value = TvHomeUiMemoryCache.filteredValue
             return@produceState
         }
@@ -755,13 +773,17 @@ fun TvHomeScreen(
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
             lastVisible to info.totalItemsCount
         }.collect { (lastVisible, total) ->
-            if (total >= 6 && lastVisible >= total - 3) {
+            val isMovieSub = homeState.selectedTab == "Movies" && homeState.selectedMovieSubTab != "Cinema"
+            val isSeriesSub = homeState.selectedTab == "Series" && homeState.selectedSeriesSubTab != "Top Series"
+            val minRows = if (homeState.selectedTab == "All") 6 else 3
+            val lookAhead = if (homeState.selectedTab == "All") 3 else 2
+            if (total >= minRows && lastVisible >= total - lookAhead) {
                 when (homeState.selectedTab) {
                     "All" -> if (homeState.canLoadMoreDiscover && !homeState.isLoadingDiscoverMore) {
                         onLoadMoreHomeDiscover()
                     }
                     "Bangla", "Movies", "4K", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
-                        if (homeState.canLoadMoreHomeTab && !homeState.isLoadingMoreHomeTab) {
+                        if (!isMovieSub && !isSeriesSub && homeState.canLoadMoreHomeTab && !homeState.isLoadingMoreHomeTab) {
                             onLoadMoreHomeTab()
                         }
                 }

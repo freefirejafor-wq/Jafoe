@@ -598,6 +598,7 @@ internal fun SmartPlayerSettingsDrawer(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.56f))
+                .focusProperties { canFocus = false }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -616,6 +617,7 @@ internal fun SmartPlayerSettingsDrawer(
                         color = Color.White.copy(alpha = 0.10f),
                         shape = RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
                     )
+                    .focusProperties { canFocus = false }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -819,20 +821,22 @@ internal fun SmartPlayerSettingsDrawer(
                                     )
                                 }
                             }
-                            Slider(
-                                value = brightnessLevel.coerceIn(0.01f, 1f),
-                                onValueChange = onBrightnessChange,
-                                valueRange = 0.01f..1f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = CinemaGold,
-                                    activeTrackColor = CinemaGold,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.18f)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                                    .testTag("player_brightness_slider")
-                            )
+                            if (!isTvDevice) {
+                                Slider(
+                                    value = brightnessLevel.coerceIn(0.01f, 1f),
+                                    onValueChange = onBrightnessChange,
+                                    valueRange = 0.01f..1f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = CinemaGold,
+                                        activeTrackColor = CinemaGold,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                        .testTag("player_brightness_slider")
+                                )
+                            }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -887,20 +891,22 @@ internal fun SmartPlayerSettingsDrawer(
                                     )
                                 }
                             }
-                            Slider(
-                                value = volumeLevel.coerceIn(0f, 2f),
-                                valueRange = 0f..2f,
-                                onValueChange = onVolumeChange,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = PureWhite,
-                                    activeTrackColor = if (volumeLevel > 1.02f) CinemaGold else CinemaRed,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.18f)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                                    .testTag("player_volume_slider")
-                            )
+                            if (!isTvDevice) {
+                                Slider(
+                                    value = volumeLevel.coerceIn(0f, 2f),
+                                    valueRange = 0f..2f,
+                                    onValueChange = onVolumeChange,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = PureWhite,
+                                        activeTrackColor = if (volumeLevel > 1.02f) CinemaGold else CinemaRed,
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                        .testTag("player_volume_slider")
+                                )
+                            }
                         }
                         }
 
@@ -937,6 +943,7 @@ internal fun SmartPlayerSettingsDrawer(
                                             if (dolbyOn) PureWhite else ObsidianBorder,
                                             RoundedCornerShape(8.dp)
                                         )
+                                        .tvFocusHighlight(RoundedCornerShape(8.dp))
                                         .clickable {
                                             // Passing OFF when already OFF tells Media3VideoPlayer to restore lastActiveDolbyProfile
                                             onSelectDolbyProfile(DolbyAudioProfile.OFF)
@@ -1120,19 +1127,21 @@ internal fun SmartPlayerSettingsDrawer(
                             title = "Subtitle Size",
                             badge = "$sizePercent% • ${if (subtitlePillBg) "Dark Box" else "Clear"}"
                         )
-                        Slider(
-                            value = clampedScale,
-                            onValueChange = { raw ->
-                                onSelectSubtitleScale(raw.coerceIn(0.50f, 3.00f))
-                            },
-                            valueRange = 0.50f..3.00f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = PureWhite,
-                                activeTrackColor = CinemaRed,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.18f)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        if (!isTvDevice) {
+                            Slider(
+                                value = clampedScale,
+                                onValueChange = { raw ->
+                                    onSelectSubtitleScale(raw.coerceIn(0.50f, 3.00f))
+                                },
+                                valueRange = 0.50f..3.00f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = PureWhite,
+                                    activeTrackColor = CinemaRed,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             SmartSettingPill(
                                 text = "−15%",

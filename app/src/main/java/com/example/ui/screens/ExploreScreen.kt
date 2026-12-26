@@ -265,6 +265,11 @@ fun ExploreScreen(
         }
     }
 
+    androidx.activity.compose.BackHandler(enabled = isShowingResults || state.query.isNotBlank()) {
+        if (!isTvDevice) focusManager.clearFocus()
+        onResetSearchHub()
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -1508,14 +1513,7 @@ fun ExploreScreen(
                                     trendingChips.take(8).forEach { tagName ->
                                         SearchTagChip(
                                             text = tagName,
-                                            onClick = { triggerSearchAction(tagName) },
-                                            modifier = Modifier.then(
-                                                if (isTvDevice) {
-                                                    Modifier.focusProperties { down = FocusRequester.Cancel }
-                                                } else {
-                                                    Modifier
-                                                }
-                                            )
+                                            onClick = { triggerSearchAction(tagName) }
                                         )
                                     }
                                 }

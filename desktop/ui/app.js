@@ -60,23 +60,43 @@ function updateCloudSyncUI() {
   }
 }
 
+function sanitizeSyncDocId(rawId, fallbackTitle = "") {
+  const base = String(rawId || fallbackTitle || "").trim();
+  const cleaned = base.replace(/[^a-zA-Z0-9_-]/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "").slice(0, 96);
+  return (cleaned || "item").toLowerCase();
+}
+
 function buildCloudSyncPayload(code) {
+  const episodes = safeLoadStorage("cn_cloud_episodes", {});
   const history = Object.values(state.progressMap || {})
     .filter((entry) => entry && entry.item)
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
     .slice(0, 45)
-    .map((entry) => ({
-      id: String(entry.item.id || ""),
-      title: String(entry.item.title || "Untitled"),
-      poster: String(entry.item.posterUrl || ""),
-      mediaType: String(entry.item.mediaType || "MOVIE"),
-      source: String(entry.item.source || "moviebox"),
-      season: Number(entry.season || 1),
-      episode: Number(entry.episode || 1),
-      posMs: Math.max(0, Math.round((entry.positionSec || 0) * 1000)),
-      durMs: Math.max(0, Math.round((entry.durationSec || 0) * 1000)),
-      updatedAt: Number(entry.updatedAt || Date.now()),
-    }));
+    .map((entry) => {
+      const isMovie = String(entry.item.mediaType || "MOVIE").toUpperCase() === "MOVIE";
+      const posMs = Math.max(0, Math.round((entry.positionSec || 0) * 1000));
+      const durMs = Math.max(0, Math.round((entry.durationSec || 0) * 1000));
+      const ts = Number(entry.updatedAt || Date.now());
+      if (durMs > 0) {
+        const epKey = `${sanitizeSyncDocId(entry.item.id, entry.item.title)}|s${isMovie ? 0 : Number(entry.season || 1)}|e${isMovie ? 0 : Number(entry.episode || 1)}`;
+        const prevEp = episodes[epKey];
+        if (!prevEp || ts >= Number(prevEp.updatedAt || 0)) {
+          episodes[epKey] = { posMs, durMs, updatedAt: ts };
+        }
+      }
+      return {
+        id: String(entry.item.id || ""),
+        title: String(entry.item.title || "Untitled"),
+        poster: String(entry.item.posterUrl || ""),
+        mediaType: String(entry.item.mediaType || "MOVIE"),
+        source: String(entry.item.source || "moviebox"),
+        season: Number(entry.season || 1),
+        episode: Number(entry.episode || 1),
+        posMs,
+        durMs,
+        updatedAt: ts,
+      };
+    });
   const watchlist = (state.watchlist || []).slice(0, 60).map((w) => ({
     id: String(w.id || ""),
     title: String(w.title || "Untitled"),
@@ -88,12 +108,24 @@ function buildCloudSyncPayload(code) {
     lang: String(w.languageBadge || ""),
     updatedAt: Number(w.updatedAt || Date.now()),
   }));
-  return { code, history, watchlist, episodes: {}, updatedAt: Date.now() };
+  safeSaveStorage("cn_cloud_episodes", episodes);
+  return { code, history, watchlist, episodes, updatedAt: Date.now() };
 }
 
 function mergeRemoteCloudData(data) {
   if (!data || typeof data !== "object") return;
   let changed = false;
+  if (data.episodes && typeof data.episodes === "object") {
+    const localEps = safeLoadStorage("cn_cloud_episodes", {});
+    Object.entries(data.episodes).forEach(([k, v]) => {
+      if (!v || !v.durMs) return;
+      const prev = localEps[k];
+      if (!prev || Number(v.updatedAt || 0) > Number(prev.updatedAt || 0)) {
+        localEps[k] = v;
+      }
+    });
+    safeSaveStorage("cn_cloud_episodes", localEps);
+  }
   (data.history || []).forEach((h) => {
     if (!h || (!h.id && !h.title)) return;
     const item = {

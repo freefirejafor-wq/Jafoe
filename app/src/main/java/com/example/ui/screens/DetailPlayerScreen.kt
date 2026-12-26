@@ -857,7 +857,11 @@ fun DetailPlayerScreen(
                         subtitleScale = subtitleScale,
                         onUpdateSubtitleScale = onUpdateSubtitleScale,
                         autoPlayNextEpisode = autoPlayNextEpisode,
-                        isInPipMode = isInPipMode || isMinimized,
+                        isInPipMode = isInPipMode,
+                        isMinimized = isMinimized,
+                        preferredAudioLanguage = item.languageBadge.ifBlank {
+                            (state.detailState as? UiState.Success)?.data?.dubs?.firstOrNull { it.isCurrent }?.label.orEmpty()
+                        },
                         onEnterPip = onEnterPip,
                         modifier = Modifier.fillMaxSize()
                     )

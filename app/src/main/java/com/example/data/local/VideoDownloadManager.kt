@@ -75,6 +75,8 @@ class VideoDownloadManager(
     private val activeCalls = ConcurrentHashMap<String, MutableSet<Call>>()
     private val pausedIds = ConcurrentHashMap.newKeySet<String>()
     private val saveToGalleryPrefs = ConcurrentHashMap<String, Boolean>()
+    // Persist Phone (Gallery) vs In-App (Private Vault) choice across pause/resume & process death
+    private val persistedGalleryFlags = appContext.getSharedPreferences("cinenova_dl_gallery_flags", Context.MODE_PRIVATE)
     private val concurrencySemaphore = Semaphore(permits = MAX_CONCURRENT_DOWNLOADS)
     // Serialize MovieBox/Hakuna CDN downloads to 1 active file at a time (2 parallel chunks max) so
     // Tengine/EdgeNext CDN never returns HTTP 429 Too Many Requests when queuing multiple episodes.
@@ -342,6 +344,7 @@ class VideoDownloadManager(
 
         pausedIds.remove(downloadId)
         saveToGalleryPrefs[downloadId] = saveToGallery
+        persistedGalleryFlags.edit().putBoolean(downloadId, saveToGallery).apply()
         activeEpisodeKeys[canonicalEpKey] = downloadId
         if (isHls) {
             launchHlsDownloadJob(initialRecord, stream.headers)
@@ -668,9 +671,11 @@ class VideoDownloadManager(
     fun pauseDownload(downloadId: String) {
         pausedIds.add(downloadId)
         cancelAllCalls(downloadId)
-        activeJobs.remove(downloadId)?.cancel()
+        val oldJob = activeJobs.remove(downloadId)
+        oldJob?.cancel()
         if (activeJobs.isEmpty()) BackgroundDownloadService.stop(appContext)
         scope.launch {
+            runCatching { oldJob?.join() }
             val existing = repository.getDownloadById(downloadId) ?: return@launch
             if (existing.status != DownloadStatus.COMPLETED) {
                 repository.updateDownloadProgress(
@@ -1167,23 +1172,28 @@ class VideoDownloadManager(
         extraHeaders: Map<String, String>
     ) {
         cancelAllCalls(record.id)
-        activeJobs.remove(record.id)?.cancel()
+        val prevJob = activeJobs.remove(record.id)
+        prevJob?.cancel()
 
         val job = scope.launch {
-            repository.upsertDownload(record)
-            concurrencySemaphore.withPermit {
-                if (!isActive || pausedIds.contains(record.id)) return@withPermit
-                try {
+            try {
+                runCatching { prevJob?.join() }
+                repository.upsertDownload(record)
+                concurrencySemaphore.withPermit {
+                    if (!isActive || pausedIds.contains(record.id)) return@withPermit
                     val preferredHeight = Regex("(\\d{3,4})").find(record.quality)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1080
                     val mergedHeaders = buildMap {
                         if (record.refererHeader.isNotBlank()) put("Referer", record.refererHeader)
                         putAll(extraHeaders)
                     }
+                    val isHakunaHls = record.streamUrl.contains(".hakunaymatata.com", ignoreCase = true) ||
+                        record.streamUrl.contains(".aoneroom.com", ignoreCase = true)
+                    val hlsClient = if (isHakunaHls) com.example.ui.components.sharedMediaOkHttpClient else downloadHttpClient
                     val plan = StreamSizeProbe.resolveHlsMediaPlan(
                         masterOrMediaUrl = record.streamUrl,
                         headers = mergedHeaders,
                         preferredHeight = preferredHeight,
-                        client = downloadHttpClient
+                        client = hlsClient
                     ) ?: throw IllegalStateException("Could not read 1080p HLS playlist from server.")
 
                     if (plan.isEncrypted) {
@@ -1346,13 +1356,13 @@ class VideoDownloadManager(
                         errorMessage = msg.take(140)
                     )
                     postDownloadFinishedNotification(record.id, record.title, succeeded = false, detail = msg.take(80))
-                } finally {
-                    val myJob = coroutineContext[kotlinx.coroutines.Job]
-                    if (myJob != null) activeJobs.remove(record.id, myJob) else activeJobs.remove(record.id)
-                    val canonicalTitleKey = MovieBoxDirectClient.cleanDubBaseTitle(record.title).ifBlank { record.title.trim().lowercase() }
-                    activeEpisodeKeys.remove("$canonicalTitleKey|s${record.season}|e${record.episode}", record.id)
-                    if (activeJobs.isEmpty()) BackgroundDownloadService.stop(appContext)
                 }
+            } finally {
+                val myJob = coroutineContext[kotlinx.coroutines.Job]
+                if (myJob != null) activeJobs.remove(record.id, myJob) else activeJobs.remove(record.id)
+                val canonicalTitleKey = MovieBoxDirectClient.cleanDubBaseTitle(record.title).ifBlank { record.title.trim().lowercase() }
+                activeEpisodeKeys.remove("$canonicalTitleKey|s${record.season}|e${record.episode}", record.id)
+                if (activeJobs.isEmpty()) BackgroundDownloadService.stop(appContext)
             }
         }
 
@@ -1370,7 +1380,10 @@ class VideoDownloadManager(
             if (pausedIds.contains(downloadId)) throw CancellationException("Paused")
             try {
                 val req = StreamSizeProbe.buildRequest(url, headers, method = "GET")
-                val call = downloadHttpClient.newCall(req)
+                val isHakunaSeg = url.contains(".hakunaymatata.com", ignoreCase = true) ||
+                    url.contains(".aoneroom.com", ignoreCase = true)
+                val segClient = if (isHakunaSeg) com.example.ui.components.sharedMediaOkHttpClient else downloadHttpClient
+                val call = segClient.newCall(req)
                 registerCall(downloadId, call)
                 try {
                     call.execute().use { res ->
@@ -1690,7 +1703,13 @@ class VideoDownloadManager(
         formatForGallery: String
     ) {
         val isTv = runCatching { appContext.isAndroidTvDevice() }.getOrDefault(false)
-        val wantsGalleryExport = saveToGalleryPrefs.remove(record.id) ?: !isTv
+        val wantsGalleryExport = saveToGalleryPrefs.remove(record.id)
+            ?: if (persistedGalleryFlags.contains(record.id)) {
+                persistedGalleryFlags.getBoolean(record.id, !isTv)
+            } else {
+                !isTv
+            }
+        persistedGalleryFlags.edit().remove(record.id).apply()
         val freeBytesAfterDl = getAvailableDeviceBytes()
         val canMoveToGallery = wantsGalleryExport &&
             !isTv &&

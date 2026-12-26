@@ -2117,19 +2117,27 @@ class MovieBoxDirectClient {
             .flatten()
             .distinctBy { it.id }
 
+        val itemYear4 = Regex("""\b(19\d{2}|20\d{2})\b""").find(item.year)?.groupValues?.getOrNull(1).orEmpty()
         val matched = allCandidates.filter { cand ->
             val candBase = cleanDubBaseTitle(cand.title)
             val candIsMovie = cand.mediaType == MediaCategoryType.MOVIE
             val candIsNetflix = cand.title.contains("netflix", ignoreCase = true)
+            val candYear4 = Regex("""\b(19\d{2}|20\d{2})\b""").find(cand.year)?.groupValues?.getOrNull(1).orEmpty()
+            val yearOk = itemYear4.isBlank() || candYear4.isBlank() || itemYear4 == candYear4
             // Do not reject sibling dubs when MovieBox omits the "anime" genre tag on the English/Hindi dub entry.
             candBase == baseTitle &&
                 candIsMovie == itemIsMovie &&
-                candIsNetflix == itemIsNetflix
+                candIsNetflix == itemIsNetflix &&
+                yearOk
         }
 
         val byLabel = LinkedHashMap<String, DubOption>()
         fun register(cand: MediaItem) {
             val label = CinePulseJsonParser.inferDubLabel(cand.title, cand.languageBadge)
+            val l = label.lowercase()
+            if (cand.id != item.id && l.endsWith(" sub") && l != "english sub" && l != "bengali sub" && l != "hindi sub") {
+                return
+            }
             val existing = byLabel[label]
             if (existing == null || cand.id == item.id) {
                 byLabel[label] = DubOption(
@@ -2141,12 +2149,15 @@ class MovieBoxDirectClient {
                 )
             }
         }
-        register(item)
+        // Register fresh API search matches FIRST so a stale title on the caller's item cannot poison dubsCache
         matched.forEach(::register)
+        if (byLabel.values.none { it.subjectId == item.id }) {
+            register(item)
+        }
 
         val order = listOf(
-            "Original audio", "English dub", "Hindi dub", "Bengali dub",
-            "Tamil dub", "Telugu dub", "Malayalam dub", "Kannada dub", "Spanish dub"
+            "Original audio", "English sub", "English dub", "Bengali dub", "Hindi dub",
+            "Tamil dub", "Telugu dub", "Filipino dub", "Malayalam dub", "Kannada dub", "Spanish dub"
         )
         val sorted = byLabel.values.sortedWith(
             compareBy<DubOption> { opt ->

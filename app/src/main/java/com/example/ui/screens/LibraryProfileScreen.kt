@@ -504,6 +504,7 @@ fun LibraryProfileScreen(
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(ObsidianSurfaceVariant)
                                 .border(0.7.dp, GlassSoftRim, RoundedCornerShape(12.dp))
+                                .tvFocusHighlight(RoundedCornerShape(12.dp))
                                 .clickable {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     cm?.setPrimaryClip(ClipData.newPlainText("CineNova Sync Code", syncCode))
@@ -1049,6 +1050,23 @@ fun LibraryProfileScreen(
                         onValueChange = { linkSyncInput = it.uppercase().take(12) },
                         singleLine = true,
                         placeholder = { Text("CN-XXXX-XX", color = TextMuted) },
+                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = PureWhite,
+                            unfocusedTextColor = PureWhite,
+                            focusedBorderColor = Color(0xFF00E5FF),
+                            unfocusedBorderColor = GlassSoftRim,
+                            cursorColor = PureWhite
+                        ),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Done
+                        ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onDone = {
+                                val code = linkSyncInput.trim()
+                                showLinkSyncDialog = false
+                                if (code.isNotBlank()) onLinkCloudSyncCode(code)
+                            }
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1059,13 +1077,17 @@ fun LibraryProfileScreen(
                         val code = linkSyncInput.trim()
                         showLinkSyncDialog = false
                         if (code.isNotBlank()) onLinkCloudSyncCode(code)
-                    }
+                    },
+                    modifier = Modifier.tvFocusHighlight(RoundedCornerShape(8.dp))
                 ) {
                     Text("Link & Sync", color = LiveEmerald, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showLinkSyncDialog = false }) {
+                TextButton(
+                    onClick = { showLinkSyncDialog = false },
+                    modifier = Modifier.tvFocusHighlight(RoundedCornerShape(8.dp))
+                ) {
                     Text("Cancel", color = TextSecondary)
                 }
             }

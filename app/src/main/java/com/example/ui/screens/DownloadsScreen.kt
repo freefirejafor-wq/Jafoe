@@ -755,7 +755,6 @@ private fun DownloadSeriesGroupCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .then(cardModifier)
             .border(
                 width = 0.9.dp,
                 color = if (readyCount == group.episodes.size) LiveEmerald.copy(alpha = 0.35f) else GlassSoftRim,
@@ -766,9 +765,11 @@ private fun DownloadSeriesGroupCard(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Group header (poster, title, episode count, watched count, expand/collapse)
+            // Attach cardModifier (firstBodyFocusRequester + up/left D-pad) directly to this focusable header Row!
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(cardModifier)
                     .tvFocusHighlight(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp), PureWhite)
                     .clickable { expanded = !expanded }
                     .padding(10.dp),

@@ -1511,10 +1511,41 @@ object CinePulseJsonParser {
         val normalizedDubs = buildList {
             val sanitized = parsedDubs.map { opt ->
                 opt.copy(label = sanitizeDubLabel(opt.label))
+            }.filter { opt ->
+                // Match Official MovieBox: keep all real dubs + Original audio + English/Bengali/Hindi sub,
+                // drop unrelated foreign subtitle-only entries (e.g. Arabic sub, French sub, Indonesian sub, Portuguese sub)
+                // unless it is the currently open subject.
+                val l = opt.label.lowercase()
+                opt.isCurrent ||
+                    !l.endsWith(" sub") ||
+                    l == "english sub" ||
+                    l == "bengali sub" ||
+                    l == "hindi sub"
             }
-            val deduped = sanitized.distinctBy {
+            // Deduplicate by subjectId first, then collapse any duplicate labels (keeping isCurrent first)
+            val byId = sanitized.distinctBy {
                 if (it.subjectId.isNotBlank()) "id:${it.subjectId}" else "lbl:${it.label.lowercase()}"
             }
+            val deduped = byId
+                .sortedByDescending { it.isCurrent }
+                .distinctBy { it.label.lowercase() }
+                .sortedWith(
+                    compareBy<DubOption> { opt ->
+                        val l = opt.label.lowercase()
+                        when {
+                            l.startsWith("original") -> 0
+                            l == "english sub" -> 1
+                            l == "english dub" -> 2
+                            l == "bengali dub" || l == "bangla dub" -> 3
+                            l == "hindi dub" -> 4
+                            l == "tamil dub" -> 5
+                            l == "telugu dub" -> 6
+                            l == "filipino dub" -> 7
+                            l.endsWith(" dub") -> 8
+                            else -> 9
+                        }
+                    }.thenBy { it.label.lowercase() }
+                )
             if (deduped.isEmpty()) {
                 add(
                     DubOption(
@@ -1708,8 +1739,18 @@ object CinePulseJsonParser {
         if (lower.contains("original")) return "Original audio"
         if (lower.contains("dual")) return "Dual audio"
         if (lower.contains("multi")) return "Multi audio"
+        // Critically distinguish subtitle-only variants ("English sub", "Arabic sub") from real audio dubs!
+        // Never relabel "English sub" (Japanese audio + English subs) as "English dub".
+        val isSubVariant = Regex("\\b(sub|subs|subbed|subtitle|subtitles|cc)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(cleaned) && !Regex("\\bdub(bed)?\\b", RegexOption.IGNORE_CASE).containsMatchIn(cleaned)
         for ((regex, label) in knownDubLanguages) {
-            if (regex.containsMatchIn(cleaned)) return label
+            if (regex.containsMatchIn(cleaned)) {
+                return if (isSubVariant) {
+                    label.removeSuffix(" dub") + " sub"
+                } else {
+                    label
+                }
+            }
         }
         return null
     }
@@ -1726,7 +1767,7 @@ object CinePulseJsonParser {
         if (looksLikeEpisodeOrReleaseTag || trimmed.length > 18) {
             return "Original audio"
         }
-        return if (lower.endsWith("dub") || lower.endsWith("audio")) trimmed else "$trimmed dub"
+        return if (lower.endsWith("dub") || lower.endsWith("sub") || lower.endsWith("audio")) trimmed else "$trimmed dub"
     }
 
     fun inferDubLabel(title: String, languageBadge: String): String {

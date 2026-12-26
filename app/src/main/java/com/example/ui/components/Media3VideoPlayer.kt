@@ -796,6 +796,8 @@ fun CinePulseVideoPlayer(
     onUpdateSubtitleScale: (Float) -> Unit = {},
     autoPlayNextEpisode: Boolean = true,
     isInPipMode: Boolean = false,
+    isMinimized: Boolean = false,
+    preferredAudioLanguage: String = "",
     onEnterPip: (() -> Unit)? = null,
     allowSkipIntro: Boolean = true,
     modifier: Modifier = Modifier
@@ -809,6 +811,7 @@ fun CinePulseVideoPlayer(
     val latestOnProgressUpdate by rememberUpdatedState(onProgressUpdate)
     val latestOnNextEpisode by rememberUpdatedState(onNextEpisode)
     val latestIsInPipMode by rememberUpdatedState(isInPipMode)
+    val hidePlayerChrome = isInPipMode || isMinimized
     val latestStreamDialogueTranslateEnabled by rememberUpdatedState(streamDialogueTranslateEnabled)
 
     val profiles = remember(stream.url, stream.headers, isTvDevice) { buildPlaybackProfiles(stream, isTvDevice) }
@@ -870,6 +873,40 @@ fun CinePulseVideoPlayer(
         playerPrefs.edit().putBoolean("background_audio_enabled", enabled).apply()
         if (!enabled) {
             BackgroundPlaybackService.stop(context)
+        }
+    }
+
+    // Wire PipPlaybackBridge for Chromium WebView fallback mode so mini-popup, PiP, and Pause-on-Download work seamlessly
+    DisposableEffect(isWebViewMode, webViewRef) {
+        if (!isWebViewMode || webViewRef == null) {
+            return@DisposableEffect onDispose { }
+        }
+        val cw = webViewRef
+        PipPlaybackBridge.onTogglePlayPause = {
+            cw?.evaluateJavascript("if(window.cwTogglePlay){window.cwTogglePlay();}", null)
+        }
+        PipPlaybackBridge.onSeekBy = { deltaMs ->
+            val targetSec = ((currentPositionMs + deltaMs).coerceAtLeast(0L)) / 1000.0
+            cw?.evaluateJavascript("if(window.cwSeekTo){window.cwSeekTo($targetSec);}", null)
+        }
+        PipPlaybackBridge.onSeekTo = { targetMs ->
+            val sec = targetMs.coerceAtLeast(0L) / 1000.0
+            cw?.evaluateJavascript("if(window.cwSeekTo){window.cwSeekTo($sec);}", null)
+        }
+        PipPlaybackBridge.onStopBackgroundPlayback = {
+            cw?.evaluateJavascript("var v=document.querySelector('video');if(v&&!v.paused){v.pause();}", null)
+        }
+        PipPlaybackBridge.onPauseForDownload = {
+            cw?.evaluateJavascript("var v=document.querySelector('video');if(v&&!v.paused){v.pause();}", null)
+        }
+        PipPlaybackBridge.onPlaybackStateChanged?.invoke(isPlaying)
+        onDispose {
+            PipPlaybackBridge.onTogglePlayPause = null
+            PipPlaybackBridge.onSeekBy = null
+            PipPlaybackBridge.onSeekTo = null
+            PipPlaybackBridge.onStopBackgroundPlayback = null
+            PipPlaybackBridge.onPauseForDownload = null
+            PipPlaybackBridge.onPlaybackStateChanged?.invoke(false)
         }
     }
     var audioBoostLevel by remember {
@@ -935,7 +972,9 @@ fun CinePulseVideoPlayer(
     var softwareBrightnessLevel by remember { mutableFloatStateOf(1.0f) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
     var sleepRemainingSec by remember { mutableIntStateOf(0) }
-    var preservedPositionMs by remember(stream.id.ifBlank { title }, stream.url) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
+    // Key by title+subtitle+initialPositionMs (NOT stream.url) so switching quality/mirror preserves current playback time!
+    var preservedPositionMs by remember(title, subtitle, initialPositionMs) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
+    var manualAudioLangCode by remember(title, subtitle) { mutableStateOf("") }
     val playbackAttemptStartMs = remember(stream.url, profileIndex, retryNonce) { android.os.SystemClock.elapsedRealtime() }
     var recordedTtffForAttempt by remember(stream.url, profileIndex, retryNonce) { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -1221,6 +1260,30 @@ fun CinePulseVideoPlayer(
                         .setExceedAudioConstraintsIfNecessary(true)
                         .setExceedRendererCapabilitiesIfNecessary(true)
                         .apply {
+                            val rawAudioHint = manualAudioLangCode.ifBlank {
+                                preferredAudioLanguage.ifBlank { stream.audioLanguage }
+                            }.lowercase(java.util.Locale.US)
+                            val isoAudio = when {
+                                rawAudioHint.contains("sub") && !rawAudioHint.contains("dub") -> ""
+                                rawAudioHint == "en" || rawAudioHint.contains("english") -> "en"
+                                rawAudioHint == "hi" || rawAudioHint.contains("hindi") -> "hi"
+                                rawAudioHint == "bn" || rawAudioHint.contains("bengali") || rawAudioHint.contains("bangla") -> "bn"
+                                rawAudioHint == "ta" || rawAudioHint.contains("tamil") -> "ta"
+                                rawAudioHint == "te" || rawAudioHint.contains("telugu") -> "te"
+                                rawAudioHint == "ml" || rawAudioHint.contains("malayalam") -> "ml"
+                                rawAudioHint == "kn" || rawAudioHint.contains("kannada") -> "kn"
+                                rawAudioHint == "ja" || rawAudioHint.contains("japanese") -> "ja"
+                                rawAudioHint == "ko" || rawAudioHint.contains("korean") -> "ko"
+                                rawAudioHint == "es" || rawAudioHint.contains("spanish") -> "es"
+                                rawAudioHint == "fr" || rawAudioHint.contains("french") -> "fr"
+                                rawAudioHint == "ar" || rawAudioHint.contains("arabic") -> "ar"
+                                rawAudioHint == "ur" || rawAudioHint.contains("urdu") -> "ur"
+                                rawAudioHint.length in 2..3 && rawAudioHint.all(Char::isLetter) -> rawAudioHint
+                                else -> ""
+                            }
+                            if (isoAudio.isNotBlank()) {
+                                setPreferredAudioLanguage(isoAudio)
+                            }
                             if (isTvDevice || is4kStream || isMkvOrLargeDirect) {
                                 // Prefer broadly compatible AAC/MP3 first, then AC-3/E-AC-3/Opus/FLAC via FFmpeg fallback.
                                 setPreferredAudioMimeTypes(
@@ -1314,9 +1377,10 @@ fun CinePulseVideoPlayer(
         }
     }
 
-    // Load external subtitles asynchronously on Dispatchers.IO with ZERO ExoPlayer buffer reset or stall
-    var externalSubCues by remember(stream.url) { mutableStateOf<List<ParsedSubtitleCue>>(emptyList()) }
-    LaunchedEffect(effectiveCaption?.url, effectiveCaption?.id) {
+    // Load external subtitles asynchronously on Dispatchers.IO with ZERO ExoPlayer buffer reset or stall.
+    // Key by caption (not stream.url) so switching quality/mirrors never erases active external subtitles!
+    var externalSubCues by remember(effectiveCaption?.url, effectiveCaption?.id) { mutableStateOf<List<ParsedSubtitleCue>>(emptyList()) }
+    LaunchedEffect(effectiveCaption?.url, effectiveCaption?.id, stream.url) {
         val capUrl = effectiveCaption?.url.orEmpty()
         externalSubCues = if (capUrl.isBlank()) {
             emptyList()
@@ -1910,6 +1974,9 @@ fun CinePulseVideoPlayer(
         PipPlaybackBridge.onStopBackgroundPlayback = {
             ytWv?.evaluateJavascript("if(window.ytPause){window.ytPause();}", null)
         }
+        PipPlaybackBridge.onPauseForDownload = {
+            ytWv?.evaluateJavascript("if(window.ytPause){window.ytPause();}", null)
+        }
         PipPlaybackBridge.onPlaybackStateChanged?.invoke(isPlaying)
         val ytLifecycleObserver = LifecycleEventObserver { _, event ->
             var ctxRef: Context = context
@@ -1947,6 +2014,40 @@ fun CinePulseVideoPlayer(
             PipPlaybackBridge.onPauseForDownload = null
             PipPlaybackBridge.onPlaybackStateChanged?.invoke(false)
             BackgroundPlaybackService.stop(context)
+        }
+    }
+
+    // Wire PipPlaybackBridge for Chromium WebView fallback mode so mini-popup, PiP, and Pause-on-Download work seamlessly
+    DisposableEffect(isWebViewMode, webViewRef) {
+        if (!isWebViewMode || webViewRef == null) {
+            return@DisposableEffect onDispose { }
+        }
+        val cw = webViewRef
+        PipPlaybackBridge.onTogglePlayPause = {
+            cw?.evaluateJavascript("if(window.cwTogglePlay){window.cwTogglePlay();}", null)
+        }
+        PipPlaybackBridge.onSeekBy = { deltaMs ->
+            val targetSec = ((currentPositionMs + deltaMs).coerceAtLeast(0L)) / 1000.0
+            cw?.evaluateJavascript("if(window.cwSeekTo){window.cwSeekTo($targetSec);}", null)
+        }
+        PipPlaybackBridge.onSeekTo = { targetMs ->
+            val sec = targetMs.coerceAtLeast(0L) / 1000.0
+            cw?.evaluateJavascript("if(window.cwSeekTo){window.cwSeekTo($sec);}", null)
+        }
+        PipPlaybackBridge.onStopBackgroundPlayback = {
+            cw?.evaluateJavascript("var v=document.querySelector('video');if(v&&!v.paused){v.pause();}", null)
+        }
+        PipPlaybackBridge.onPauseForDownload = {
+            cw?.evaluateJavascript("var v=document.querySelector('video');if(v&&!v.paused){v.pause();}", null)
+        }
+        PipPlaybackBridge.onPlaybackStateChanged?.invoke(isPlaying)
+        onDispose {
+            PipPlaybackBridge.onTogglePlayPause = null
+            PipPlaybackBridge.onSeekBy = null
+            PipPlaybackBridge.onSeekTo = null
+            PipPlaybackBridge.onStopBackgroundPlayback = null
+            PipPlaybackBridge.onPauseForDownload = null
+            PipPlaybackBridge.onPlaybackStateChanged?.invoke(false)
         }
     }
 
@@ -2487,8 +2588,8 @@ fun CinePulseVideoPlayer(
             }
         }
 
-        // Smart Cinema Controls Overlay (hidden automatically in Picture-in-Picture mode)
-        if (!isWebViewMode && !isYouTubeMode && playbackError == null && exoPlayer != null && !isInPipMode) {
+        // Smart Cinema Controls Overlay (hidden automatically in Picture-in-Picture or Mini-Popup mode)
+        if (!isWebViewMode && !isYouTubeMode && playbackError == null && exoPlayer != null && !hidePlayerChrome) {
             CinedorPlayerControlsOverlay(
                 title = title,
                 isPlaying = isPlaying,
@@ -2507,6 +2608,9 @@ fun CinePulseVideoPlayer(
                 audioTracks = embeddedAudioTracks,
                 onSelectAudioTrack = { chosen ->
                     runCatching {
+                        if (chosen.languageCode.isNotBlank()) {
+                            manualAudioLangCode = chosen.languageCode
+                        }
                         val grp = exoPlayer.currentTracks.groups.getOrNull(chosen.groupIndex)
                         if (grp != null && grp.type == C.TRACK_TYPE_AUDIO) {
                             exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
@@ -2599,7 +2703,7 @@ fun CinePulseVideoPlayer(
                 onBrightnessLevelChanged = { softwareBrightnessLevel = it },
                 modifier = Modifier.fillMaxSize()
             )
-        } else if ((isYouTubeMode || (isWebViewMode && playbackError == null)) && !isInPipMode) {
+        } else if ((isYouTubeMode || (isWebViewMode && playbackError == null)) && !hidePlayerChrome) {
             // Unified modern Apple TV+/Netflix controller for BOTH YouTube & Chromium WebView fallback
             CinedorPlayerControlsOverlay(
                 title = title,
@@ -2754,7 +2858,7 @@ fun CinePulseVideoPlayer(
             }
         }
 
-        if (nextEpisodeCountdownSec > 0 && !isInPipMode && playbackError == null) {
+        if (nextEpisodeCountdownSec > 0 && !hidePlayerChrome && playbackError == null) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -2808,7 +2912,7 @@ fun CinePulseVideoPlayer(
             val activeExternalSubText = remember(externalSubCues, currentPositionMs, subtitleOffsetMs) {
                 findActiveCueText(externalSubCues, (currentPositionMs + subtitleOffsetMs).coerceAtLeast(0L))
             }
-            if (!isInPipMode && playbackError == null && activeExternalSubText.isNotBlank()) {
+            if (!hidePlayerChrome && playbackError == null && activeExternalSubText.isNotBlank()) {
                 val subTextColor = when (subtitleColorKey) {
                     "GOLD" -> Color(0xFFFFD54F)
                     "CYAN" -> Color(0xFF4DD0E1)
@@ -2844,7 +2948,7 @@ fun CinePulseVideoPlayer(
                         textAlign = TextAlign.Center
                     )
                 }
-            } else if (!isInPipMode && playbackError == null && liveCueOverlayActive) {
+            } else if (!hidePlayerChrome && playbackError == null && liveCueOverlayActive) {
                 MovieDialogueBanglaOverlay(
                     banglaText = liveStreamCueBangla,
                     sourceText = liveStreamCueRaw,
