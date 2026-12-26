@@ -67,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -77,6 +78,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -234,6 +237,8 @@ internal fun CinedorPlayerControlsOverlay(
     hasNextEpisode: Boolean,
     streams: List<StreamOption>,
     selectedStream: StreamOption,
+    audioTracks: List<EmbeddedAudioTrack> = emptyList(),
+    onSelectAudioTrack: (EmbeddedAudioTrack) -> Unit = {},
     captions: List<CaptionTrack>,
     selectedCaption: CaptionTrack?,
     onBack: () -> Unit,
@@ -1785,6 +1790,16 @@ internal fun CinedorPlayerControlsOverlay(
                                 )
                                 val isYouTubeStream = selectedStream.format.equals("YOUTUBE", ignoreCase = true)
                                 if (!isYouTubeStream) {
+                                    if (audioTracks.size > 1) {
+                                        val activeAudio = audioTracks.firstOrNull { it.isSelected }?.label ?: "Audio"
+                                        GlassTopPillButton(
+                                            icon = CinedorIcons.VolumeUp,
+                                            label = activeAudio.take(10),
+                                            active = true,
+                                            onClick = { openPlayerPanel(SmartPanelTab.AUDIO) },
+                                            testTag = "player_audio_track_button"
+                                        )
+                                    }
                                     GlassTopPillButton(
                                         icon = CinedorIcons.ClosedCaption,
                                         label = if (isTranslatingBangla) "বাংলা…" else "Subtitles",
@@ -2048,6 +2063,26 @@ internal fun CinedorPlayerControlsOverlay(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 if (!selectedStream.format.equals("YOUTUBE", ignoreCase = true)) {
+                                    if (audioTracks.size > 1) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color.White.copy(alpha = 0.16f),
+                                            onClick = { openPlayerPanel(SmartPanelTab.AUDIO) },
+                                            modifier = Modifier
+                                                .tvFocusHighlight(RoundedCornerShape(6.dp))
+                                                .testTag("player_audio_track_button")
+                                        ) {
+                                            Text(
+                                                text = "AUDIO",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp
+                                                ),
+                                                color = PureWhite,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
                                         color = if (selectedCaption != null) PureWhite else Color.White.copy(alpha = 0.14f),
@@ -2254,6 +2289,12 @@ internal fun CinedorPlayerControlsOverlay(
             sleepRemainingSec = sleepRemainingSec,
             streams = streams,
             selectedStream = selectedStream,
+            audioTracks = audioTracks,
+            onSelectAudioTrack = { track ->
+                onSelectAudioTrack(track)
+                statusToastText = "Audio: ${track.label}"
+                statusToastTick++
+            },
             captions = captions,
             selectedCaption = selectedCaption,
             onBrightnessChange = { next ->
@@ -2750,24 +2791,33 @@ internal fun Modifier.tvFocusHighlight(
         if (!ctx.isAndroidTvDevice()) {
             this
         } else {
-            var isFocused by remember { mutableStateOf(false) }
-            // Vibrant electric cyan rim (no jumpy scale bounce so TV screen stays rock-steady)
+            // Read focus strictly inside drawWithContent so moving D-Pad focus triggers ZERO recompositions.
+            val focusedState = remember { mutableStateOf(false) }
             val resolvedRim = if (focusBorderColor == CinemaRed || focusBorderColor == PureWhite) {
                 Color(0xFF00E5FF)
             } else {
                 focusBorderColor
             }
+            val fillTint = resolvedRim.copy(alpha = 0.14f)
             this
-                .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
-                .then(
-                    if (isFocused) {
-                        Modifier
-                            .background(resolvedRim.copy(alpha = 0.14f), shape)
-                            .border(width = 2.4.dp, color = resolvedRim, shape = shape)
-                    } else {
-                        Modifier
+                .onFocusChanged {
+                    val nowFocused = it.isFocused || it.hasFocus
+                    if (focusedState.value != nowFocused) {
+                        focusedState.value = nowFocused
                     }
-                )
+                }
+                .drawWithContent {
+                    drawContent()
+                    if (focusedState.value) {
+                        val outline = shape.createOutline(size, layoutDirection, this)
+                        drawOutline(outline = outline, color = fillTint)
+                        drawOutline(
+                            outline = outline,
+                            color = resolvedRim,
+                            style = Stroke(width = 2.4.dp.toPx())
+                        )
+                    }
+                }
         }
     }
 }
@@ -2782,9 +2832,15 @@ internal fun Modifier.cinemaClickable(
     onClick: () -> Unit
 ): Modifier {
     // Zero-allocation fast path for TV, low-RAM, and Lite Mode: avoids composed{},
-    // MutableInteractionSource, animateFloatAsState, and per-card graphicsLayer GPU layers.
+    // ripple shaders, animateFloatAsState, and per-card graphicsLayer GPU layers.
     if (pressedScale >= 0.999f) {
-        return this.clip(shape).clickable(onClick = onClick)
+        return this
+            .clip(shape)
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                onClick = onClick
+            )
     }
     return composed {
         val interactionSource = remember { MutableInteractionSource() }

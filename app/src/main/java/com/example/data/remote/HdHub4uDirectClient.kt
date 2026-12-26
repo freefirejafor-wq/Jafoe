@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import android.util.Log
+import com.example.data.model.AdultContentFilter
 import com.example.data.model.CaptionTrack
 import com.example.data.model.CastMember
 import com.example.data.model.CategoryPurityFilter
@@ -57,10 +58,10 @@ class HdHub4uDirectClient {
         private const val CACHE_TTL_MS = 180_000L
 
         val HOSTS = listOf(
-            "https://new18.hdhub4u.cl",
-            "https://hdhub4u.ec",
-            "https://hdhub4u.hot",
-            "https://hdhub4u.eat"
+            "https://hdhub4u.eat",
+            "https://hdhub4u.ms",
+            "https://new19.hdhub4u.cl",
+            "https://hdhub4u.hot"
         )
 
         private val REGEX_4K = Regex("""(?i)\b(4k|2160p|uhd)\b""")
@@ -310,8 +311,7 @@ class HdHub4uDirectClient {
                     it.contains("HD Movies", true) ||
                     it.contains("Dual Audio", true) ||
                     it.contains("Hindi Dubbed", true) ||
-                    it.contains("WEB-Series", true) ||
-                    it.contains("18+", true)
+                    it.contains("WEB-Series", true)
             }.take(4)
 
             val item = MediaItem(
@@ -406,7 +406,12 @@ class HdHub4uDirectClient {
             filterBy = "category:=`18+ [Adult]`",
             sortBy = "sort_by_date:desc",
             safeMode = false
-        )
+        ).filter { item ->
+            !AdultContentFilter.isBlockedKidsOrFamily(item) && (
+                item.genres.any { g -> g.contains("18+", true) || g.contains("adult", true) } ||
+                    AdultContentFilter.isStrictlyAdultItem(item, trustedAdultSource = false)
+                )
+        }
     }
 
     suspend fun getPlatformCatalog(platform: String, page: Int = 1, safeMode: Boolean = true): List<MediaItem> =
@@ -449,6 +454,16 @@ class HdHub4uDirectClient {
         }
         if (catLower == "4k" || genreLower == "4k") {
             return@withContext get4kCatalog(page, safeMode)
+        }
+
+        if (catLower == "bangla" || catLower == "bengali" || genreLower == "bangla" || genreLower == "bengali") {
+            return@withContext queryPingora(
+                q = "Bengali",
+                page = page,
+                perPage = 24,
+                sortBy = "sort_by_date:desc",
+                safeMode = safeMode
+            )
         }
 
         val mappedCat = when {
@@ -525,8 +540,9 @@ class HdHub4uDirectClient {
                 }
             }.getOrDefault("")
             if (html.length > 2000 && !html.contains("Just a moment...", ignoreCase = true)) {
-                if (idx > 0 && idx - 1 in HOSTS.indices) {
-                    preferredHostIndex = idx - 1
+                val matchedHostIdx = HOSTS.indexOfFirst { url.startsWith(it, ignoreCase = true) }
+                if (matchedHostIdx in HOSTS.indices) {
+                    preferredHostIndex = matchedHostIdx
                 }
                 return html
             }
@@ -651,7 +667,7 @@ class HdHub4uDirectClient {
             detail
         }
 
-    private fun resolveDirectVideoUrls(candidateUrl: String): List<String> {
+    internal fun resolveDirectVideoUrls(candidateUrl: String): List<String> {
         val lower = candidateUrl.lowercase(Locale.US)
         if ("r2.cloudflarestorage.com" in lower || lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".m3u8")) {
             return listOf(candidateUrl)
@@ -797,7 +813,10 @@ class HdHub4uDirectClient {
 
             val targetCandidates = if (!isMovie && episode > 0) {
                 val epMatched = allCandidates.filter { it.episodeNumber == episode }
-                epMatched.ifEmpty { allCandidates.filter { it.episodeNumber == 0 } }
+                // Never play episode 0 / wrong episode when a specific episode number was requested and doesn't exist
+                if (epMatched.isNotEmpty()) epMatched
+                else if (allCandidates.none { it.episodeNumber > 0 } && episode == 1) allCandidates
+                else emptyList()
             } else {
                 allCandidates.filter { it.episodeNumber == 0 }.ifEmpty { allCandidates }
             }

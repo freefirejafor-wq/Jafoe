@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.ContentLanguage
@@ -28,7 +29,9 @@ data class UserPreferences(
     val autoPlayNextEpisode: Boolean = true,
     val subtitleScale: Float = 1.0f,
     val litePerformanceMode: Boolean = false,
-    val hideTelegramWelcomePopup: Boolean = false
+    val hideTelegramWelcomePopup: Boolean = false,
+    val cloudSyncCode: String = "",
+    val lastCloudSyncAtMs: Long = 0L
 )
 
 data class ResumeAudioHint(
@@ -82,6 +85,8 @@ class UserPreferencesRepository(context: Context) {
         val SUBTITLE_SCALE = floatPreferencesKey("subtitle_scale")
         val LITE_PERFORMANCE_MODE = booleanPreferencesKey("lite_performance_mode")
         val HIDE_TELEGRAM_WELCOME_POPUP = booleanPreferencesKey("hide_telegram_welcome_popup")
+        val CLOUD_SYNC_CODE = stringPreferencesKey("cloud_sync_code")
+        val LAST_CLOUD_SYNC_AT = longPreferencesKey("last_cloud_sync_at")
     }
 
     val preferencesFlow: Flow<UserPreferences> = dataStore.data
@@ -107,7 +112,9 @@ class UserPreferencesRepository(context: Context) {
             autoPlayNextEpisode = prefs[Keys.AUTO_PLAY_NEXT] ?: true,
             subtitleScale = (prefs[Keys.SUBTITLE_SCALE] ?: 1.0f).coerceIn(0.50f, 3.00f),
             litePerformanceMode = prefs[Keys.LITE_PERFORMANCE_MODE] ?: false,
-            hideTelegramWelcomePopup = prefs[Keys.HIDE_TELEGRAM_WELCOME_POPUP] ?: false
+            hideTelegramWelcomePopup = prefs[Keys.HIDE_TELEGRAM_WELCOME_POPUP] ?: false,
+            cloudSyncCode = prefs[Keys.CLOUD_SYNC_CODE].orEmpty(),
+            lastCloudSyncAtMs = prefs[Keys.LAST_CLOUD_SYNC_AT] ?: 0L
         )
     }
 
@@ -152,6 +159,14 @@ class UserPreferencesRepository(context: Context) {
 
     suspend fun setHideTelegramWelcomePopup(hide: Boolean) {
         dataStore.edit { it[Keys.HIDE_TELEGRAM_WELCOME_POPUP] = hide }
+    }
+
+    suspend fun setCloudSyncCode(code: String) {
+        dataStore.edit { it[Keys.CLOUD_SYNC_CODE] = code.trim().uppercase() }
+    }
+
+    suspend fun setLastCloudSyncAtMs(timestampMs: Long) {
+        dataStore.edit { it[Keys.LAST_CLOUD_SYNC_AT] = timestampMs }
     }
 
     suspend fun setRemoteConfigUrl(url: String) {
@@ -229,14 +244,31 @@ class UserPreferencesRepository(context: Context) {
         season: Int,
         episode: Int,
         positionMs: Long,
-        durationMs: Long
+        durationMs: Long,
+        updatedAtMillis: Long = System.currentTimeMillis()
     ) {
         if (durationMs <= 0L) return
         val key = buildEpisodeProgressKey(contentId, title, season, episode)
-        val now = System.currentTimeMillis()
         episodeProgressPrefs.edit()
-            .putString(key, "${positionMs.coerceAtLeast(0L)}|${durationMs}|$now")
+            .putString(key, "${positionMs.coerceAtLeast(0L)}|${durationMs}|$updatedAtMillis")
             .apply()
+    }
+
+    fun mergeSyncedEpisodeProgress(remote: Map<String, EpisodeWatchProgress>): Map<String, EpisodeWatchProgress> {
+        val current = getAllEpisodeProgress().toMutableMap()
+        val editor = episodeProgressPrefs.edit()
+        var changed = false
+        remote.forEach { (key, incoming) ->
+            if (incoming.durationMs <= 0L) return@forEach
+            val existing = current[key]
+            if (existing == null || incoming.updatedAtMillis > existing.updatedAtMillis) {
+                current[key] = incoming
+                editor.putString(key, "${incoming.positionMs.coerceAtLeast(0L)}|${incoming.durationMs}|${incoming.updatedAtMillis}")
+                changed = true
+            }
+        }
+        if (changed) editor.apply()
+        return current
     }
 
     fun getAllEpisodeProgress(): Map<String, EpisodeWatchProgress> {

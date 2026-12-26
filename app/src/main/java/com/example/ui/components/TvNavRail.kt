@@ -217,14 +217,7 @@ fun TvCategoryTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (onOpenSearch != null) {
-            TvTopBarSearchPill(
-                onClick = onOpenSearch,
-                leftFocusRequester = leftFocusRequester,
-                downFocusRequester = downFocusRequester
-            )
-        }
-
+        // Search lives exclusively in the left corner TvNavRail — keep the top category bar clean with zero duplicate Search button.
         LazyRow(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(end = 6.dp),
@@ -238,7 +231,7 @@ fun TvCategoryTopBar(
                 val spec = pills[idx]
                 TvCategoryPill(
                     spec = spec,
-                    leftFocusRequester = if (idx == 0 && onOpenSearch == null) leftFocusRequester else null,
+                    leftFocusRequester = if (idx == 0) leftFocusRequester else null,
                     downFocusRequester = downFocusRequester
                 )
             }

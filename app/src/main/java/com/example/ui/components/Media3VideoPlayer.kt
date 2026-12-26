@@ -188,6 +188,7 @@ object PipPlaybackBridge {
     @Volatile var onNextEpisode: (() -> Unit)? = null
     @Volatile var onPlaybackStateChanged: ((Boolean) -> Unit)? = null
     @Volatile var onStopBackgroundPlayback: (() -> Unit)? = null
+    @Volatile var onPauseForDownload: (() -> Unit)? = null
 }
 
 /**
@@ -613,7 +614,11 @@ private fun parseSrtOrVttCues(rawText: String): List<ParsedSubtitleCue> {
     return cues.sortedBy { it.startMs }
 }
 
-private suspend fun loadExternalSubtitleCues(context: Context, captionUrl: String): List<ParsedSubtitleCue> =
+private suspend fun loadExternalSubtitleCues(
+    context: Context,
+    captionUrl: String,
+    referer: String = ""
+): List<ParsedSubtitleCue> =
     withContext(Dispatchers.IO) {
         val trimmed = captionUrl.trim()
         if (trimmed.isBlank()) return@withContext emptyList()
@@ -627,11 +632,11 @@ private suspend fun loadExternalSubtitleCues(context: Context, captionUrl: Strin
                     context.contentResolver.openInputStream(Uri.parse(trimmed))?.use { it.readBytes() } ?: ByteArray(0)
                 }
                 trimmed.startsWith("http", ignoreCase = true) -> {
-                    val req = Request.Builder()
+                    val rb = Request.Builder()
                         .url(trimmed)
                         .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
-                        .get()
-                        .build()
+                    if (referer.isNotBlank()) rb.header("Referer", referer)
+                    val req = rb.get().build()
                     sharedMediaOkHttpClient.newCall(req).execute().use { resp ->
                         if (resp.isSuccessful) resp.body?.bytes() ?: ByteArray(0) else ByteArray(0)
                     }
@@ -736,6 +741,11 @@ private fun applyCaptionTrackSelection(
     val builder = player.trackSelectionParameters.buildUpon()
         .clearOverridesOfType(C.TRACK_TYPE_TEXT)
     when {
+        caption != null && caption.url.isNotBlank() -> {
+            // External subtitles are rendered by Compose (externalSubCues) — disable ExoPlayer's
+            // embedded text track so MKV/MP4 English captions NEVER overlap with Bangla subtitles!
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        }
         caption != null -> {
             builder
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -925,7 +935,7 @@ fun CinePulseVideoPlayer(
     var softwareBrightnessLevel by remember { mutableFloatStateOf(1.0f) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
     var sleepRemainingSec by remember { mutableIntStateOf(0) }
-    var preservedPositionMs by remember(stream.id.ifBlank { title }) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
+    var preservedPositionMs by remember(stream.id.ifBlank { title }, stream.url) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
     val playbackAttemptStartMs = remember(stream.url, profileIndex, retryNonce) { android.os.SystemClock.elapsedRealtime() }
     var recordedTtffForAttempt by remember(stream.url, profileIndex, retryNonce) { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -934,6 +944,9 @@ fun CinePulseVideoPlayer(
     var ytCoverVisible by remember(stream.url) { mutableStateOf(true) }
     var liveStreamCueRaw by remember(stream.url) { mutableStateOf("") }
     var liveStreamCueBangla by remember(stream.url) { mutableStateOf("") }
+    var embeddedAudioTracks by remember(stream.url, profileIndex, retryNonce) {
+        mutableStateOf<List<EmbeddedAudioTrack>>(emptyList())
+    }
 
     val speeds = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f) }
     val activeProfile = profiles[profileIndex.coerceIn(0, profiles.lastIndex)]
@@ -1112,9 +1125,10 @@ fun CinePulseVideoPlayer(
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else {
+                // Mobile snappy instant-start profile: start first frame at 300ms while keeping 50s buffered ahead.
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(20_000, 55_000, 450, 1_800)
-                    .setBackBuffer(12_000, true)
+                    .setBufferDurationsMs(18_000, 50_000, 300, 1_200)
+                    .setBackBuffer(15_000, true)
                     .setTargetBufferBytes(64 * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
@@ -1307,7 +1321,7 @@ fun CinePulseVideoPlayer(
         externalSubCues = if (capUrl.isBlank()) {
             emptyList()
         } else {
-            loadExternalSubtitleCues(context, capUrl)
+            loadExternalSubtitleCues(context, capUrl, referer = stream.headers["Referer"].orEmpty())
         }
     }
 
@@ -1532,7 +1546,81 @@ fun CinePulseVideoPlayer(
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                // 1) Enumerate all embedded multi-audio tracks (Bangla / Hindi / English / Japanese in HLS/MKV)
+                runCatching {
+                    val foundAudio = mutableListOf<EmbeddedAudioTrack>()
+                    var groupIdx = 0
+                    for (group in tracks.groups) {
+                        if (group.type == C.TRACK_TYPE_AUDIO) {
+                            for (idx in 0 until group.length) {
+                                if (!group.isTrackSupported(idx)) continue
+                                val fmt = group.getTrackFormat(idx)
+                                val langCode = fmt.language.orEmpty().trim()
+                                val prettyLang = when (langCode.lowercase(java.util.Locale.US)) {
+                                    "bn", "ben" -> "Bangla"
+                                    "hi", "hin" -> "Hindi"
+                                    "en", "eng" -> "English"
+                                    "ja", "jpn" -> "Japanese"
+                                    "ko", "kor" -> "Korean"
+                                    "ta", "tam" -> "Tamil"
+                                    "te", "tel" -> "Telugu"
+                                    "ml", "mal" -> "Malayalam"
+                                    "kn", "kan" -> "Kannada"
+                                    "es", "spa" -> "Spanish"
+                                    "fr", "fre", "fra" -> "French"
+                                    "zh", "chi", "zho" -> "Chinese"
+                                    "ar", "ara" -> "Arabic"
+                                    "ur", "urd" -> "Urdu"
+                                    "", "und" -> ""
+                                    else -> runCatching {
+                                        java.util.Locale(langCode).getDisplayLanguage(java.util.Locale.ENGLISH)
+                                            .replaceFirstChar { it.uppercase() }
+                                    }.getOrDefault(langCode.uppercase())
+                                }
+                                val rawLabel = fmt.label.orEmpty().trim()
+                                val displayLabel = when {
+                                    rawLabel.isNotBlank() && prettyLang.isNotBlank() &&
+                                        !rawLabel.contains(prettyLang, ignoreCase = true) -> "$prettyLang ($rawLabel)"
+                                    rawLabel.isNotBlank() -> rawLabel
+                                    prettyLang.isNotBlank() -> prettyLang
+                                    else -> "Audio Track ${foundAudio.size + 1}"
+                                }
+                                val chTag = when {
+                                    fmt.channelCount >= 6 -> "5.1 Surround"
+                                    fmt.channelCount == 2 -> "Stereo"
+                                    fmt.channelCount == 1 -> "Mono"
+                                    else -> ""
+                                }
+                                val codecTag = when {
+                                    fmt.sampleMimeType?.contains("eac3", true) == true -> "Dolby Digital+"
+                                    fmt.sampleMimeType?.contains("ac3", true) == true -> "Dolby AC-3"
+                                    fmt.sampleMimeType?.contains("dts", true) == true -> "DTS"
+                                    fmt.sampleMimeType?.contains("opus", true) == true -> "Opus"
+                                    fmt.sampleMimeType?.contains("mp4a", true) == true -> "AAC"
+                                    else -> ""
+                                }
+                                val detail = listOf(chTag, codecTag).filter { it.isNotBlank() }.joinToString(" • ")
+                                foundAudio.add(
+                                    EmbeddedAudioTrack(
+                                        groupIndex = groupIdx,
+                                        trackIndex = idx,
+                                        label = displayLabel,
+                                        languageCode = langCode,
+                                        detailTag = detail,
+                                        isSelected = group.isTrackSelected(idx)
+                                    )
+                                )
+                            }
+                        }
+                        groupIdx++
+                    }
+                    embeddedAudioTracks = foundAudio
+                }
+
                 val activeCap = latestEffectiveCaption ?: return
+                // External subtitles are rendered exclusively via Compose overlay (externalSubCues);
+                // keep ExoPlayer's embedded text tracks disabled to prevent double English+Bangla captions.
+                if (activeCap.url.isNotBlank()) return
                 val expectedId = "cinedor_sub_${activeCap.id}"
                 runCatching {
                     for (group in tracks.groups) {
@@ -1672,6 +1760,13 @@ fun CinePulseVideoPlayer(
         PipPlaybackBridge.onStopBackgroundPlayback = {
             runCatching { exoPlayer.pause() }
         }
+        PipPlaybackBridge.onPauseForDownload = {
+            runCatching {
+                if (exoPlayer.isPlaying || exoPlayer.playWhenReady) {
+                    exoPlayer.pause()
+                }
+            }
+        }
         runCatching {
             PipPlaybackBridge.onPlaybackStateChanged?.invoke(exoPlayer.isPlaying || exoPlayer.playWhenReady)
         }
@@ -1730,6 +1825,7 @@ fun CinePulseVideoPlayer(
             PipPlaybackBridge.onSeekBy = null
             PipPlaybackBridge.onSeekTo = null
             PipPlaybackBridge.onStopBackgroundPlayback = null
+            PipPlaybackBridge.onPauseForDownload = null
             PipPlaybackBridge.onPlaybackStateChanged?.invoke(false)
             runCatching { BackgroundPlaybackService.stop(context) }
             runCatching {
@@ -1848,6 +1944,7 @@ fun CinePulseVideoPlayer(
             PipPlaybackBridge.onSeekBy = null
             PipPlaybackBridge.onSeekTo = null
             PipPlaybackBridge.onStopBackgroundPlayback = null
+            PipPlaybackBridge.onPauseForDownload = null
             PipPlaybackBridge.onPlaybackStateChanged?.invoke(false)
             BackgroundPlaybackService.stop(context)
         }
@@ -2107,7 +2204,7 @@ fun CinePulseVideoPlayer(
             } else {
                 baseSubBottomPad
             }
-            val hasExternalSubOverlay = externalSubCues.isNotEmpty()
+            val hasExternalSubOverlay = externalSubCues.isNotEmpty() || (effectiveCaption != null && effectiveCaption.url.isNotBlank())
             val hideBuiltInSubtitleView = liveCueOverlayActive || hasExternalSubOverlay
             val subConfigKey = remember(banglaCaptionStyle, subBottomPad, activeSubtitleScale, hideBuiltInSubtitleView) {
                 listOf(banglaCaptionStyle, subBottomPad, activeSubtitleScale, hideBuiltInSubtitleView)
@@ -2407,6 +2504,18 @@ fun CinePulseVideoPlayer(
                 hasNextEpisode = hasNextEpisode,
                 streams = streams,
                 selectedStream = stream,
+                audioTracks = embeddedAudioTracks,
+                onSelectAudioTrack = { chosen ->
+                    runCatching {
+                        val grp = exoPlayer.currentTracks.groups.getOrNull(chosen.groupIndex)
+                        if (grp != null && grp.type == C.TRACK_TYPE_AUDIO) {
+                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                                .setOverrideForType(TrackSelectionOverride(grp.mediaTrackGroup, chosen.trackIndex))
+                                .build()
+                        }
+                    }
+                },
                 captions = captions,
                 selectedCaption = effectiveCaption,
                 onBack = onBack,

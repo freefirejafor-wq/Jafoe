@@ -6,7 +6,8 @@ enum class ContentSource(val apiValue: String, val label: String) {
     ALL("all", "All Servers"),
     MOVIEBOX("moviebox", "Server 1"),
     MOVIELINKBD("movielinkbd", "Server 2"),
-    HDHUB4U("hdhub4u", "4K Server");
+    HDHUB4U("hdhub4u", "4K Server"),
+    MYFLIXBD("myflixbd", "Server 3");
 
     companion object {
         fun fromApi(value: String?): ContentSource =
@@ -16,7 +17,7 @@ enum class ContentSource(val apiValue: String, val label: String) {
 
 object BrandSanitizer {
     private val thirdPartyBrandRegex = Regex(
-        """(?i)(?:\s*[•|·\-–—]\s*)?(?:movielink\s*bd|movielinkbd|movie\s*box|moviebox|hdhub4u|hdhub|mlbd|mbox)(?:\s*[•|·\-–—]\s*)?"""
+        """(?i)(?:\s*[•|·\-–—]\s*)?(?:movielink\s*bd|movielinkbd|myflix\s*bd|myflixbd|movie\s*box|moviebox|hdhub4u|hdhub|mlbd|mbox)(?:\s*[•|·\-–—]\s*)?"""
     )
     private val extraSeparatorsRegex = Regex("""(?:\s*[•|·]\s*){2,}""")
     private val whitespaceRegex = Regex("""\s+""")
@@ -259,25 +260,33 @@ object AdultContentFilter {
 
     private val strictAdultTokens = listOf(
         "18+", "18 plus", "18plus", "adult18plus", "adults only", "adult only",
-        "nc-17", "nc17", "xxx", "erotic", "erotica", "softcore", "uncensored",
+        "nc-17", "nc17", "erotic", "erotica", "softcore", "uncensored",
         "nsfw", "hentai", "ecchi", "b-grade", "b grade",
         "ullu", "kooku", "altbalaji", "alt balaji", "altt", "vivamax",
         "primeshots", "prime shots", "primeplay", "prime play", "atrangii",
         "hotshots", "hot shots", "moodx", "mood x", "fliz movies", "nuefliks",
         "rabbit movies", "hunters ott", "besharams", "voovi", "hitprime", "xprime",
         "cineprime", "wow originals", "boom movies", "cheekuflix", "desiflix",
-        "hotmasti", "kangan", "bindastimes", "digimovieplex", "feneo", "fugi",
+        "hotmasti", "kangan", "bindastimes", "digimovieplex", "feneo", "fugi ott",
         "pinoy bold", "hot web series", "bold web series", "desi uncut",
         "korean 18+", "japanese 18+", "hollywood 18+", "hindi 18+", "bengali 18+",
         "bangla 18+", "18+ web", "18+ movie", "18+ series"
     )
 
-    private val wordAdultRegex = Regex("""(?i)\b(adult|erotic|erotica|uncensored|hentai|ecchi|softcore|xxx|ullu|kooku|vivamax|altbalaji|primeshots|primeplay|atrangii|hotshots|moodx|voovi|besharams|nuefliks)\b""")
+    private val falsePositiveAdultRegex = Regex(
+        """(?i)\b(?:xxx\s*:\s*return\s+of\s+xander|triple\s*x|young\s+adult|adult\s+world|the\s+adults|fugitive)\b"""
+    )
+    private val wordAdultRegex = Regex("""(?i)\b(erotic|erotica|uncensored|hentai|ecchi|softcore|ullu|kooku|vivamax|altbalaji|primeshots|primeplay|atrangii|hotshots|moodx|voovi|besharams|nuefliks)\b""")
     private val kidsAndFamilyBlockRegex = Regex(
-        kidsAndFamilyBlockTerms.joinToString("|") { Regex.escape(it) }
+        kidsAndFamilyBlockTerms.joinToString("|") { term ->
+            if (term.all { it.code < 128 }) "\\b${Regex.escape(term)}\\b" else Regex.escape(term)
+        }
     )
     private val strictAdultTokenRegex = Regex(
-        strictAdultTokens.joinToString("|") { Regex.escape(it) }
+        strictAdultTokens.joinToString("|") { token ->
+            if (token.first().isLetterOrDigit() && token.last().isLetterOrDigit()) "\\b${Regex.escape(token)}\\b"
+            else Regex.escape(token)
+        }
     )
 
     fun isBlockedKidsOrFamily(item: MediaItem): Boolean {
@@ -293,9 +302,10 @@ object AdultContentFilter {
         val lowerGenres = item.genres.map { it.trim().lowercase(java.util.Locale.US) }.toSet()
         if (lowerGenres.any { it in blockedGenres }) return true
 
-        // Block general Animation/Anime unless explicitly tagged Hentai / Ecchi / 18+
+        // Block general Animation/Anime unless explicitly tagged Hentai / Ecchi / Erotic / Uncensored / 18+
         if ("animation" in lowerGenres) {
-            val isAdultAnime = haystack.contains("hentai") || haystack.contains("ecchi") || haystack.contains("18+")
+            val isAdultAnime = haystack.contains("hentai") || haystack.contains("ecchi") ||
+                haystack.contains("18+") || haystack.contains("erotic") || haystack.contains("uncensored")
             if (!isAdultAnime) return true
         }
         return false
@@ -303,6 +313,8 @@ object AdultContentFilter {
 
     fun isStrictlyAdultItem(item: MediaItem, trustedAdultSource: Boolean = false): Boolean {
         if (isBlockedKidsOrFamily(item)) return false
+        val titleLower = item.title.lowercase(java.util.Locale.US)
+        if (falsePositiveAdultRegex.containsMatchIn(titleLower)) return false
         if (trustedAdultSource) return true
 
         val haystack = buildString {

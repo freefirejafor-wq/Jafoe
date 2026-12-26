@@ -137,6 +137,28 @@ class LocalLibraryRepository(
         }
     }
 
+    suspend fun upsertSyncedHistory(item: WatchHistoryItem): Result<Unit> {
+        return try {
+            dao.upsertHistory(item)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertSyncedWatchlist(item: WatchlistItem): Result<Unit> {
+        return try {
+            dao.upsertWatchlist(item)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun toggleReminder(item: MediaItem, currentlyBooked: Boolean): Result<Boolean> {
         val docId = sanitizeLocalDocId(item.id, item.title)
         return try {

@@ -182,6 +182,7 @@ fun ExploreScreen(
         state.selectedPlatform != null ||
         state.selectedCategoryChip != null ||
         state.customSectionActive ||
+        state.selectedCategory != "movies" ||
         state.selectedGenre != "All" ||
         state.selectedYear != "All"
 

@@ -176,10 +176,13 @@ object HardwareCodecCapabilities {
     }
 
     /** Checks if stream codec/resolution is smoothly supported by the device's hardware decoders. */
-    fun isHardwareSmooth(opt: StreamOption): Boolean {
+    fun isHardwareSmooth(opt: StreamOption, isTvDevice: Boolean = false): Boolean {
         val p = profile
         val h = extractStreamHeight(opt)
-        if (h > p.maxHardwareHeight) return false
+        // Budget Android TV boxes often report conservative maxHardwareHeight even when 1080p H.264/HEVC plays smoothly;
+        // never demote 1080p/720p below blurry 360p/480p on Android TV.
+        val effectiveMaxH = if (isTvDevice) maxOf(p.maxHardwareHeight, 1080) else p.maxHardwareHeight
+        if (h > effectiveMaxH) return false
         val combined = "${opt.label} ${opt.format} ${opt.url}".lowercase()
         if ((combined.contains("av1") || combined.contains("av01")) && !p.supportsAv1Hardware) return false
         if ((combined.contains("hevc") || combined.contains("h265") || combined.contains("x265")) && !p.supportsHevcHardware && h >= 1080) {
@@ -224,7 +227,7 @@ object HardwareCodecCapabilities {
         return streams.sortedByDescending { opt ->
             val h = extractStreamHeight(opt)
             val is10BitHdr = is10BitOrHdrStream(opt)
-            val smooth = isHardwareSmooth(opt) || (pref == "4k" && h == 2160 && p.supportsHevcHardware && (!is10BitHdr || p.supportsHevcMain10Hardware))
+            val smooth = isHardwareSmooth(opt, isTvDevice) || (pref == "4k" && h == 2160 && p.supportsHevcHardware && (!is10BitHdr || p.supportsHevcMain10Hardware))
             val health = ServerHealthScorer.getScore(opt.url)
             val isHlsOrDash = opt.format.equals("HLS", ignoreCase = true) ||
                 opt.format.equals("DASH", ignoreCase = true) ||

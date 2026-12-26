@@ -1415,14 +1415,26 @@ class MovieBoxDirectClient {
                         if (sections.isEmpty()) {
                             emptyList()
                         } else {
-                            // Spread curated rows across scroll pages so page 1 loads fast and every row arrives
-                            val chunkSize = 5
-                            val startIdx = ((page - 1) * chunkSize) % sections.size
-                            val slice = (0 until minOf(chunkSize, sections.size)).map { off ->
-                                sections[(startIdx + off) % sections.size]
+                            val adultSectionRegex = Regex("""(?i)(18\+|midnight|vivamax|ullu|erotic|hentai|uncensored|adult|bold|kooku|altbalaji|late.?night|cinepop|tbonx|uncut)""")
+                            val adultSections = sections.filter { sec ->
+                                adultSectionRegex.containsMatchIn(sec.title)
                             }
-                            slice.flatMap { it.items }
-                                .filter { !AdultContentFilter.isBlockedKidsOrFamily(it) }
+                            if (adultSections.isEmpty()) {
+                                emptyList()
+                            } else {
+                                // Spread curated adult rows across scroll pages so non-18+ promo rows never leak
+                                val chunkSize = 5
+                                val startIdx = ((page - 1) * chunkSize) % adultSections.size
+                                val slice = (0 until minOf(chunkSize, adultSections.size)).map { off ->
+                                    adultSections[(startIdx + off) % adultSections.size]
+                                }
+                                slice.flatMap { it.items }
+                                    .filter { !AdultContentFilter.isBlockedKidsOrFamily(it) }
+                                    .map { item ->
+                                        if (item.genres.any { g -> g.contains("18+") }) item
+                                        else item.copy(genres = (listOf("18+") + item.genres).distinct())
+                                    }
+                            }
                         }
                     }.getOrDefault(emptyList())
                 }
@@ -1435,7 +1447,11 @@ class MovieBoxDirectClient {
                     adultFetchSemaphore.withPermit {
                         runCatching { getPlatformCatalog("Vivamax", vmxBasePage + offset, lang, safeMode = false) }
                             .getOrDefault(emptyList())
-                            .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = true) }
+                            .filter { !AdultContentFilter.isBlockedKidsOrFamily(it) }
+                            .map { item ->
+                                if (item.genres.any { g -> g.contains("18+") }) item
+                                else item.copy(genres = (listOf("18+") + item.genres).distinct())
+                            }
                     }
                 }
             }
@@ -2071,7 +2087,7 @@ class MovieBoxDirectClient {
         val itemIsAnimeKnown = item.mediaType == MediaCategoryType.ANIME ||
             item.genres.any { it.equals("anime", ignoreCase = true) }
 
-        val cacheKey = "$baseTitle|$itemIsMovie|$itemIsNetflix|$itemIsAnimeKnown"
+        val cacheKey = "$baseTitle|${item.year}|$itemIsMovie|$itemIsNetflix|$itemIsAnimeKnown"
         dubsCache[cacheKey]?.let { cached ->
             if (cached.size > 1) {
                 return@supervisorScope cached.map { it.copy(isCurrent = it.subjectId == item.id) }
@@ -2081,15 +2097,19 @@ class MovieBoxDirectClient {
         if (sessionBearerToken.isBlank()) {
             runCatching { withTimeoutOrNull(2500L) { bootstrapSessionToken(lang) } }
         }
-        val queries = listOf(
-            baseTitle,
-            "$baseTitle Hindi",
-            "$baseTitle English",
-            "$baseTitle Dub"
-        )
+        val queries = buildList {
+            add(baseTitle)
+            add("$baseTitle Hindi")
+            add("$baseTitle English")
+            add("$baseTitle Bengali")
+            add("$baseTitle Bangla")
+            add("$baseTitle Tamil")
+            add("$baseTitle Telugu")
+            add("$baseTitle Dub")
+        }
         val allCandidates = queries.map { q ->
             async {
-                withTimeoutOrNull(2_400L) {
+                withTimeoutOrNull(2_600L) {
                     runCatching { search(q, 1, lang, safeMode) }.getOrDefault(emptyList())
                 }.orEmpty()
             }
@@ -2861,7 +2881,11 @@ class MovieBoxDirectClient {
                 ) ?: return@runCatching null
                 val (raw, caps) = CinePulseJsonParser.parseStreams(body)
                 attachPlaybackHeaders(
-                    raw.map { it.copy(label = "${it.quality} • Fast CDN") },
+                    raw.map { opt ->
+                        val isHevc = opt.label.contains("hevc", ignoreCase = true) || opt.label.contains("265", ignoreCase = true)
+                        val tag = if (isHevc) "Compact HEVC" else "Compact Download"
+                        opt.copy(label = "${opt.quality} • $tag")
+                    },
                     subjectId,
                     cleanPath,
                     DEFAULT_REFERER
@@ -2940,8 +2964,9 @@ class MovieBoxDirectClient {
             } ?: 0
         val downloadRes = when {
             needsFullLength() -> withTimeoutOrNull(3_200L) { downloadDeferred.await() }
-            bestPlayHeight < 1000 -> withTimeoutOrNull(1_400L) { downloadDeferred.await() }
-            else -> withTimeoutOrNull(250L) { downloadDeferred.await() }
+            bestPlayHeight < 1000 -> withTimeoutOrNull(1_600L) { downloadDeferred.await() }
+            // Give parallel /subject/download enough headroom to return MovieBox's compact (~150-170 MB) MP4 files!
+            else -> withTimeoutOrNull(1_200L) { downloadDeferred.await() }
         }
         if (downloadRes != null) {
             allStreams.addAll(downloadRes.first)
@@ -2996,7 +3021,11 @@ class MovieBoxDirectClient {
                     ) ?: return@runCatching null
                     val (raw, caps) = CinePulseJsonParser.parseStreams(body)
                     attachPlaybackHeaders(
-                        raw.map { it.copy(label = "${it.quality} • Fast CDN") },
+                        raw.map { opt ->
+                            val isHevc = opt.label.contains("hevc", ignoreCase = true) || opt.label.contains("265", ignoreCase = true)
+                            val tag = if (isHevc) "Compact HEVC" else "Compact Download"
+                            opt.copy(label = "${opt.quality} • $tag")
+                        },
                         subjectId,
                         cleanPath,
                         DEFAULT_REFERER

@@ -253,8 +253,8 @@ class MainActivity : ComponentActivity() {
                 val imageOkHttp = OkHttpClient.Builder()
                     .dispatcher(
                         Dispatcher().apply {
-                            maxRequests = if (isLowRam || isTv) 4 else 12
-                            maxRequestsPerHost = if (isLowRam || isTv) 2 else 6
+                            maxRequests = if (isLowRam) 4 else if (isTv) 8 else 12
+                            maxRequestsPerHost = if (isLowRam) 2 else if (isTv) 4 else 6
                         }
                     )
                     .connectionPool(com.example.data.remote.CineNovaNetworkEngine.sharedConnectionPool)
@@ -292,13 +292,13 @@ class MainActivity : ComponentActivity() {
                     .allowHardware(!isLowRam && !isTv)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            .maxSizePercent(if (isLowRam) 0.08 else if (isTv) 0.10 else 0.12)
+                            .maxSizePercent(if (isLowRam) 0.10 else if (isTv) 0.18 else 0.14)
                             .build()
                     }
                     .diskCache {
                         DiskCache.Builder()
                             .directory(appCtx.cacheDir.resolve("cinedor_image_cache"))
-                            .maxSizeBytes(if (isLowRam) 48L * 1024L * 1024L else if (isTv) 64L * 1024L * 1024L else 96L * 1024L * 1024L)
+                            .maxSizeBytes(if (isLowRam) 48L * 1024L * 1024L else 96L * 1024L * 1024L)
                             .build()
                     }
                     .respectCacheHeaders(false)
@@ -574,6 +574,7 @@ fun CinedorMainShell(
     val isDualSiteActive by viewModel.isDualSiteActive.collectAsStateWithLifecycle()
     val staffState by viewModel.staffState.collectAsStateWithLifecycle()
     val remoteConfigState by viewModel.remoteConfigState.collectAsStateWithLifecycle()
+    val isCloudSyncing by viewModel.cloudSyncBusy.collectAsStateWithLifecycle()
 
     val watchlist = (watchlistState as? UiState.Success)?.data.orEmpty()
     val watchlistIds = remember(watchlist) {
@@ -981,7 +982,7 @@ fun CinedorMainShell(
                                 remoteConfig.categoryTabOrder
                             ) {
                                 // Dedicated Bangla category right after Trending for all Bengali movies, series, Hoichoi/Chorki & Natok.
-                                val base = listOf("All", "Bangla", "Movies", "Series", "Anime", "Dramas", "Natok", "Music", "18+", "Upcoming")
+                                val base = listOf("All", "Bangla", "Movies", "Series", "Anime", "Dramas", "4K", "Natok", "Music", "18+", "Upcoming")
                                 val adultAllowed = !preferences.safeMode && remoteConfig.adultTabEnabled
                                 val hidden = remoteConfig.hiddenCategoryTabs
                                 fun adminKey(tab: String): String = when (tab) {
@@ -1178,6 +1179,11 @@ fun CinedorMainShell(
                                 isCheckingUpdate = remoteConfigState.isLoading,
                                 hasUpdateAvailable = remoteConfig.hasUpdateAvailable,
                                 onCheckForUpdates = { viewModel.checkForAppUpdates() },
+                                isCloudSyncing = isCloudSyncing,
+                                onCreateCloudSyncCode = { viewModel.createCloudSyncCode() },
+                                onLinkCloudSyncCode = { viewModel.linkCloudSyncCode(it) },
+                                onSyncCloudNow = { viewModel.syncCloudNow(silent = false) },
+                                onDisconnectCloudSync = { viewModel.disconnectCloudSync() },
                                 onOpenSecretControl = { showSecretControl = true }
                             )
                         }

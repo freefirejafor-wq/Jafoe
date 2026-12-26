@@ -695,9 +695,16 @@ class MovieLinkBdDirectClient {
             ) ?: continue
             if (AdultContentFilter.isBlockedKidsOrFamily(parsed)) continue
 
-            val isGenuineAdult = hasData18 || AdultContentFilter.isStrictlyAdultItem(parsed, trustedAdultSource = false)
+            // Strictly verify every card is genuinely 18+ so fallback homepage/mainstream cards (e.g. Naruto, Indian Idol, K-Dramas) NEVER leak into 18+
+            val isGenuineAdult = if (requireData18Only) {
+                hasData18 && AdultContentFilter.isStrictlyAdultItem(parsed, trustedAdultSource = false)
+            } else {
+                hasData18 || AdultContentFilter.isStrictlyAdultItem(parsed, trustedAdultSource = false)
+            }
             if (isGenuineAdult && seen.add(parsed.id.lowercase())) {
-                verified.add(parsed)
+                val tagged = if (parsed.genres.any { g -> g.contains("18+") }) parsed
+                else parsed.copy(genres = (listOf("18+") + parsed.genres).distinct())
+                verified.add(tagged)
             }
         }
         return verified
@@ -826,7 +833,8 @@ class MovieLinkBdDirectClient {
                 "/genre/$slug"
             }
             category.equals("anime", ignoreCase = true) -> "/anime"
-            category.equals("drama", ignoreCase = true) || category.equals("dramas", ignoreCase = true) -> "/category/k-drama"
+            category.equals("drama", ignoreCase = true) || category.equals("dramas", ignoreCase = true) ||
+                category.equals("kdrama", ignoreCase = true) || category.equals("k-drama", ignoreCase = true) -> "/category/k-drama"
             category.equals("series", ignoreCase = true) || category.equals("tv", ignoreCase = true) -> "/category/series"
             category.equals("bangla", ignoreCase = true) -> "/category/bangla"
             else -> "/category/movies"
@@ -1046,7 +1054,7 @@ class MovieLinkBdDirectClient {
 
         val (playerHtml, playerHost) = fetchHtml(playerUrl, referer = detailReferer)
         val payload = parsePlayerPayload(playerHtml, playerHost) ?: return null
-        val cacheKey = detailPath.trimEnd('/').substringAfterLast('/').substringBefore('?').lowercase()
+        val cacheKey = detailPath.substringBefore('?').trimEnd('/').lowercase()
         playerCache[cacheKey] = MlbdTimedCache(payload, System.currentTimeMillis() + CACHE_TTL_MS)
         return payload
     }
@@ -1163,7 +1171,7 @@ class MovieLinkBdDirectClient {
         episode: Int
     ): Pair<List<StreamOption>, List<CaptionTrack>> = withContext(Dispatchers.Default) {
         val detailPath = resolveDetailPath(item)
-        val cacheKey = detailPath.trimEnd('/').substringAfterLast('/').substringBefore('?').lowercase()
+        val cacheKey = detailPath.substringBefore('?').trimEnd('/').lowercase()
         val payload = playerCache[cacheKey]
             ?.takeIf { System.currentTimeMillis() < it.expiresAtMs }
             ?.value
@@ -1175,9 +1183,10 @@ class MovieLinkBdDirectClient {
 
         if (!isMovie && payload.episodes.isNotEmpty()) {
             val matched = payload.episodes.firstOrNull { it.season == season && it.number == episode }
-                ?: payload.episodes.firstOrNull { it.number == episode }
-                ?: payload.episodes.getOrNull((episode - 1).coerceIn(0, payload.episodes.lastIndex))
-                ?: payload.episodes.first()
+                ?: payload.episodes.firstOrNull { it.season == season && payload.episodes.count { e -> e.season == season } >= episode }
+                    ?.let { payload.episodes.filter { e -> e.season == season }.getOrNull(episode - 1) }
+                ?: (if (payload.episodes.map { it.season }.distinct().size == 1) payload.episodes.firstOrNull { it.number == episode } else null)
+                ?: return@withContext emptyList<StreamOption>() to emptyList()
             val streams = buildStreamOptions(
                 masterUrl = matched.masterUrl,
                 mp4Url = matched.mp4Url,
