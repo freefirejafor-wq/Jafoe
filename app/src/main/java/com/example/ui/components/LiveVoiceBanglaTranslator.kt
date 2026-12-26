@@ -72,17 +72,6 @@ fun MovieDialogueBanglaOverlay(
                         color = Color.White,
                         textAlign = TextAlign.Center
                     )
-                    if (sourceText.isNotBlank() && sourceText != banglaText) {
-                        Text(
-                            text = sourceText,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = (9.0f * safeScale.coerceAtMost(1.8f)).sp
-                            ),
-                            color = TextSecondary,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1
-                        )
-                    }
                 }
             }
         }

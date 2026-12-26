@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.app.Activity
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -179,7 +180,9 @@ fun DetailPlayerScreen(
     val appName = stringResource(R.string.app_name)
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
     val gridColumns = rememberPosterGridColumns(isTvDevice)
-    var isFullscreen by rememberSaveable { mutableStateOf(isTvDevice) }
+    // Open TV titles on the Detail + Episodes + Resources view first (like MovieBoxTV) so Seasons,
+    // Episodes, Dubs, Quality, and Subtitles are immediately visible; Play/Episode enters Fullscreen.
+    var isFullscreen by rememberSaveable { mutableStateOf(false) }
     val activeItemKey = state.selectedItem?.id
     var infoExpanded by remember(activeItemKey) { mutableStateOf(false) }
     var subtitlesExpanded by remember(activeItemKey) { mutableStateOf(false) }
@@ -197,6 +200,15 @@ fun DetailPlayerScreen(
 
     val toggleStreamDialogueTranslate: () -> Unit = {
         streamDialogueTranslateEnabled = !streamDialogueTranslateEnabled
+    }
+
+    // On Android TV, yield home poster bitmap RAM to Media3's 4K/HEVC decoder & FFmpeg audio buffers when opening a title
+    LaunchedEffect(activeItemKey, isTvDevice) {
+        if (isTvDevice && activeItemKey != null) {
+            runCatching {
+                coil.Coil.imageLoader(context).memoryCache?.trimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE)
+            }
+        }
     }
 
     // Smooth orientation & immersive bar control without flicker on toggle (skip orientation lock on TV)
@@ -301,8 +313,8 @@ fun DetailPlayerScreen(
 
     val handleBackAction: () -> Unit = {
         when {
-            isTvDevice -> onBack()
             isFullscreen -> isFullscreen = false
+            isTvDevice -> onBack()
             state.selectedStream != null -> onMinimize()
             else -> onBack()
         }
@@ -329,7 +341,7 @@ fun DetailPlayerScreen(
 
     var isPlayingTrailer by remember(activeItemKey) { mutableStateOf(false) }
 
-    val effectivePlayerFull = isInPipMode || isTvDevice || (isFullscreen && !isMinimized)
+    val effectivePlayerFull = isInPipMode || (isFullscreen && !isMinimized)
     val showInAppMiniPopup = isMinimized && !isInPipMode && !isTvDevice
     val detailForMiniHeader: MediaDetail? = (state.detailState as? UiState.Success)?.data
     val miniDisplayTitle = (detailForMiniHeader?.item ?: item).title

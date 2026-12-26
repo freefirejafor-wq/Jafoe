@@ -253,8 +253,8 @@ class MainActivity : ComponentActivity() {
                 val imageOkHttp = OkHttpClient.Builder()
                     .dispatcher(
                         Dispatcher().apply {
-                            maxRequests = if (isLowRam || isTv) 4 else 12
-                            maxRequestsPerHost = if (isLowRam || isTv) 2 else 6
+                            maxRequests = if (isLowRam) 4 else if (isTv) 8 else 12
+                            maxRequestsPerHost = if (isLowRam) 2 else if (isTv) 4 else 6
                         }
                     )
                     .connectionPool(com.example.data.remote.CineNovaNetworkEngine.sharedConnectionPool)
@@ -292,13 +292,13 @@ class MainActivity : ComponentActivity() {
                     .allowHardware(!isLowRam && !isTv)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            .maxSizePercent(if (isLowRam) 0.08 else if (isTv) 0.10 else 0.12)
+                            .maxSizePercent(if (isLowRam) 0.10 else if (isTv) 0.18 else 0.14)
                             .build()
                     }
                     .diskCache {
                         DiskCache.Builder()
                             .directory(appCtx.cacheDir.resolve("cinedor_image_cache"))
-                            .maxSizeBytes(if (isLowRam) 48L * 1024L * 1024L else if (isTv) 64L * 1024L * 1024L else 96L * 1024L * 1024L)
+                            .maxSizeBytes(if (isLowRam) 48L * 1024L * 1024L else 96L * 1024L * 1024L)
                             .build()
                     }
                     .respectCacheHeaders(false)

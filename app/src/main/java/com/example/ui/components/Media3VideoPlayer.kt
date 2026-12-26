@@ -736,6 +736,11 @@ private fun applyCaptionTrackSelection(
     val builder = player.trackSelectionParameters.buildUpon()
         .clearOverridesOfType(C.TRACK_TYPE_TEXT)
     when {
+        caption != null && caption.url.isNotBlank() -> {
+            // External subtitles are rendered by Compose (externalSubCues) — disable ExoPlayer's
+            // embedded text track so MKV/MP4 English captions NEVER overlap with Bangla subtitles!
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        }
         caption != null -> {
             builder
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -1533,6 +1538,9 @@ fun CinePulseVideoPlayer(
 
             override fun onTracksChanged(tracks: Tracks) {
                 val activeCap = latestEffectiveCaption ?: return
+                // External subtitles are rendered exclusively via Compose overlay (externalSubCues);
+                // keep ExoPlayer's embedded text tracks disabled to prevent double English+Bangla captions.
+                if (activeCap.url.isNotBlank()) return
                 val expectedId = "cinedor_sub_${activeCap.id}"
                 runCatching {
                     for (group in tracks.groups) {
@@ -2107,7 +2115,7 @@ fun CinePulseVideoPlayer(
             } else {
                 baseSubBottomPad
             }
-            val hasExternalSubOverlay = externalSubCues.isNotEmpty()
+            val hasExternalSubOverlay = externalSubCues.isNotEmpty() || (effectiveCaption != null && effectiveCaption.url.isNotBlank())
             val hideBuiltInSubtitleView = liveCueOverlayActive || hasExternalSubOverlay
             val subConfigKey = remember(banglaCaptionStyle, subBottomPad, activeSubtitleScale, hideBuiltInSubtitleView) {
                 listOf(banglaCaptionStyle, subBottomPad, activeSubtitleScale, hideBuiltInSubtitleView)

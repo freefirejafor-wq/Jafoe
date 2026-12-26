@@ -46,11 +46,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -247,18 +250,30 @@ fun CinedorPosterImage(
                 contentScale = contentScale,
                 alignment = alignment,
                 onState = { state ->
-                    if (imageState::class != state::class) {
-                        imageState = state
-                    }
-                    if (state is AsyncImagePainter.State.Error && candidateIndex + 1 < candidates.size) {
-                        candidateIndex += 1
+                    if (isTvDevice) {
+                        // Zero-recomposition TV fast path: only update state on terminal error so
+                        // scrolling shelves never recompose every poster 2-3x (Empty -> Loading -> Success).
+                        if (state is AsyncImagePainter.State.Error) {
+                            if (candidateIndex + 1 < candidates.size) {
+                                candidateIndex += 1
+                            } else if (imageState !is AsyncImagePainter.State.Error) {
+                                imageState = state
+                            }
+                        }
+                    } else {
+                        if (imageState::class != state::class) {
+                            imageState = state
+                        }
+                        if (state is AsyncImagePainter.State.Error && candidateIndex + 1 < candidates.size) {
+                            candidateIndex += 1
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxSize()
             )
         }
 
-        if (activeUrl == null || imageState is AsyncImagePainter.State.Loading) {
+        if (!isTvDevice && (activeUrl == null || imageState is AsyncImagePainter.State.Loading)) {
             CinemaStaticPosterPlaceholder(modifier = Modifier.fillMaxSize())
         }
 
@@ -346,6 +361,8 @@ private val PosterBottomFadeBrush = Brush.verticalGradient(
 private val SectionSeeAllShape = CircleShape
 
 private val TvFocusCyan = Color(0xFF00E5FF)
+private val TvPosterCardSolidBg = Color(0xFF10172A)
+private val TvPosterCardHairline = Color(0x28FFFFFF)
 
 @Composable
 internal fun Modifier.tvFocusableCard(
@@ -355,22 +372,30 @@ internal fun Modifier.tvFocusableCard(
     val context = LocalContext.current
     val isTv = remember(context) { context.isAndroidTvDevice() }
     if (!isTv) return this
-    var isFocused by remember { mutableStateOf(false) }
+    // Read focus strictly inside drawWithContent so D-Pad navigation causes ZERO recompositions and ZERO relayouts.
+    val focusedState = remember { mutableStateOf(false) }
     return this
         .onFocusChanged { state ->
             val nowFocused = state.isFocused
-            if (nowFocused && !isFocused) {
+            if (nowFocused && !focusedState.value) {
                 onFocused?.invoke()
             }
-            isFocused = nowFocused
-        }
-        .then(
-            if (isFocused) {
-                Modifier.border(2.6.dp, TvFocusCyan, shape)
-            } else {
-                Modifier
+            if (focusedState.value != nowFocused) {
+                focusedState.value = nowFocused
             }
-        )
+        }
+        .drawWithContent {
+            drawContent()
+            if (focusedState.value) {
+                val strokePx = 2.6.dp.toPx()
+                val outline = shape.createOutline(size, layoutDirection, this)
+                drawOutline(
+                    outline = outline,
+                    color = TvFocusCyan,
+                    style = Stroke(width = strokePx)
+                )
+            }
+        }
 }
 
 internal fun parseHexColorOrNull(hex: String): Color? {
@@ -436,11 +461,17 @@ fun PosterCard(
             )
             .tvFocusableCard(PosterCardShape, onFocused = onFocused)
             .cinemaClickable(shape = PosterCardShape, pressedScale = if (isLightweight) 1f else 0.96f, onClick = onClick)
-            .background(PosterCardSurfaceBrush)
-            .border(
-                width = if (isTvDevice) 0.85.dp else 1.dp,
-                brush = PosterGlassRimBrush,
-                shape = PosterCardShape
+            .then(
+                if (isTvDevice) {
+                    // Single solid fill + flat hairline on TV avoids per-card gradient shader switches
+                    Modifier
+                        .background(TvPosterCardSolidBg)
+                        .border(0.8.dp, TvPosterCardHairline, PosterCardShape)
+                } else {
+                    Modifier
+                        .background(PosterCardSurfaceBrush)
+                        .border(1.dp, PosterGlassRimBrush, PosterCardShape)
+                }
             )
             .testTag("poster_card_${item.id}")
     ) {
@@ -473,14 +504,16 @@ fun PosterCard(
                     )
                 }
 
-                // Soft blend into dark glass card footer so artwork melts seamlessly
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(34.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(PosterBottomFadeBrush)
-                )
+                // Soft blend into dark glass card footer so artwork melts seamlessly (skip extra overdraw on TV)
+                if (!isTvDevice) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(34.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(PosterBottomFadeBrush)
+                    )
+                }
 
                 // Frosted Midnight Sapphire glass NEW pill top-start on fresh releases
                 if (showNewBadge) {

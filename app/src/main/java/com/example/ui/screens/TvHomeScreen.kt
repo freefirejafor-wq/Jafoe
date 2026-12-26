@@ -163,6 +163,9 @@ private data class TvHomeDerived(
     val hallReleasedItems: List<MediaItem> = emptyList(),
     val trendingMovies: List<MediaItem> = emptyList(),
     val trendingSeries: List<MediaItem> = emptyList(),
+    val banglaShelfItems: List<MediaItem> = emptyList(),
+    val indianShelfItems: List<MediaItem> = emptyList(),
+    val webSeriesShelfItems: List<MediaItem> = emptyList(),
     val topRated: List<MediaItem> = emptyList(),
     val animeItems: List<MediaItem> = emptyList(),
     val curatedSections: List<HomeSection> = emptyList(),
@@ -359,6 +362,62 @@ private fun computeTvHomeDerived(
         }).deduplicateByCanonicalTitle().take(16)
     }
 
+    // Rich 3-source (MovieBox + MovieLinkBD + HDHub4u) Bangla, Indian & Web Series TV shelves
+    val allCombinedTvPool = safeSection("allCombinedTvPool", emptyList()) {
+        (curatedShelves.flatMap { it.items } + extraServerSections.flatMap { it.items } + combinedSearchPool)
+            .filter { it.hasResource && it.posterUrl.isNotBlank() && !CategoryPurityFilter.isAdultLeak(it) }
+    }
+
+    val banglaShelfItems = safeSection("banglaShelfItems", emptyList()) {
+        val curatedBengali = curatedShelves.filter {
+            val idL = it.id.lowercase()
+            val tL = it.title.lowercase()
+            idL.contains("bengali") || idL.contains("bangla") || tL.contains("bengali") || tL.contains("bangla")
+        }.flatMap { it.items }
+        val poolBengali = allCombinedTvPool.filter { item ->
+            val hay = "${item.title} ${item.country} ${item.languageBadge} ${item.genres.joinToString(" ")}".lowercase()
+            hay.contains("bangla") || hay.contains("bengali") || hay.contains("bangladesh") ||
+                hay.contains("kolkata") || hay.contains("hoichoi") || hay.contains("chorki") ||
+                hay.contains("bongo") || hay.contains("natok")
+        }
+        (curatedBengali + poolBengali)
+            .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) }
+            .deduplicateByCanonicalTitle()
+            .take(20)
+    }
+
+    val indianShelfItems = safeSection("indianShelfItems", emptyList()) {
+        val curatedIndian = curatedShelves.filter {
+            val idL = it.id.lowercase()
+            val tL = it.title.lowercase()
+            idL.contains("bollywood") || idL.contains("indian") || idL.contains("south") ||
+                tL.contains("bollywood") || tL.contains("indian") || tL.contains("south")
+        }.flatMap { it.items }
+        val poolIndian = allCombinedTvPool.filter { item ->
+            val hay = "${item.title} ${item.country} ${item.languageBadge} ${item.genres.joinToString(" ")}".lowercase()
+            hay.contains("bollywood") || hay.contains("india") || hay.contains("hindi") ||
+                hay.contains("tamil") || hay.contains("telugu") || hay.contains("malayalam") ||
+                hay.contains("kannada") || hay.contains("south")
+        }
+        (curatedIndian + poolIndian)
+            .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) && !it.isHallPrintRelease() }
+            .deduplicateByCanonicalTitle()
+            .take(20)
+    }
+
+    val webSeriesShelfItems = safeSection("webSeriesShelfItems", emptyList()) {
+        val poolSeries = allCombinedTvPool.filter { item ->
+            item.mediaType == MediaCategoryType.SERIES ||
+                item.mediaType == MediaCategoryType.DRAMA ||
+                item.genres.any { g -> g.contains("series", true) || g.contains("web", true) } ||
+                Regex("""(?i)\b(?:season|s0?\d|web\s*series)\b""").containsMatchIn(item.title)
+        }
+        (poolSeries + trendingSeries)
+            .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) && it.mediaType != MediaCategoryType.ANIME }
+            .deduplicateByCanonicalTitle()
+            .take(20)
+    }
+
     val curatedSections = safeSection("curatedSections", emptyList()) {
         val hasBollywoodInMb = mbLowerTitles.any { t -> t.contains("bollywood") }
         curatedShelves
@@ -396,6 +455,9 @@ private fun computeTvHomeDerived(
         hallReleasedItems = hallReleasedItems,
         trendingMovies = trendingMovies,
         trendingSeries = trendingSeries,
+        banglaShelfItems = banglaShelfItems,
+        indianShelfItems = indianShelfItems,
+        webSeriesShelfItems = webSeriesShelfItems,
         topRated = topRated,
         animeItems = animeItems,
         curatedSections = curatedSections,
@@ -559,6 +621,9 @@ fun TvHomeScreen(
     val hallReleasedItems = derived.hallReleasedItems
     val trendingMovies = derived.trendingMovies
     val trendingSeries = derived.trendingSeries
+    val banglaShelfItems = derived.banglaShelfItems
+    val indianShelfItems = derived.indianShelfItems
+    val webSeriesShelfItems = derived.webSeriesShelfItems
     val topRated = derived.topRated
     val animeItems = derived.animeItems
     val curatedSections = derived.curatedSections
@@ -1233,6 +1298,51 @@ fun TvHomeScreen(
                                         onSeeAll = {
                                             onOpenSection("Latest Releases", "genre:new2026", newReleases)
                                         }
+                                    )
+                                }
+                            }
+
+                            // ROW 5B: Bangla Movies, Natok & Web Series (all 3 sources merged!)
+                            if (banglaShelfItems.size >= 3) {
+                                item(key = "tv_bangla_cinema_shelf", contentType = "tv_poster_shelf") {
+                                    TvPosterShelf(
+                                        title = "Bangla Movies & Web Series",
+                                        subtitle = "Bangladesh, Kolkata, Hoichoi, Chorki & Natok",
+                                        keyPrefix = "tv_bangla_all",
+                                        items = banglaShelfItems,
+                                        onOpenMedia = onOpenMedia,
+                                        onItemFocused = onFocusMedia,
+                                        onSeeAll = { onSelectTab("Bangla") }
+                                    )
+                                }
+                            }
+
+                            // ROW 5C: Bollywood & South Indian Cinema (all 3 sources merged!)
+                            if (indianShelfItems.size >= 3) {
+                                item(key = "tv_indian_cinema_shelf", contentType = "tv_poster_shelf") {
+                                    TvPosterShelf(
+                                        title = "Indian, Bollywood & South Hits",
+                                        subtitle = "Hindi, Bollywood & South Indian dubbed blockbusters",
+                                        keyPrefix = "tv_indian_all",
+                                        items = indianShelfItems,
+                                        onOpenMedia = onOpenMedia,
+                                        onItemFocused = onFocusMedia,
+                                        onSeeAll = { onOpenSection("Indian & Bollywood Hits", "genre:bollywood", indianShelfItems) }
+                                    )
+                                }
+                            }
+
+                            // ROW 5D: Web Series & OTT Originals (all 3 sources merged!)
+                            if (webSeriesShelfItems.size >= 3) {
+                                item(key = "tv_web_series_shelf", contentType = "tv_poster_shelf") {
+                                    TvPosterShelf(
+                                        title = "Web Series & OTT Originals",
+                                        subtitle = "Netflix, Prime, Hoichoi, Hotstar, ZEE5 & more",
+                                        keyPrefix = "tv_webseries_all",
+                                        items = webSeriesShelfItems,
+                                        onOpenMedia = onOpenMedia,
+                                        onItemFocused = onFocusMedia,
+                                        onSeeAll = { onSelectTab("Series") }
                                     )
                                 }
                             }
@@ -2220,7 +2330,40 @@ private fun TvPosterShelf(
             onActionClick = onSeeAll
         )
         Spacer(modifier = Modifier.height(8.dp))
+        val rowState = rememberLazyListState()
+        val context = LocalContext.current
+        val isLowRam = remember(context) { context.isLowRamHardware() }
+        // Pre-warm the next 4 offscreen posters into Coil's cache while D-Pad browsing so cards appear instantly
+        LaunchedEffect(rowState, items) {
+            if (isLowRam) return@LaunchedEffect
+            val loader = Coil.imageLoader(context)
+            snapshotFlow {
+                val lastVisible = rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible
+            }.collect { lastIdx ->
+                val start = (lastIdx + 1).coerceAtLeast(0)
+                val end = (lastIdx + 4).coerceAtMost(items.lastIndex)
+                for (i in start..end) {
+                    val url = items[i].posterUrl.trim()
+                    if (url.isNotBlank()) {
+                        val req = ImageRequest.Builder(context)
+                            .data(url)
+                            .memoryCacheKey("$url@190x285")
+                            .diskCacheKey(url)
+                            .size(190, 285)
+                            .precision(Precision.INEXACT)
+                            .allowRgb565(true)
+                            .allowHardware(false)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.ENABLED)
+                            .build()
+                        loader.enqueue(req)
+                    }
+                }
+            }
+        }
         LazyRow(
+            state = rowState,
             contentPadding = PaddingValues(horizontal = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {

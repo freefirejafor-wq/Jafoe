@@ -67,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -77,6 +78,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -2750,24 +2753,33 @@ internal fun Modifier.tvFocusHighlight(
         if (!ctx.isAndroidTvDevice()) {
             this
         } else {
-            var isFocused by remember { mutableStateOf(false) }
-            // Vibrant electric cyan rim (no jumpy scale bounce so TV screen stays rock-steady)
+            // Read focus strictly inside drawWithContent so moving D-Pad focus triggers ZERO recompositions.
+            val focusedState = remember { mutableStateOf(false) }
             val resolvedRim = if (focusBorderColor == CinemaRed || focusBorderColor == PureWhite) {
                 Color(0xFF00E5FF)
             } else {
                 focusBorderColor
             }
+            val fillTint = resolvedRim.copy(alpha = 0.14f)
             this
-                .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
-                .then(
-                    if (isFocused) {
-                        Modifier
-                            .background(resolvedRim.copy(alpha = 0.14f), shape)
-                            .border(width = 2.4.dp, color = resolvedRim, shape = shape)
-                    } else {
-                        Modifier
+                .onFocusChanged {
+                    val nowFocused = it.isFocused || it.hasFocus
+                    if (focusedState.value != nowFocused) {
+                        focusedState.value = nowFocused
                     }
-                )
+                }
+                .drawWithContent {
+                    drawContent()
+                    if (focusedState.value) {
+                        val outline = shape.createOutline(size, layoutDirection, this)
+                        drawOutline(outline = outline, color = fillTint)
+                        drawOutline(
+                            outline = outline,
+                            color = resolvedRim,
+                            style = Stroke(width = 2.4.dp.toPx())
+                        )
+                    }
+                }
         }
     }
 }
@@ -2782,9 +2794,15 @@ internal fun Modifier.cinemaClickable(
     onClick: () -> Unit
 ): Modifier {
     // Zero-allocation fast path for TV, low-RAM, and Lite Mode: avoids composed{},
-    // MutableInteractionSource, animateFloatAsState, and per-card graphicsLayer GPU layers.
+    // ripple shaders, animateFloatAsState, and per-card graphicsLayer GPU layers.
     if (pressedScale >= 0.999f) {
-        return this.clip(shape).clickable(onClick = onClick)
+        return this
+            .clip(shape)
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                onClick = onClick
+            )
     }
     return composed {
         val interactionSource = remember { MutableInteractionSource() }
