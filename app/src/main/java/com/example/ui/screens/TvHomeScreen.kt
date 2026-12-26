@@ -150,6 +150,13 @@ private val TvThumbScrimBrush = Brush.verticalGradient(
     )
 )
 
+private object TvHomeUiMemoryCache {
+    @Volatile var derivedKey: Int = 0
+    @Volatile var derivedValue: TvHomeDerived? = null
+    @Volatile var filteredKey: Int = 0
+    @Volatile var filteredValue: List<MediaItem> = emptyList()
+}
+
 @Immutable
 private data class TvHomeDerived(
     val isReady: Boolean = false,
@@ -548,9 +555,9 @@ fun TvHomeScreen(
     railFocusRequester: FocusRequester? = null,
     sidebarFocusRequester: FocusRequester? = null,
     scrollToTopTick: Int = 0,
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
-    val listState = rememberLazyListState()
     val successFeed = (homeState.feedState as? UiState.Success)?.data
     val visibleTabs = remember(preferences.safeMode, remoteConfig?.adultTabEnabled, remoteConfig?.hiddenCategoryTabs, remoteConfig?.categoryTabOrder) {
         buildVisibleTvTabs(preferences.safeMode, remoteConfig)
@@ -573,12 +580,16 @@ fun TvHomeScreen(
             onSelectTab("All")
         }
     }
+    var lastScrolledTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(homeState.selectedTab) }
     LaunchedEffect(homeState.selectedTab) {
-        pendingFocusMedia = null
-        pendingFocusHistory = null
-        spotlightState.focusedItem = null
-        spotlightState.focusedHistory = null
-        listState.scrollToItem(0)
+        if (homeState.selectedTab != lastScrolledTab) {
+            lastScrolledTab = homeState.selectedTab
+            pendingFocusMedia = null
+            pendingFocusHistory = null
+            spotlightState.focusedItem = null
+            spotlightState.focusedHistory = null
+            listState.scrollToItem(0)
+        }
     }
     LaunchedEffect(scrollToTopTick) {
         if (scrollToTopTick > 0) {
@@ -587,14 +598,29 @@ fun TvHomeScreen(
     }
 
     val pinnedHeroItems = remoteConfig?.pinnedHeroItems.orEmpty()
+    val derivedInputKey = remember(successFeed, homeState.curatedShelves, homeState.updates24h, pinnedHeroItems) {
+        var h = System.identityHashCode(successFeed)
+        h = 31 * h + System.identityHashCode(homeState.curatedShelves)
+        h = 31 * h + System.identityHashCode(homeState.updates24h)
+        h = 31 * h + pinnedHeroItems.size
+        h
+    }
+    val initialDerived = remember(derivedInputKey) {
+        if (TvHomeUiMemoryCache.derivedKey == derivedInputKey) {
+            TvHomeUiMemoryCache.derivedValue ?: TvHomeDerived.Empty
+        } else {
+            TvHomeDerived.Empty
+        }
+    }
     val derived by produceState(
-        initialValue = TvHomeDerived.Empty,
-        successFeed,
-        homeState.curatedShelves,
-        homeState.updates24h,
-        pinnedHeroItems
+        initialValue = initialDerived,
+        derivedInputKey
     ) {
-        value = try {
+        if (TvHomeUiMemoryCache.derivedKey == derivedInputKey && TvHomeUiMemoryCache.derivedValue != null) {
+            value = TvHomeUiMemoryCache.derivedValue!!
+            return@produceState
+        }
+        val computed = try {
             withContext(Dispatchers.Default) {
                 computeTvHomeDerived(
                     successFeed = successFeed,
@@ -609,6 +635,9 @@ fun TvHomeScreen(
             android.util.Log.e("TvHomeScreen", "computeTvHomeDerived crashed: ${t.javaClass.simpleName}: ${t.message}", t)
             TvHomeDerived(isReady = true)
         }
+        TvHomeUiMemoryCache.derivedKey = derivedInputKey
+        TvHomeUiMemoryCache.derivedValue = computed
+        value = computed
     }
 
     val heroPool = derived.heroPool
@@ -661,14 +690,23 @@ fun TvHomeScreen(
         }
     }
 
+    val filteredInputKey = remember(homeState.filteredItems, homeState.selectedTab) {
+        31 * System.identityHashCode(homeState.filteredItems) + homeState.selectedTab.hashCode()
+    }
+    val initialFiltered = remember(filteredInputKey) {
+        if (TvHomeUiMemoryCache.filteredKey == filteredInputKey) TvHomeUiMemoryCache.filteredValue else emptyList()
+    }
     val filteredTabItems by produceState(
-        initialValue = emptyList<MediaItem>(),
-        key1 = homeState.filteredItems,
-        key2 = homeState.selectedTab
+        initialValue = initialFiltered,
+        key1 = filteredInputKey
     ) {
+        if (TvHomeUiMemoryCache.filteredKey == filteredInputKey && TvHomeUiMemoryCache.filteredValue.isNotEmpty()) {
+            value = TvHomeUiMemoryCache.filteredValue
+            return@produceState
+        }
         val raw = homeState.filteredItems
         val tab = homeState.selectedTab
-        value = if (raw.isEmpty()) {
+        val computed = if (raw.isEmpty()) {
             emptyList()
         } else {
             try {
@@ -689,6 +727,9 @@ fun TvHomeScreen(
                 emptyList()
             }
         }
+        TvHomeUiMemoryCache.filteredKey = filteredInputKey
+        TvHomeUiMemoryCache.filteredValue = computed
+        value = computed
     }
 
     val sportsLeagues = remember(allSportsMatches) {

@@ -177,6 +177,10 @@ class CinePulseViewModel(
     private var homeDiscoverMoreJob: Job? = null
     private val prewarmedTimestamps = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val decoyFallbackTriedKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    // 10-minute in-memory tab cache so switching between Home / Movies / Series / Bangla / Anime / 18+
+    // or returning from Explore/Settings NEVER shows a loading spinner or re-fetches already loaded tabs.
+    private val homeTabCache = java.util.concurrent.ConcurrentHashMap<String, Triple<List<MediaItem>, Int, Long>>()
+    private val homeTabCacheTtlMs = 10L * 60L * 1000L
 
     init {
         viewModelScope.launch {
@@ -319,6 +323,7 @@ class CinePulseViewModel(
     fun updateSource(source: ContentSource) {
         viewModelScope.launch {
             preferencesRepository.setSource(source)
+            homeTabCache.clear()
             val updated = preferences.value.copy(source = source, hasLocalSourceOverride = true)
             _isDualSiteActive.value = source == ContentSource.ALL
             emitToast(
@@ -342,6 +347,7 @@ class CinePulseViewModel(
     fun updateLanguage(language: ContentLanguage) {
         viewModelScope.launch {
             preferencesRepository.setLanguage(language)
+            homeTabCache.clear()
             val updated = preferences.value.copy(language = language)
             emitToast("Content language: ${language.label}")
             loadHome(forceRefresh = true, prefsOverride = updated)
@@ -356,6 +362,7 @@ class CinePulseViewModel(
     fun updateSafeMode(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setSafeMode(enabled)
+            homeTabCache.clear()
             val updated = preferences.value.copy(safeMode = enabled)
             if (enabled && _homeState.value.selectedTab == "18+") {
                 homeTabJob?.cancel()
@@ -725,8 +732,55 @@ class CinePulseViewModel(
     fun selectHomeTab(tab: String, prefsOverride: UserPreferences? = null) {
         val activePrefs = prefsOverride ?: preferences.value
         val effectiveTab = if (tab == "18+" && activePrefs.safeMode) "All" else tab
+        val currentState = _homeState.value
+
+        // Already on this exact tab with data loaded — do nothing (zero reload flash!)
+        if (prefsOverride == null && effectiveTab == currentState.selectedTab) {
+            if (effectiveTab == "All" || effectiveTab == "Live Sports" || effectiveTab == "Upcoming" ||
+                currentState.filteredItems.isNotEmpty() || currentState.isCategoryLoading
+            ) {
+                return
+            }
+        }
+
         homeTabJob?.cancel()
         homeTabMoreJob?.cancel()
+
+        if (effectiveTab == "All" || effectiveTab == "Live Sports" || effectiveTab == "Upcoming") {
+            _homeState.update {
+                it.copy(
+                    selectedTab = effectiveTab,
+                    filteredItems = emptyList(),
+                    isCategoryLoading = false,
+                    homeTabPage = 1,
+                    canLoadMoreHomeTab = false,
+                    isLoadingMoreHomeTab = false
+                )
+            }
+            return
+        }
+
+        val cacheKey = "$effectiveTab|${activePrefs.source.apiValue}|${activePrefs.language.code}|${activePrefs.safeMode}"
+        val now = System.currentTimeMillis()
+        val cached = if (prefsOverride == null) {
+            homeTabCache[cacheKey]?.takeIf { now - it.third < homeTabCacheTtlMs && it.first.isNotEmpty() }
+        } else {
+            null
+        }
+        if (cached != null) {
+            _homeState.update {
+                it.copy(
+                    selectedTab = effectiveTab,
+                    filteredItems = cached.first,
+                    isCategoryLoading = false,
+                    homeTabPage = cached.second,
+                    canLoadMoreHomeTab = cached.first.size >= 8,
+                    isLoadingMoreHomeTab = false
+                )
+            }
+            return
+        }
+
         _homeState.update {
             it.copy(
                 selectedTab = effectiveTab,
@@ -734,10 +788,6 @@ class CinePulseViewModel(
                 canLoadMoreHomeTab = false,
                 isLoadingMoreHomeTab = false
             )
-        }
-        if (effectiveTab == "All" || effectiveTab == "Live Sports" || effectiveTab == "Upcoming") {
-            _homeState.update { it.copy(filteredItems = emptyList(), isCategoryLoading = false) }
-            return
         }
         homeTabJob = viewModelScope.launch {
             val prefs = prefsOverride ?: preferences.value
@@ -778,6 +828,9 @@ class CinePulseViewModel(
                     )
                 }
             }.getOrDefault(emptyList())
+            if (items.isNotEmpty()) {
+                homeTabCache[cacheKey] = Triple(items, 1, System.currentTimeMillis())
+            }
             if (_homeState.value.selectedTab == effectiveTab) {
                 _homeState.update {
                     it.copy(
@@ -840,6 +893,10 @@ class CinePulseViewModel(
                 val previous = _homeState.value.filteredItems
                 val merged = (previous + fetched)
                     .deduplicateByCanonicalTitle()
+                val cacheKey = "$tab|${prefs.source.apiValue}|${prefs.language.code}|${prefs.safeMode}"
+                if (merged.isNotEmpty()) {
+                    homeTabCache[cacheKey] = Triple(merged, nextPage, System.currentTimeMillis())
+                }
                 _homeState.update {
                     it.copy(
                         filteredItems = merged,

@@ -257,6 +257,7 @@ fun HomeScreen(
     railFocusRequester: FocusRequester? = null,
     sidebarFocusRequester: FocusRequester? = null,
     scrollToTopTick: Int = 0,
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     // Separate Android TV experience: dedicated cinematic 10-foot Home, never composed with the mobile UI.
@@ -295,6 +296,7 @@ fun HomeScreen(
             railFocusRequester = railFocusRequester,
             sidebarFocusRequester = sidebarFocusRequester,
             scrollToTopTick = scrollToTopTick,
+            listState = listState,
             modifier = modifier
         )
         return
@@ -311,7 +313,6 @@ fun HomeScreen(
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
     val gridColumns = rememberPosterGridColumns(isTvDevice)
 
-    val listState = rememberLazyListState()
     LaunchedEffect(scrollToTopTick) {
         if (scrollToTopTick > 0) {
             runCatching { listState.animateScrollToItem(0) }

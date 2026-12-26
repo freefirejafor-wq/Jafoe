@@ -585,6 +585,7 @@ fun CinedorMainShell(
     val activeDownloadCount = remember(downloads) { downloads.count { it.isActive } }
     val readyOfflineCount = remember(downloads) { downloads.count { it.status == DownloadStatus.COMPLETED } }
     var currentTab by rememberSaveable { mutableStateOf(CinedorTab.HOME) }
+    val homeListState = androidx.compose.foundation.lazy.rememberLazyListState()
     val liveRecommendations = remember(homeState.feedState, currentTab) {
         if (currentTab != CinedorTab.DOWNLOADS) {
             emptyList()
@@ -886,11 +887,16 @@ fun CinedorMainShell(
                                 selected = currentTab == CinedorTab.HOME,
                                 tag = "tv_nav_home",
                                 onClick = {
-                                    if (currentTab == CinedorTab.HOME && homeState.selectedTab == "All") {
-                                        homeScrollToTopTick++
+                                    if (currentTab == CinedorTab.HOME) {
+                                        if (homeState.selectedTab == "All") {
+                                            homeScrollToTopTick++
+                                        } else {
+                                            viewModel.selectHomeTab("All")
+                                        }
+                                    } else {
+                                        // Return straight to Home without resetting/reloading the active Home tab!
+                                        currentTab = CinedorTab.HOME
                                     }
-                                    viewModel.selectHomeTab("All")
-                                    currentTab = CinedorTab.HOME
                                 },
                                 modifier = Modifier.focusRequester(initialTvNavFocusRequester)
                             ),
@@ -1097,7 +1103,8 @@ fun CinedorMainShell(
                                 contentEntryFocusRequester = if (isTvDevice) tvContentFocusRequester else null,
                                 railFocusRequester = if (isTvDevice) tvTopBarFocusRequester else null,
                                 sidebarFocusRequester = if (isTvDevice) initialTvNavFocusRequester else null,
-                                scrollToTopTick = homeScrollToTopTick
+                                scrollToTopTick = homeScrollToTopTick,
+                                listState = homeListState
                             )
 
                             CinedorTab.EXPLORE -> ExploreScreen(
