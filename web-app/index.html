@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <title>CineNova — Watch Movies, Series, Anime &amp; Bangla</title>
+  <meta name="description" content="CineNova Web App for iPhone, iPad &amp; Desktop — Stream movies, series, anime &amp; Bangla content in HD with subtitles." />
+  <meta name="theme-color" content="#060A16" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="CineNova" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/icon-512.png" />
+  <link rel="icon" type="image/png" href="/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- iOS Safari Add to Home Screen Banner -->
+  <div id="iosInstallBanner" class="ios-install-banner hidden">
+    <img src="/icon-192.png" alt="CineNova" class="ios-install-icon" />
+    <div class="ios-install-text">
+      <strong>Install CineNova on iPhone</strong>
+      <span>Tap <b>Share ⬆</b> then <b>Add to Home Screen</b> for fullscreen app mode.</span>
+    </div>
+    <button id="dismissIosBanner" class="icon-btn-sm" aria-label="Dismiss">✕</button>
+  </div>
+
+  <!-- Top Header (Home) -->
+  <header id="topBar" class="top-bar">
+    <div class="top-search-row">
+      <button id="brandBtn" class="brand-badge" title="CineNova Home">
+        <img src="/icon-192.png" alt="N" />
+      </button>
+      <form id="topSearchForm" class="search-pill">
+        <input id="topSearchInput" type="search" placeholder="Search movies, series, anime, Bangla…" autocomplete="off" />
+        <button type="submit" class="search-submit" aria-label="Search">🔍</button>
+      </form>
+    </div>
+    <nav id="categoryStrip" class="category-strip" aria-label="Categories">
+      <button class="cat-chip active" data-cat="trending">Trending</button>
+      <button class="cat-chip" data-cat="bangla">Bangla</button>
+      <button class="cat-chip" data-cat="movies">Movies</button>
+      <button class="cat-chip" data-cat="series">Series</button>
+      <button class="cat-chip" data-cat="anime">Anime</button>
+      <button class="cat-chip" data-cat="dramas">Dramas</button>
+      <button class="cat-chip" data-cat="natok">Natok</button>
+    </nav>
+  </header>
+
+  <!-- Main Views -->
+  <main id="appMain" class="app-main">
+    <!-- HOME VIEW -->
+    <section id="viewHome" class="view active">
+      <div id="heroContainer" class="hero-container"></div>
+      <div id="homeShelves" class="shelves-container"></div>
+    </section>
+
+    <!-- EXPLORE VIEW -->
+    <section id="viewExplore" class="view hidden">
+      <div class="section-head">
+        <h2>Explore &amp; OTT Calendar</h2>
+      </div>
+      <div id="hotSearches" class="chip-wrap"></div>
+      <div class="section-head">
+        <h3>OTT Monthly Releases</h3>
+        <select id="ottMonthSelect" class="mini-select" aria-label="Select Month"></select>
+      </div>
+      <div id="ottPlatformStrip" class="category-strip compact-strip">
+        <button class="cat-chip active" data-ott="Netflix">Netflix</button>
+        <button class="cat-chip" data-ott="PrimeVideo">Prime</button>
+        <button class="cat-chip" data-ott="Disney">Disney+</button>
+        <button class="cat-chip" data-ott="Hoichoi">Hoichoi</button>
+        <button class="cat-chip" data-ott="Zee5">ZEE5</button>
+        <button class="cat-chip" data-ott="AppleTV">Apple TV+</button>
+        <button class="cat-chip" data-ott="Hulu">Hulu</button>
+        <button class="cat-chip" data-ott="Viu">Viu</button>
+      </div>
+      <div id="exploreGrid" class="poster-grid"></div>
+    </section>
+
+    <!-- LIBRARY / MY LIST VIEW -->
+    <section id="viewLibrary" class="view hidden">
+      <div class="section-head">
+        <h2>My Library</h2>
+      </div>
+      <div id="continueSection" class="hidden">
+        <h3 class="sub-head">Continue Watching</h3>
+        <div id="continueRow" class="poster-row"></div>
+      </div>
+      <h3 class="sub-head">My Watchlist</h3>
+      <div id="watchlistGrid" class="poster-grid"></div>
+    </section>
+
+    <!-- DETAIL & PLAYER OVERLAY VIEW -->
+    <section id="viewDetail" class="detail-overlay hidden">
+      <div class="player-shell">
+        <button id="detailBackBtn" class="player-back" aria-label="Back">←</button>
+        <video id="videoPlayer" playsinline webkit-playsinline controls preload="metadata" crossorigin="anonymous"></video>
+        <div id="playerStatus" class="player-status hidden">Loading stream…</div>
+      </div>
+
+      <div class="detail-body">
+        <div class="detail-title-row">
+          <h1 id="detailTitle"></h1>
+          <button id="trailerBtn" class="trailer-pill hidden">▶ Trailer</button>
+        </div>
+        <div id="detailMeta" class="detail-meta"></div>
+
+        <div class="action-row">
+          <button id="detailWatchlistBtn" class="action-pill">☆ Wishlist</button>
+          <button id="detailPipBtn" class="action-pill">⧉ PiP</button>
+          <a id="detailDownloadBtn" class="action-pill" download>⬇ Save</a>
+          <a id="detailVlcBtn" class="action-pill hidden">▶ VLC</a>
+        </div>
+
+        <div class="resources-box">
+          <div class="resources-head">
+            <span class="accent-bar"></span>
+            <h3>Resources</h3>
+          </div>
+          <div class="controls-grid">
+            <select id="dubSelect" class="res-select" aria-label="Audio language"></select>
+            <select id="seasonSelect" class="res-select hidden" aria-label="Season"></select>
+            <select id="qualitySelect" class="res-select" aria-label="Video quality"></select>
+            <select id="subtitleSelect" class="res-select" aria-label="Subtitles"></select>
+          </div>
+          <div class="sub-upload-row">
+            <label class="srt-upload-btn">
+              + Upload .srt / .vtt Subtitle
+              <input id="localSrtInput" type="file" accept=".srt,.vtt,text/plain" hidden />
+            </label>
+          </div>
+          <div id="episodeStrip" class="episode-strip hidden"></div>
+        </div>
+
+        <p id="detailSynopsis" class="detail-synopsis"></p>
+
+        <div id="stillsSection" class="hidden">
+          <h3 class="sub-head">Scenes &amp; Stills</h3>
+          <div id="stillsRow" class="stills-row"></div>
+        </div>
+
+        <div id="relatedSection" class="hidden">
+          <h3 class="sub-head">More Like This</h3>
+          <div id="relatedRow" class="poster-row"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Floating Bottom Nav Bar -->
+  <nav id="bottomNav" class="bottom-nav" aria-label="Main navigation">
+    <button class="nav-item active" data-tab="home">
+      <span class="nav-ico">⌂</span>
+      <span>Home</span>
+    </button>
+    <button class="nav-item" data-tab="explore">
+      <span class="nav-ico">◎</span>
+      <span>Explore</span>
+    </button>
+    <button class="nav-item" data-tab="library">
+      <span class="nav-ico">★</span>
+      <span>My List</span>
+    </button>
+  </nav>
+
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
+  <script src="/app.js" defer></script>
+</body>
+</html>

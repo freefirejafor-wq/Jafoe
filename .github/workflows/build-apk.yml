@@ -11,8 +11,10 @@ on:
       - "v*"
     paths-ignore:
       - "desktop/**"
+      - "web-app/**"
       - "docs/**"
       - ".github/workflows/build-windows.yml"
+      - ".github/workflows/build-macos.yml"
       - ".github/workflows/sync-download-page.yml"
       - ".github/workflows/cleanup-workflow-runs.yml"
   workflow_dispatch:
@@ -336,6 +338,9 @@ jobs:
             if [ "$IS_TV_ONLY" != "true" ] && [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$RELEASE_TAG" ]; then
               if gh release download "$PREV_TAG" -R "$RELEASE_REPO" -p "CineNova-Windows-Setup.msi" -O CineNova-Windows-Setup.msi 2>/dev/null; then
                 gh release upload "$RELEASE_TAG" CineNova-Windows-Setup.msi -R "$RELEASE_REPO" --clobber || true
+              fi
+              if gh release download "$PREV_TAG" -R "$RELEASE_REPO" -p "CineNova-macOS.dmg" -O CineNova-macOS.dmg 2>/dev/null; then
+                gh release upload "$RELEASE_TAG" CineNova-macOS.dmg -R "$RELEASE_REPO" --clobber || true
               fi
               if [ ! -f "CineNova-TV-release.apk" ]; then
                 if gh release download "$PREV_TAG" -R "$RELEASE_REPO" -p "CineNova-TV-release.apk" -O CineNova-TV-release.apk 2>/dev/null; then
