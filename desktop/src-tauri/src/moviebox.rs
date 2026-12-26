@@ -289,7 +289,6 @@ async fn mb_get(client: &Client, path: &str, query: &[(&str, &str)], referer: &s
             .header("Origin", host.as_str())
             .header("X-Client-Info", r#"{"timezone":"Asia/Dhaka"}"#)
             .header("X-Vip-Restrict", "0")
-            .header("X-No-High-Risk-Restrict", "1")
             .header("X-Request-Lang", "en")
             .header("X-Client-Token", &tok)
             .header("X-Forwarded-For", "103.106.238.10")
@@ -331,7 +330,6 @@ async fn fetch_bearer_token(client: &Client, host: &str) -> String {
         .header("Referer", "https://movie-box.co/")
         .header("X-Client-Info", r#"{"timezone":"Asia/Dhaka"}"#)
         .header("X-Vip-Restrict", "0")
-        .header("X-No-High-Risk-Restrict", "1")
         .header("X-Client-Token", &tok)
         .header("X-Forwarded-For", "103.106.238.10")
         .send()
@@ -366,7 +364,6 @@ async fn mb_post(client: &Client, path: &str, body: Value) -> Result<Value, Stri
                 .header("Origin", host.as_str())
                 .header("X-Client-Info", r#"{"timezone":"Asia/Dhaka"}"#)
                 .header("X-Vip-Restrict", "0")
-                .header("X-No-High-Risk-Restrict", "1")
                 .header("X-Forwarded-For", "103.106.238.10");
             if use_bearer {
                 let bearer = fetch_bearer_token(client, host.as_str()).await;
@@ -507,7 +504,7 @@ pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
     let mut seasons = Vec::new();
     let mut cast: Vec<CastMember> = Vec::new();
 
-    if let Ok(val) = det_res {
+    if let Ok(ref val) = det_res {
         if let Some(subj) = val.pointer("/data/subject") {
             if let Some(parsed) = parse_subject(subj) {
                 out_item = parsed;
@@ -607,7 +604,9 @@ pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
     if let Ok(ref val) = det_res {
         if let Some(t_url) = val
             .pointer("/data/subject/trailer/videoAddress/url")
+            .or_else(|| val.pointer("/data/subject/trailer/VideoAddress/url"))
             .or_else(|| val.pointer("/data/trailer/videoAddress/url"))
+            .or_else(|| val.pointer("/data/trailer/VideoAddress/url"))
             .and_then(|x| x.as_str())
         {
             let clean = t_url.trim();
@@ -667,7 +666,8 @@ pub async fn get_platform_monthly(
     month: &str,
     page: i32,
 ) -> PlatformMonthlyResult {
-    let display = match platform.trim().to_lowercase().as_str() {
+    let lower_platform = platform.trim().to_lowercase();
+    let display = match lower_platform.as_str() {
         "netflix" => "Netflix",
         "prime" | "primevideo" | "amazon" => "PrimeVideo",
         "disney" | "disney+" | "disneyplus" => "Disney",
@@ -678,7 +678,7 @@ pub async fn get_platform_monthly(
         "vivamax" => "Vivamax",
         "hoichoi" => "Hoichoi",
         "showmax" => "Showmax",
-        other => other,
+        _ => platform.trim(),
     };
     let page_str = page.max(1).to_string();
     let qp_month = if month.trim().is_empty() { "202604" } else { month.trim() };
@@ -777,7 +777,6 @@ async fn probe_episode_exists(client: &Client, subject_id: &str, dp: &str, se: i
         .header("Origin", host0.as_str())
         .header("X-Client-Info", r#"{"timezone":"Asia/Dhaka"}"#)
         .header("X-Vip-Restrict", "0")
-        .header("X-No-High-Risk-Restrict", "1")
         .header("X-Request-Lang", "en")
         .header("X-Client-Token", client_token())
         .header("X-Forwarded-For", "103.106.238.10")

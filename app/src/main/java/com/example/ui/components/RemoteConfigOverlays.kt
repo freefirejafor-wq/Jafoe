@@ -598,7 +598,7 @@ fun RemoteUpdateDialog(
                 }
 
                 if (isDownloading) {
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -641,6 +641,7 @@ fun RemoteUpdateDialog(
                     )
                 }
 
+                    }
                 if (needsInstallPermission && downloadedFile != null) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
@@ -660,9 +661,7 @@ fun RemoteUpdateDialog(
                         textAlign = TextAlign.Center
                     )
                 }
-
-                    }
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 val readyApk = downloadedFile?.takeIf {
                     it.exists() && it.length() > 500_000L && InAppApkUpdater.isApkNewerThanInstalled(context, it)

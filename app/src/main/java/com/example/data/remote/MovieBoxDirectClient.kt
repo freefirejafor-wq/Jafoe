@@ -352,7 +352,6 @@ class MovieBoxDirectClient {
                             .header("Origin", host)
                             .header("X-Client-Info", """{"timezone":"Asia/Dhaka"}""")
                             .header("X-Vip-Restrict", "0")
-                            .header("X-No-High-Risk-Restrict", "1")
                             .header("X-Request-Lang", lang.ifBlank { "en" })
                             .header("X-Client-Token", generateClientToken())
                             .header("X-Forwarded-For", randomBdIp())
@@ -614,6 +613,7 @@ class MovieBoxDirectClient {
                             return@use
                         }
                         val tokenIssue = res.code == 401 ||
+                            res.code == 441 ||
                             body.contains("invalid token", ignoreCase = true) ||
                             body.contains("token expired", ignoreCase = true) ||
                             body.contains("TOKEN_INVALID", ignoreCase = true) ||
@@ -891,7 +891,6 @@ class MovieBoxDirectClient {
                 .header("Origin", host)
                 .header("X-Client-Info", """{"timezone":"$clientTz"}""")
                 .header("X-Vip-Restrict", "0")
-                .header("X-No-High-Risk-Restrict", "1")
                 .header("X-Request-Lang", lang.ifBlank { "en" })
 
             val bearer = sessionBearerToken
@@ -1762,7 +1761,6 @@ class MovieBoxDirectClient {
                 .header("Origin", host)
                 .header("X-Client-Info", """{"timezone":"Asia/Dhaka"}""")
                 .header("X-Vip-Restrict", "0")
-                .header("X-No-High-Risk-Restrict", "1")
                 .header("X-Request-Lang", lang.ifBlank { "en" })
                 .apply {
                     val bearer = sessionBearerToken
@@ -2159,7 +2157,7 @@ class MovieBoxDirectClient {
             ?: rawPath.ifBlank { "movie" }
         val detailDeferred = async {
             val mobileDetail = if (item.id.isNotBlank()) {
-                withTimeoutOrNull(3_200L) {
+                withTimeoutOrNull(4_500L) {
                     runCatching {
                         coroutineScope {
                             val detailDef = async {
@@ -2211,7 +2209,8 @@ class MovieBoxDirectClient {
             }
             val needsH5Fallback = mobileParsed == null ||
                 (mobileParsed.seasons.isEmpty() && (
-                    item.mediaType != MediaCategoryType.MOVIE ||
+                    mobileParsed.seasonCount > 0 ||
+                        item.mediaType != MediaCategoryType.MOVIE ||
                         mobileParsed.item.mediaType != MediaCategoryType.MOVIE ||
                         item.genres.any { it.equals("anime", true) || it.equals("series", true) || it.equals("drama", true) } ||
                         mobileParsed.item.genres.any { it.equals("anime", true) || it.equals("series", true) || it.equals("drama", true) }
@@ -2219,14 +2218,9 @@ class MovieBoxDirectClient {
             if (!needsH5Fallback) {
                 mobileParsed
             } else {
-                val h5Parsed = withTimeoutOrNull(4_000L) {
+                val h5Parsed = withTimeoutOrNull(4_500L) {
                     runCatching {
-                        val effectivePath = if (cleanPath.equals("movie", ignoreCase = true)) {
-                            withTimeoutOrNull(1_500L) { resolvedDetailPathDeferred?.await() }
-                                ?.takeIf { it.isNotBlank() } ?: cleanPath
-                        } else {
-                            cleanPath
-                        }
+                        val effectivePath = detailPathCache[item.id]?.takeIf { it.isNotBlank() } ?: cleanPath
                         val (body, _) = mbRequest(
                             path = "/wefeed-h5api-bff/detail",
                             queryParams = mapOf(
@@ -2523,7 +2517,6 @@ class MovieBoxDirectClient {
                             append("Origin: https://").append(host).append("\r\n")
                             append("X-Client-Info: {\"timezone\":\"").append(clientTz).append("\"}\r\n")
                             append("X-Vip-Restrict: 0\r\n")
-                            append("X-No-High-Risk-Restrict: 1\r\n")
                             append("X-Request-Lang: ").append(lang.ifBlank { "en" }).append("\r\n")
                             if (bearer.isNotBlank()) {
                                 append("Authorization: Bearer ").append(bearer).append("\r\n")

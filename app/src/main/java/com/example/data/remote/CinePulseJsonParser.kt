@@ -1556,8 +1556,9 @@ object CinePulseJsonParser {
         val embeddedStreams = parseStreamsFromObject(data, "").toMutableList()
         // Always capture official MovieBox trailer URL for the dedicated Trailer button,
         // and also add as a playable fallback when no full stream is embedded.
-        val trailerAddr = (subject.optJSONObject("trailer") ?: data.optJSONObject("trailer"))
-            ?.optJSONObject("videoAddress")
+        val trailerObj = subject.optJSONObject("trailer") ?: data.optJSONObject("trailer")
+        val trailerAddr = trailerObj?.optJSONObject("videoAddress")
+            ?: trailerObj?.optJSONObject("VideoAddress")
         val rawTrailerUrl = trailerAddr?.firstNonBlank("url", "playUrl", "mp4").orEmpty()
         val safeTrailerUrl = if (rawTrailerUrl.startsWith("http") && !isTrapStreamUrl(rawTrailerUrl, "trailer")) {
             rawTrailerUrl
@@ -1655,7 +1656,12 @@ object CinePulseJsonParser {
             durationText = durationText,
             uploadedBy = uploadedBy,
             resourceTitle = resourceTitle,
-            seasonCount = seasons.size.coerceAtLeast(subject.optInt("seasonCount", 0)),
+            seasonCount = maxOf(
+                seasons.size,
+                subject.optInt("seasonCount", 0),
+                subject.optInt("seNum", 0),
+                data.optInt("seNum", 0)
+            ),
             seasons = seasons,
             cast = cast.take(16),
             audioLanguages = audioLangs.distinct(),
