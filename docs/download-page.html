@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>CineNova — Official Download (Android, TV, Windows, macOS &amp; iPhone)</title>
-  <meta name="description" content="Download CineNova free for Android, Android TV, Windows, macOS &amp; iPhone/iPad. Stream 4K/HD movies, series, anime, Bangla natok &amp; live sports with 1-tap Bangla subtitles." />
+  <title>CineNova — Official Download (Android, TV, Windows &amp; macOS)</title>
+  <meta name="description" content="Download CineNova free for Android, Android TV, Windows &amp; macOS. Stream 4K/HD movies, series, anime, Bangla natok &amp; live sports with 1-tap Bangla subtitles." />
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="CineNova — Free 4K Movies, Series, Anime, TV, PC &amp; iPhone" />
+  <meta property="og:title" content="CineNova — Free 4K Movies, Series, Anime, TV &amp; PC" />
   <meta property="og:description" content="Stream Hollywood, Bollywood, Bangla, K-Dramas, Anime &amp; Live Sports free with 1-tap বাংলা subtitles and Offline Cinema Vault." />
   <meta property="og:image" content="https://adriyanmimu-tech.github.io/CineNova-Releases/screenshots/promo-banner.jpg" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -431,6 +431,17 @@
       gap: 10px;
     }
 
+    .btn-row-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    @media (max-width: 520px) {
+      .btn-row-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .btn-row-3 > :last-child { grid-column: 1 / -1; }
+    }
+
     .btn-glass {
       display: flex;
       align-items: center;
@@ -822,7 +833,7 @@
 
     @media (min-width: 760px) {
       .dl-bento-top { grid-template-columns: repeat(2, 1fr); }
-      .dl-bento-bottom { grid-template-columns: repeat(3, 1fr); }
+      .dl-bento-bottom { grid-template-columns: repeat(2, 1fr); }
     }
 
     .dl-card {
@@ -1430,7 +1441,6 @@
           <span class="p-chip"><span class="p-chip-dot" style="background:#52b8f2;"></span>Android TV</span>
           <span class="p-chip"><span class="p-chip-dot" style="background:#818cf8;"></span>Windows</span>
           <span class="p-chip"><span class="p-chip-dot" style="background:#c084fc;"></span>macOS</span>
-          <span class="p-chip"><span class="p-chip-dot" style="background:#fb7185;"></span>iPhone / iPad</span>
         </div>
 
         <div class="cta-stack">
@@ -1449,7 +1459,7 @@
             <span id="heroMobileSize" class="btn-size">Latest APK</span>
           </a>
 
-          <div class="btn-row-2">
+          <div class="btn-row-3">
             <a id="heroTvBtn" class="btn-glass" href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-TV-release.apk">
               <div class="btn-glass-ico" aria-hidden="true">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
@@ -1467,18 +1477,6 @@
               <div>
                 <span class="btn-glass-name">Windows PC</span>
                 <span id="heroWinSize" class="btn-glass-meta">MSI Setup</span>
-              </div>
-            </a>
-          </div>
-
-          <div class="btn-row-2">
-            <a id="heroIosBtn" class="btn-glass btn-glass--ios" href="https://cinenova-play.pages.dev" target="_blank" rel="noopener">
-              <div class="btn-glass-ico" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.33c.67-.81 1.12-1.94 1-3.08-.96.04-2.13.64-2.82 1.45-.61.7-.14 1.85-1 2.96 1.07.08 2.16-.52 2.82-1.33z"/></svg>
-              </div>
-              <div>
-                <span class="btn-glass-name">iPhone &amp; iPad</span>
-                <span class="btn-glass-meta">Web App (PWA)</span>
               </div>
             </a>
 
@@ -1545,7 +1543,7 @@
       <div class="section-head">
         <span class="kicker" data-i18n="dl_kicker">অফিশিয়াল ডাউনলোড</span>
         <h2 class="section-title" data-i18n="dl_title">আপনার ডিভাইসের জন্য বেছে নিন</h2>
-        <p class="section-sub" data-i18n="dl_sub">সব ফাইল সরাসরি GitHub Releases থেকে সাইনড অবস্থায় ডাউনলোড হয়—কোনো থার্ড-পার্টি অ্যাড ছাড়া।</p>
+        <p class="section-sub" data-i18n="dl_sub">সব ফাইল সরাসরি Cloudflare Fast CDN থেকে সাইনড অবস্থায় ডাউনলোড হয়—কোনো থার্ড-পার্টি অ্যাড ছাড়া।</p>
       </div>
 
       <div class="dl-stats" aria-live="polite">
@@ -1648,25 +1646,6 @@
             <a id="btnMacDownload" class="dl-btn" href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-macOS.dmg" data-i18n="btn_dl_mac">macOS DMG ডাউনলোড</a>
           </div>
         </article>
-
-        <article id="cardIos" class="dl-card">
-          <span class="rec-pill" data-i18n="rec_badge">আপনার ডিভাইসের জন্য সেরা</span>
-          <div class="dl-head">
-            <div class="dl-ico dl-ico--ios"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.33c.67-.81 1.12-1.94 1-3.08-.96.04-2.13.64-2.82 1.45-.61.7-.14 1.85-1 2.96 1.07.08 2.16-.52 2.82-1.33z"/></svg></div>
-            <div>
-              <div class="dl-name">iPhone &amp; iPad</div>
-              <div class="dl-meta"><span>PWA · Safari</span> · <span data-i18n="ios_meta">No Sideload</span></div>
-            </div>
-          </div>
-          <ul class="dl-list">
-            <li data-i18n="ios_1">Safari-তে খুলুন → Share ⬆ → Add to Home Screen</li>
-            <li data-i18n="ios_2">HD স্ট্রিমিং, বাংলা সাবটাইটেল, PiP ও Watchlist</li>
-            <li data-i18n="ios_3">কোনো পিসি বা ৭-দিনের মেয়াদ ছাড়াই ফ্রি চলবে</li>
-          </ul>
-          <div class="dl-actions">
-            <a id="btnIosLaunch" class="dl-btn" href="https://cinenova-play.pages.dev" target="_blank" rel="noopener" data-i18n="btn_open_ios">iPhone Web App খুলুন ↗</a>
-          </div>
-        </article>
       </div>
 
       <!-- Live Release Notes Card -->
@@ -1678,7 +1657,7 @@
           </div>
           <a href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases" target="_blank" rel="noopener" style="font-size:0.77rem;color:var(--cyan);font-weight:700;" data-i18n="wn_all">সব রিলিজ দেখুন →</a>
         </div>
-        <div id="wnBody" class="whats-new-body" data-i18n="wn_fallback">• অ্যানিমে ও সিরিজের সব সিজন ও এপিসোড ফিক্সড • বাংলা আলাদা ক্যাটাগরি ও ৭ দিনের লেটেস্ট রিলিজ • 4K/MKV FFmpeg অডিও ও স্মার্ট ডেল্টা আপডেট (~3.5 MB) • macOS ও iPhone Web App সাপোর্ট।</div>
+        <div id="wnBody" class="whats-new-body" data-i18n="wn_fallback">• অ্যানিমে ও সিরিজের সব সিজন ও এপিসোড ফিক্সড • বাংলা আলাদা ক্যাটাগরি ও ৭ দিনের লেটেস্ট রিলিজ • 4K/MKV FFmpeg অডিও ও স্মার্ট ডেল্টা আপডেট (~3.5 MB) • Android, TV, Windows ও macOS সাপোর্ট।</div>
       </div>
     </section>
 
@@ -1781,7 +1760,6 @@
           <button class="tab-btn" data-guide="tv" type="button">Android TV</button>
           <button class="tab-btn" data-guide="win" type="button">Windows PC</button>
           <button class="tab-btn" data-guide="mac" type="button">macOS</button>
-          <button class="tab-btn" data-guide="ios" type="button">iPhone / iPad</button>
         </div>
 
         <div id="guide-mobile" class="guide-pane active">
@@ -1807,12 +1785,6 @@
           <div class="step-card"><span class="step-num">2</span><h4 data-i18n="gmac2_t">Applications-এ নিন</h4><p data-i18n="gmac2_d">DMG খুলে CineNova আইকন টেনে Applications ফোল্ডারে ছাড়ুন।</p></div>
           <div class="step-card"><span class="step-num">3</span><h4 data-i18n="gmac3_t">প্রথমবার Open করুন</h4><p data-i18n="gmac3_d">CineNova-র ওপর Right-Click → Open দিন (শুধু প্রথমবার)।</p></div>
         </div>
-
-        <div id="guide-ios" class="guide-pane">
-          <div class="step-card"><span class="step-num">1</span><h4 data-i18n="gios1_t">Safari-তে খুলুন</h4><p data-i18n="gios1_d">iPhone বা iPad-এ Safari দিয়ে cinenova-play.pages.dev খুলুন।</p></div>
-          <div class="step-card"><span class="step-num">2</span><h4 data-i18n="gios2_t">Add to Home Screen</h4><p data-i18n="gios2_d">নিচের Share (⬆) আইকনে ট্যাপ করে "Add to Home Screen" দিন।</p></div>
-          <div class="step-card"><span class="step-num">3</span><h4 data-i18n="gios3_t">অ্যাপের মতো চালান</h4><p data-i18n="gios3_d">হোম স্ক্রিন থেকে ফুলস্ক্রিন অ্যাপের মতো ফ্রি দেখুন—কোনো মেয়াদ নেই!</p></div>
-        </div>
       </div>
     </section>
 
@@ -1825,7 +1797,7 @@
       <div class="faq-list">
         <div class="faq-item">
           <button class="faq-btn" type="button"><span data-i18n="q1">CineNova কি একদম ফ্রি?</span><span class="plus">+</span></button>
-          <div class="faq-body" data-i18n="a1">হ্যাঁ, কোনো সাবস্ক্রিপশন বা লগইন ছাড়াই Android, Android TV, Windows, macOS ও iPhone-এ সম্পূর্ণ ফ্রি।</div>
+          <div class="faq-body" data-i18n="a1">হ্যাঁ, কোনো সাবস্ক্রিপশন বা লগইন ছাড়াই Android, Android TV, Windows ও macOS-এ সম্পূর্ণ ফ্রি।</div>
         </div>
         <div class="faq-item">
           <button class="faq-btn" type="button"><span data-i18n="q2">পুরোনো ভার্সন থেকে আপডেট করলে কি ডেটা মুছে যাবে?</span><span class="plus">+</span></button>
@@ -1870,7 +1842,6 @@
     <div class="container footer-inner">
       <span>© <span id="yr">2026</span> CineNova · Official Release Portal</span>
       <div class="footer-links">
-        <a href="https://cinenova-play.pages.dev" target="_blank" rel="noopener">iPhone Web App</a>
         <a href="https://t.me/cinenovaofficiall" target="_blank" rel="noopener">Telegram</a>
         <a href="https://github.com/adriyanmimu-tech/CineNova-Releases/releases" target="_blank" rel="noopener" data-i18n="all_releases">সব রিলিজ</a>
       </div>
@@ -1901,15 +1872,20 @@
     (function () {
       const REPO = "adriyanmimu-tech/CineNova-Releases";
       const API_URL = "https://api.github.com/repos/" + REPO + "/releases/latest";
-      const IOS_WEB_URL = "https://cinenova-play.pages.dev";
+      const USE_CF_CDN = /^https?:$/i.test(location.protocol) && !/github\.io$/i.test(location.hostname);
+      const CF_DL = {
+        mobile: location.origin + "/dl/mobile",
+        tv: location.origin + "/dl/tv",
+        win: location.origin + "/dl/win",
+        mac: location.origin + "/dl/mac"
+      };
       const ua = navigator.userAgent || "";
       const isTv = /android tv|googletv|aftb|aftm|afts|aftt|smarttv|bravia|shield/i.test(ua);
-      const isIos = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-      const isMac = !isIos && /macintosh|mac os x/i.test(ua);
+      const isMac = /macintosh|mac os x/i.test(ua) && !(navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
       const isWindows = /windows/i.test(ua) && !/android/i.test(ua);
 
       let liveVersionTag = "v1.191";
-      let currentTvUrl = "https://github.com/" + REPO + "/releases/latest/download/CineNova-TV-release.apk";
+      let currentTvUrl = USE_CF_CDN ? CF_DL.tv : ("https://github.com/" + REPO + "/releases/latest/download/CineNova-TV-release.apk");
 
       const I18N = {
         bn: {
@@ -1940,7 +1916,7 @@
           f5_t: "বিল্ট-ইন Cloudflare DoH", f5_d: "বেশিরভাগ দেশ ও ISP নেটওয়ার্কে সাধারণ DNS ব্লক ছাড়াই ৩টি লাইভ সোর্স থেকে দ্রুত কানেক্ট করে।",
           f6_t: "স্মার্ট ডেল্টা অটো-আপডেট", f6_d: "পুরো APK নয়—শুধু বদলানো ছোট প্যাচ (~3.5 MB) ডাউনলোড করে ১ ক্লিকেই আপডেট হয়ে যায়।",
           dl_kicker: "অফিশিয়াল ডাউনলোড", dl_title: "আপনার ডিভাইসের জন্য বেছে নিন",
-          dl_sub: "সব ফাইল সরাসরি GitHub Releases থেকে সাইনড অবস্থায় ডাউনলোড হয়—কোনো থার্ড-পার্টি অ্যাড ছাড়া।",
+          dl_sub: "সব ফাইল সরাসরি Cloudflare Fast CDN থেকে সাইনড অবস্থায় ডাউনলোড হয়—কোনো থার্ড-পার্টি অ্যাড ছাড়া।",
           downloads_short: "ডাউনলোড",
           stat_total: "মোট ডাউনলোড", stat_mobile: "Android মোবাইল", stat_tv: "Android TV", stat_desk: "Windows ও macOS",
           rec_badge: "আপনার ডিভাইসের জন্য সেরা",
@@ -1951,7 +1927,7 @@
           ios_meta: "No Sideload", ios_1: "Safari-তে খুলুন → Share ⬆ → Add to Home Screen", ios_2: "HD স্ট্রিমিং, বাংলা সাবটাইটেল, PiP ও Watchlist", ios_3: "কোনো পিসি বা ৭-দিনের মেয়াদ ছাড়াই ফ্রি চলবে",
           btn_dl_apk: "APK ডাউনলোড করুন", btn_dl_tv: "TV APK ডাউনলোড", btn_copy_tv: "Downloader-এর জন্য TV লিংক কপি করুন", btn_dl_win: "Windows সেটআপ ডাউনলোড", btn_dl_mac: "macOS DMG ডাউনলোড", btn_open_ios: "iPhone Web App খুলুন ↗",
           wn_title: "সর্বশেষ ভার্সনে নতুন যা যা আছে", wn_all: "সব রিলিজ দেখুন →",
-          wn_fallback: "• অ্যানিমে ও সিরিজের সব সিজন ও এপিসোড ফিক্সড • বাংলা আলাদা ক্যাটাগরি ও ৭ দিনের লেটেস্ট রিলিজ • 4K/MKV FFmpeg অডিও ও স্মার্ট ডেল্টা আপডেট (~3.5 MB) • macOS ও iPhone Web App সাপোর্ট।",
+          wn_fallback: "• অ্যানিমে ও সিরিজের সব সিজন ও এপিসোড ফিক্সড • বাংলা আলাদা ক্যাটাগরি ও ৭ দিনের লেটেস্ট রিলিজ • 4K/MKV FFmpeg অডিও ও স্মার্ট ডেল্টা আপডেট (~3.5 MB) • Android, TV, Windows ও macOS সাপোর্ট।",
           guide_kicker: "সহজ ইনস্টল গাইড", guide_title: "মাত্র ৩ ধাপে চালু করুন",
           gm1_t: "APK ডাউনলোড করুন", gm1_d: "উপরের Android মোবাইল বাটনে ট্যাপ করে ফাইলটি নামিয়ে নিন।",
           gm2_t: "পারমিশন দিন", gm2_d: 'ফাইল ওপেন করে চাইলে "Install unknown apps" চালু করে দিন।',
@@ -1969,7 +1945,7 @@
           gios2_t: "Add to Home Screen", gios2_d: 'নিচের Share (⬆) আইকনে ট্যাপ করে "Add to Home Screen" দিন।',
           gios3_t: "অ্যাপের মতো চালান", gios3_d: "হোম স্ক্রিন থেকে ফুলস্ক্রিন অ্যাপের মতো ফ্রি দেখুন—কোনো মেয়াদ নেই!",
           faq_title: "সাধারণ কিছু প্রশ্ন",
-          q1: "CineNova কি একদম ফ্রি?", a1: "হ্যাঁ, কোনো সাবস্ক্রিপশন বা লগইন ছাড়াই Android, Android TV, Windows, macOS ও iPhone-এ সম্পূর্ণ ফ্রি।",
+          q1: "CineNova কি একদম ফ্রি?", a1: "হ্যাঁ, কোনো সাবস্ক্রিপশন বা লগইন ছাড়াই Android, Android TV, Windows ও macOS-এ সম্পূর্ণ ফ্রি।",
           q2: "পুরোনো ভার্সন থেকে আপডেট করলে কি ডেটা মুছে যাবে?", a2: "না, একই সাইনিং ও প্যাকেজ আইডি থাকায় আনইনস্টল ছাড়াই সরাসরি আপডেট হবে—ওয়াচলিস্ট, ডাউনলোড ও হিস্ট্রি ঠিক থাকবে।",
           q3: "অ্যাপটি কি সব দেশে চলবে?", a3: "অ্যাপে বিল্ট-ইন Cloudflare ও Google DNS-over-HTTPS (DoH) থাকায় বেশিরভাগ দেশেই সহজে চলে। কোনো নির্দিষ্ট সার্ভার জিও-ব্লক হলে VPN ব্যবহার করতে পারেন।",
           q4: "নতুন আপডেটের খবর কোথায় পাব?", a4: "অ্যাপের ভেতরেই অটো-আপডেট নোটিফিকেশন পাবেন, আর সবার আগে খবর পেতে আমাদের টেলিগ্রাম চ্যানেল @cinenovaofficiall-এ জয়েন করুন।",
@@ -2005,7 +1981,7 @@
           f5_t: "Built-in Cloudflare DoH", f5_d: "Automatic DNS-over-HTTPS connects reliably across 3 live streaming sources worldwide.",
           f6_t: "Smart Delta Auto-Updates", f6_d: "Download only a tiny ~3.5 MB differential patch instead of the full APK—keeps all your data.",
           dl_kicker: "Official Downloads", dl_title: "Choose Your Platform",
-          dl_sub: "Every build is signed and served straight from GitHub Releases—zero third-party wrappers.",
+          dl_sub: "Every build is signed and served fast through Cloudflare CDN—zero third-party wrappers.",
           downloads_short: "downloads",
           stat_total: "Total Downloads", stat_mobile: "Android Mobile", stat_tv: "Android TV", stat_desk: "Windows & macOS",
           rec_badge: "Recommended for your device",
@@ -2016,7 +1992,7 @@
           ios_meta: "No Sideload", ios_1: "Open in Safari → Share ⬆ → Add to Home Screen", ios_2: "HD streaming, Bangla subtitles, PiP & Watchlist", ios_3: "Free forever—no PC or 7-day re-signing needed",
           btn_dl_apk: "Download APK", btn_dl_tv: "Download TV APK", btn_copy_tv: "Copy TV APK Link for Downloader", btn_dl_win: "Download Windows Setup", btn_dl_mac: "Download macOS DMG", btn_open_ios: "Open iPhone Web App ↗",
           wn_title: "What's New in Latest Release", wn_all: "View all releases →",
-          wn_fallback: "• Fixed missing Anime & Series seasons • Dedicated Bangla category & 7-day Latest Releases • 4K/MKV FFmpeg audio & Smart Delta patches (~3.5 MB) • macOS Universal DMG & iPhone Web App.",
+          wn_fallback: "• Fixed missing Anime & Series seasons • Dedicated Bangla category & 7-day Latest Releases • 4K/MKV FFmpeg audio & Smart Delta patches (~3.5 MB) • Android, TV, Windows & macOS support.",
           guide_kicker: "Quick Install Guide", guide_title: "Ready in 3 Simple Steps",
           gm1_t: "Download the APK", gm1_d: "Tap the Android Mobile button above to save the installer.",
           gm2_t: "Allow Install", gm2_d: 'Open the file and enable "Install unknown apps" if prompted.',
@@ -2034,7 +2010,7 @@
           gios2_t: "Add to Home Screen", gios2_d: 'Tap the Share (⬆) button and select "Add to Home Screen".',
           gios3_t: "Watch Like a Native App", gios3_d: "Launch fullscreen from your Home Screen—free with no expiry!",
           faq_title: "Frequently Asked Questions",
-          q1: "Is CineNova completely free?", a1: "Yes—no subscriptions or mandatory sign-in across Android, Android TV, Windows, macOS, and iPhone.",
+          q1: "Is CineNova completely free?", a1: "Yes—no subscriptions or mandatory sign-in across Android, Android TV, Windows, and macOS.",
           q2: "Will updating erase my watchlist or history?", a2: "No. Updates keep the same app ID and signing key, so install directly over your older version.",
           q3: "Does it work in every country?", a3: "Built-in Cloudflare & Google DoH bypasses most DNS blocks worldwide. A VPN may still help if a specific video host is geo-blocked.",
           q4: "Where can I get release news?", a4: "In-app update alerts notify you automatically, and you can join @cinenovaofficiall on Telegram for instant updates.",
@@ -2079,10 +2055,22 @@
       document.getElementById("langEn").addEventListener("click", function () { applyLanguage("en"); });
       document.getElementById("langBn").addEventListener("click", function () { applyLanguage("bn"); });
 
-      // Smart OS recommendation across all 5 platforms
-      const recId = isTv ? "cardTv" : isIos ? "cardIos" : isMac ? "cardMac" : isWindows ? "cardWin" : "cardMobile";
+      // Smart OS recommendation across 4 platforms
+      const recId = isTv ? "cardTv" : isMac ? "cardMac" : isWindows ? "cardWin" : "cardMobile";
       const recEl = document.getElementById(recId);
       if (recEl) recEl.classList.add("recommended");
+
+      // Immediately route downloads through Cloudflare Edge CDN when hosted on Cloudflare Pages
+      if (USE_CF_CDN) {
+        document.getElementById("heroMobileBtn").href = CF_DL.mobile;
+        document.getElementById("btnMobileDownload").href = CF_DL.mobile;
+        document.getElementById("heroTvBtn").href = CF_DL.tv;
+        document.getElementById("btnTvDownload").href = CF_DL.tv;
+        document.getElementById("heroWinBtn").href = CF_DL.win;
+        document.getElementById("btnWinDownload").href = CF_DL.win;
+        document.getElementById("heroMacBtn").href = CF_DL.mac;
+        document.getElementById("btnMacDownload").href = CF_DL.mac;
+      }
 
       // Scroll reveal observer
       if ("IntersectionObserver" in window) {
@@ -2141,7 +2129,7 @@
           document.querySelectorAll(".guide-pane").forEach(function (p) { p.classList.toggle("active", p.id === "guide-" + target); });
         });
       });
-      const autoGuide = isTv ? "tv" : isIos ? "ios" : isMac ? "mac" : isWindows ? "win" : "mobile";
+      const autoGuide = isTv ? "tv" : isMac ? "mac" : isWindows ? "win" : "mobile";
       const autoGuideBtn = document.querySelector('.tab-btn[data-guide="' + autoGuide + '"]');
       if (autoGuideBtn) autoGuideBtn.click();
 
@@ -2175,13 +2163,11 @@
         }
       });
 
-      // Sticky mobile download bar on scroll (auto-targets iOS Web App on iPhone!)
+      // Sticky mobile download bar on scroll
       const stickyBar = document.getElementById("stickyBar");
       const stickyDlBtn = document.getElementById("stickyDlBtn");
-      if (isIos) {
-        stickyDlBtn.href = IOS_WEB_URL;
-        stickyDlBtn.target = "_blank";
-        stickyDlBtn.rel = "noopener";
+      if (USE_CF_CDN) {
+        stickyDlBtn.href = isTv ? CF_DL.tv : isWindows ? CF_DL.win : isMac ? CF_DL.mac : CF_DL.mobile;
       }
       window.addEventListener("scroll", function () {
         stickyBar.classList.toggle("visible", window.scrollY > 460);
@@ -2243,9 +2229,10 @@
           assets.find(function (a) { return /\.dmg$/i.test(a.name); });
 
         if (mobileAsset && mobileAsset.browser_download_url) {
-          document.getElementById("heroMobileBtn").href = mobileAsset.browser_download_url;
-          document.getElementById("btnMobileDownload").href = mobileAsset.browser_download_url;
-          if (!isTv && !isWindows && !isIos && !isMac) stickyDlBtn.href = mobileAsset.browser_download_url;
+          const u = USE_CF_CDN ? CF_DL.mobile : mobileAsset.browser_download_url;
+          document.getElementById("heroMobileBtn").href = u;
+          document.getElementById("btnMobileDownload").href = u;
+          if (!isTv && !isWindows && !isMac) stickyDlBtn.href = u;
           if (mobileAsset.size) {
             const sz = formatBytes(mobileAsset.size);
             document.getElementById("heroMobileSize").textContent = sz;
@@ -2254,7 +2241,7 @@
           }
         }
         if (tvAsset && tvAsset.browser_download_url) {
-          currentTvUrl = tvAsset.browser_download_url;
+          currentTvUrl = USE_CF_CDN ? CF_DL.tv : tvAsset.browser_download_url;
           document.getElementById("heroTvBtn").href = currentTvUrl;
           document.getElementById("btnTvDownload").href = currentTvUrl;
           if (isTv) stickyDlBtn.href = currentTvUrl;
@@ -2265,9 +2252,10 @@
           }
         }
         if (winAsset && winAsset.browser_download_url) {
-          document.getElementById("heroWinBtn").href = winAsset.browser_download_url;
-          document.getElementById("btnWinDownload").href = winAsset.browser_download_url;
-          if (isWindows) stickyDlBtn.href = winAsset.browser_download_url;
+          const u = USE_CF_CDN ? CF_DL.win : winAsset.browser_download_url;
+          document.getElementById("heroWinBtn").href = u;
+          document.getElementById("btnWinDownload").href = u;
+          if (isWindows) stickyDlBtn.href = u;
           if (winAsset.size) {
             const sz = formatBytes(winAsset.size);
             document.getElementById("heroWinSize").textContent = sz;
@@ -2275,9 +2263,10 @@
           }
         }
         if (macAsset && macAsset.browser_download_url) {
-          document.getElementById("heroMacBtn").href = macAsset.browser_download_url;
-          document.getElementById("btnMacDownload").href = macAsset.browser_download_url;
-          if (isMac) stickyDlBtn.href = macAsset.browser_download_url;
+          const u = USE_CF_CDN ? CF_DL.mac : macAsset.browser_download_url;
+          document.getElementById("heroMacBtn").href = u;
+          document.getElementById("btnMacDownload").href = u;
+          if (isMac) stickyDlBtn.href = u;
           if (macAsset.size) {
             const sz = formatBytes(macAsset.size);
             document.getElementById("heroMacSize").textContent = sz;
@@ -2329,16 +2318,28 @@
           .catch(function () { return acc; });
       }
 
-      fetchAllReleases(1, []).then(function (all) {
-        if (all && all.length) {
-          applyReleaseData(all);
-        } else {
-          fetch(API_URL, { headers: { Accept: "application/vnd.github+json" } })
-            .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (latest) { if (latest) applyReleaseData([latest]); })
-            .catch(function () {});
-        }
-      });
+      if (USE_CF_CDN) {
+        fetch(location.origin + "/api/releases")
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (all) {
+            if (Array.isArray(all) && all.length) applyReleaseData(all);
+            else return fetchAllReleases(1, []).then(function (fb) { if (fb && fb.length) applyReleaseData(fb); });
+          })
+          .catch(function () {
+            fetchAllReleases(1, []).then(function (fb) { if (fb && fb.length) applyReleaseData(fb); });
+          });
+      } else {
+        fetchAllReleases(1, []).then(function (all) {
+          if (all && all.length) {
+            applyReleaseData(all);
+          } else {
+            fetch(API_URL, { headers: { Accept: "application/vnd.github+json" } })
+              .then(function (r) { return r.ok ? r.json() : null; })
+              .then(function (latest) { if (latest) applyReleaseData([latest]); })
+              .catch(function () {});
+          }
+        });
+      }
     })();
   </script>
 </body>
