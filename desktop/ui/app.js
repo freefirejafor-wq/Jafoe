@@ -520,6 +520,15 @@ async function switchTab(tab) {
     el("homeView").classList.add("active");
     renderContinueWatchingDock();
     await loadHome();
+  } else if (tab === "bangla") {
+    el("catalogView").classList.add("active");
+    state.catalogCategory = "bangla";
+    state.catalogPage = 1;
+    el("catalogTitle").textContent = "All Bangla Content";
+    el("catalogSub").textContent = "Bangla Movies, Kolkata Cinema, Web Series, Hoichoi, Chorki & Natok";
+    el("catalogSub").classList.remove("hidden");
+    el("genreBar").classList.add("hidden");
+    await loadBanglaCatalog();
   } else if (tab === "movie" || tab === "series" || tab === "anime" || tab === "drama") {
     el("catalogView").classList.add("active");
     state.catalogCategory = tab;
@@ -548,6 +557,34 @@ async function switchTab(tab) {
     renderMyList();
   } else if (tab === "search") {
     el("searchView").classList.add("active");
+  }
+}
+
+async function loadBanglaCatalog() {
+  const grid = el("catalogGrid");
+  grid.innerHTML = `<p style="color:#9EB0CE;padding:12px 0;">Loading all Bangla content...</p>`;
+  el("loadMoreBtn").classList.add("hidden");
+  try {
+    const [r1, r2, r3] = await Promise.all([
+      invoke("search_media", { query: "Bangla", source: "all", page: 1 }),
+      invoke("search_media", { query: "Bengali", source: "all", page: 1 }),
+      invoke("get_platform_monthly", { platform: "Hoichoi", month: null, page: 1 }).catch(() => ({ items: [] })),
+    ]);
+    const seen = new Set();
+    const merged = [...(r1 || []), ...(r2 || []), ...(r3?.items || [])].filter((it) => {
+      const k = progressKey(it);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    grid.innerHTML = "";
+    if (!merged.length) {
+      grid.innerHTML = `<p style="color:#9EB0CE;padding:12px 0;">No Bangla titles found right now. Try Search.</p>`;
+      return;
+    }
+    merged.forEach((it) => grid.appendChild(createPosterCard(it)));
+  } catch (err) {
+    grid.innerHTML = `<p style="color:#F87171;">Failed loading Bangla catalog: ${escapeHtml(err)}</p>`;
   }
 }
 

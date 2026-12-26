@@ -867,6 +867,17 @@ fun CinedorMainShell(
                     if (isTvDevice) {
                         val tvSidebarItems = listOf(
                             TvRailItem(
+                                label = "Search",
+                                selectedIcon = Icons.Rounded.Search,
+                                unselectedIcon = Icons.Rounded.Search,
+                                selected = currentTab == CinedorTab.EXPLORE && exploreState.query.isNotBlank(),
+                                tag = "tv_nav_search",
+                                onClick = {
+                                    viewModel.resetExploreToHub()
+                                    currentTab = CinedorTab.EXPLORE
+                                }
+                            ),
+                            TvRailItem(
                                 label = stringResource(CinedorTab.HOME.labelRes),
                                 selectedIcon = CinedorTab.HOME.selectedIcon,
                                 unselectedIcon = CinedorTab.HOME.unselectedIcon,
@@ -968,8 +979,8 @@ fun CinedorMainShell(
                                 remoteConfig.hiddenCategoryTabs,
                                 remoteConfig.categoryTabOrder
                             ) {
-                                // Exact order from the user's screenshots — no Home and no 4K buttons here.
-                                val base = listOf("All", "Movies", "Series", "Anime", "Dramas", "Natok", "Music", "18+", "Upcoming")
+                                // Dedicated Bangla category right after Trending for all Bengali movies, series, Hoichoi/Chorki & Natok.
+                                val base = listOf("All", "Bangla", "Movies", "Series", "Anime", "Dramas", "Natok", "Music", "18+", "Upcoming")
                                 val adultAllowed = !preferences.safeMode && remoteConfig.adultTabEnabled
                                 val hidden = remoteConfig.hiddenCategoryTabs
                                 fun adminKey(tab: String): String = when (tab) {
@@ -1022,6 +1033,10 @@ fun CinedorMainShell(
                                 onCycleSource = {
                                     val values = ContentSource.entries
                                     viewModel.updateSource(values[(preferences.source.ordinal + 1) % values.size])
+                                },
+                                onOpenSearch = {
+                                    viewModel.resetExploreToHub()
+                                    currentTab = CinedorTab.EXPLORE
                                 },
                                 leftFocusRequester = initialTvNavFocusRequester,
                                 downFocusRequester = tvContentFocusRequester

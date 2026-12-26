@@ -133,9 +133,9 @@ import com.example.ui.theme.CinedorIcons
 import com.example.ui.viewmodel.HomeUiState
 import com.example.ui.viewmodel.UiState
 
-private val TvBaseTabs = listOf("All", "Movies", "Series", "4K", "Anime", "Dramas", "18+", "Upcoming")
+private val TvBaseTabs = listOf("All", "Bangla", "Movies", "Series", "4K", "Anime", "Dramas", "18+", "Upcoming")
 private val TV_4K_TITLE_REGEX = Regex("""(?i)\b(4k|2160p|uhd)\b""")
-private val TvBanglaSubTabs = listOf("Natok", "Music", "Dramas")
+private val TvBanglaSubTabs = listOf("Bangla", "Natok", "Music", "Dramas")
 private val TvMovieSubTabs = listOf("Cinema", "TOP Movies", "New Bengali", "Bollywood", "Hollywood", "South Indian")
 private val TvSeriesSubTabs = listOf("Top Series", "Anime", "Asian Drama", "Indian Drama")
 private val TvGridColumns = 6
@@ -654,7 +654,7 @@ fun TvHomeScreen(
                     "All" -> if (homeState.canLoadMoreDiscover && !homeState.isLoadingDiscoverMore) {
                         onLoadMoreHomeDiscover()
                     }
-                    "Movies", "4K", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
+                    "Bangla", "Movies", "4K", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
                         if (homeState.canLoadMoreHomeTab && !homeState.isLoadingMoreHomeTab) {
                             onLoadMoreHomeTab()
                         }
@@ -923,7 +923,7 @@ fun TvHomeScreen(
                             }
                         }
 
-                        "Movies", "4K", "Series", "Anime", "Dramas", "18+", "Natok", "Music" -> {
+                        "Bangla", "Movies", "4K", "Series", "Anime", "Dramas", "18+", "Natok", "Music" -> {
                             val isMovieSubActive = homeState.selectedTab == "Movies" && homeState.selectedMovieSubTab != "Cinema"
                             val isSeriesSubActive = homeState.selectedTab == "Series" && homeState.selectedSeriesSubTab != "Top Series"
                             val activeSubTabName = when {
@@ -1028,6 +1028,7 @@ fun TvHomeScreen(
                                         title = when {
                                             isMovieSubActive -> "${homeState.selectedMovieSubTab}"
                                             isSeriesSubActive -> "${homeState.selectedSeriesSubTab}"
+                                            homeState.selectedTab == "Bangla" -> "All Bangla Content"
                                             homeState.selectedTab == "4K" -> "4K Ultra HD"
                                             homeState.selectedTab == "18+" -> "18+ Mature & Uncut"
                                             homeState.selectedTab == "Natok" -> "Bangla Natok & Drama"
@@ -1035,6 +1036,7 @@ fun TvHomeScreen(
                                             else -> "Top ${homeState.selectedTab}"
                                         },
                                         subtitle = when (homeState.selectedTab) {
+                                            "Bangla" -> "Bangla Movies, Kolkata Cinema, Web Series, Hoichoi, Chorki & Natok"
                                             "4K" -> "All true 2160p 4K UHD & Dual Audio titles"
                                             "18+" -> "Adults only • Hide anytime from Me → Settings"
                                             else -> "${activeTabItems.size}+ titles on this server"

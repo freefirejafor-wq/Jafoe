@@ -734,6 +734,7 @@ class CinePulseViewModel(
             }
             _homeState.update { it.copy(isCategoryLoading = true) }
             val catParam = when (effectiveTab) {
+                "Bangla" -> "bangla"
                 "Movies" -> "movies"
                 "Series" -> "tv"
                 "Anime" -> "anime"
@@ -787,6 +788,7 @@ class CinePulseViewModel(
 
         val nextPage = current.homeTabPage + 1
         val catParam = when (tab) {
+            "Bangla" -> "bangla"
             "Movies" -> "movies"
             "Series" -> "tv"
             "Anime" -> "anime"

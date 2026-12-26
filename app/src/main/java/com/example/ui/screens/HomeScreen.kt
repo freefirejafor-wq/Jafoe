@@ -163,6 +163,7 @@ private fun buildVisibleHomeTopTabs(
     val hidden = remoteConfig?.hiddenCategoryTabs.orEmpty()
     val allTabs = buildList {
         add("All" to R.string.home_tab_all)
+        add("Bangla" to R.string.home_tab_bangla)
         add("Movies" to R.string.home_tab_movies)
         add("Series" to R.string.home_tab_series)
         add("Anime" to R.string.home_tab_anime)
@@ -859,7 +860,7 @@ fun HomeScreen(
     val canJumpDownToContent = isTvDevice && successFeed != null && isAtTopOfList && when (homeState.selectedTab) {
         "Live Sports" -> leagueTabs.size > 1 || filteredMatches.isNotEmpty()
         "Upcoming" -> successFeed.upcomingItems.isNotEmpty()
-        "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
+        "Bangla", "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
             !homeState.isCategoryLoading && sortedFilteredTabItems.isNotEmpty()
         else -> heroBanners.isNotEmpty()
     }
@@ -892,7 +893,7 @@ fun HomeScreen(
                     "All" -> if (homeState.canLoadMoreDiscover && !homeState.isLoadingDiscoverMore) {
                         onLoadMoreHomeDiscover()
                     }
-                    "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
+                    "Bangla", "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
                         if (homeState.canLoadMoreHomeTab && !homeState.isLoadingMoreHomeTab) {
                             onLoadMoreHomeTab()
                         }
@@ -1119,9 +1120,9 @@ fun HomeScreen(
                             }
                         }
 
-                        "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music" -> {
+                        "Bangla", "Movies", "Series", "Anime", "Dramas", "18+", "Natok", "Music" -> {
                             item(key = "filtered_header") {
-                                if (homeState.selectedTab in setOf("Natok", "Music", "Dramas")) {
+                                if (homeState.selectedTab in setOf("Bangla", "Natok", "Music", "Dramas")) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1129,6 +1130,7 @@ fun HomeScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         listOf(
+                                            "Bangla" to "All Bangla",
                                             "Natok" to "Natok",
                                             "Music" to "Music",
                                             "Dramas" to "Dramas"
@@ -1158,15 +1160,16 @@ fun HomeScreen(
                                 }
                                 SectionHeaderRow(
                                     title = when (homeState.selectedTab) {
+                                        "Bangla" -> "All Bangla Content"
                                         "18+" -> "18+ Mature & Uncut"
                                         "Natok" -> "Bangla Natok & Drama"
                                         "Music" -> "Bangla & Hindi Songs"
                                         else -> "Top ${homeState.selectedTab}"
                                     },
-                                    subtitle = if (homeState.selectedTab == "18+") {
-                                        "Adults only • Hide anytime from Me → Settings"
-                                    } else {
-                                        null
+                                    subtitle = when (homeState.selectedTab) {
+                                        "Bangla" -> "Bangla Movies, Kolkata Cinema, Web Series, Hoichoi, Chorki & Natok"
+                                        "18+" -> "Adults only • Hide anytime from Me → Settings"
+                                        else -> null
                                     }
                                 )
                                 Spacer(modifier = Modifier.height(14.dp))

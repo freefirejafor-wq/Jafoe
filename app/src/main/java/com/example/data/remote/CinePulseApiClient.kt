@@ -1036,6 +1036,9 @@ class CinePulseApiClient(
     }
 
     suspend fun getCatalog(category: String, page: Int, source: ContentSource, safeMode: Boolean, lang: String = "en"): List<MediaItem> = supervisorScope {
+        if (category.equals("bangla", ignoreCase = true) || category.equals("bengali", ignoreCase = true)) {
+            return@supervisorScope fetchAllBanglaCatalog(page, source, safeMode, lang)
+        }
         if (category.equals("natok", ignoreCase = true) || category.equals("youtube_natok", ignoreCase = true)) {
             return@supervisorScope youTubeFeed.fetchNatokCatalog(page = page)
         }
@@ -1188,6 +1191,63 @@ class CinePulseApiClient(
         movieBoxDirect.getPlatformMonthlyCatalog(platform, month, page, lang, safeMode)
     }.getOrDefault(MovieBoxDirectClient.PlatformMonthlyResult(emptyList(), month, emptyList()))
 
+    private suspend fun fetchAllBanglaCatalog(
+        page: Int,
+        source: ContentSource,
+        safeMode: Boolean,
+        lang: String
+    ): List<MediaItem> = supervisorScope {
+        val includeMb = source == ContentSource.ALL || source == ContentSource.MOVIEBOX
+        val includeMlbd = source == ContentSource.ALL || source == ContentSource.MOVIELINKBD
+        val includeHd = source == ContentSource.ALL || source == ContentSource.HDHUB4U
+
+        val mbBanglaDef = async {
+            if (!includeMb) emptyList() else runCatching {
+                movieBoxDirect.fetchBanglaCatalog(page, 24)
+                    .ifEmpty { movieBoxDirect.filter("movies", "Bengali", "", page, lang, safeMode) }
+            }.getOrDefault(emptyList())
+        }
+        val mbHoichoiDef = async {
+            if (!includeMb) emptyList() else runCatching {
+                movieBoxDirect.getPlatformCatalog("Hoichoi", page, lang, safeMode)
+            }.getOrDefault(emptyList())
+        }
+        val mlbdBanglaDef = async {
+            if (!includeMlbd) emptyList() else runCatching {
+                val base = movieLinkBdDirect.search("Bangla", page, safeMode)
+                val ott = if (page == 1) {
+                    runCatching { movieLinkBdDirect.getPlatformCatalog("hoichoi", 1, safeMode) }.getOrDefault(emptyList()) +
+                        runCatching { movieLinkBdDirect.getPlatformCatalog("chorki", 1, safeMode) }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                (base + ott).deduplicateByCanonicalTitle()
+            }.getOrDefault(emptyList())
+        }
+        val hdBanglaDef = async {
+            if (!includeHd) emptyList() else runCatching {
+                hdHub4uDirect.search("Bengali", page, safeMode)
+            }.getOrDefault(emptyList())
+        }
+        val natokDef = async {
+            if (source == ContentSource.HDHUB4U || source == ContentSource.MOVIELINKBD) emptyList() else runCatching {
+                youTubeFeed.fetchNatokCatalog(page = page).take(8)
+            }.getOrDefault(emptyList())
+        }
+
+        val mbList = (withTimeoutOrNull(5500L) { mbBanglaDef.await() }.orEmpty() +
+            withTimeoutOrNull(4500L) { mbHoichoiDef.await() }.orEmpty()).deduplicateByCanonicalTitle()
+        val mlbdList = withTimeoutOrNull(6500L) { mlbdBanglaDef.await() }.orEmpty()
+        val hdList = withTimeoutOrNull(4500L) { hdBanglaDef.await() }.orEmpty()
+        val natokList = withTimeoutOrNull(4500L) { natokDef.await() }.orEmpty()
+
+        val combined = interleaveMultiSite(mbList, mlbdList, hdList) + natokList
+        combined
+            .filter { it.title.isNotBlank() && (it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank()) }
+            .filter { !safeMode || !CategoryPurityFilter.isAdultLeak(it) }
+            .deduplicateByCanonicalTitle()
+    }
+
     suspend fun filterCatalog(
         source: ContentSource,
         category: String,
@@ -1230,6 +1290,9 @@ class CinePulseApiClient(
                 .filter { it.title.isNotBlank() && it.posterUrl.isNotBlank() && !AdultContentFilter.isBlockedKidsOrFamily(it) }
                 .deduplicateByCanonicalTitle()
                 .sortedByDescending { it.extractReleaseYear() }
+        }
+        if (category.equals("bangla", ignoreCase = true) || category.equals("bengali", ignoreCase = true)) {
+            return@supervisorScope fetchAllBanglaCatalog(page, source, safeMode, lang)
         }
         if (category.equals("natok", ignoreCase = true) || category.equals("youtube_natok", ignoreCase = true)) {
             return@supervisorScope youTubeFeed.fetchNatokCatalog(page = page)

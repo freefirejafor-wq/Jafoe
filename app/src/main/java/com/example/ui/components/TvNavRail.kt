@@ -20,6 +20,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -202,6 +204,7 @@ fun TvCategoryTopBar(
     pills: List<TvCategoryPillSpec>,
     sourceLabel: String,
     onCycleSource: () -> Unit,
+    onOpenSearch: (() -> Unit)? = null,
     leftFocusRequester: FocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
@@ -214,6 +217,14 @@ fun TvCategoryTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (onOpenSearch != null) {
+            TvTopBarSearchPill(
+                onClick = onOpenSearch,
+                leftFocusRequester = leftFocusRequester,
+                downFocusRequester = downFocusRequester
+            )
+        }
+
         LazyRow(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(end = 6.dp),
@@ -227,7 +238,7 @@ fun TvCategoryTopBar(
                 val spec = pills[idx]
                 TvCategoryPill(
                     spec = spec,
-                    leftFocusRequester = if (idx == 0) leftFocusRequester else null,
+                    leftFocusRequester = if (idx == 0 && onOpenSearch == null) leftFocusRequester else null,
                     downFocusRequester = downFocusRequester
                 )
             }
@@ -237,6 +248,49 @@ fun TvCategoryTopBar(
             label = sourceLabel,
             onClick = onCycleSource,
             downFocusRequester = downFocusRequester
+        )
+    }
+}
+
+@Composable
+private fun TvTopBarSearchPill(
+    onClick: () -> Unit,
+    leftFocusRequester: FocusRequester? = null,
+    downFocusRequester: FocusRequester? = null
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = CircleShape
+    val bgColor = if (focused) Color(0xFF283A60) else Color(0xFF141E34)
+    val borderColor = if (focused) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.22f)
+    val borderWidth = if (focused) 2.2.dp else 1.dp
+
+    Row(
+        modifier = Modifier
+            .safeDirectionalFocus(left = leftFocusRequester, down = downFocusRequester)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clip(shape)
+            .background(bgColor, shape)
+            .border(borderWidth, borderColor, shape)
+            .clickable(onClick = onClick)
+            .testTag("tv_top_search_pill")
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = "Search",
+            tint = if (focused) Color(0xFF00E5FF) else PureWhite,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = "Search",
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.5.sp
+            ),
+            color = PureWhite,
+            maxLines = 1
         )
     }
 }
