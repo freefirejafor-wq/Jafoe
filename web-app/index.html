@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
   <title>CineNova — Watch Movies, Series, Anime &amp; Bangla</title>
   <meta name="description" content="CineNova Web App for iPhone, iPad &amp; Desktop — Stream movies, series, anime &amp; Bangla content in HD with subtitles." />
-  <meta name="theme-color" content="#060A16" />
+  <meta name="theme-color" content="#070B18" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="CineNova" />
@@ -35,8 +35,10 @@
         <img src="/icon-192.png" alt="N" />
       </button>
       <form id="topSearchForm" class="search-pill">
-        <input id="topSearchInput" type="search" placeholder="Search movies, series, anime, Bangla…" autocomplete="off" />
-        <button type="submit" class="search-submit" aria-label="Search">🔍</button>
+        <input id="topSearchInput" type="search" placeholder="Search movies, series, anime, drama…" autocomplete="off" />
+        <button type="submit" class="search-submit" aria-label="Search">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        </button>
       </form>
     </div>
     <nav id="categoryStrip" class="category-strip" aria-label="Categories">
@@ -58,68 +60,194 @@
       <div id="homeShelves" class="shelves-container"></div>
     </section>
 
-    <!-- EXPLORE VIEW -->
+    <!-- EXPLORE VIEW (Matches Android Explore Screen) -->
     <section id="viewExplore" class="view hidden">
-      <div class="section-head">
-        <h2>Explore &amp; OTT Calendar</h2>
+      <div id="searchResultsBox" class="hidden">
+        <div class="section-head">
+          <h3 id="searchResultsTitle"><span class="section-bar"></span>Search Results</h3>
+          <button id="clearSearchViewBtn" class="all-pill" type="button">← Explore</button>
+        </div>
+        <div id="searchResultsGrid" class="poster-grid"></div>
       </div>
-      <div id="hotSearches" class="chip-wrap"></div>
-      <div class="section-head">
-        <h3>OTT Monthly Releases</h3>
-        <select id="ottMonthSelect" class="mini-select" aria-label="Select Month"></select>
+
+      <div id="exploreDefaultBox">
+        <div id="recentSearchesSection" class="hidden">
+          <div class="section-head">
+            <h3>Recent Searches</h3>
+            <button id="clearRecentBtn" class="text-action-btn" type="button">Clear</button>
+          </div>
+          <div id="recentSearchesWrap" class="chip-wrap"></div>
+        </div>
+
+        <div class="section-head">
+          <h3><span class="section-bar"></span>Recommended For You</h3>
+        </div>
+        <div id="exploreRecRow" class="poster-row"></div>
+
+        <div class="section-head">
+          <h3>🔥 Trending Searches</h3>
+        </div>
+        <div id="trendingSearchGrid" class="trending-search-grid"></div>
+
+        <!-- Ranked Charts (Movie | Series | Anime | Drama) -->
+        <div class="rank-tabs-bar" role="tablist">
+          <span class="rank-ico">📊</span>
+          <button class="rank-tab active" data-rank="Movie" type="button">Movie</button>
+          <button class="rank-tab" data-rank="Series" type="button">Series</button>
+          <button class="rank-tab" data-rank="Anime" type="button">Anime</button>
+          <button class="rank-tab" data-rank="Drama" type="button">Drama</button>
+        </div>
+        <div id="rankingsGrid" class="poster-grid"></div>
+
+        <!-- OTT Monthly Calendar -->
+        <div class="section-head" style="margin-top:20px;">
+          <h3><span class="section-bar"></span>OTT Monthly Releases</h3>
+          <select id="ottMonthSelect" class="mini-select" aria-label="Select Month"></select>
+        </div>
+        <div id="ottPlatformStrip" class="category-strip compact-strip">
+          <button class="cat-chip active" data-ott="Netflix">Netflix</button>
+          <button class="cat-chip" data-ott="PrimeVideo">Prime</button>
+          <button class="cat-chip" data-ott="Disney">Disney+</button>
+          <button class="cat-chip" data-ott="Hoichoi">Hoichoi</button>
+          <button class="cat-chip" data-ott="Zee5">ZEE5</button>
+          <button class="cat-chip" data-ott="AppleTV">Apple TV+</button>
+        </div>
+        <div id="ottGrid" class="poster-grid"></div>
       </div>
-      <div id="ottPlatformStrip" class="category-strip compact-strip">
-        <button class="cat-chip active" data-ott="Netflix">Netflix</button>
-        <button class="cat-chip" data-ott="PrimeVideo">Prime</button>
-        <button class="cat-chip" data-ott="Disney">Disney+</button>
-        <button class="cat-chip" data-ott="Hoichoi">Hoichoi</button>
-        <button class="cat-chip" data-ott="Zee5">ZEE5</button>
-        <button class="cat-chip" data-ott="AppleTV">Apple TV+</button>
-        <button class="cat-chip" data-ott="Hulu">Hulu</button>
-        <button class="cat-chip" data-ott="Viu">Viu</button>
-      </div>
-      <div id="exploreGrid" class="poster-grid"></div>
     </section>
 
-    <!-- LIBRARY / MY LIST VIEW -->
-    <section id="viewLibrary" class="view hidden">
-      <div class="section-head">
-        <h2>My Library</h2>
+    <!-- VAULT VIEW (Matches Android Offline Vault Screen) -->
+    <section id="viewVault" class="view hidden">
+      <div class="vault-header">
+        <div>
+          <h2><span class="section-bar"></span>My Vault</h2>
+          <p class="vault-sub">Saved watchlist &amp; quick downloads</p>
+        </div>
       </div>
-      <div id="continueSection" class="hidden">
-        <h3 class="sub-head">Continue Watching</h3>
-        <div id="continueRow" class="poster-row"></div>
+      <div class="category-strip compact-strip" id="vaultFilterStrip">
+        <button class="cat-chip active" data-vf="all" type="button">All (<span id="vfAllCnt">0</span>)</button>
+        <button class="cat-chip" data-vf="saved" type="button">Saved (<span id="vfSavedCnt">0</span>)</button>
+        <button class="cat-chip" data-vf="history" type="button">Watched (<span id="vfHistCnt">0</span>)</button>
       </div>
-      <h3 class="sub-head">My Watchlist</h3>
-      <div id="watchlistGrid" class="poster-grid"></div>
+      <div id="vaultEmptyCard" class="vault-empty-card hidden">
+        <div class="vault-empty-ico">📦</div>
+        <h3>Your cinema vault is empty</h3>
+        <p>Tap Wishlist on any movie or episode to keep it ready here anytime.</p>
+        <button id="vaultDiscoverBtn" class="white-pill-btn" type="button">Discover Movies &amp; Series</button>
+      </div>
+      <div id="vaultItemsGrid" class="poster-grid"></div>
+
+      <div class="section-head" style="margin-top:22px;">
+        <h3><span class="section-bar"></span>Recommended For You</h3>
+      </div>
+      <div id="vaultRecGrid" class="poster-grid"></div>
     </section>
 
-    <!-- DETAIL & PLAYER OVERLAY VIEW -->
+    <!-- ME / PROFILE VIEW (Matches Android Me Screen) -->
+    <section id="viewMe" class="view hidden">
+      <div class="me-profile-card">
+        <div class="me-top-row">
+          <img src="/icon-192.png" alt="CineNova" class="me-logo" />
+          <div class="me-brand-col">
+            <h2>CineNova</h2>
+            <span>Cinema Streaming &amp; Web App • v2.0</span>
+          </div>
+        </div>
+        <div class="me-stats-row">
+          <div class="me-stat-box">
+            <strong id="meStatList">0</strong>
+            <span>My List</span>
+          </div>
+          <div class="me-stat-box">
+            <strong id="meStatWatched">0</strong>
+            <span>Watched</span>
+          </div>
+          <div class="me-stat-box">
+            <strong id="meStatRecent" style="color:#34D399;">0</strong>
+            <span>Searches</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="me-card">
+        <div class="me-card-head">
+          <span>↺ Watch History</span>
+          <button id="meClearHistoryBtn" class="text-action-btn" type="button">Clear</button>
+        </div>
+        <div id="meHistoryRow" class="me-history-row"></div>
+        <div class="me-menu-row" id="meOpenListRow">
+          <span>🔖 My List</span>
+          <span class="me-row-end"><em id="meListBadge">0</em> ›</span>
+        </div>
+        <div class="me-menu-row" id="meOpenExploreRow">
+          <span>🧭 Explore &amp; Rankings</span>
+          <span class="me-row-end">›</span>
+        </div>
+      </div>
+
+      <a class="me-promo-card" href="https://adriyanmimu-tech.github.io/CineNova-Releases/" target="_blank" rel="noopener">
+        <div class="me-promo-ico">⬇</div>
+        <div class="me-promo-text">
+          <strong>Official Download Page</strong>
+          <span>Android, TV, Windows &amp; macOS Apps</span>
+        </div>
+        <span class="me-join-pill">Open</span>
+      </a>
+
+      <a class="me-promo-card" href="https://t.me/cinenovaofficiall" target="_blank" rel="noopener">
+        <div class="me-promo-ico">✈</div>
+        <div class="me-promo-text">
+          <strong>Telegram Community</strong>
+          <span>New movies &amp; updates · @cinenovaofficiall</span>
+        </div>
+        <span class="me-join-pill">Join</span>
+      </a>
+    </section>
+
+    <!-- SEE ALL OVERLAY -->
+    <section id="viewSeeAll" class="detail-overlay hidden">
+      <div class="seeall-bar">
+        <button id="seeAllBackBtn" class="icon-circle-btn" type="button">←</button>
+        <h2 id="seeAllTitle">All Titles</h2>
+      </div>
+      <div id="seeAllGrid" class="poster-grid" style="padding:12px;"></div>
+    </section>
+
+    <!-- DETAIL & PLAYER OVERLAY VIEW (Matches Android Detail Screen) -->
     <section id="viewDetail" class="detail-overlay hidden">
       <div class="player-shell">
         <button id="detailBackBtn" class="player-back" aria-label="Back">←</button>
         <video id="videoPlayer" playsinline webkit-playsinline controls preload="metadata" crossorigin="anonymous"></video>
+        <iframe id="embedPlayer" class="embed-player hidden" allowfullscreen allow="autoplay; fullscreen; encrypted-media; picture-in-picture" referrerpolicy="origin"></iframe>
         <div id="playerStatus" class="player-status hidden">Loading stream…</div>
       </div>
+      <div id="serverBar" class="server-bar hidden"></div>
 
       <div class="detail-body">
         <div class="detail-title-row">
+          <span class="accent-bar-lg"></span>
           <h1 id="detailTitle"></h1>
-          <button id="trailerBtn" class="trailer-pill hidden">▶ Trailer</button>
+          <button id="detailInfoToggle" class="info-link-btn" type="button">Info ›</button>
+          <button id="trailerBtn" class="trailer-pill hidden" type="button">▶ Trailer</button>
         </div>
         <div id="detailMeta" class="detail-meta"></div>
+        <p id="detailSynopsis" class="detail-synopsis hidden"></p>
 
         <div class="action-row">
-          <button id="detailWatchlistBtn" class="action-pill">☆ Wishlist</button>
-          <button id="detailPipBtn" class="action-pill">⧉ PiP</button>
-          <a id="detailDownloadBtn" class="action-pill" download>⬇ Save</a>
-          <a id="detailVlcBtn" class="action-pill hidden">▶ VLC</a>
+          <button id="detailWatchlistBtn" class="action-pill" type="button">☆ Wishlist</button>
+          <button id="detailShareBtn" class="action-pill" type="button">↗ Share</button>
+          <a id="detailDownloadBtn" class="action-pill" download>⬇ Download</a>
+          <button id="detailServerBtn" class="action-pill" type="button">↻ Server</button>
         </div>
 
         <div class="resources-box">
           <div class="resources-head">
-            <span class="accent-bar"></span>
-            <h3>Resources</h3>
+            <div class="resources-head-left">
+              <span class="accent-bar"></span>
+              <h3>Resources</h3>
+              <span id="detailUploader" class="uploader-tag"></span>
+            </div>
+            <button id="toggleAllEpBtn" class="all-ep-link hidden" type="button">All ›</button>
           </div>
           <div class="controls-grid">
             <select id="dubSelect" class="res-select" aria-label="Audio language"></select>
@@ -132,40 +260,50 @@
               + Upload .srt / .vtt Subtitle
               <input id="localSrtInput" type="file" accept=".srt,.vtt,text/plain" hidden />
             </label>
+            <button id="detailPipBtn" class="srt-upload-btn" type="button">⧉ PiP</button>
+            <a id="detailVlcBtn" class="srt-upload-btn hidden">▶ VLC</a>
           </div>
           <div id="episodeStrip" class="episode-strip hidden"></div>
+          <div id="allEpisodesList" class="all-ep-list hidden"></div>
         </div>
-
-        <p id="detailSynopsis" class="detail-synopsis"></p>
 
         <div id="stillsSection" class="hidden">
           <h3 class="sub-head">Scenes &amp; Stills</h3>
           <div id="stillsRow" class="stills-row"></div>
         </div>
 
-        <div id="relatedSection" class="hidden">
-          <h3 class="sub-head">More Like This</h3>
-          <div id="relatedRow" class="poster-row"></div>
+        <!-- Bottom Detail Tabs: More Like This | Comments -->
+        <div class="detail-bottom-tabs">
+          <button id="tabMoreLike" class="detail-btab active" type="button">More Like This</button>
+          <button id="tabComments" class="detail-btab" type="button">Comments (<span id="commentsCount">0</span>)</button>
         </div>
+        <div id="relatedGrid" class="poster-grid"></div>
+        <div id="commentsList" class="comments-list hidden"></div>
       </div>
     </section>
   </main>
 
-  <!-- Floating Bottom Nav Bar -->
+  <!-- Floating 4-Tab Bottom Navigation (Matches Android Home | Explore | Vault | Me) -->
   <nav id="bottomNav" class="bottom-nav" aria-label="Main navigation">
-    <button class="nav-item active" data-tab="home">
-      <span class="nav-ico">⌂</span>
+    <button class="nav-item active" data-tab="home" type="button">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3l9 8h-3v9h-5v-6H11v6H6v-9H3l9-8z"/></svg>
       <span>Home</span>
     </button>
-    <button class="nav-item" data-tab="explore">
-      <span class="nav-ico">◎</span>
+    <button class="nav-item" data-tab="explore" type="button">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" fill="currentColor"/></svg>
       <span>Explore</span>
     </button>
-    <button class="nav-item" data-tab="library">
-      <span class="nav-ico">★</span>
-      <span>My List</span>
+    <button class="nav-item" data-tab="vault" type="button">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v8m0 0l-3-3m3 3l3-3"/></svg>
+      <span>Vault</span>
+    </button>
+    <button class="nav-item" data-tab="me" type="button">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+      <span>Me</span>
     </button>
   </nav>
+
+  <div id="toast" class="toast hidden"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js" defer></script>
   <script src="/app.js" defer></script>
