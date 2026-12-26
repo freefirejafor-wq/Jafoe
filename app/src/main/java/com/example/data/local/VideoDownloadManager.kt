@@ -78,9 +78,9 @@ class VideoDownloadManager(
     // Persist Phone (Gallery) vs In-App (Private Vault) choice across pause/resume & process death
     private val persistedGalleryFlags = appContext.getSharedPreferences("cinenova_dl_gallery_flags", Context.MODE_PRIVATE)
     private val concurrencySemaphore = Semaphore(permits = MAX_CONCURRENT_DOWNLOADS)
-    // Serialize MovieBox/Hakuna CDN downloads to 1 active file at a time (2 parallel chunks max) so
-    // Tengine/EdgeNext CDN never returns HTTP 429 Too Many Requests when queuing multiple episodes.
-    private val hakunaDownloadSemaphore = Semaphore(permits = 1)
+    // Allow up to 3 simultaneous MovieBox/Hakuna CDN episode downloads (2 chunks each) so batch downloads
+    // never get blocked 1-by-1 behind a single large episode!
+    private val hakunaDownloadSemaphore = Semaphore(permits = 3)
     private val activeEpisodeKeys = ConcurrentHashMap<String, String>()
 
     private fun registerCall(downloadId: String, call: Call) {
@@ -1181,6 +1181,7 @@ class VideoDownloadManager(
                 repository.upsertDownload(record)
                 concurrencySemaphore.withPermit {
                     if (!isActive || pausedIds.contains(record.id)) return@withPermit
+                    try {
                     val preferredHeight = Regex("(\\d{3,4})").find(record.quality)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1080
                     val mergedHeaders = buildMap {
                         if (record.refererHeader.isNotBlank()) put("Referer", record.refererHeader)
@@ -1356,6 +1357,7 @@ class VideoDownloadManager(
                         errorMessage = msg.take(140)
                     )
                     postDownloadFinishedNotification(record.id, record.title, succeeded = false, detail = msg.take(80))
+                    }
                 }
             } finally {
                 val myJob = coroutineContext[kotlinx.coroutines.Job]
@@ -1880,7 +1882,7 @@ class VideoDownloadManager(
     private companion object {
         const val TAG = "VideoDownloadMgr"
         const val DOWNLOAD_CHANNEL_ID = "cinenova_downloads"
-        const val MAX_CONCURRENT_DOWNLOADS = 2
+        const val MAX_CONCURRENT_DOWNLOADS = 3
         const val MIN_FREE_BYTES = 50L * 1024L * 1024L
         const val HLS_PARALLEL_SEGMENTS = 4
         const val PARALLEL_MIN_BYTES = 8L * 1024L * 1024L

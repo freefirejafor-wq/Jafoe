@@ -1023,7 +1023,7 @@ private fun DownloadGroupEpisodeRow(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (item.status == DownloadStatus.QUEUED) "Connecting…" else "Downloading ${item.progressPercent}%",
+                        text = if (item.status == DownloadStatus.QUEUED) "Queued • waiting…" else "Downloading ${item.progressPercent}%",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -1314,7 +1314,7 @@ private fun DownloadItemCard(
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
-                            text = if (item.status == DownloadStatus.QUEUED) "Connecting…" else "Downloading ${item.progressPercent}%",
+                            text = if (item.status == DownloadStatus.QUEUED) "Queued • waiting…" else "Downloading ${item.progressPercent}%",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )

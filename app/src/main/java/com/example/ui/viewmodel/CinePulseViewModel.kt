@@ -337,9 +337,7 @@ class CinePulseViewModel(
             )
             loadHome(forceRefresh = true, prefsOverride = updated)
             refreshExploreMetadataIfLoaded(updated)
-            if (_exploreState.value.filteredItems.isNotEmpty() || _exploreState.value.selectedCategoryChip != null) {
-                loadFilteredCatalog(reset = true, prefsOverride = updated)
-            }
+            loadFilteredCatalog(reset = true, prefsOverride = updated)
             val curTab = _homeState.value.selectedTab
             if (curTab in setOf("Movies", "Series", "Anime", "Dramas", "Bangla", "4K", "Natok", "Music", "18+")) {
                 selectHomeTab(curTab, prefsOverride = updated)
@@ -355,9 +353,7 @@ class CinePulseViewModel(
             emitToast("Content language: ${language.label}")
             loadHome(forceRefresh = true, prefsOverride = updated)
             refreshExploreMetadataIfLoaded(updated)
-            if (_exploreState.value.filteredItems.isNotEmpty() || _exploreState.value.selectedCategoryChip != null) {
-                loadFilteredCatalog(reset = true, prefsOverride = updated)
-            }
+            loadFilteredCatalog(reset = true, prefsOverride = updated)
             val curTab = _homeState.value.selectedTab
             if (curTab in setOf("Movies", "Series", "Anime", "Dramas", "Bangla", "4K", "Natok", "Music", "18+")) {
                 selectHomeTab(curTab, prefsOverride = updated)
@@ -2299,7 +2295,7 @@ class CinePulseViewModel(
                     val orderedEmbedded = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(detail.captions)
                     val isAnimeTitle = detail.item.mediaType == MediaCategoryType.ANIME ||
                         detail.item.genres.any { it.equals("anime", ignoreCase = true) }
-                    val initialAutoCap = if (!userDisabledCaptionForSession && !isTvDevice) {
+                    val initialAutoCap = if (!userDisabledCaptionForSession) {
                         orderedEmbedded.firstOrNull { BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(it) }
                             ?: if (isAnimeTitle) orderedEmbedded.firstOrNull { BanglaSubtitleEngine.isEnglishTrack(it) } else null
                     } else {
@@ -2315,7 +2311,7 @@ class CinePulseViewModel(
                             streamError = null
                         )
                     }
-                    if (!userDisabledCaptionForSession && !isTvDevice) {
+                    if (!userDisabledCaptionForSession) {
                         startBanglaCaptionResolution(
                             item = detail.item,
                             season = effectiveSeason,
@@ -2597,7 +2593,7 @@ class CinePulseViewModel(
                 val orderedCaptions = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(captions)
                 val isAnimeTitle = item.mediaType == MediaCategoryType.ANIME ||
                     item.genres.any { it.equals("anime", ignoreCase = true) }
-                val initialAutoCap = if (!userDisabledCaptionForSession && !isTvDevice) {
+                val initialAutoCap = if (!userDisabledCaptionForSession) {
                     orderedCaptions.firstOrNull { BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(it) }
                         ?: if (isAnimeTitle) orderedCaptions.firstOrNull { BanglaSubtitleEngine.isEnglishTrack(it) } else null
                 } else {
@@ -2627,7 +2623,7 @@ class CinePulseViewModel(
                     schedulePrewarmNextEpisode(item, season, episode)
                 }
 
-                if (rankedStreams.isNotEmpty() && !userDisabledCaptionForSession && !isTvDevice) {
+                if (rankedStreams.isNotEmpty() && !userDisabledCaptionForSession) {
                     startBanglaCaptionResolution(
                         item = item,
                         season = season,
@@ -2945,7 +2941,7 @@ class CinePulseViewModel(
                 val verifiedBangla = result.banglaTrack
                     ?: result.captions.firstOrNull { BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(it) }
                 val autoPick = when {
-                    userDisabledCaptionForSession || isTvDevice -> null
+                    userDisabledCaptionForSession -> null
                     verifiedBangla != null && (cur.selectedCaption == null || cur.selectedCaption.url == verifiedBangla.url || !BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(cur.selectedCaption)) -> verifiedBangla
                     else -> cur.selectedCaption
                 }

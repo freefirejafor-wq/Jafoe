@@ -875,40 +875,6 @@ fun CinePulseVideoPlayer(
             BackgroundPlaybackService.stop(context)
         }
     }
-
-    // Wire PipPlaybackBridge for Chromium WebView fallback mode so mini-popup, PiP, and Pause-on-Download work seamlessly
-    DisposableEffect(isWebViewMode, webViewRef) {
-        if (!isWebViewMode || webViewRef == null) {
-            return@DisposableEffect onDispose { }
-        }
-        val cw = webViewRef
-        PipPlaybackBridge.onTogglePlayPause = {
-            cw?.evaluateJavascript("if(window.cwTogglePlay){window.cwTogglePlay();}", null)
-        }
-        PipPlaybackBridge.onSeekBy = { deltaMs ->
-            val targetSec = ((currentPositionMs + deltaMs).coerceAtLeast(0L)) / 1000.0
-            cw?.evaluateJavascript("if(window.cwSeekTo){window.cwSeekTo($targetSec);}", null)
-        }
-        PipPlaybackBridge.onSeekTo = { targetMs ->
-            val sec = targetMs.coerceAtLeast(0L) / 1000.0
-            cw?.evaluateJavascript("if(window.cwSeekTo){window.cwSeekTo($sec);}", null)
-        }
-        PipPlaybackBridge.onStopBackgroundPlayback = {
-            cw?.evaluateJavascript("var v=document.querySelector('video');if(v&&!v.paused){v.pause();}", null)
-        }
-        PipPlaybackBridge.onPauseForDownload = {
-            cw?.evaluateJavascript("var v=document.querySelector('video');if(v&&!v.paused){v.pause();}", null)
-        }
-        PipPlaybackBridge.onPlaybackStateChanged?.invoke(isPlaying)
-        onDispose {
-            PipPlaybackBridge.onTogglePlayPause = null
-            PipPlaybackBridge.onSeekBy = null
-            PipPlaybackBridge.onSeekTo = null
-            PipPlaybackBridge.onStopBackgroundPlayback = null
-            PipPlaybackBridge.onPauseForDownload = null
-            PipPlaybackBridge.onPlaybackStateChanged?.invoke(false)
-        }
-    }
     var audioBoostLevel by remember {
         val savedName = playerPrefs.getString("audio_boost_level", AudioBoostLevel.OFF.name)
         mutableStateOf(
