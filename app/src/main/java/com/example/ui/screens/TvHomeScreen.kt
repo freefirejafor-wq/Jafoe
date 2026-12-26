@@ -87,6 +87,8 @@ import com.example.data.model.canonicalDedupeKey
 import com.example.data.model.currentDeviceDateIso
 import com.example.data.model.deduplicateByCanonicalTitle
 import com.example.data.model.extractReleaseYear
+import com.example.data.model.hasExplicitReleaseDate
+import com.example.data.model.isReleasedWithinDays
 import com.example.data.model.isUnreleasedOrUpcoming
 import com.example.data.model.releaseDateSortKey
 import com.example.data.remote.RemoteAppConfig
@@ -272,18 +274,23 @@ private fun computeTvHomeDerived(
             .filter { it.isCleanTvRelease() }
         val cleanUpdates = updates24h.filter { it.isCleanTvRelease() }
         val cleanPool = heroPool.filter { it.isCleanTvRelease() }
-        val primaryNew = (cleanUpdates.filter { it.extractReleaseYear() >= 2026 } +
-            curatedNew.filter { it.extractReleaseYear() >= 2026 } +
-            cleanPool.filter { it.extractReleaseYear() >= 2026 }.sortedByDescending { it.releaseDateSortKey() })
-            .deduplicateByCanonicalTitle()
-        (if (primaryNew.size >= 10) {
-            primaryNew
+        val allClean = (cleanUpdates + curatedNew + cleanPool).deduplicateByCanonicalTitle()
+
+        val within7Days = allClean
+            .filter { it.isReleasedWithinDays(7, todayIso) }
+            .sortedByDescending { it.releaseDateSortKey() }
+        val freshUndated24h = cleanUpdates
+            .filter { !it.hasExplicitReleaseDate() && it.extractReleaseYear() >= (todayIso.take(4).toIntOrNull() ?: 2026) }
+
+        val weekOnly = (within7Days + freshUndated24h).deduplicateByCanonicalTitle()
+        if (weekOnly.size >= 4) {
+            weekOnly.take(16)
         } else {
-            (primaryNew + (cleanUpdates + curatedNew + cleanPool)
-                .filter { it.extractReleaseYear() == 2025 }
-                .sortedByDescending { it.releaseDateSortKey() })
-                .deduplicateByCanonicalTitle()
-        }).take(16)
+            val within14Days = allClean
+                .filter { it.isReleasedWithinDays(14, todayIso) }
+                .sortedByDescending { it.releaseDateSortKey() }
+            (weekOnly + within14Days).deduplicateByCanonicalTitle().take(16)
+        }
     }
 
     val combinedSearchPool = updates24h + heroPool + allFeedItems

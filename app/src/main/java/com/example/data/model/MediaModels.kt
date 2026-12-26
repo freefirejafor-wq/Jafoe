@@ -140,7 +140,7 @@ private fun monthNameToNumber(name: String): Int = when (name.take(3).lowercase(
     else -> 0
 }
 
-private fun parseReleaseDateToIso(raw: String): String? {
+internal fun parseReleaseDateToIso(raw: String): String? {
     val cleaned = raw.trim()
     if (cleaned.isBlank()) return null
     isoDateRegex.find(cleaned)?.let { m ->
@@ -198,6 +198,29 @@ fun MediaItem.isUnreleasedOrUpcoming(
     }
     return false
 }
+
+/**
+ * Returns true if this item's parsed release date falls within the last [days] days (inclusive of today).
+ * Used by "Latest Releases" shelves so old movies from months/years ago never linger in the 1-week row.
+ */
+fun MediaItem.isReleasedWithinDays(
+    days: Int = 7,
+    todayIso: String = currentDeviceDateIso()
+): Boolean {
+    val iso = parseReleaseDateToIso(releaseDate) ?: return false
+    if (iso > todayIso) return false
+    return runCatching {
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
+            isLenient = false
+        }
+        val todayMs = fmt.parse(todayIso)?.time ?: return@runCatching false
+        val relMs = fmt.parse(iso)?.time ?: return@runCatching false
+        val diffDays = (todayMs - relMs) / 86_400_000L
+        diffDays in 0L..days.toLong()
+    }.getOrDefault(false)
+}
+
+fun MediaItem.hasExplicitReleaseDate(): Boolean = parseReleaseDateToIso(releaseDate) != null
 
 /**
  * Full sortable release-date key ("YYYY-MM-DD") so genuinely newest OTT & movie releases

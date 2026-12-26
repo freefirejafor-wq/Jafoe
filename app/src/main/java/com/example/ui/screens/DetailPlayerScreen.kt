@@ -300,12 +300,11 @@ fun DetailPlayerScreen(
     }
 
     val handleBackAction: () -> Unit = {
-        if (isFullscreen) {
-            isFullscreen = false
-        } else if (!isTvDevice && state.selectedStream != null) {
-            onMinimize()
-        } else {
-            onBack()
+        when {
+            isTvDevice -> onBack()
+            isFullscreen -> isFullscreen = false
+            state.selectedStream != null -> onMinimize()
+            else -> onBack()
         }
     }
 
@@ -330,8 +329,8 @@ fun DetailPlayerScreen(
 
     var isPlayingTrailer by remember(activeItemKey) { mutableStateOf(false) }
 
-    val effectivePlayerFull = isInPipMode || (isFullscreen && !isMinimized)
-    val showInAppMiniPopup = isMinimized && !isInPipMode
+    val effectivePlayerFull = isInPipMode || isTvDevice || (isFullscreen && !isMinimized)
+    val showInAppMiniPopup = isMinimized && !isInPipMode && !isTvDevice
     val detailForMiniHeader: MediaDetail? = (state.detailState as? UiState.Success)?.data
     val miniDisplayTitle = (detailForMiniHeader?.item ?: item).title
     val ambientAccentTop = remember(item.accentColorHex, detailForMiniHeader?.item?.accentColorHex) {
@@ -809,7 +808,7 @@ fun DetailPlayerScreen(
                         isFullscreen = isFullscreen,
                         allowSkipIntro = !state.isMovie && !isSportsStream,
                         onBack = handleBackAction,
-                        onToggleFullscreen = { isFullscreen = !isFullscreen },
+                        onToggleFullscreen = { if (!isTvDevice) isFullscreen = !isFullscreen },
                         onSelectStream = onSelectStream,
                         onSelectCaption = onSelectCaption,
                         onOpenAddSubtitle = { addSubtitleDialogVisible = true },
@@ -1082,6 +1081,17 @@ fun DetailPlayerScreen(
         }
     }
 
+    // Render AddSubtitleDialog ABOVE the fullscreen early-return so users can pick .srt files
+    // directly inside Fullscreen without ever pressing Back or shrinking the player!
+    if (addSubtitleDialogVisible) {
+        AddSubtitleDialog(
+            onAddSubtitleFile = onAddSubtitleFile,
+            onAddSubtitleUrl = onAddSubtitleUrl,
+            onAddSubtitleText = onAddSubtitleText,
+            onDismiss = { addSubtitleDialogVisible = false }
+        )
+    }
+
     if (effectivePlayerFull || isMinimized) return
 
     if (resourceInfoDialogVisible) {
@@ -1180,15 +1190,6 @@ fun DetailPlayerScreen(
             staffState = staffState,
             onOpenRelated = onOpenRelated,
             onDismiss = onCloseStaff
-        )
-    }
-
-    if (addSubtitleDialogVisible) {
-        AddSubtitleDialog(
-            onAddSubtitleFile = onAddSubtitleFile,
-            onAddSubtitleUrl = onAddSubtitleUrl,
-            onAddSubtitleText = onAddSubtitleText,
-            onDismiss = { addSubtitleDialogVisible = false }
         )
     }
 }

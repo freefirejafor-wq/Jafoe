@@ -89,6 +89,8 @@ import com.example.data.model.MediaItem
 import com.example.data.model.SportsMatch
 import com.example.data.model.canonicalDedupeKey
 import com.example.data.model.deduplicateByCanonicalTitle
+import com.example.data.model.hasExplicitReleaseDate
+import com.example.data.model.isReleasedWithinDays
 import com.example.data.model.isUnreleasedOrUpcoming
 import com.example.data.model.releaseDateSortKey
 import com.example.data.remote.RemoteAppConfig
@@ -343,7 +345,7 @@ fun HomeScreen(
         }
     }
 
-    // Row 1: Latest Releases (strictly clean HD/OTT releases — hall/CAM prints separated into Hall Released row)
+    // Row 1: Latest Releases — strictly last 7 days (1 week only; never lingers old months/2025 movies!)
     val newReleases2026 = remember(heroPool, successFeed?.upcomingItems, homeState.curatedShelves, homeState.updates24h) {
         val todayIso = com.example.data.model.currentDeviceDateIso()
         val upcomingKeys = successFeed?.upcomingItems.orEmpty()
@@ -362,31 +364,25 @@ fun HomeScreen(
             .filter { it.isCleanPlayableRelease() }
         val updatesPlayable = homeState.updates24h.filter { it.isCleanPlayableRelease() }
         val poolPlayable = heroPool.filter { it.isCleanPlayableRelease() }
+        val allClean = (updatesPlayable + shelfAll + poolPlayable).deduplicateByCanonicalTitle()
 
-        val fresh24h2026 = updatesPlayable.filter { it.releaseYearRank() >= 2026 }
-        val shelf2026 = shelfAll.filter { it.releaseYearRank() >= 2026 }
-        val feed2026 = poolPlayable
-            .filter { it.releaseYearRank() >= 2026 }
+        // Strictly within last 7 days first (plus fresh 24h feed items that do NOT carry an older explicit date)
+        val within7Days = allClean
+            .filter { it.isReleasedWithinDays(7, todayIso) }
             .sortedByDescending { it.releaseDateSortKey() }
+        val freshUndated24h = updatesPlayable
+            .filter { !it.hasExplicitReleaseDate() && it.releaseYearRank() >= (todayIso.take(4).toIntOrNull() ?: 2026) }
 
-        val combined2026 = (fresh24h2026 + shelf2026 + feed2026)
-            .deduplicateByCanonicalTitle()
-
-        val poolWithBackfill = if (combined2026.size >= 10) {
-            combined2026
+        val weekOnly = (within7Days + freshUndated24h).deduplicateByCanonicalTitle()
+        if (weekOnly.size >= 4) {
+            weekOnly.take(16)
         } else {
-            val backfill2025 = (
-                updatesPlayable.filter { it.releaseYearRank() == 2025 } +
-                    shelfAll.filter { it.releaseYearRank() == 2025 } +
-                    poolPlayable
-                        .filter { it.releaseYearRank() == 2025 }
-                        .sortedByDescending { it.releaseDateSortKey() }
-                ).deduplicateByCanonicalTitle()
-            (combined2026 + backfill2025).deduplicateByCanonicalTitle()
+            // Safety net when upstream omits day-level dates: cap strictly at 14 days max, never old 2025 movies
+            val within14Days = allClean
+                .filter { it.isReleasedWithinDays(14, todayIso) }
+                .sortedByDescending { it.releaseDateSortKey() }
+            (weekOnly + within14Days).deduplicateByCanonicalTitle().take(16)
         }
-
-        val (hd2026, hd2025) = poolWithBackfill.partition { it.releaseYearRank() >= 2026 }
-        (hd2026 + hd2025).deduplicateByCanonicalTitle().take(16)
     }
 
     // Row 3: K-Movies & Series (Korean blockbusters, K-Dramas & Asian series)
@@ -1322,7 +1318,7 @@ fun HomeScreen(
                                 item(key = "home_latest_releases_shelf", contentType = "poster_shelf") {
                                     SectionHeaderRow(
                                         title = "Latest Releases",
-                                        subtitle = "Fresh 2026 HD & OTT releases",
+                                        subtitle = "Released in the last 7 days",
                                         actionLabel = seeAllText,
                                         onActionClick = {
                                             onOpenSection("Latest Releases", "genre:new2026", newReleases2026)

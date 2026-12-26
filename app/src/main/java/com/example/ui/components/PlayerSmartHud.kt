@@ -994,7 +994,7 @@ internal fun SmartPlayerSettingsDrawer(
                         ) {
                             item {
                                 SmartSettingPill(
-                                    text = "+ Add",
+                                    text = "+ Add .srt",
                                     selected = false,
                                     onClick = {
                                         onDismiss()

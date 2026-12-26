@@ -1980,30 +1980,32 @@ internal fun CinedorPlayerControlsOverlay(
                                     )
                                 }
 
-                                IconButton(
-                                    onClick = {
-                                        interactionTick++
-                                        pinnedBrightnessSlider = false
-                                        onToggleFullscreen()
-                                    },
-                                    modifier = Modifier
-                                        .tvFocusHighlight(CircleShape)
-                                        .testTag("player_fullscreen_button")
-                                ) {
-                                    Box(
+                                if (!isTvDevice) {
+                                    IconButton(
+                                        onClick = {
+                                            interactionTick++
+                                            pinnedBrightnessSlider = false
+                                            onToggleFullscreen()
+                                        },
                                         modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.42f))
-                                            .border(0.65.dp, Color.White.copy(alpha = 0.14f), CircleShape),
-                                        contentAlignment = Alignment.Center
+                                            .tvFocusHighlight(CircleShape)
+                                            .testTag("player_fullscreen_button")
                                     ) {
-                                        Icon(
-                                            imageVector = CinedorIcons.FullscreenExit,
-                                            contentDescription = "Exit fullscreen",
-                                            tint = PureWhite,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.42f))
+                                                .border(0.65.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = CinedorIcons.FullscreenExit,
+                                                contentDescription = "Exit fullscreen",
+                                                tint = PureWhite,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
