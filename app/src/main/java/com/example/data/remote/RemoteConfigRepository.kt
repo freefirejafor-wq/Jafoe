@@ -766,18 +766,23 @@ class RemoteConfigRepository {
                     )
             }
 
+        // Prevent update loops: only allow Firebase RC to bump latestVersionCode above GitHub's live APK version
+        // when Firebase RC also provides a direct .apk URL for that version!
+        val canBumpFromFirebase = remoteLatestCode > base.latestVersionCode &&
+            remoteUpdateUrl != null &&
+            remoteUpdateUrl.lowercase().substringBefore("?").endsWith(".apk")
+        val finalVersionCode = if (canBumpFromFirebase) remoteLatestCode else base.latestVersionCode
+        val finalVersionName = if (canBumpFromFirebase) remoteLatestName else base.latestVersionName
+        val finalUpdateUrl = if (canBumpFromFirebase) remoteUpdateUrl else (base.updateUrl.ifBlank { remoteUpdateUrl.orEmpty() })
+
         return base.copy(
             appName = remoteString("app_name") ?: base.appName,
-            latestVersionCode = maxOf(base.latestVersionCode, remoteLatestCode),
-            latestVersionName = if (remoteLatestCode > base.latestVersionCode) {
-                remoteLatestName
-            } else {
-                base.latestVersionName
-            },
+            latestVersionCode = finalVersionCode,
+            latestVersionName = finalVersionName,
             forceUpdate = remoteBool("force_update") ?: base.forceUpdate,
             updateTitle = remoteString("update_title") ?: base.updateTitle,
             updateMessage = remoteString("update_message") ?: base.updateMessage,
-            updateUrl = remoteUpdateUrl ?: base.updateUrl,
+            updateUrl = finalUpdateUrl,
             maintenanceMode = remoteBool("maintenance_mode") ?: base.maintenanceMode,
             maintenanceTitle = remoteString("maintenance_title") ?: base.maintenanceTitle,
             maintenanceMessage = remoteString("maintenance_message") ?: base.maintenanceMessage,

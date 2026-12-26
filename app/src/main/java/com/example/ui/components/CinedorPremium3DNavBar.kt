@@ -115,15 +115,15 @@ fun CinedorPremium3DNavBar(
             .fillMaxWidth()
             .background(DockBottomAmbientScrim)
             .navigationBarsPadding()
-            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 10.dp),
+            .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
+                .height(50.dp)
                 .shadow(
-                    elevation = 20.dp,
+                    elevation = 16.dp,
                     shape = FloatingDockShape,
                     ambientColor = Color.Black,
                     spotColor = Color.Black
@@ -131,11 +131,11 @@ fun CinedorPremium3DNavBar(
                 .clip(FloatingDockShape)
                 .background(DockGlassFillBrush)
                 .border(
-                    width = 0.85.dp,
+                    width = 0.8.dp,
                     brush = DockSpecularRimBrush,
                     shape = FloatingDockShape
                 )
-                .padding(horizontal = 6.dp, vertical = 5.dp),
+                .padding(horizontal = 5.dp, vertical = 3.5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
@@ -211,14 +211,14 @@ private fun ModernFloatingNavItem(
         label = "nav_label_${destination.name}"
     )
     val beamWidth by animateDpAsState(
-        targetValue = if (selected) 18.dp else 0.dp,
+        targetValue = if (selected) 14.dp else 0.dp,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
         label = "nav_beam_${destination.name}"
     )
 
     Box(
         modifier = modifier
-            .height(54.dp)
+            .height(43.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -271,25 +271,25 @@ private fun ModernFloatingNavItem(
                     imageVector = if (selected) selectedIcon else unselectedIcon,
                     contentDescription = label,
                     tint = iconColor,
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(18.dp)
                 )
                 if (badgeCount > 0) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .offset(x = 9.dp, y = (-4).dp)
+                            .offset(x = 8.dp, y = (-3).dp)
                             .clip(CircleShape)
                             .background(PureWhite)
                             .border(1.dp, ObsidianBackground, CircleShape)
-                            .padding(horizontal = 4.dp, vertical = 0.5.dp),
+                            .padding(horizontal = 3.5.dp, vertical = 0.5.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = if (badgeCount > 9) "9+" else badgeCount.toString(),
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 8.sp,
+                                fontSize = 7.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                lineHeight = 9.sp
+                                lineHeight = 8.5.sp
                             ),
                             color = ObsidianBackground
                         )
@@ -297,14 +297,15 @@ private fun ModernFloatingNavItem(
                 }
             }
 
-            Spacer(modifier = Modifier.height(3.dp))
+            Spacer(modifier = Modifier.height(1.5.dp))
 
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = 10.sp,
-                    letterSpacing = 0.15.sp
+                    fontSize = 9.2.sp,
+                    lineHeight = 10.5.sp,
+                    letterSpacing = 0.1.sp
                 ),
                 color = labelColor,
                 maxLines = 1,

@@ -2188,7 +2188,7 @@ class MovieBoxDirectClient {
             } else {
                 null
             }
-            if (mobileDetail != null) {
+            val mobileParsed = if (mobileDetail != null) {
                 val (detailBody, seasonBody) = mobileDetail
                 if (detailBody != null) {
                     val parsed = CinePulseJsonParser.parseMediaDetail(detailBody, item)
@@ -2208,19 +2208,54 @@ class MovieBoxDirectClient {
                 }
             } else {
                 null
-            } ?: runCatching {
-                // Legacy H5 fallback while old hosts remain available
-                val (body, _) = mbRequest(
-                    path = "/wefeed-h5api-bff/detail",
-                    queryParams = mapOf(
-                        "detailPath" to cleanPath,
-                        "subjectId" to item.id
-                    ),
-                    lang = lang,
-                    referer = buildDetailReferer(item.id, cleanPath)
-                )
-                CinePulseJsonParser.parseMediaDetail(body, item)
-            }.getOrNull()
+            }
+            val needsH5Fallback = mobileParsed == null ||
+                (mobileParsed.seasons.isEmpty() && (
+                    item.mediaType != MediaCategoryType.MOVIE ||
+                        mobileParsed.item.mediaType != MediaCategoryType.MOVIE ||
+                        item.genres.any { it.equals("anime", true) || it.equals("series", true) || it.equals("drama", true) } ||
+                        mobileParsed.item.genres.any { it.equals("anime", true) || it.equals("series", true) || it.equals("drama", true) }
+                    ))
+            if (!needsH5Fallback) {
+                mobileParsed
+            } else {
+                val h5Parsed = withTimeoutOrNull(4_000L) {
+                    runCatching {
+                        val effectivePath = if (cleanPath.equals("movie", ignoreCase = true)) {
+                            withTimeoutOrNull(1_500L) { resolvedDetailPathDeferred?.await() }
+                                ?.takeIf { it.isNotBlank() } ?: cleanPath
+                        } else {
+                            cleanPath
+                        }
+                        val (body, _) = mbRequest(
+                            path = "/wefeed-h5api-bff/detail",
+                            queryParams = mapOf(
+                                "detailPath" to effectivePath,
+                                "subjectId" to item.id
+                            ),
+                            lang = lang,
+                            referer = buildDetailReferer(item.id, effectivePath)
+                        )
+                        CinePulseJsonParser.parseMediaDetail(body, item)
+                    }.getOrNull()
+                }
+                when {
+                    mobileParsed == null -> h5Parsed
+                    h5Parsed == null -> mobileParsed
+                    else -> mobileParsed.copy(
+                        item = if (mobileParsed.item.detailPath.isBlank() && h5Parsed.item.detailPath.isNotBlank()) {
+                            mobileParsed.item.copy(detailPath = h5Parsed.item.detailPath)
+                        } else {
+                            mobileParsed.item
+                        },
+                        seasons = h5Parsed.seasons.ifEmpty { mobileParsed.seasons },
+                        seasonCount = maxOf(mobileParsed.seasonCount, h5Parsed.seasonCount, h5Parsed.seasons.size),
+                        dubs = if (h5Parsed.dubs.size > mobileParsed.dubs.size) h5Parsed.dubs else mobileParsed.dubs,
+                        trailerUrl = mobileParsed.trailerUrl.ifBlank { h5Parsed.trailerUrl },
+                        stills = mobileParsed.stills.ifEmpty { h5Parsed.stills }
+                    )
+                }
+            }
         }
         val relatedDeferred = async {
             if (item.id.isNotBlank()) runCatching { getRelated(item.id, safeMode) }.getOrDefault(emptyList())
@@ -2291,9 +2326,15 @@ class MovieBoxDirectClient {
             if (fastRel.isEmpty()) relatedDeferred.cancel()
             fastRel
         }
-        val resolvedPath = resolvedDetailPathDeferred?.let {
-            withTimeoutOrNull(1_400L) { it.await() }.orEmpty()
+        val resolvedPath = resolvedDetailPathDeferred?.let { deferred ->
+            val v = withTimeoutOrNull(1_000L) { deferred.await() }.orEmpty()
+            if (deferred.isActive) deferred.cancel()
+            v
         }.orEmpty().ifBlank { detailPathCache[item.id].orEmpty() }
+        // Guarantee supervisorScope returns immediately without hanging on slow background jobs
+        if (dubsDeferred.isActive) dubsDeferred.cancel()
+        if (commentsDeferred.isActive) commentsDeferred.cancel()
+        if (relatedDeferred.isActive) relatedDeferred.cancel()
         val finalItem = if (resolvedPath.isNotBlank() &&
             (withSeasons.item.detailPath.isBlank() || withSeasons.item.detailPath.equals("movie", ignoreCase = true))
         ) {

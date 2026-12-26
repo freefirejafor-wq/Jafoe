@@ -664,7 +664,9 @@ fun RemoteUpdateDialog(
                     }
                 Spacer(modifier = Modifier.height(16.dp))
 
-                val readyApk = downloadedFile?.takeIf { it.exists() && it.length() > 500_000L }
+                val readyApk = downloadedFile?.takeIf {
+                    it.exists() && it.length() > 500_000L && InAppApkUpdater.isApkNewerThanInstalled(context, it)
+                }
                 val primaryEnabled = !isDownloading
                 Box(
                     modifier = Modifier

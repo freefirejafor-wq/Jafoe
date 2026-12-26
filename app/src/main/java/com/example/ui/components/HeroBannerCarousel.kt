@@ -190,7 +190,7 @@ fun HeroBannerCarousel(
         Regex("""(?i)\s*(?:[-:|/•]\s*)?(?:full\s*hd|hdrip|web-?dl|webrip|bluray|camrip|hdtc|hdts|4k|uhd|2160p|1080p|720p|480p|s0?\d{1,2}|season\s*\d{1,2}|ep\s*\d+[-–]\d+|grand\s*final\w*|completed?|uncut|unrated|extended|hindi\s*dub\w*|dual\s*audio)\s*$""")
     }
 
-    val heroFullCardShape = remember { RoundedCornerShape(24.dp) }
+    val heroFullCardShape = remember { RoundedCornerShape(18.dp) }
     val heroFullScrim = remember {
         Brush.verticalGradient(
             colorStops = arrayOf(
@@ -254,7 +254,7 @@ fun HeroBannerCarousel(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(292.dp)
+                    .height(228.dp)
                     .shadow(
                         elevation = 10.dp,
                         shape = heroFullCardShape,
@@ -408,7 +408,7 @@ fun HeroBannerCarousel(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(42.dp)
+                                .height(36.dp)
                                 .clip(CircleShape)
                                 .background(
                                     Brush.verticalGradient(
@@ -430,14 +430,14 @@ fun HeroBannerCarousel(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = "Play $cleanTitle",
                                 tint = OnPureWhite,
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
                                 text = "Watch Now",
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 13.5.sp,
+                                    fontSize = 12.5.sp,
                                     letterSpacing = 0.15.sp
                                 ),
                                 color = OnPureWhite,
@@ -447,8 +447,7 @@ fun HeroBannerCarousel(
 
                         Box(
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(42.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xB818233C))
                                 .border(
@@ -466,7 +465,7 @@ fun HeroBannerCarousel(
                                 imageVector = if (inWatchlist) CinedorIcons.Bookmark else CinedorIcons.BookmarkBorder,
                                 contentDescription = if (inWatchlist) "Saved" else "Add to Wishlist",
                                 tint = PureWhite,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }
@@ -475,7 +474,7 @@ fun HeroBannerCarousel(
         }
 
         if (banners.size > 1) {
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(7.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

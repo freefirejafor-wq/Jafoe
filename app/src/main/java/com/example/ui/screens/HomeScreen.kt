@@ -981,8 +981,8 @@ fun HomeScreen(
                 .fillMaxSize()
                 .statusBarsPadding(),
             contentPadding = PaddingValues(
-                top = 98.dp,
-                bottom = 108.dp
+                top = 80.dp,
+                bottom = 82.dp
             )
         ) {
             when (val feedState = homeState.feedState) {
@@ -2533,25 +2533,25 @@ private fun FloatingHomeTopBar(
             .fillMaxWidth()
             .then(headerBgModifier)
             .statusBarsPadding()
-            .padding(top = 6.dp, bottom = 8.dp)
+            .padding(top = 4.dp, bottom = 5.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Minimal Editorial Brand Mark
             Box(
                 modifier = Modifier
-                    .height(38.dp)
+                    .height(34.dp)
                     .testTag("source_switcher_chip"),
                 contentAlignment = Alignment.Center
             ) {
                 CineNovaBrandMark(
-                    size = 34.dp,
-                    cornerRadius = 10.dp
+                    size = 30.dp,
+                    cornerRadius = 9.dp
                 )
             }
 
@@ -2559,7 +2559,7 @@ private fun FloatingHomeTopBar(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(38.dp)
+                    .height(34.dp)
                     .focusProperties {
                         down = categoryBarFocusRequester
                         if (isTvDevice) {
@@ -2594,12 +2594,12 @@ private fun FloatingHomeTopBar(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 13.dp, end = 5.dp),
+                        .padding(start = 11.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = stringResource(R.string.search_placeholder),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
                         color = TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -2608,7 +2608,7 @@ private fun FloatingHomeTopBar(
                     Spacer(modifier = Modifier.width(6.dp))
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(25.dp)
                             .clip(CircleShape)
                             .background(CinemaRed),
                         contentAlignment = Alignment.Center
@@ -2617,19 +2617,19 @@ private fun FloatingHomeTopBar(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = stringResource(R.string.search_action),
                             tint = PureWhite,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-        // Modern frosted pill category rail with crisp white active capsule
+        // Compact frosted pill category rail so 5+ tabs fit cleanly without cramping the screen
         LazyRow(
             contentPadding = PaddingValues(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             itemsIndexed(
@@ -2658,11 +2658,11 @@ private fun FloatingHomeTopBar(
                         .clip(tabChipShape)
                         .background(color = chipBg, shape = tabChipShape)
                         .border(
-                            width = if (selected) 1.dp else 0.75.dp,
+                            width = if (selected) 0.9.dp else 0.7.dp,
                             color = if (selected) PureWhite else Color.White.copy(alpha = 0.16f),
                             shape = tabChipShape
                         )
-                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                        .padding(horizontal = 9.5.dp, vertical = 4.5.dp)
                         .testTag("home_tab_${tabKey.lowercase().replace(" ", "_")}"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -2679,7 +2679,8 @@ private fun FloatingHomeTopBar(
                         text = label,
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                            fontSize = if (selected) 13.5.sp else 13.sp,
+                            fontSize = if (selected) 11.5.sp else 11.sp,
+                            lineHeight = 14.sp,
                             letterSpacing = 0.sp
                         ),
                         color = chipContent,
@@ -2690,7 +2691,7 @@ private fun FloatingHomeTopBar(
         }
 
         if (showSolidHeader) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

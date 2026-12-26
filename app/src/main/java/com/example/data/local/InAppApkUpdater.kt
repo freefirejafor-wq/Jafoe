@@ -79,6 +79,23 @@ object InAppApkUpdater {
         return target
     }
 
+    fun isApkNewerThanInstalled(context: Context, apkFile: File): Boolean {
+        if (!apkFile.exists() || apkFile.length() < 500_000L) return false
+        val pkg = readApkPackageName(context, apkFile)
+        if (!pkg.isNullOrBlank() && pkg != context.packageName) return false
+        val code = readApkVersionCode(context, apkFile) ?: return false
+        return code > BuildConfig.VERSION_CODE.toLong()
+    }
+
+    fun clearStaleUpdateApks(context: Context) {
+        listOf(File(context.cacheDir, "updates"), File(context.filesDir, "updates")).forEach { dir ->
+            val apk = File(dir, "CineNova-update.apk")
+            if (apk.exists() && !isApkNewerThanInstalled(context, apk)) {
+                runCatching { apk.delete() }
+            }
+        }
+    }
+
     fun getDownloadedApkFile(context: Context): File {
         val cacheFile = File(File(context.cacheDir, "updates"), "CineNova-update.apk")
         if (cacheFile.exists() && cacheFile.length() >= 500_000L) return cacheFile

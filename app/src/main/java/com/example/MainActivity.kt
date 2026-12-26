@@ -450,6 +450,7 @@ class MainActivity : ComponentActivity() {
         // Keep SharedPrefs JSON parsing, Firebase init, FCM topic subscribe, and JobScheduler off the
         // main thread and slightly deferred so cold start enters Home immediately with zero jank.
         lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { com.example.data.local.InAppApkUpdater.clearStaleUpdateApks(applicationContext) }
             runCatching { com.example.data.remote.ServerHealthScorer.init(applicationContext) }
             runCatching { com.example.data.remote.FastLoadCache.init(applicationContext) }
             delay(if (applicationContext.isAndroidTvDevice()) 3_000L else 1_200L)
@@ -1307,7 +1308,7 @@ fun CinedorMainShell(
                     onEnterPip = onEnterPip,
                     isMinimized = isDetailMinimized,
                     isMiniPlaying = isPipMediaPlaying,
-                    miniBottomPadding = if (useNavRail) 14.dp else 90.dp,
+                    miniBottomPadding = if (useNavRail) 14.dp else 70.dp,
                     onMinimize = { isDetailMinimized = true },
                     onExpandFromMini = { isDetailMinimized = false },
                     onCloseMini = {

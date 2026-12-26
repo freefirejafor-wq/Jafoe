@@ -385,7 +385,7 @@ fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     rankNumber: Int? = null,
-    cardWidth: Dp? = 104.dp,
+    cardWidth: Dp? = 96.dp,
     showNewBadge: Boolean = false,
     highlightRating: Boolean = false,
     onFocused: (() -> Unit)? = null
@@ -633,47 +633,41 @@ fun PosterCard(
                 }
             }
 
-            // Unified Dark Glass Editorial Footer (Centered Sora Title + Year + Outlined Language/4K Pill)
+            // Unified Dark Glass Editorial Footer (compact & zero blank dark gap above 1-line titles)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(
-                        horizontal = if (isWideCard) 8.dp else 5.dp,
-                        vertical = if (isWideCard) 7.5.dp else 5.5.dp
+                        horizontal = if (isWideCard) 7.dp else 4.5.dp,
+                        vertical = if (isWideCard) 6.5.dp else 4.5.dp
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(if (isWideCard) 34.dp else 28.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontFamily = SoraFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = if (isWideCard) 13.sp else 11.2.sp,
-                            lineHeight = if (isWideCard) 16.5.sp else 13.8.sp,
-                            letterSpacing = (-0.18).sp,
-                            shadow = if (isLightweight) null else Shadow(
-                                color = Color.Black.copy(alpha = 0.45f),
-                                offset = Offset(0f, 1f),
-                                blurRadius = 4f
-                            )
-                        ),
-                        color = PureWhite,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontFamily = SoraFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (isWideCard) 12.5.sp else 10.6.sp,
+                        lineHeight = if (isWideCard) 15.5.sp else 12.8.sp,
+                        letterSpacing = (-0.18).sp,
+                        shadow = if (isLightweight) null else Shadow(
+                            color = Color.Black.copy(alpha = 0.45f),
+                            offset = Offset(0f, 1f),
+                            blurRadius = 4f
+                        )
+                    ),
+                    color = PureWhite,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 val hasYear = displayYear.isNotBlank()
                 val hasBadge = footerCode.isNotBlank()
                 if (hasYear || hasBadge || item.rating.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(if (isWideCard) 4.dp else 3.dp))
+                    Spacer(modifier = Modifier.height(if (isWideCard) 3.5.dp else 2.5.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
