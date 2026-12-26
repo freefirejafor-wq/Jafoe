@@ -1,20 +1,102 @@
 use crate::models::{
     CaptionTrack, CastMember, CommentItem, EpisodeInfo, HomeFeed, HomeSection, MediaDetail,
-    MediaItem, SeasonInfo, StreamOption, StreamsResult,
+    MediaItem, PlatformMonthlyResult, SeasonInfo, StreamOption, StreamsResult,
 };
+use reqwest::header::{HeaderName, HeaderValue};
 use reqwest::Client;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const HOSTS: &[&str] = &[
-    "https://themoviebox.xyz",
-    "https://movie-box.co",
+const DEFAULT_HOSTS: &[&str] = &[
+    "https://movieboxhd.net",
     "https://moviebox01.com",
+    "https://themoviebox.xyz",
     "https://h5-api.aoneroom.com",
-    "https://moviebox.ph",
+    "https://movie-box.co",
 ];
+
+const STREAM_REFERER: &str = "https://movieboxhd.net/";
+
+static HOT_PATCH_HOSTS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+static HOT_PATCH_HEADERS: OnceLock<Mutex<Vec<(String, Vec<u8>)>>> = OnceLock::new();
+
+fn effective_hosts() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(m) = HOT_PATCH_HOSTS.get() {
+        if let Ok(guard) = m.lock() {
+            for h in guard.iter() {
+                if h.starts_with("https://") && !out.contains(h) {
+                    out.push(h.clone());
+                }
+            }
+        }
+    }
+    for &h in DEFAULT_HOSTS {
+        let hs = h.to_string();
+        if !out.contains(&hs) {
+            out.push(hs);
+        }
+    }
+    out
+}
+
+fn effective_h5_sec_headers() -> Vec<(String, Vec<u8>)> {
+    if let Some(m) = HOT_PATCH_HEADERS.get() {
+        if let Ok(guard) = m.lock() {
+            if !guard.is_empty() {
+                return guard.clone();
+            }
+        }
+    }
+    // Raw ISO-8859-1 bytes (0xA0 = NBSP) required by MovieBox /subject/play for full episodes (prevents 15m preview cap)
+    vec![
+        ("x-fetc-url".to_string(), b"h5sec\xA0".to_vec()),
+        ("x-fetch-thief".to_string(), b"everyday\xA0".to_vec()),
+    ]
+}
+
+fn encode_latin1_header_bytes(val: &str) -> Vec<u8> {
+    val.chars()
+        .map(|c| {
+            let code = c as u32;
+            if code <= 0xFF { code as u8 } else { b' ' }
+        })
+        .collect()
+}
+
+pub fn apply_hot_patch(hosts: Vec<String>, h5_sec: &str, thief: &str) {
+    if !hosts.is_empty() {
+        let m = HOT_PATCH_HOSTS.get_or_init(|| Mutex::new(Vec::new()));
+        if let Ok(mut guard) = m.lock() {
+            *guard = hosts;
+        }
+    }
+    if !h5_sec.is_empty() || !thief.is_empty() {
+        let mut next = effective_h5_sec_headers();
+        if !h5_sec.is_empty() {
+            next.retain(|(k, _)| !k.eq_ignore_ascii_case("x-fetc-url"));
+            next.push(("x-fetc-url".to_string(), encode_latin1_header_bytes(h5_sec)));
+        }
+        if !thief.is_empty() {
+            next.retain(|(k, _)| !k.eq_ignore_ascii_case("x-fetch-thief"));
+            next.push(("x-fetch-thief".to_string(), encode_latin1_header_bytes(thief)));
+        }
+        let m = HOT_PATCH_HEADERS.get_or_init(|| Mutex::new(Vec::new()));
+        if let Ok(mut guard) = m.lock() {
+            *guard = next;
+        }
+    }
+}
+
+fn is_trap_stream_url(url: &str) -> bool {
+    let lower = url.to_lowercase();
+    lower.contains("1000010539604545")
+        || lower.contains("/forbidden")
+        || lower.contains("decoy")
+        || lower.contains("fake_video")
+}
 
 static PROBED_SEASONS_CACHE: OnceLock<Mutex<HashMap<String, Vec<SeasonInfo>>>> = OnceLock::new();
 
@@ -123,6 +205,42 @@ fn parse_subject(v: &Value) -> Option<MediaItem> {
     let year = s(subj, &["year", "releaseYear"])
         .if_empty_or(|| release_date.chars().take(4).collect());
 
+    let update_info = subj.get("updateInfo");
+    let max_ep = update_info
+        .and_then(|u| u.get("maxEp"))
+        .and_then(|x| x.as_i64())
+        .unwrap_or(0);
+    let end_status = update_info
+        .and_then(|u| u.get("endStatus"))
+        .and_then(|x| x.as_i64())
+        .unwrap_or(0);
+    let raw_corner = s(subj, &["corner", "updateText"]);
+    let update_badge = if max_ep > 0 && !media_type.eq_ignore_ascii_case("MOVIE") {
+        if end_status == 1 {
+            format!("Full {max_ep} EP")
+        } else {
+            format!("EP {max_ep}")
+        }
+    } else if raw_corner.to_lowercase().contains("ep")
+        || raw_corner.eq_ignore_ascii_case("full")
+        || raw_corner.eq_ignore_ascii_case("ongoing")
+    {
+        raw_corner
+    } else {
+        String::new()
+    };
+
+    let raw_hue = subj
+        .get("cover")
+        .or_else(|| subj.get("image"))
+        .map(|c| s(c, &["avgHueDark", "avgHueLight"]))
+        .unwrap_or_default();
+    let accent_color_hex = if raw_hue.starts_with('#') && raw_hue.len() == 7 {
+        raw_hue
+    } else {
+        String::new()
+    };
+
     Some(MediaItem {
         id,
         title,
@@ -141,6 +259,8 @@ fn parse_subject(v: &Value) -> Option<MediaItem> {
         view_count_text: String::new(),
         duration_text: s(subj, &["duration"]),
         rank: None,
+        update_badge,
+        accent_color_hex,
     })
 }
 
@@ -155,16 +275,18 @@ impl StrExt for String {
 
 async fn mb_get(client: &Client, path: &str, query: &[(&str, &str)], referer: &str) -> Result<Value, String> {
     let tok = client_token();
+    let sec_headers = effective_h5_sec_headers();
+    let hosts = effective_hosts();
     let mut last_err = String::from("Request failed");
-    for host in HOSTS {
-        let req = client
+    for host in &hosts {
+        let mut req = client
             .get(format!("{host}{path}"))
-            .timeout(std::time::Duration::from_secs(4))
+            .timeout(std::time::Duration::from_secs(5))
             .query(query)
             .header("User-Agent", UA)
             .header("Accept", "application/json")
             .header("Referer", referer)
-            .header("Origin", "https://movie-box.co")
+            .header("Origin", host.as_str())
             .header("X-Client-Info", r#"{"timezone":"Asia/Dhaka"}"#)
             .header("X-Vip-Restrict", "0")
             .header("X-No-High-Risk-Restrict", "1")
@@ -172,6 +294,14 @@ async fn mb_get(client: &Client, path: &str, query: &[(&str, &str)], referer: &s
             .header("X-Client-Token", &tok)
             .header("X-Forwarded-For", "103.106.238.10")
             .header("X-Real-IP", "103.106.238.10");
+        for (hk, hv_bytes) in &sec_headers {
+            if let (Ok(name), Ok(val)) = (
+                HeaderName::from_bytes(hk.as_bytes()),
+                HeaderValue::from_bytes(hv_bytes),
+            ) {
+                req = req.header(name, val);
+            }
+        }
         if let Ok(resp) = req.send().await {
             let status = resp.status();
             if status.is_success() {
@@ -223,7 +353,8 @@ async fn fetch_bearer_token(client: &Client, host: &str) -> String {
 
 async fn mb_post(client: &Client, path: &str, body: Value) -> Result<Value, String> {
     let tok = client_token();
-    for host in HOSTS {
+    let hosts = effective_hosts();
+    for host in &hosts {
         for use_bearer in [false, true] {
             let mut builder = client
                 .post(format!("{host}{path}"))
@@ -231,14 +362,14 @@ async fn mb_post(client: &Client, path: &str, body: Value) -> Result<Value, Stri
                 .json(&body)
                 .header("User-Agent", UA)
                 .header("Accept", "application/json")
-                .header("Referer", "https://movie-box.co/")
-                .header("Origin", "https://movie-box.co")
+                .header("Referer", STREAM_REFERER)
+                .header("Origin", host.as_str())
                 .header("X-Client-Info", r#"{"timezone":"Asia/Dhaka"}"#)
                 .header("X-Vip-Restrict", "0")
                 .header("X-No-High-Risk-Restrict", "1")
                 .header("X-Forwarded-For", "103.106.238.10");
             if use_bearer {
-                let bearer = fetch_bearer_token(client, host).await;
+                let bearer = fetch_bearer_token(client, host.as_str()).await;
                 if bearer.is_empty() {
                     break;
                 }
@@ -471,6 +602,46 @@ pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
         seasons = probe_play_seasons(client, &out_item.id, dp_arg).await;
     }
 
+    let mut trailer_url = String::new();
+    let mut stills: Vec<String> = Vec::new();
+    if let Ok(ref val) = det_res {
+        if let Some(t_url) = val
+            .pointer("/data/subject/trailer/videoAddress/url")
+            .or_else(|| val.pointer("/data/trailer/videoAddress/url"))
+            .and_then(|x| x.as_str())
+        {
+            let clean = t_url.trim();
+            if clean.starts_with("http") && !is_trap_stream_url(clean) {
+                trailer_url = clean.to_string();
+            }
+        }
+        if let Some(arr) = val
+            .pointer("/data/subject/stills")
+            .or_else(|| val.pointer("/data/stills"))
+            .and_then(|x| x.as_array())
+        {
+            for el in arr {
+                let u = el
+                    .as_str()
+                    .map(|t| t.trim().to_string())
+                    .unwrap_or_else(|| s(el, &["url", "src", "image", "thumbnail"]));
+                if u.starts_with("http") && !stills.contains(&u) {
+                    stills.push(u);
+                }
+            }
+        }
+        if let Some(tc) = val
+            .pointer("/data/subject/trailer/cover/url")
+            .and_then(|x| x.as_str())
+        {
+            let clean = tc.trim().to_string();
+            if clean.starts_with("http") && !stills.contains(&clean) {
+                stills.push(clean);
+            }
+        }
+        stills.truncate(12);
+    }
+
     let related = rel_res
         .ok()
         .and_then(|v| v.pointer("/data/items").and_then(|x| x.as_array()).cloned())
@@ -485,6 +656,102 @@ pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
         comments: Vec::new(),
         total_comments_count: 0,
         cast,
+        trailer_url,
+        stills,
+    }
+}
+
+pub async fn get_platform_monthly(
+    client: &Client,
+    platform: &str,
+    month: &str,
+    page: i32,
+) -> PlatformMonthlyResult {
+    let display = match platform.trim().to_lowercase().as_str() {
+        "netflix" => "Netflix",
+        "prime" | "primevideo" | "amazon" => "PrimeVideo",
+        "disney" | "disney+" | "disneyplus" => "Disney",
+        "apple" | "appletv" | "appletv+" => "AppleTV",
+        "viu" => "Viu",
+        "hulu" => "Hulu",
+        "zee5" => "Zee5",
+        "vivamax" => "Vivamax",
+        "hoichoi" => "Hoichoi",
+        "showmax" => "Showmax",
+        other => other,
+    };
+    let page_str = page.max(1).to_string();
+    let qp_month = if month.trim().is_empty() { "202604" } else { month.trim() };
+    let qp = [
+        ("page", page_str.as_str()),
+        ("perPage", "6"),
+        ("platform", display),
+        ("month", qp_month),
+    ];
+    let Ok(val) = mb_get(
+        client,
+        "/wefeed-h5api-bff/platform/play-list-month",
+        &qp,
+        STREAM_REFERER,
+    )
+    .await
+    else {
+        return PlatformMonthlyResult::default();
+    };
+    let available_months: Vec<String> = val
+        .pointer("/data/allMonth")
+        .and_then(|x| x.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(|t| t.trim().to_string()))
+                .filter(|m| m.len() == 6 && m.chars().all(|c| c.is_ascii_digit()))
+                .take(12)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut active_month = val
+        .pointer("/data/month")
+        .and_then(|x| x.as_str())
+        .unwrap_or(qp_month)
+        .to_string();
+    let mut items: Vec<MediaItem> = val
+        .pointer("/data/subjects")
+        .and_then(|x| x.as_array())
+        .map(|arr| arr.iter().filter_map(parse_subject).collect())
+        .unwrap_or_default();
+
+    if items.is_empty() && month.trim().is_empty() {
+        if let Some(first_m) = available_months.first().cloned() {
+            if first_m != active_month {
+                active_month = first_m.clone();
+                let qp2 = [
+                    ("page", page_str.as_str()),
+                    ("perPage", "6"),
+                    ("platform", display),
+                    ("month", first_m.as_str()),
+                ];
+                if let Ok(val2) = mb_get(
+                    client,
+                    "/wefeed-h5api-bff/platform/play-list-month",
+                    &qp2,
+                    STREAM_REFERER,
+                )
+                .await
+                {
+                    items = val2
+                        .pointer("/data/subjects")
+                        .and_then(|x| x.as_array())
+                        .map(|arr| arr.iter().filter_map(parse_subject).collect())
+                        .unwrap_or_default();
+                }
+            }
+        }
+    }
+
+    PlatformMonthlyResult {
+        items,
+        active_month,
+        available_months,
     }
 }
 
@@ -499,24 +766,31 @@ async fn probe_episode_exists(client: &Client, subject_id: &str, dp: &str, se: i
         ("detailPath", dp),
         ("streamSignType", "1"),
     ];
-    let url = format!("{}/wefeed-h5api-bff/subject/play", HOSTS[0]);
-    let Ok(res) = client
+    let host0 = effective_hosts().into_iter().next().unwrap_or_else(|| "https://movieboxhd.net".to_string());
+    let url = format!("{host0}/wefeed-h5api-bff/subject/play");
+    let mut req = client
         .get(&url)
         .query(&qp)
         .header("User-Agent", UA)
         .header("Accept", "application/json")
         .header("Referer", &referer)
-        .header("Origin", "https://movie-box.co")
+        .header("Origin", host0.as_str())
         .header("X-Client-Info", r#"{"timezone":"Asia/Dhaka"}"#)
         .header("X-Vip-Restrict", "0")
         .header("X-No-High-Risk-Restrict", "1")
         .header("X-Request-Lang", "en")
         .header("X-Client-Token", client_token())
         .header("X-Forwarded-For", "103.106.238.10")
-        .header("X-Real-IP", "103.106.238.10")
-        .send()
-        .await
-    else {
+        .header("X-Real-IP", "103.106.238.10");
+    for (hk, hv_bytes) in effective_h5_sec_headers() {
+        if let (Ok(name), Ok(val)) = (
+            HeaderName::from_bytes(hk.as_bytes()),
+            HeaderValue::from_bytes(&hv_bytes),
+        ) {
+            req = req.header(name, val);
+        }
+    }
+    let Ok(res) = req.send().await else {
         return false;
     };
     let Ok(v) = res.json::<Value>().await else {
@@ -620,7 +894,7 @@ async fn probe_play_seasons(client: &Client, subject_id: &str, dp: &str) -> Vec<
 pub async fn get_streams(client: &Client, item: &MediaItem, se: i32, ep: i32) -> StreamsResult {
     let dp = item.detail_path.trim_start_matches('/');
     let dp_arg = if dp.is_empty() { "movie" } else { dp };
-    let referer = format!("https://movie-box.co/movies/{dp_arg}?id={}", item.id);
+    let referer = format!("https://movieboxhd.net/movies/{dp_arg}?id={}", item.id);
     let se_str = se.to_string();
     let ep_str = ep.to_string();
     let qp = [
@@ -646,17 +920,22 @@ pub async fn get_streams(client: &Client, item: &MediaItem, se: i32, ep: i32) ->
             if let Some(arr) = res.pointer(&format!("/data/{key}")).and_then(|x| x.as_array()) {
                 for obj in arr {
                     let url = s(obj, &["url", "streamUrl", "playUrl", "mp4", "hls"]);
-                    if !url.starts_with("http") || !seen_urls.insert(url.clone()) {
+                    if !url.starts_with("http") || is_trap_stream_url(&url) || !seen_urls.insert(url.clone()) {
                         continue;
                     }
                     let q = s(obj, &["resolutions", "resolution", "quality"]).if_empty_or(|| "HD".into());
                     let fmt = if url.contains(".m3u8") { "HLS" } else { "MP4" }.to_string();
                     let mut headers = HashMap::new();
-                    headers.insert("Referer".to_string(), "https://movie-box.co/".to_string());
+                    headers.insert("Referer".to_string(), STREAM_REFERER.to_string());
                     headers.insert("User-Agent".to_string(), UA.to_string());
+                    let is_preview = url.to_lowercase().contains("/preview/");
                     streams.push(StreamOption {
                         id: format!("mb_{}", streams.len()),
-                        label: format!("Server 1 • {q}p"),
+                        label: if is_preview {
+                            format!("Server 1 • {q}p (Preview)")
+                        } else {
+                            format!("Server 1 • {q}p")
+                        },
                         quality: if q.ends_with('p') { q } else { format!("{q}p") },
                         url,
                         format: fmt,
@@ -681,6 +960,12 @@ pub async fn get_streams(client: &Client, item: &MediaItem, se: i32, ep: i32) ->
                 });
             }
         }
+    }
+
+    // Strip 15-minute /preview/ streams whenever full-length streams are available
+    let has_full = streams.iter().any(|st| !st.url.to_lowercase().contains("/preview/"));
+    if has_full {
+        streams.retain(|st| !st.url.to_lowercase().contains("/preview/"));
     }
 
     StreamsResult { streams, captions }

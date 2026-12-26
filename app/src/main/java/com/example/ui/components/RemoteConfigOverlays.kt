@@ -706,6 +706,9 @@ fun RemoteUpdateDialog(
                             InAppApkUpdater.startBackgroundDownload(
                                 context = context,
                                 apkUrl = config.updateUrl,
+                                patchUrl = config.patchUrl,
+                                patchFromVersionCode = config.patchFromVersionCode,
+                                patchTargetSha256 = config.patchTargetSha256,
                                 onCompleted = { result ->
                                     result.onSuccess { file ->
                                         triggerInstall(file)

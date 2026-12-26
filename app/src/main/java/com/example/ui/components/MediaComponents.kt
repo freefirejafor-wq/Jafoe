@@ -373,6 +373,12 @@ internal fun Modifier.tvFocusableCard(
         )
 }
 
+internal fun parseHexColorOrNull(hex: String): Color? {
+    val clean = hex.trim()
+    if (!clean.startsWith("#") || clean.length != 7) return null
+    return runCatching { Color(android.graphics.Color.parseColor(clean)) }.getOrNull()
+}
+
 @Composable
 fun PosterCard(
     item: MediaItem,
@@ -439,12 +445,15 @@ fun PosterCard(
             .testTag("poster_card_${item.id}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Top unobstructed poster artwork area
+            // Top unobstructed poster artwork area (zero-CPU dynamic ambient hue placeholder from MovieBox avgHueDark)
+            val posterPlaceholderColor = remember(item.accentColorHex) {
+                parseHexColorOrNull(item.accentColorHex) ?: Color(0xFF141D33)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(0.68f)
-                    .background(Color(0xFF141D33))
+                    .background(posterPlaceholderColor)
             ) {
                 CinedorPosterImage(
                     primaryUrl = item.posterUrl,
@@ -526,6 +535,34 @@ fun PosterCard(
                                 letterSpacing = 0.5.sp
                             ),
                             color = CinemaGold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                // Compact Episode Update pill bottom-start (e.g. "EP 12", "Full 16 EP")
+                if (item.updateBadge.isNotBlank() &&
+                    com.example.data.remote.RemoteHotPatchRuntime.enableEpisodeBadges
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 5.dp, bottom = 5.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xCC0B1324))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                    ) {
+                        Text(
+                            text = item.updateBadge,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = SoraFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (isWideCard) 8.6.sp else 7.8.sp,
+                                lineHeight = if (isWideCard) 10.5.sp else 9.5.sp
+                            ),
+                            color = PureWhite.copy(alpha = 0.94f),
                             maxLines = 1,
                             softWrap = false
                         )

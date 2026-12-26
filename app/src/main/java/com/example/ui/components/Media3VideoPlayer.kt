@@ -1142,11 +1142,13 @@ fun CinePulseVideoPlayer(
                     }
                 }
             }
-            // Enable bundled FFmpeg audio decoder on BOTH Phone and Android TV so AC-3, E-AC-3,
-            // DTS, TrueHD, and 5.1/7.1 4K/MKV audio tracks always play with crisp sound instead of silence.
+            // Enable bundled FFmpeg audio decoder on BOTH Phone and Android TV (also live-tunable via config.json hotPatch)
             val ffmpegAvailable = isBundledFfmpegAudioAvailable()
+            val remoteFfmpegMode = com.example.data.remote.RemoteHotPatchRuntime.ffmpegAudioMode
             val extensionMode = when {
-                !ffmpegAvailable -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+                !ffmpegAvailable || remoteFfmpegMode == "off" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+                remoteFfmpegMode == "prefer" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                remoteFfmpegMode == "on" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                 preferSoftwareAudioDecoder || is4kStream || isMkvOrLargeDirect ->
                     DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON

@@ -1334,6 +1334,8 @@ class CinePulseViewModel(
                 suggestedMovies = emptyList(),
                 isSuggestLoading = false,
                 selectedPlatform = platformKey,
+                selectedPlatformMonth = null,
+                availablePlatformMonths = emptyList(),
                 selectedCategoryChip = null,
                 customSectionActive = false,
                 resultSourceFilter = ContentSource.ALL,
@@ -1348,6 +1350,17 @@ class CinePulseViewModel(
             val prefs = preferences.value
             _exploreState.update { it.copy(itemsState = UiState.Loading) }
             try {
+                val monthlyMetaDef = async {
+                    runCatching {
+                        apiClient.getPlatformMonthlyCatalog(
+                            platform = platformKey,
+                            month = "",
+                            page = 1,
+                            safeMode = prefs.safeMode,
+                            lang = prefs.language.code
+                        )
+                    }.getOrNull()
+                }
                 val items = apiClient.getPlatformCatalog(
                     platform = platformKey,
                     page = 1,
@@ -1355,8 +1368,13 @@ class CinePulseViewModel(
                     lang = prefs.language.code,
                     source = prefs.source
                 )
+                val months = monthlyMetaDef.await()?.availableMonths.orEmpty().take(12)
                 _exploreState.update {
-                    it.copy(itemsState = UiState.Success(items), canLoadMore = items.size >= 10)
+                    it.copy(
+                        itemsState = UiState.Success(items),
+                        availablePlatformMonths = months,
+                        canLoadMore = items.size >= 10
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1367,6 +1385,53 @@ class CinePulseViewModel(
             } catch (e: Exception) {
                 _exploreState.update {
                     it.copy(itemsState = UiState.Error(e.localizedMessage ?: "Failed to load platform"))
+                }
+            }
+        }
+    }
+
+    fun selectPlatformMonth(month: String?) {
+        val platformKey = _exploreState.value.selectedPlatform ?: return
+        exploreCatalogJob?.cancel()
+        _exploreState.update {
+            it.copy(
+                selectedPlatformMonth = month,
+                page = 1,
+                isLoadingMore = false,
+                itemsState = UiState.Loading
+            )
+        }
+        exploreCatalogJob = viewModelScope.launch {
+            val prefs = preferences.value
+            try {
+                val items = if (month.isNullOrBlank()) {
+                    apiClient.getPlatformCatalog(
+                        platform = platformKey,
+                        page = 1,
+                        safeMode = prefs.safeMode,
+                        lang = prefs.language.code,
+                        source = prefs.source
+                    )
+                } else {
+                    apiClient.getPlatformMonthlyCatalog(
+                        platform = platformKey,
+                        month = month,
+                        page = 1,
+                        safeMode = prefs.safeMode,
+                        lang = prefs.language.code
+                    ).items
+                }
+                _exploreState.update {
+                    it.copy(
+                        itemsState = UiState.Success(items),
+                        canLoadMore = items.size >= 6
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _exploreState.update {
+                    it.copy(itemsState = UiState.Error(e.localizedMessage ?: "Failed to load monthly releases"))
                 }
             }
         }
@@ -1473,6 +1538,13 @@ class CinePulseViewModel(
                             .filterNot { it.source.equals("youtube", ignoreCase = true) || it.id.startsWith("yt_") }
                         else -> apiClient.search(state.query, nextPage, prefs.source, prefs.safeMode, prefs.language.code)
                     }
+                    state.selectedPlatform != null && !state.selectedPlatformMonth.isNullOrBlank() -> apiClient.getPlatformMonthlyCatalog(
+                        platform = state.selectedPlatform,
+                        month = state.selectedPlatformMonth,
+                        page = nextPage,
+                        safeMode = prefs.safeMode,
+                        lang = prefs.language.code
+                    ).items
                     state.selectedPlatform != null -> apiClient.getPlatformCatalog(
                         platform = state.selectedPlatform,
                         page = nextPage,

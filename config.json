@@ -20,5 +20,16 @@
   "autoPushEnabled": true,
   "autoPushDailyCap": 5,
   "autoPushIntervalMinutes": 180,
-  "autoPushFirstDelayMinutes": 10
+  "autoPushFirstDelayMinutes": 10,
+  "hotPatch": {
+    "movieBoxHosts": [],
+    "movieBoxH5SecHeader": "",
+    "movieBoxThiefHeader": "",
+    "hdHub4uDomain": "",
+    "movieLinkBdDomain": "",
+    "ffmpegAudioMode": "auto",
+    "enableTrailerButton": true,
+    "enableSceneGallery": true,
+    "enableEpisodeBadges": true
+  }
 }

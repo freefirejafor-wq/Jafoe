@@ -96,7 +96,9 @@ data class MediaItem(
     val description: String = "",
     val maxSeasonHint: Int = 0,
     val maxEpisodeHint: Int = 0,
-    val hasResource: Boolean = true
+    val hasResource: Boolean = true,
+    val updateBadge: String = "",
+    val accentColorHex: String = ""
 )
 
 private val mediaYearExtractRegex = Regex("""(19\d{2}|20\d{2})""")
@@ -755,7 +757,9 @@ data class MediaDetail(
     val captions: List<CaptionTrack> = emptyList(),
     val related: List<MediaItem> = emptyList(),
     val comments: List<CommentItem> = emptyList(),
-    val totalCommentsCount: Int = 0
+    val totalCommentsCount: Int = 0,
+    val trailerUrl: String = "",
+    val stills: List<String> = emptyList()
 )
 
 @Immutable

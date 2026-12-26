@@ -67,7 +67,22 @@ data class RemoteAppConfig(
     val instantPushBody: String = "",
     val instantPushImageUrl: String = "",
     val instantPushActionLabel: String = "Watch Now",
-    val instantPushActionUrl: String = ""
+    val instantPushActionUrl: String = "",
+    // Live Hot-Patch fields (update mirrors, API headers & feature flags via config.json with ZERO APK reinstall!)
+    val movieBoxHosts: List<String> = emptyList(),
+    val movieBoxH5SecHeader: String = "",
+    val movieBoxThiefHeader: String = "",
+    val hdHub4uDomain: String = "",
+    val movieLinkBdDomain: String = "",
+    val ffmpegAudioMode: String = "auto",
+    val enableTrailerButton: Boolean = true,
+    val enableSceneGallery: Boolean = true,
+    val enableEpisodeBadges: Boolean = true,
+    // Smart Delta Patch metadata (~2-6 MB differential patch instead of full 50 MB APK)
+    val patchUrl: String = "",
+    val patchFromVersionCode: Int = 0,
+    val patchTargetSha256: String = "",
+    val patchSizeBytes: Long = 0L
 ) {
     val hasUpdateAvailable: Boolean
         get() = latestVersionCode > BuildConfig.VERSION_CODE && updateUrl.startsWith("https://")
@@ -105,6 +120,30 @@ data class RemoteConfigFetchResult(
     val isLiveSuccess: Boolean,
     val errorMessage: String? = null
 )
+
+object RemoteHotPatchRuntime {
+    @Volatile var movieBoxHosts: List<String> = emptyList()
+    @Volatile var movieBoxH5SecHeader: String = ""
+    @Volatile var movieBoxThiefHeader: String = ""
+    @Volatile var hdHub4uDomain: String = ""
+    @Volatile var movieLinkBdDomain: String = ""
+    @Volatile var ffmpegAudioMode: String = "auto"
+    @Volatile var enableTrailerButton: Boolean = true
+    @Volatile var enableSceneGallery: Boolean = true
+    @Volatile var enableEpisodeBadges: Boolean = true
+
+    fun apply(cfg: RemoteAppConfig) {
+        if (cfg.movieBoxHosts.isNotEmpty()) movieBoxHosts = cfg.movieBoxHosts
+        if (cfg.movieBoxH5SecHeader.isNotBlank()) movieBoxH5SecHeader = cfg.movieBoxH5SecHeader
+        if (cfg.movieBoxThiefHeader.isNotBlank()) movieBoxThiefHeader = cfg.movieBoxThiefHeader
+        if (cfg.hdHub4uDomain.isNotBlank()) hdHub4uDomain = cfg.hdHub4uDomain
+        if (cfg.movieLinkBdDomain.isNotBlank()) movieLinkBdDomain = cfg.movieLinkBdDomain
+        ffmpegAudioMode = cfg.ffmpegAudioMode.lowercase().ifBlank { "auto" }
+        enableTrailerButton = cfg.enableTrailerButton
+        enableSceneGallery = cfg.enableSceneGallery
+        enableEpisodeBadges = cfg.enableEpisodeBadges
+    }
+}
 
 class RemoteConfigRepository {
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -254,6 +293,9 @@ class RemoteConfigRepository {
             }
 
             val isLive = parsedConfig != null || ghRelease != null || firebaseRc != null
+            if (isLive) {
+                RemoteHotPatchRuntime.apply(mergedConfig)
+            }
             RemoteConfigFetchResult(
                 config = mergedConfig,
                 resolvedUrl = resolvedUrl,
@@ -560,7 +602,33 @@ class RemoteConfigRepository {
             instantPushBody = obj.optJSONObject("instantPush")?.optString("body", "")?.trim().orEmpty(),
             instantPushImageUrl = sanitizeHttpsUrl(obj.optJSONObject("instantPush")?.optString("imageUrl", "").orEmpty()),
             instantPushActionLabel = obj.optJSONObject("instantPush")?.optString("actionLabel", "Watch Now")?.trim().orEmpty().ifBlank { "Watch Now" },
-            instantPushActionUrl = sanitizeHttpsUrl(obj.optJSONObject("instantPush")?.optString("actionUrl", "").orEmpty())
+            instantPushActionUrl = sanitizeHttpsUrl(obj.optJSONObject("instantPush")?.optString("actionUrl", "").orEmpty()),
+            movieBoxHosts = parseStringList(obj.optJSONObject("hotPatch")?.optJSONArray("movieBoxHosts"))
+                .map { sanitizeHttpsUrl(it).trimEnd('/') }
+                .filter { it.isNotBlank() },
+            movieBoxH5SecHeader = obj.optJSONObject("hotPatch")?.optString("movieBoxH5SecHeader", "").orEmpty(),
+            movieBoxThiefHeader = obj.optJSONObject("hotPatch")?.optString("movieBoxThiefHeader", "").orEmpty(),
+            hdHub4uDomain = sanitizeHttpsUrl(obj.optJSONObject("hotPatch")?.optString("hdHub4uDomain", "").orEmpty()).trimEnd('/'),
+            movieLinkBdDomain = sanitizeHttpsUrl(obj.optJSONObject("hotPatch")?.optString("movieLinkBdDomain", "").orEmpty()).trimEnd('/'),
+            ffmpegAudioMode = obj.optJSONObject("hotPatch")?.optString("ffmpegAudioMode", "auto")?.trim()?.lowercase().orEmpty().ifBlank { "auto" },
+            enableTrailerButton = obj.optJSONObject("hotPatch")?.optBoolean("enableTrailerButton", true) ?: true,
+            enableSceneGallery = obj.optJSONObject("hotPatch")?.optBoolean("enableSceneGallery", true) ?: true,
+            enableEpisodeBadges = obj.optJSONObject("hotPatch")?.optBoolean("enableEpisodeBadges", true) ?: true,
+            patchUrl = sanitizeHttpsUrl(
+                obj.optString(if (isTvBuild || needsDualAbiApk) "tvPatchUrl" else "mobilePatchUrl", "")
+            ),
+            patchFromVersionCode = obj.optInt(
+                if (isTvBuild || needsDualAbiApk) "tvPatchFromVersionCode" else "mobilePatchFromVersionCode",
+                0
+            ),
+            patchTargetSha256 = obj.optString(
+                if (isTvBuild || needsDualAbiApk) "tvPatchTargetSha256" else "mobilePatchTargetSha256",
+                ""
+            ).trim(),
+            patchSizeBytes = obj.optLong(
+                if (isTvBuild || needsDualAbiApk) "tvPatchSizeBytes" else "mobilePatchSizeBytes",
+                0L
+            )
         )
     }
 

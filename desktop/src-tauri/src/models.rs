@@ -21,6 +21,10 @@ pub struct MediaItem {
     pub view_count_text: String,
     pub duration_text: String,
     pub rank: Option<i32>,
+    #[serde(default)]
+    pub update_badge: String,
+    #[serde(default)]
+    pub accent_color_hex: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -107,6 +111,27 @@ pub struct MediaDetail {
     pub total_comments_count: i32,
     #[serde(default)]
     pub cast: Vec<CastMember>,
+    #[serde(default)]
+    pub trailer_url: String,
+    #[serde(default)]
+    pub stills: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformMonthlyResult {
+    pub items: Vec<MediaItem>,
+    pub active_month: String,
+    pub available_months: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct HotPatchStatus {
+    pub live: bool,
+    pub enable_trailer_button: bool,
+    pub enable_scene_gallery: bool,
+    pub enable_episode_badges: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

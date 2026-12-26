@@ -239,6 +239,23 @@ object CinePulseJsonParser {
             ?: obj.optInt("seNum", 0).coerceAtLeast(0)
         val maxEpisodeHint = updateObj?.optInt("maxEp", 0)?.coerceAtLeast(0)
             ?: obj.optInt("maxEp", 0).coerceAtLeast(0)
+        val endStatus = updateObj?.optInt("endStatus", 0) ?: 0
+        val rawCorner = obj.firstNonBlank("corner", "updateText", "epText").trim()
+        val updateBadge = when {
+            maxEpisodeHint > 0 && type != MediaCategoryType.MOVIE -> {
+                if (endStatus == 1) "Full $maxEpisodeHint EP" else "EP $maxEpisodeHint"
+            }
+            rawCorner.isNotBlank() && Regex("""(?i)(ep\s*\d+|full|ongoing|completed|new\s*ep)""").containsMatchIn(rawCorner) -> {
+                rawCorner.take(18)
+            }
+            else -> ""
+        }
+        val coverObj = obj.optJSONObject("cover") ?: obj.optJSONObject("image")
+        val rawHue = coverObj?.firstNonBlank("avgHueDark", "avgHueLight")
+            ?.ifBlank { obj.firstNonBlank("avgHueDark", "avgHueLight") }
+            .orEmpty()
+            .trim()
+        val accentColorHex = if (Regex("""^#[0-9A-Fa-f]{6}$""").matches(rawHue)) rawHue else ""
         val hasResource = when {
             obj.has("hasResource") -> obj.optBoolean("hasResource", true)
             obj.has("has_resource") -> obj.optBoolean("has_resource", true)
@@ -266,7 +283,9 @@ object CinePulseJsonParser {
             description = description,
             maxSeasonHint = maxSeasonHint,
             maxEpisodeHint = maxEpisodeHint,
-            hasResource = hasResource
+            hasResource = hasResource,
+            updateBadge = updateBadge,
+            accentColorHex = accentColorHex
         )
     }
 
@@ -1535,17 +1554,23 @@ object CinePulseJsonParser {
         }
 
         val embeddedStreams = parseStreamsFromObject(data, "").toMutableList()
-        // If no full stream is embedded, also extract the official MovieBox trailer as a playable fallback
+        // Always capture official MovieBox trailer URL for the dedicated Trailer button,
+        // and also add as a playable fallback when no full stream is embedded.
         val trailerAddr = (subject.optJSONObject("trailer") ?: data.optJSONObject("trailer"))
             ?.optJSONObject("videoAddress")
-        val trailerUrl = trailerAddr?.firstNonBlank("url", "playUrl", "mp4").orEmpty()
-        if (embeddedStreams.isEmpty() && trailerUrl.startsWith("http") && !isTrapStreamUrl(trailerUrl, "trailer")) {
+        val rawTrailerUrl = trailerAddr?.firstNonBlank("url", "playUrl", "mp4").orEmpty()
+        val safeTrailerUrl = if (rawTrailerUrl.startsWith("http") && !isTrapStreamUrl(rawTrailerUrl, "trailer")) {
+            rawTrailerUrl
+        } else {
+            ""
+        }
+        if (embeddedStreams.isEmpty() && safeTrailerUrl.isNotBlank()) {
             embeddedStreams.add(
                 StreamOption(
                     id = "trailer_${parsedItem.id}",
                     label = "Official Trailer",
                     quality = "Trailer",
-                    url = trailerUrl,
+                    url = safeTrailerUrl,
                     format = "MP4",
                     headers = mapOf(
                         "User-Agent" to MovieBoxDirectClient.CHROME_USER_AGENT,
@@ -1554,6 +1579,30 @@ object CinePulseJsonParser {
                 )
             )
         }
+
+        val stills = buildList {
+            val arr = subject.optJSONArray("stills") ?: data.optJSONArray("stills")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val el = arr.opt(i)
+                    val u = when (el) {
+                        is String -> el.trim()
+                        is JSONObject -> el.firstNonBlank("url", "src", "image", "thumbnail")
+                        else -> ""
+                    }
+                    if (u.startsWith("http", ignoreCase = true) && !contains(u)) {
+                        add(u)
+                    }
+                }
+            }
+            val trailerCover = (subject.optJSONObject("trailer") ?: data.optJSONObject("trailer"))
+                ?.optJSONObject("cover")
+                ?.firstNonBlank("url", "src")
+                .orEmpty()
+            if (trailerCover.startsWith("http", ignoreCase = true) && !contains(trailerCover)) {
+                add(trailerCover)
+            }
+        }.take(12)
         val detectorCaptions = mutableListOf<CaptionTrack>()
         fun collectDetectorCaptions(detector: JSONObject) {
             detector.optJSONArray("extCaptions")?.let { detectorCaptions.addAll(parseCaptionArray(it)) }
@@ -1613,7 +1662,9 @@ object CinePulseJsonParser {
             dubs = normalizedDubs,
             streams = embeddedStreams,
             captions = embeddedCaptions,
-            totalCommentsCount = embeddedCommentCount
+            totalCommentsCount = embeddedCommentCount,
+            trailerUrl = safeTrailerUrl,
+            stills = stills
         )
     }
 

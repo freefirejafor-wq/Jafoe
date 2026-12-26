@@ -90,6 +90,9 @@ object InAppApkUpdater {
     fun startBackgroundDownload(
         context: Context,
         apkUrl: String,
+        patchUrl: String = "",
+        patchFromVersionCode: Int = 0,
+        patchTargetSha256: String = "",
         onCompleted: (Result<File>) -> Unit = {}
     ) {
         if (_downloadState.value.isDownloading && _downloadState.value.apkUrl == apkUrl) return
@@ -103,6 +106,9 @@ object InAppApkUpdater {
             val result = downloadApk(
                 context = appCtx,
                 apkUrl = apkUrl,
+                patchUrl = patchUrl,
+                patchFromVersionCode = patchFromVersionCode,
+                patchTargetSha256 = patchTargetSha256,
                 onProgress = { dl, tot ->
                     val frac = if (tot > 0L) (dl.toFloat() / tot.toFloat()).coerceIn(0f, 1f) else 0f
                     _downloadState.value = _downloadState.value.copy(
@@ -135,6 +141,9 @@ object InAppApkUpdater {
     suspend fun downloadApk(
         context: Context,
         apkUrl: String,
+        patchUrl: String = "",
+        patchFromVersionCode: Int = 0,
+        patchTargetSha256: String = "",
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
@@ -142,6 +151,68 @@ object InAppApkUpdater {
             val tempFile = File(dir, "CineNova-update.apk.tmp")
             val finalFile = File(dir, "CineNova-update.apk")
             if (tempFile.exists()) tempFile.delete()
+
+            // Smart Delta Patch fast path (~2-6 MB instead of 50 MB full APK).
+            // Automatically falls back to full APK download if base version doesn't match or patch fails.
+            val canTryDeltaPatch = patchUrl.startsWith("https://", ignoreCase = true) &&
+                patchFromVersionCode > 0 &&
+                patchFromVersionCode == BuildConfig.VERSION_CODE
+            if (canTryDeltaPatch) {
+                val baseApk = ApkDeltaPatcher.getInstalledBaseApk(context)
+                if (baseApk != null) {
+                    val patchFile = File(dir, "CineNova-update.cndelta.tmp")
+                    val deltaResult = runCatching {
+                        if (patchFile.exists()) patchFile.delete()
+                        val patchReq = Request.Builder()
+                            .url(patchUrl)
+                            .header("User-Agent", "CineNova-Updater/1.0")
+                            .header("Accept", "application/octet-stream, */*")
+                            .build()
+                        client.newCall(patchReq).execute().use { response ->
+                            if (!response.isSuccessful) error("Delta HTTP ${response.code}")
+                            val body = response.body ?: error("Empty delta response")
+                            val total = body.contentLength()
+                            var downloaded = 0L
+                            var lastReportMs = 0L
+                            body.byteStream().use { input ->
+                                FileOutputStream(patchFile).use { output ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    while (true) {
+                                        val read = input.read(buffer)
+                                        if (read <= 0) break
+                                        output.write(buffer, 0, read)
+                                        downloaded += read
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastReportMs >= 100L || (total > 0L && downloaded >= total)) {
+                                            lastReportMs = now
+                                            onProgress(downloaded, total)
+                                        }
+                                    }
+                                    output.flush()
+                                }
+                            }
+                        }
+                        ApkDeltaPatcher.applyPatch(
+                            baseApk = baseApk,
+                            patchFile = patchFile,
+                            outputApk = finalFile,
+                            expectedSha256Hex = patchTargetSha256
+                        ).getOrThrow()
+                    }
+                    runCatching { patchFile.delete() }
+                    if (deltaResult.isSuccess) {
+                        val apkPackageName = readApkPackageName(context, finalFile)
+                        val apkVersionCode = readApkVersionCode(context, finalFile)
+                        if ((apkPackageName.isNullOrBlank() || apkPackageName == context.packageName) &&
+                            isApkAbiCompatible(finalFile) &&
+                            (apkVersionCode == null || apkVersionCode > BuildConfig.VERSION_CODE.toLong())
+                        ) {
+                            return@runCatching finalFile
+                        }
+                        runCatching { finalFile.delete() }
+                    }
+                }
+            }
 
             val request = Request.Builder()
                 .url(apkUrl)

@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -1661,6 +1662,57 @@ internal fun MediaInfoSheet(
                     ),
                     color = TextSecondary
                 )
+            }
+
+            // Movie / Series Scene Gallery (from MovieBox official `subject.stills`)
+            val sceneStills = detail?.stills.orEmpty()
+            if (sceneStills.isNotEmpty() && com.example.data.remote.RemoteHotPatchRuntime.enableSceneGallery) {
+                Spacer(modifier = Modifier.height(22.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(18.dp)
+                            .clip(CircleShape)
+                            .background(CinemaRed)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Scenes & Stills (${sceneStills.size})",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp
+                        ),
+                        color = PureWhite
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    sceneStills.forEach { stillUrl ->
+                        Box(
+                            modifier = Modifier
+                                .size(width = 210.dp, height = 118.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ObsidianCard)
+                                .border(0.8.dp, ObsidianBorder, RoundedCornerShape(12.dp))
+                        ) {
+                            CinedorPosterImage(
+                                primaryUrl = stillUrl,
+                                fallbackUrl = resolvedItem.backdropUrl,
+                                title = resolvedItem.title,
+                                targetWidthPx = 420,
+                                targetHeightPx = 236,
+                                showTitleOnError = false,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
             }
 
             // Starring (N) 4-Column Portrait Cast Grid (matching reference screenshot)

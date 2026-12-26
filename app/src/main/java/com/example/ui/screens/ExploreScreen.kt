@@ -158,6 +158,7 @@ fun ExploreScreen(
     onResetSearchHub: () -> Unit,
     onBackToHome: () -> Unit,
     onSelectPlatform: (String?, String) -> Unit,
+    onSelectPlatformMonth: (String?) -> Unit = {},
     onSelectCategoryChip: (CategoryChip) -> Unit,
     onSelectCategoryGroup: (String) -> Unit = {},
     onSelectResultSourceFilter: (ContentSource) -> Unit = {},
@@ -1199,6 +1200,67 @@ fun ExploreScreen(
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = PureWhite
                                 )
+                            }
+                        }
+                    }
+                }
+
+                if (state.selectedPlatform != null && state.availablePlatformMonths.isNotEmpty()) {
+                    item(key = "platform_monthly_calendar_row") {
+                        val monthNames = remember {
+                            arrayOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+                        }
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(bottom = 10.dp)
+                        ) {
+                            item(key = "month_all") {
+                                val selected = state.selectedPlatformMonth.isNullOrBlank()
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (selected) PureWhite else ObsidianCard)
+                                        .border(0.75.dp, if (selected) PureWhite else GlassSoftRim, CircleShape)
+                                        .tvFocusHighlight(CircleShape, PureWhite)
+                                        .clickable { onSelectPlatformMonth(null) }
+                                        .padding(horizontal = 13.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "All Releases",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                            fontSize = 11.5.sp
+                                        ),
+                                        color = if (selected) OnPureWhite else TextPrimary
+                                    )
+                                }
+                            }
+                            items(state.availablePlatformMonths, key = { "month_$it" }) { ym ->
+                                val selected = state.selectedPlatformMonth == ym
+                                val label = remember(ym) {
+                                    val yr = ym.take(4)
+                                    val mo = ym.drop(4).toIntOrNull()?.minus(1)
+                                    if (mo != null && mo in monthNames.indices) "${monthNames[mo]} $yr" else ym
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (selected) PureWhite else ObsidianCard)
+                                        .border(0.75.dp, if (selected) PureWhite else GlassSoftRim, CircleShape)
+                                        .tvFocusHighlight(CircleShape, PureWhite)
+                                        .clickable { onSelectPlatformMonth(ym) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                            fontSize = 11.5.sp
+                                        ),
+                                        color = if (selected) OnPureWhite else TextSecondary
+                                    )
+                                }
                             }
                         }
                     }

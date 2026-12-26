@@ -1178,6 +1178,16 @@ class CinePulseApiClient(
         interleaveMultiSite(direct, directMlbd, directHdHub)
     }
 
+    suspend fun getPlatformMonthlyCatalog(
+        platform: String,
+        month: String = "",
+        page: Int = 1,
+        safeMode: Boolean = true,
+        lang: String = "en"
+    ): MovieBoxDirectClient.PlatformMonthlyResult = runCatching {
+        movieBoxDirect.getPlatformMonthlyCatalog(platform, month, page, lang, safeMode)
+    }.getOrDefault(MovieBoxDirectClient.PlatformMonthlyResult(emptyList(), month, emptyList()))
+
     suspend fun filterCatalog(
         source: ContentSource,
         category: String,

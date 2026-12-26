@@ -147,7 +147,9 @@ internal fun DetailHeaderMetaSection(
     onRetryStream: () -> Unit,
     onToggleSubtitlesPanel: () -> Unit,
     onOpenAddSubtitle: () -> Unit = {},
-    onOpenStaff: (CastMember) -> Unit
+    onOpenStaff: (CastMember) -> Unit,
+    isPlayingTrailer: Boolean = false,
+    onToggleTrailer: (() -> Unit)? = null
 ) {
     val isDownloadDone = currentDownloadRecord?.status == DownloadStatus.COMPLETED &&
         currentDownloadRecord.localFilePath.isNotBlank()
@@ -181,7 +183,45 @@ internal fun DetailHeaderMetaSection(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            val hasOfficialTrailer = onToggleTrailer != null &&
+                !detail?.trailerUrl.isNullOrBlank() &&
+                com.example.data.remote.RemoteHotPatchRuntime.enableTrailerButton
+            if (hasOfficialTrailer) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (isPlayingTrailer) PureWhite else Color(0xFF1A2746))
+                        .border(
+                            0.75.dp,
+                            if (isPlayingTrailer) PureWhite else Color.White.copy(alpha = 0.24f),
+                            CircleShape
+                        )
+                        .tvFocusHighlight(CircleShape, PureWhite)
+                        .clickable { onToggleTrailer?.invoke() }
+                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                        .testTag("detail_trailer_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlayingTrailer) "Back to full stream" else "Watch trailer",
+                        tint = if (isPlayingTrailer) OnPureWhite else CinemaGold,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = if (isPlayingTrailer) "Full" else "Trailer",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 11.sp
+                        ),
+                        color = if (isPlayingTrailer) OnPureWhite else PureWhite,
+                        maxLines = 1
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier

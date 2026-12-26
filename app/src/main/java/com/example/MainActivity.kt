@@ -1092,6 +1092,7 @@ fun CinedorMainShell(
                                 onResetSearchHub = { viewModel.resetExploreToHub() },
                                 onBackToHome = { currentTab = CinedorTab.HOME },
                                 onSelectPlatform = { key, label -> viewModel.selectPlatform(key, label) },
+                                onSelectPlatformMonth = { month -> viewModel.selectPlatformMonth(month) },
                                 onSelectCategoryChip = { viewModel.selectExploreCategoryChip(it) },
                                 onSelectCategoryGroup = { viewModel.selectExploreCategoryGroup(it) },
                                 onSelectResultSourceFilter = { viewModel.setExploreResultSourceFilter(it) },

@@ -157,6 +157,8 @@ fn parse_cards(html: &str, base_host: &str, max_items: usize) -> Vec<MediaItem> 
             view_count_text: String::new(),
             duration_text: String::new(),
             rank: None,
+            update_badge: String::new(),
+            accent_color_hex: String::new(),
         });
     }
     items
@@ -343,6 +345,8 @@ pub async fn get_detail(client: &Client, item: &MediaItem) -> MediaDetail {
         comments: Vec::new(),
         total_comments_count: 0,
         cast: Vec::new(),
+        trailer_url: String::new(),
+        stills: Vec::new(),
     }
 }
 

@@ -398,11 +398,13 @@ class MovieBoxDirectClient {
     }
 
     private fun orderedHosts(): List<Pair<Int, String>> {
-        val start = preferredHostIndex.coerceIn(0, PRIMARY_HOSTS.lastIndex)
+        val remote = RemoteHotPatchRuntime.movieBoxHosts
+        val pool = if (remote.isEmpty()) PRIMARY_HOSTS else (remote + PRIMARY_HOSTS).distinct()
+        val start = preferredHostIndex.coerceIn(0, pool.lastIndex)
         val rotated = buildList {
-            for (offset in PRIMARY_HOSTS.indices) {
-                val idx = (start + offset) % PRIMARY_HOSTS.size
-                add(idx to PRIMARY_HOSTS[idx])
+            for (offset in pool.indices) {
+                val idx = (start + offset) % pool.size
+                add(idx to pool[idx])
             }
         }
         return rotated.sortedByDescending { (_, host) -> ServerHealthScorer.getScore(host) }
@@ -1637,6 +1639,79 @@ class MovieBoxDirectClient {
         return CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox")
     }
 
+    data class PlatformMonthlyResult(
+        val items: List<MediaItem>,
+        val activeMonth: String,
+        val availableMonths: List<String>
+    )
+
+    suspend fun getPlatformMonthlyCatalog(
+        platform: String,
+        month: String = "",
+        page: Int = 1,
+        lang: String = "en",
+        safeMode: Boolean = true
+    ): PlatformMonthlyResult {
+        val displayPlatform = when (platform.trim().lowercase()) {
+            "netflix" -> "Netflix"
+            "prime", "primevideo", "amazon" -> "PrimeVideo"
+            "disney", "disney+", "disneyplus" -> "Disney"
+            "apple", "appletv", "appletv+" -> "AppleTV"
+            "viu" -> "Viu"
+            "hulu" -> "Hulu"
+            "zee5" -> "Zee5"
+            "vivamax" -> "Vivamax"
+            "hoichoi" -> "Hoichoi"
+            "showmax" -> "Showmax"
+            else -> platform
+        }
+        val queryMonth = month.trim().ifBlank {
+            java.text.SimpleDateFormat("yyyyMM", java.util.Locale.US).format(java.util.Date())
+        }
+        val (body, _) = mbRequest(
+            path = "/wefeed-h5api-bff/platform/play-list-month",
+            queryParams = mapOf(
+                "page" to page.toString(),
+                "perPage" to "6",
+                "platform" to displayPlatform,
+                "month" to queryMonth
+            ),
+            lang = lang
+        )
+        val dataObj = runCatching { JSONObject(body).optJSONObject("data") }.getOrNull()
+        val monthsArr = dataObj?.optJSONArray("allMonth")
+        val months = buildList {
+            if (monthsArr != null) {
+                for (i in 0 until monthsArr.length()) {
+                    val m = monthsArr.optString(i, "").trim()
+                    if (m.length == 6 && m.all(Char::isDigit)) add(m)
+                }
+            }
+        }
+        var items = CinePulseJsonParser.parseMediaList(body, safeMode, "moviebox")
+        var resolvedMonth = dataObj?.optString("month", queryMonth)?.trim().orEmpty().ifBlank { queryMonth }
+        // If current calendar month has no releases yet (e.g. future/empty month), auto-load the newest available month
+        if (items.isEmpty() && month.isBlank() && months.isNotEmpty() && months.first() != resolvedMonth) {
+            resolvedMonth = months.first()
+            val (fallbackBody, _) = mbRequest(
+                path = "/wefeed-h5api-bff/platform/play-list-month",
+                queryParams = mapOf(
+                    "page" to page.toString(),
+                    "perPage" to "6",
+                    "platform" to displayPlatform,
+                    "month" to resolvedMonth
+                ),
+                lang = lang
+            )
+            items = CinePulseJsonParser.parseMediaList(fallbackBody, safeMode, "moviebox")
+        }
+        return PlatformMonthlyResult(
+            items = items,
+            activeMonth = resolvedMonth,
+            availableMonths = months
+        )
+    }
+
     private suspend fun probeEpisodeExists(
         subjectId: String,
         cleanPath: String,
@@ -2422,7 +2497,13 @@ class MovieBoxDirectClient {
                         }
                         val out = ssl.outputStream
                         out.write(headerText.toByteArray(Charsets.ISO_8859_1))
-                        for ((hk, hv) in h5SecHeaders) {
+                        val effectiveH5Headers = LinkedHashMap(h5SecHeaders).apply {
+                            val remoteSec = RemoteHotPatchRuntime.movieBoxH5SecHeader
+                            val remoteThief = RemoteHotPatchRuntime.movieBoxThiefHeader
+                            if (remoteSec.isNotBlank()) put("x-fetc-url", remoteSec)
+                            if (remoteThief.isNotBlank()) put("x-fetch-thief", remoteThief)
+                        }
+                        for ((hk, hv) in effectiveH5Headers) {
                             out.write("$hk: $hv\r\n".toByteArray(Charsets.ISO_8859_1))
                         }
                         out.write("\r\n".toByteArray(Charsets.ISO_8859_1))

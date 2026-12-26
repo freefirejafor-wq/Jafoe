@@ -4,7 +4,7 @@ mod movielinkbd;
 mod proxy;
 mod youtube;
 
-use models::{HomeFeed, HomeSection, MediaDetail, MediaItem, StreamsResult};
+use models::{HomeFeed, HomeSection, HotPatchStatus, MediaDetail, MediaItem, PlatformMonthlyResult, StreamsResult};
 use reqwest::Client;
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -213,6 +213,8 @@ async fn get_detail(
             comments: Vec::new(),
             total_comments_count: 0,
             cast: Vec::new(),
+            trailer_url: String::new(),
+            stills: Vec::new(),
         });
     }
     if item.source == "movielinkbd" {
@@ -256,6 +258,12 @@ async fn get_detail(
                                 detail.item.genres = mb_det.item.genres;
                             }
                             detail.cast = mb_det.cast;
+                            if detail.trailer_url.is_empty() {
+                                detail.trailer_url = mb_det.trailer_url;
+                            }
+                            if detail.stills.is_empty() {
+                                detail.stills = mb_det.stills;
+                            }
                         }
                     }
                 }
@@ -360,6 +368,75 @@ async fn download_media(
     Ok(dest_path.to_string_lossy().to_string())
 }
 
+#[tauri::command]
+async fn get_platform_monthly(
+    platform: String,
+    month: Option<String>,
+    page: Option<i32>,
+    state: tauri::State<'_, AppState>,
+) -> Result<PlatformMonthlyResult, String> {
+    Ok(moviebox::get_platform_monthly(
+        &state.client,
+        &platform,
+        month.as_deref().unwrap_or(""),
+        page.unwrap_or(1),
+    )
+    .await)
+}
+
+#[tauri::command]
+async fn sync_hot_patch_config(state: tauri::State<'_, AppState>) -> Result<HotPatchStatus, String> {
+    let url = "https://raw.githubusercontent.com/adriyanmimu-tech/CineNova-Releases/main/config.json";
+    let mut status = HotPatchStatus {
+        live: false,
+        enable_trailer_button: true,
+        enable_scene_gallery: true,
+        enable_episode_badges: true,
+    };
+    if let Ok(resp) = state
+        .client
+        .get(url)
+        .timeout(Duration::from_secs(6))
+        .header("Cache-Control", "no-cache")
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(val) = resp.json::<serde_json::Value>().await {
+                status.live = true;
+                if let Some(hp) = val.get("hotPatch") {
+                    let hosts: Vec<String> = hp
+                        .get("movieBoxHosts")
+                        .and_then(|x| x.as_array())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|v| v.as_str().map(|t| t.trim().trim_end_matches('/').to_string()))
+                                .filter(|s| s.starts_with("https://"))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let h5_sec = hp.get("movieBoxH5SecHeader").and_then(|x| x.as_str()).unwrap_or("");
+                    let thief = hp.get("movieBoxThiefHeader").and_then(|x| x.as_str()).unwrap_or("");
+                    moviebox::apply_hot_patch(hosts, h5_sec, thief);
+                    status.enable_trailer_button = hp
+                        .get("enableTrailerButton")
+                        .and_then(|x| x.as_bool())
+                        .unwrap_or(true);
+                    status.enable_scene_gallery = hp
+                        .get("enableSceneGallery")
+                        .and_then(|x| x.as_bool())
+                        .unwrap_or(true);
+                    status.enable_episode_badges = hp
+                        .get("enableEpisodeBadges")
+                        .and_then(|x| x.as_bool())
+                        .unwrap_or(true);
+                }
+            }
+        }
+    }
+    Ok(status)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -371,7 +448,9 @@ pub fn run() {
             get_catalog,
             get_detail,
             get_streams,
-            download_media
+            download_media,
+            get_platform_monthly,
+            sync_hot_patch_config
         ])
         .run(tauri::generate_context!())
         .expect("error while running CineNova desktop application");

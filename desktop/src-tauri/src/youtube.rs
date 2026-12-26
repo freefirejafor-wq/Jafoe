@@ -61,6 +61,8 @@ async fn fetch_channel_rss(client: &Client, channel_id: &str, is_music: bool) ->
             view_count_text: String::new(),
             duration_text: String::new(),
             rank: None,
+            update_badge: String::new(),
+            accent_color_hex: String::new(),
         });
     }
     items

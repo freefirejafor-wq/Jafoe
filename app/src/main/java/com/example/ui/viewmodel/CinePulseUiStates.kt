@@ -58,6 +58,8 @@ data class ExploreUiState(
     val selectedGenre: String = "All",
     val selectedYear: String = "All",
     val selectedPlatform: String? = null,
+    val selectedPlatformMonth: String? = null,
+    val availablePlatformMonths: List<String> = emptyList(),
     val selectedCategoryChip: CategoryChip? = null,
     val customSectionActive: Boolean = false,
     val resultSourceFilter: ContentSource = ContentSource.ALL,

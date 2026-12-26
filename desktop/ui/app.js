@@ -128,6 +128,14 @@ const state = {
   chromeTimer: null,
   lastProgressSaveAt: 0,
   hasShownTgWelcome: false,
+  hotPatchFlags: {
+    enableTrailerButton: true,
+    enableSceneGallery: true,
+    enableEpisodeBadges: true,
+  },
+  selectedOttPlatform: "",
+  selectedOttMonth: "",
+  ottMonths: [],
   adultUnlockedThisSession: false,
   pinModalMode: "unlock", // "unlock" | "manage"
   pendingAdultSwitch: false,
@@ -183,8 +191,22 @@ async function init() {
   } catch (e) {
     console.warn("Proxy init failed:", e);
   }
+  // Sync live hot-patch config (MovieBox hosts, H5 headers & feature flags) without reinstalling PC app
+  try {
+    const hp = await invoke("sync_hot_patch_config");
+    if (hp) {
+      state.hotPatchFlags = {
+        enableTrailerButton: hp.enableTrailerButton !== false,
+        enableSceneGallery: hp.enableSceneGallery !== false,
+        enableEpisodeBadges: hp.enableEpisodeBadges !== false,
+      };
+    }
+  } catch (e) {
+    console.warn("Hot-patch sync skipped:", e);
+  }
 
   bindEvents();
+  initOttCalendarBar();
   updatePinStatusUI();
   renderContinueWatchingDock();
   await loadHome();
@@ -760,13 +782,29 @@ function createShelfNode(title, items) {
   return wrap;
 }
 
+function formatPosterQualityBadge(item) {
+  const raw = String(item.qualityBadge || "").trim();
+  const up = raw.toUpperCase();
+  const titleUp = String(item.title || "").toUpperCase();
+  const isDs4k = up.includes("DS4K") || titleUp.includes("DS4K");
+  if (isDs4k) return "1080p";
+  if ((up.includes("4K") || up.includes("UHD")) && String(item.source || "").toLowerCase() === "moviebox" && !up.includes("2160")) {
+    return "HD";
+  }
+  return raw || "HD";
+}
+
 function createPosterCard(item, landscape = false) {
   const card = document.createElement("div");
   card.className = `poster-card${landscape || item.source === "youtube" ? " landscape" : ""}`;
+  const hueStyle = /^#[0-9a-fA-F]{6}$/.test(item.accentColorHex || "") ? ` style="background:${item.accentColorHex}"` : "";
+  const showEpBadge = state.hotPatchFlags?.enableEpisodeBadges !== false && item.updateBadge;
+  const qualityLabel = formatPosterQualityBadge(item);
   card.innerHTML = `
-    <div class="poster-img-wrap">
+    <div class="poster-img-wrap"${hueStyle}>
       <img class="poster-img" loading="lazy" src="${escapeHtml(item.posterUrl)}" alt="${escapeHtml(item.title)}" />
-      <span class="poster-badge-top">${escapeHtml(item.qualityBadge || "HD")}</span>
+      <span class="poster-badge-top">${escapeHtml(qualityLabel)}</span>
+      ${showEpBadge ? `<span class="poster-ep-badge">${escapeHtml(item.updateBadge)}</span>` : ""}
       ${item.rating ? `<span class="poster-rating-pill">&#9733; ${escapeHtml(item.rating)}</span>` : ""}
     </div>
     <div class="poster-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
@@ -777,6 +815,83 @@ function createPosterCard(item, landscape = false) {
     else openDetail(item);
   });
   return card;
+}
+
+const OTT_CALENDAR_PLATFORMS = [
+  { key: "Netflix", label: "Netflix" },
+  { key: "PrimeVideo", label: "Prime Video" },
+  { key: "Disney", label: "Disney+" },
+  { key: "Hoichoi", label: "Hoichoi" },
+  { key: "AppleTV", label: "Apple TV+" },
+  { key: "Zee5", label: "ZEE5" },
+  { key: "Hulu", label: "Hulu" },
+  { key: "Viu", label: "Viu" },
+];
+
+function formatYmLabel(ym) {
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const yr = String(ym || "").slice(0, 4);
+  const mo = parseInt(String(ym || "").slice(4, 6), 10) - 1;
+  return mo >= 0 && mo < 12 ? `${months[mo]} ${yr}` : ym;
+}
+
+function initOttCalendarBar() {
+  const wrap = el("ottPlatformPills");
+  if (!wrap) return;
+  wrap.innerHTML = OTT_CALENDAR_PLATFORMS.map(
+    (p) => `<button class="ott-pill${state.selectedOttPlatform === p.key ? " active" : ""}" data-plat="${p.key}" type="button">${escapeHtml(p.label)}</button>`
+  ).join("");
+  wrap.querySelectorAll(".ott-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const plat = btn.dataset.plat;
+      if (state.selectedOttPlatform === plat) {
+        state.selectedOttPlatform = "";
+        state.selectedOttMonth = "";
+        el("ottMonthPills")?.classList.add("hidden");
+        el("ottCalendarRow")?.classList.add("hidden");
+        initOttCalendarBar();
+        return;
+      }
+      state.selectedOttPlatform = plat;
+      state.selectedOttMonth = "";
+      initOttCalendarBar();
+      loadOttMonthlyReleases(plat, "");
+    });
+  });
+}
+
+async function loadOttMonthlyReleases(platform, month) {
+  const row = el("ottCalendarRow");
+  const monthWrap = el("ottMonthPills");
+  if (!row || !monthWrap) return;
+  row.classList.remove("hidden");
+  row.innerHTML = `<p style="color:#9EB0CE;padding:12px 0;">Loading ${escapeHtml(platform)} monthly releases...</p>`;
+  try {
+    const res = await invoke("get_platform_monthly", { platform, month: month || null, page: 1 });
+    if (state.selectedOttPlatform !== platform) return;
+    state.selectedOttMonth = res.activeMonth || month || "";
+    state.ottMonths = res.availableMonths || [];
+    if (state.ottMonths.length) {
+      monthWrap.classList.remove("hidden");
+      monthWrap.innerHTML = state.ottMonths
+        .map((ym) => `<button class="ott-pill ott-month-pill${ym === state.selectedOttMonth ? " active" : ""}" data-ym="${ym}" type="button">${escapeHtml(formatYmLabel(ym))}</button>`)
+        .join("");
+      monthWrap.querySelectorAll(".ott-month-pill").forEach((b) => {
+        b.addEventListener("click", () => loadOttMonthlyReleases(platform, b.dataset.ym));
+      });
+    } else {
+      monthWrap.classList.add("hidden");
+    }
+    row.innerHTML = "";
+    const items = res.items || [];
+    if (!items.length) {
+      row.innerHTML = `<p style="color:#9EB0CE;padding:12px 0;">No releases found for this month.</p>`;
+      return;
+    }
+    items.forEach((it) => row.appendChild(createPosterCard(it)));
+  } catch (err) {
+    row.innerHTML = `<p style="color:#F87171;">Failed loading monthly catalog: ${escapeHtml(err)}</p>`;
+  }
 }
 
 function renderGenreBar() {
@@ -889,7 +1004,9 @@ async function openDetail(item) {
   };
   el("detailMeta").innerHTML = renderMetaHtml(item);
   el("detailDesc").textContent = item.description || "Fetching details...";
-  el("detailBadges").innerHTML = `<span class="badge badge-sapphire">${escapeHtml(item.qualityBadge || "HD")}</span><span class="badge">${escapeHtml(item.source)}</span>`;
+  el("detailBadges").innerHTML = `<span class="badge badge-sapphire">${escapeHtml(formatPosterQualityBadge(item))}</span><span class="badge">${escapeHtml(item.source)}</span>`;
+  el("detailTrailerBtn")?.classList.add("hidden");
+  el("stillsSection")?.classList.add("hidden");
   el("castSection").classList.add("hidden");
   el("episodeSection").classList.add("hidden");
   el("commentsSection").classList.add("hidden");
@@ -905,6 +1022,22 @@ async function openDetail(item) {
       el("detailMeta").innerHTML = renderMetaHtml(detail.item);
     } else {
       el("detailDesc").textContent = detail.synopsis || item.description || "Ready to stream in HD.";
+    }
+    const trailerBtn = el("detailTrailerBtn");
+    if (trailerBtn && detail.trailerUrl && state.hotPatchFlags?.enableTrailerButton !== false) {
+      trailerBtn.classList.remove("hidden");
+      trailerBtn.onclick = () => {
+        const it = state.detailItem || item;
+        closeDetail();
+        openTrailerPlayer(it, detail.trailerUrl);
+      };
+    }
+    if (detail.stills && detail.stills.length && state.hotPatchFlags?.enableSceneGallery !== false) {
+      el("stillsSection")?.classList.remove("hidden");
+      el("stillsHeading").textContent = `Scenes & Stills (${detail.stills.length})`;
+      el("stillsRow").innerHTML = detail.stills
+        .map((u) => `<img class="still-thumb" src="${escapeHtml(u)}" alt="Scene still" loading="lazy" onerror="this.remove()" />`)
+        .join("");
     }
     if (detail.cast && detail.cast.length) {
       el("castSection").classList.remove("hidden");
@@ -1236,6 +1369,40 @@ async function openPlayer(item, se = 0, ep = 0, resumeTime = 0) {
   } catch (err) {
     if (reqId === state.playerReqId) el("playerStatusText").textContent = `Error: ${err}`;
   }
+}
+
+function openTrailerPlayer(item, trailerUrl) {
+  const reqId = ++state.playerReqId;
+  state.playerItem = item;
+  state.playerSeason = 0;
+  state.playerEpisode = 0;
+  state.currentStreamIdx = 0;
+  const trailerStream = {
+    id: `trailer_${item.id}`,
+    label: "Official Trailer",
+    quality: "Trailer",
+    url: trailerUrl,
+    format: "MP4",
+    headers: { Referer: "https://movieboxhd.net/" },
+  };
+  state.streamsResult = { streams: [trailerStream], captions: [] };
+  el("playerOverlay").classList.remove("hidden");
+  el("playerNextEpBtn").classList.add("hidden");
+  el("introMutePill").classList.add("hidden");
+  el("subtitleDisplay").textContent = "";
+  const v = el("videoEl");
+  const yt = el("ytContainer");
+  yt.innerHTML = "";
+  yt.classList.add("hidden");
+  v.classList.remove("hidden");
+  v.muted = false;
+  el("muteBtn").textContent = "Vol";
+  el("qualitySelect").innerHTML = `<option value="0">Official Trailer</option>`;
+  el("subtitleSelect").innerHTML = `<option value="-1" selected>Off</option>`;
+  el("qualityWrap").classList.remove("hidden");
+  el("subtitleWrap").classList.add("hidden");
+  el("playerDownloadBtn").classList.add("hidden");
+  if (reqId === state.playerReqId) startVideoStream(trailerStream, 0, 0);
 }
 
 function tryNextFallbackStream(failedIdx, resumeTime = 0) {

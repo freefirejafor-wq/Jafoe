@@ -190,12 +190,16 @@ class MovieLinkBdDirectClient {
     private var discoveredMirrorHost: String = ""
 
     private fun orderedHosts(): List<Pair<Int, String>> {
+        val remote = RemoteHotPatchRuntime.movieLinkBdDomain
         val dynamic = discoveredMirrorHost
         val allHosts = buildList {
-            if (dynamic.startsWith("https://", ignoreCase = true) && HOSTS.none { it.equals(dynamic, ignoreCase = true) }) {
+            if (remote.startsWith("https://", ignoreCase = true)) add(remote)
+            if (dynamic.startsWith("https://", ignoreCase = true) && none { it.equals(dynamic, ignoreCase = true) }) {
                 add(dynamic)
             }
-            addAll(HOSTS)
+            HOSTS.forEach { h ->
+                if (none { it.equals(h, ignoreCase = true) }) add(h)
+            }
         }
         val start = preferredHostIndex.coerceIn(0, allHosts.lastIndex)
         val rotated = buildList {
@@ -208,6 +212,8 @@ class MovieLinkBdDirectClient {
     }
 
     private fun activeBaseHost(): String {
+        val remote = RemoteHotPatchRuntime.movieLinkBdDomain
+        if (remote.startsWith("https://", ignoreCase = true)) return remote
         val dynamic = discoveredMirrorHost
         if (dynamic.startsWith("https://", ignoreCase = true)) return dynamic
         return HOSTS[preferredHostIndex.coerceIn(0, HOSTS.lastIndex)]

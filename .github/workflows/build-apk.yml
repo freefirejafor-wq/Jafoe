@@ -247,10 +247,11 @@ jobs:
           fi
 
       - name: Publish Mobile & TV APKs to Public Releases Repo
-        # Platform-isolated publishing:
-        # - TV-only builds publish under tv-v1.X with --latest=false so Mobile's /releases/latest never jumps.
-        # - Mobile/All builds publish under v1.X with --latest.
-        if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)) && (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') }}
+        # Release Control Gate:
+        # - Only publish live user updates when commit message contains [release], a v* tag is pushed,
+        #   or manual workflow_dispatch runs with publish_release=true.
+        # - Regular pushes still compile & upload Artifacts for testing without spamming users with update popups!
+        if: ${{ (contains(github.event.head_commit.message, '[release]') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)) && (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') }}
         env:
           GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || github.token }}
           RELEASE_REPO: adriyanmimu-tech/CineNova-Releases
@@ -289,12 +290,43 @@ jobs:
           [ -f "CineNova-release.apk" ] && UPLOAD_FILES+=("CineNova-release.apk")
           [ -f "CineNova-TV-release.apk" ] && UPLOAD_FILES+=("CineNova-TV-release.apk")
 
+          # Generate Smart Delta Patches (~2-6 MB) against the previous live release APKs (non-fatal)
+          PREV_TAG=$(gh release view -R "$RELEASE_REPO" --json tagName -q .tagName 2>/dev/null || true)
+          PREV_MOBILE_CODE=""
+          PREV_TV_CODE=""
+          if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$RELEASE_TAG" ] && [ -f "scripts/apk_delta.py" ]; then
+            PREV_CFG_JSON=$(gh api "/repos/${RELEASE_REPO}/contents/config.json" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null || true)
+            if [ -n "$PREV_CFG_JSON" ]; then
+              PREV_MOBILE_CODE=$(python3 -c 'import json,sys; c=json.loads(sys.argv[1]); print(c.get("mobileLatestVersionCode") or c.get("latestVersionCode") or "")' "$PREV_CFG_JSON" 2>/dev/null || true)
+              PREV_TV_CODE=$(python3 -c 'import json,sys; c=json.loads(sys.argv[1]); print(c.get("tvLatestVersionCode") or "")' "$PREV_CFG_JSON" 2>/dev/null || true)
+            fi
+            if [ -f "CineNova-Mobile-release.apk" ] && [ -n "$PREV_MOBILE_CODE" ]; then
+              if gh release download "$PREV_TAG" -R "$RELEASE_REPO" -p "CineNova-Mobile-release.apk" -O prev-mobile.apk 2>/dev/null; then
+                if python3 scripts/apk_delta.py create prev-mobile.apk CineNova-Mobile-release.apk CineNova-Mobile.cndelta; then
+                  MOBILE_PATCH_SHA=$(sha256sum CineNova-Mobile-release.apk | awk '{print $1}')
+                  MOBILE_PATCH_SIZE=$(stat -c%s CineNova-Mobile.cndelta)
+                  export MOBILE_PATCH_FROM="$PREV_MOBILE_CODE" MOBILE_PATCH_SHA MOBILE_PATCH_SIZE
+                  UPLOAD_FILES+=("CineNova-Mobile.cndelta")
+                fi
+              fi
+            fi
+            if [ -f "CineNova-TV-release.apk" ] && [ -n "$PREV_TV_CODE" ]; then
+              if gh release download "$PREV_TAG" -R "$RELEASE_REPO" -p "CineNova-TV-release.apk" -O prev-tv.apk 2>/dev/null; then
+                if python3 scripts/apk_delta.py create prev-tv.apk CineNova-TV-release.apk CineNova-TV.cndelta; then
+                  TV_PATCH_SHA=$(sha256sum CineNova-TV-release.apk | awk '{print $1}')
+                  TV_PATCH_SIZE=$(stat -c%s CineNova-TV.cndelta)
+                  export TV_PATCH_FROM="$PREV_TV_CODE" TV_PATCH_SHA TV_PATCH_SIZE
+                  UPLOAD_FILES+=("CineNova-TV.cndelta")
+                fi
+              fi
+            fi
+          fi
+
           echo "Publishing ${UPLOAD_FILES[*]} to $RELEASE_REPO Release $RELEASE_TAG (versionCode=${APP_VERSION_CODE}, tvOnly=$IS_TV_ONLY)"
           if gh release view "$RELEASE_TAG" -R "$RELEASE_REPO" > /dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${UPLOAD_FILES[@]}" -R "$RELEASE_REPO" --clobber
             gh release edit "$RELEASE_TAG" -R "$RELEASE_REPO" --title "$RELEASE_TITLE" --notes "$NOTES" "$LATEST_FLAG"
           else
-            PREV_TAG=$(gh release view -R "$RELEASE_REPO" --json tagName -q .tagName 2>/dev/null || true)
             gh release create "$RELEASE_TAG" "${UPLOAD_FILES[@]}" \
               -R "$RELEASE_REPO" \
               --target main \
@@ -345,6 +377,14 @@ jobs:
                   cfg["mobileLatestVersionCode"] = ver_code
                   cfg["mobileLatestVersionName"] = ver_name
                   cfg["mobileUpdateUrl"] = f"{base_dl}/CineNova-Mobile-release.apk"
+                  if os.environ.get("MOBILE_PATCH_FROM") and os.environ.get("MOBILE_PATCH_SHA"):
+                      cfg["mobilePatchUrl"] = f"{base_dl}/CineNova-Mobile.cndelta"
+                      cfg["mobilePatchFromVersionCode"] = int(os.environ["MOBILE_PATCH_FROM"])
+                      cfg["mobilePatchTargetSha256"] = os.environ["MOBILE_PATCH_SHA"]
+                      cfg["mobilePatchSizeBytes"] = int(os.environ.get("MOBILE_PATCH_SIZE", "0"))
+                  else:
+                      cfg.pop("mobilePatchUrl", None)
+                      cfg.pop("mobilePatchFromVersionCode", None)
                   if changelog:
                       cfg["updateMessage"] = changelog
                       cfg["mobileUpdateMessage"] = changelog
@@ -352,6 +392,14 @@ jobs:
                   cfg["tvLatestVersionCode"] = ver_code
                   cfg["tvLatestVersionName"] = ver_name
                   cfg["tvUpdateUrl"] = f"{base_dl}/CineNova-TV-release.apk"
+                  if os.environ.get("TV_PATCH_FROM") and os.environ.get("TV_PATCH_SHA"):
+                      cfg["tvPatchUrl"] = f"{base_dl}/CineNova-TV.cndelta"
+                      cfg["tvPatchFromVersionCode"] = int(os.environ["TV_PATCH_FROM"])
+                      cfg["tvPatchTargetSha256"] = os.environ["TV_PATCH_SHA"]
+                      cfg["tvPatchSizeBytes"] = int(os.environ.get("TV_PATCH_SIZE", "0"))
+                  else:
+                      cfg.pop("tvPatchUrl", None)
+                      cfg.pop("tvPatchFromVersionCode", None)
                   if changelog:
                       cfg["tvUpdateMessage"] = changelog
               updated = json.dumps(cfg, indent=2) + "\n"

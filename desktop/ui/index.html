@@ -117,6 +117,16 @@
       <!-- Compact Continue Watching Glass Dock -->
       <div id="cwDock" class="cw-dock hidden"></div>
 
+      <!-- OTT Platforms & Monthly Release Calendar -->
+      <div id="ottCalendarWrap" class="ott-calendar-wrap">
+        <div class="ott-header-row">
+          <h2 class="shelf-title">OTT Monthly Releases</h2>
+          <div id="ottPlatformPills" class="ott-pill-row"></div>
+        </div>
+        <div id="ottMonthPills" class="ott-pill-row ott-month-row hidden"></div>
+        <div id="ottCalendarRow" class="shelf-row hidden"></div>
+      </div>
+
       <div id="homeShelves" class="shelves-container"></div>
 
       <!-- Telegram Community Glass Card -->
@@ -198,6 +208,7 @@
               <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M8 5v14l11-7z"/></svg>
               Play Now
             </button>
+            <button id="detailTrailerBtn" class="btn-glass btn-trailer hidden" type="button">&#9654; Trailer</button>
             <button id="detailListBtn" class="btn-glass" type="button">+ My List</button>
             <button id="detailDownloadBtn" class="btn-glass" type="button">Download</button>
           </div>
@@ -207,6 +218,11 @@
       <div class="detail-body">
         <h3 class="detail-section-heading">Info</h3>
         <p id="detailDesc" class="detail-desc"></p>
+
+        <div id="stillsSection" class="stills-section hidden">
+          <h3 id="stillsHeading" class="detail-section-heading">Scenes &amp; Stills</h3>
+          <div id="stillsRow" class="stills-row"></div>
+        </div>
 
         <div id="castSection" class="cast-section hidden">
           <h3 id="castHeading" class="detail-section-heading">Starring</h3>

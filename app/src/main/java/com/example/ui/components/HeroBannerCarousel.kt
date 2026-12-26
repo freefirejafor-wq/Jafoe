@@ -248,6 +248,9 @@ fun HeroBannerCarousel(
             val heroArtworkUrl = remember(item.backdropUrl, item.posterUrl) {
                 item.backdropUrl.ifBlank { item.posterUrl }
             }
+            val heroAmbientColor = remember(item.accentColorHex) {
+                parseHexColorOrNull(item.accentColorHex) ?: ObsidianCard
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -255,11 +258,11 @@ fun HeroBannerCarousel(
                     .shadow(
                         elevation = 10.dp,
                         shape = heroFullCardShape,
-                        ambientColor = Color.Black,
-                        spotColor = Color(0xFF0A1430)
+                        ambientColor = heroAmbientColor,
+                        spotColor = heroAmbientColor
                     )
                     .clip(heroFullCardShape)
-                    .background(ObsidianCard)
+                    .background(heroAmbientColor)
                     .border(0.9.dp, HeroShowcaseBorderBrush, heroFullCardShape)
                     .cinemaClickable(shape = heroFullCardShape, pressedScale = 0.985f) {
                         onPlayClick(item)

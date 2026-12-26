@@ -77,7 +77,7 @@ jobs:
           path: CineNova-Windows-Setup.msi
 
       - name: Publish CineNova-Windows-Setup.msi to CineNova-Releases
-        if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) }}
+        if: ${{ contains(github.event.head_commit.message, '[release]') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || github.token }}

@@ -162,8 +162,11 @@ class HdHub4uDirectClient {
         .followSslRedirects(true)
         .build()
 
-    private fun activeBaseHost(): String =
-        HOSTS[preferredHostIndex.coerceIn(0, HOSTS.lastIndex)]
+    private fun activeBaseHost(): String {
+        val remote = RemoteHotPatchRuntime.hdHub4uDomain
+        if (remote.startsWith("https://", ignoreCase = true)) return remote
+        return HOSTS[preferredHostIndex.coerceIn(0, HOSTS.lastIndex)]
+    }
 
     private fun normalizePermalink(rawPermalink: String): String {
         val trimmed = rawPermalink.trim()

@@ -1103,3 +1103,85 @@ a { color: inherit; text-decoration: none; }
   .hero-poster-frame { flex: 0 0 auto; width: 138px; }
   .home-tg-card { flex-direction: column; align-items: flex-start; }
 }
+
+/* ---------- Episode Update Badge, Scene Stills, Trailer & OTT Monthly Calendar ---------- */
+.poster-ep-badge {
+  position: absolute;
+  left: 7px;
+  bottom: 7px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #FFFFFF;
+  background: rgba(9, 15, 30, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(6px);
+  z-index: 3;
+}
+.btn-trailer {
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #FDE68A;
+}
+.btn-trailer:hover {
+  border-color: #FBBF24;
+  background: rgba(251, 191, 36, 0.16);
+}
+.stills-section {
+  margin-top: 18px;
+}
+.stills-row {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  scrollbar-width: thin;
+}
+.still-thumb {
+  flex: 0 0 216px;
+  height: 122px;
+  object-fit: cover;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #0D162C;
+}
+.ott-calendar-wrap {
+  padding: 6px 28px 14px;
+}
+.ott-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.ott-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ott-month-row {
+  margin-bottom: 12px;
+}
+.ott-pill {
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: rgba(18, 28, 52, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #C7D7F5;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.ott-pill:hover {
+  border-color: rgba(255, 255, 255, 0.35);
+  color: #FFFFFF;
+}
+.ott-pill.active {
+  background: #FFFFFF;
+  border-color: #FFFFFF;
+  color: #080E1E;
+}

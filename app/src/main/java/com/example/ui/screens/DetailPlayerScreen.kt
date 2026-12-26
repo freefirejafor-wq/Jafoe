@@ -328,10 +328,18 @@ fun DetailPlayerScreen(
     val isLandscapeInline = !isFullscreen && !isInPipMode && !isMinimized &&
         configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
+    var isPlayingTrailer by remember(activeItemKey) { mutableStateOf(false) }
+
     val effectivePlayerFull = isInPipMode || (isFullscreen && !isMinimized)
     val showInAppMiniPopup = isMinimized && !isInPipMode
     val detailForMiniHeader: MediaDetail? = (state.detailState as? UiState.Success)?.data
     val miniDisplayTitle = (detailForMiniHeader?.item ?: item).title
+    val ambientAccentTop = remember(item.accentColorHex, detailForMiniHeader?.item?.accentColorHex) {
+        val hex = detailForMiniHeader?.item?.accentColorHex?.ifBlank { item.accentColorHex }.orEmpty()
+        com.example.ui.components.parseHexColorOrNull(hex)?.let { c ->
+            androidx.compose.ui.graphics.lerp(MidnightGlowTop, c, 0.28f)
+        } ?: MidnightGlowTop
+    }
 
     // Draggable floating 16:9 mini-popup state (reset cleanly when expanded/closed)
     var rootSizePx by remember { mutableStateOf(IntSize.Zero) }
@@ -370,7 +378,7 @@ fun DetailPlayerScreen(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0.0f to MidnightGlowTop,
+                            0.0f to ambientAccentTop,
                             0.45f to ObsidianBackground,
                             1.0f to MidnightCanvasDeep
                         )
@@ -483,7 +491,11 @@ fun DetailPlayerScreen(
                         onRetryStream = onRetryStream,
                         onToggleSubtitlesPanel = { subtitlesExpanded = !subtitlesExpanded },
                         onOpenAddSubtitle = { addSubtitleDialogVisible = true },
-                        onOpenStaff = onOpenStaff
+                        onOpenStaff = onOpenStaff,
+                        isPlayingTrailer = isPlayingTrailer,
+                        onToggleTrailer = detail?.trailerUrl?.takeIf { it.isNotBlank() }?.let {
+                            { isPlayingTrailer = !isPlayingTrailer }
+                        }
                     )
                 }
 
@@ -507,6 +519,7 @@ fun DetailPlayerScreen(
                         onToggleAllEpisodes = { allEpisodesExpanded = !allEpisodesExpanded },
                         onToggleSubtitlesPanel = { subtitlesExpanded = !subtitlesExpanded },
                         onSelectEpisode = { se, ep ->
+                            isPlayingTrailer = false
                             onSelectEpisode(se, ep)
                             if (isTvDevice) isFullscreen = true
                         },
@@ -727,11 +740,31 @@ fun DetailPlayerScreen(
                     Modifier.fillMaxSize()
                 }
             ) {
-                val activeStream = state.selectedStream
                 val detailForTitle: MediaDetail? = (state.detailState as? UiState.Success)?.data
+                val trailerOption = remember(detailForTitle?.trailerUrl, item.id) {
+                    val url = detailForTitle?.trailerUrl.orEmpty()
+                    if (url.startsWith("http", ignoreCase = true)) {
+                        StreamOption(
+                            id = "official_trailer_${item.id}",
+                            label = "Official Trailer",
+                            quality = "Trailer",
+                            url = url,
+                            format = "MP4",
+                            headers = mapOf(
+                                "User-Agent" to com.example.data.remote.MovieBoxDirectClient.CHROME_USER_AGENT,
+                                "Referer" to com.example.data.remote.MovieBoxDirectClient.DEFAULT_REFERER
+                            )
+                        )
+                    } else {
+                        null
+                    }
+                }
+                val activeStream = if (isPlayingTrailer && trailerOption != null) trailerOption else state.selectedStream
                 val playerTitle = buildString {
                     append((detailForTitle?.item ?: item).title)
-                    if ((detailForTitle?.seasons?.isNotEmpty() == true) || state.selectedSeason > 1 || state.selectedEpisode > 1) {
+                    if (isPlayingTrailer && trailerOption != null) {
+                        append(" • Official Trailer")
+                    } else if ((detailForTitle?.seasons?.isNotEmpty() == true) || state.selectedSeason > 1 || state.selectedEpisode > 1) {
                         append(" • S${state.selectedSeason} E${state.selectedEpisode}")
                     }
                 }
