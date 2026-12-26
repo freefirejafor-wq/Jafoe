@@ -278,7 +278,7 @@ jobs:
             NOTES=$(printf "CineNova Android TV v%s — TV-only update (Mobile app unaffected).\n\nWhat's New:\n%s\n\n• Android TV / Box: CineNova-TV-release.apk\n\nInstall directly inside CineNova TV to update without losing watchlist, watch history, or downloads.\n\n%b" "$CLEAN_VER" "$CHANGELOG" "$META_LINES")
             LATEST_FLAG="--latest=false"
           else
-            CHANGELOG=$(printf "• Fixed Android TV startup & Down-button D-pad crash (crash-proof focus routing)\n• Smoother TV & Phone scrolling, fixed 4K buffering & restored FFmpeg audio decoder\n• Fixed HTTP 429 download errors, double downloads & kept series episodes grouped together\n• Remembered Phone Gallery vs In-App Vault download choice in both Download Sheet & Settings\n• Added 18+ PIN lock on Android TV & fixed live Mini-Player Play/Pause sync")
+            CHANGELOG=$(printf "• Restored missing Anime/Series seasons & fixed endless spinner hang\n• Fixed repeat update prompt loop + added Smart Delta Patch (~90%% smaller future updates) & Live Hot-Patch config\n• Added dedicated Bangla category tab (Phone, TV & PC) + moved TV Search to left side\n• Add custom .srt subtitles directly inside Fullscreen + disabled mini/small screen on Android TV\n• Compacted Home top bar, hero banner, posters & bottom nav + limited Latest Releases to last 7 days\n• Added Official Trailers, Scenes & Stills gallery, EP badges, Ambient poster colors & OTT Monthly Calendar")
             RELEASE_TITLE="CineNova $RELEASE_TAG"
             NOTES=$(printf "CineNova v%s — Separate Mobile & Android TV APKs.\n\nWhat's New:\n%s\n\n• Phone & Tablet: CineNova-Mobile-release.apk\n• Android TV / Box: CineNova-TV-release.apk\n\nInstall directly inside CineNova to update without losing watchlist, watch history, or downloads.\n\n%b" "$CLEAN_VER" "$CHANGELOG" "$META_LINES")
             LATEST_FLAG="--latest"
@@ -402,6 +402,15 @@ jobs:
                       cfg.pop("tvPatchFromVersionCode", None)
                   if changelog:
                       cfg["tvUpdateMessage"] = changelog
+              # Ensure hotPatch live-fix block exists in public config.json without overwriting custom admin values
+              if "hotPatch" not in cfg and os.path.isfile("config.json"):
+                  try:
+                      with open("config.json", "r", encoding="utf-8") as lf:
+                          local_cfg = json.load(lf)
+                      if isinstance(local_cfg.get("hotPatch"), dict):
+                          cfg["hotPatch"] = local_cfg["hotPatch"]
+                  except Exception:
+                      pass
               updated = json.dumps(cfg, indent=2) + "\n"
               payload = json.dumps({
                   "message": f"Update release metadata to v{ver_name}",
