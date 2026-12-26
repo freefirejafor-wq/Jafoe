@@ -1,6 +1,6 @@
 [package]
 name = "cinenova-desktop"
-version = "1.130.0"
+version = "1.196.0"
 description = "CineNova Cinema Desktop App for Windows"
 authors = ["CineNova"]
 edition = "2021"

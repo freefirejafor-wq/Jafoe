@@ -1,8 +1,12 @@
 const invoke = (cmd, args = {}) => window.__TAURI__.core.invoke(cmd, args);
 
-const CURRENT_VERSION = "1.130.0";
+const CURRENT_VERSION = "1.196.0";
 const RELEASES_API = "https://api.github.com/repos/adriyanmimu-tech/CineNova-Releases/releases/latest";
-const DEFAULT_MSI_URL = "https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-Windows-Setup.msi";
+const IS_MACOS_CLIENT = /Mac|Macintosh/i.test(navigator.platform || navigator.userAgent || "");
+const DEFAULT_INSTALLER_URL = IS_MACOS_CLIENT
+  ? "https://cinenova-app.pages.dev/dl/mac"
+  : "https://cinenova-app.pages.dev/dl/win";
+let pendingUpdateUrl = DEFAULT_INSTALLER_URL;
 const ADULT_PIN_KEY = "cn_adult_pin_hash";
 const ADULT_SALT = "cinenova_win_18plus_v1:";
 const CLOUD_SYNC_API = "https://cinenova-app.pages.dev/api/sync";
@@ -438,10 +442,15 @@ async function checkForUpdates(silent = false) {
     }
     const rel = await resp.json();
     const remoteTag = String(rel.tag_name || "").trim();
-    const msiAsset = (rel.assets || []).find((a) => /cinenova-windows-setup\.msi$/i.test(a.name) || /\.msi$/i.test(a.name));
-    if (remoteTag && compareVersions(remoteTag, CURRENT_VERSION) > 0 && msiAsset?.browser_download_url) {
+    const assetMatch = IS_MACOS_CLIENT
+      ? (rel.assets || []).find((a) => /\.dmg$/i.test(a.name))
+      : (rel.assets || []).find((a) => /cinenova-windows-setup\.msi$/i.test(a.name) || /\.msi$/i.test(a.name));
+    if (remoteTag && compareVersions(remoteTag, CURRENT_VERSION) > 0 && assetMatch?.browser_download_url) {
+      pendingUpdateUrl = assetMatch.browser_download_url;
       el("updateVerPill").textContent = `v${CURRENT_VERSION} → ${remoteTag}`;
-      el("updateDownloadBtn").href = msiAsset.browser_download_url;
+      el("updateDesc").textContent = IS_MACOS_CLIENT
+        ? "A newer CineNova macOS (.dmg) update is ready."
+        : "A newer CineNova Windows (.msi) update is ready.";
       el("updatePopup").classList.remove("hidden");
     } else if (!silent) {
       showToast(`You are on the latest version (v${CURRENT_VERSION}).`);
@@ -596,7 +605,44 @@ function bindEvents() {
     if (e.target === el("tgPopup")) closeTelegramWelcome();
   });
   el("updateLaterBtn").addEventListener("click", () => el("updatePopup").classList.add("hidden"));
-  el("updateDownloadBtn").addEventListener("click", () => el("updatePopup").classList.add("hidden"));
+  el("updateDownloadBtn").addEventListener("click", async () => {
+    const btn = el("updateDownloadBtn");
+    const targetUrl = pendingUpdateUrl || DEFAULT_INSTALLER_URL;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Downloading Update…";
+    }
+    showToast("Downloading CineNova Desktop installer…", 4500);
+    try {
+      const savedPath = await invoke("install_desktop_update", { url: targetUrl });
+      showToast(`Installer launched! (${savedPath})`, 5000);
+      el("updatePopup").classList.add("hidden");
+    } catch (err) {
+      console.warn("Direct installer failed, opening in browser:", err);
+      showToast("Opening download in your browser…", 3500);
+      try {
+        await invoke("open_external_url", { url: DEFAULT_INSTALLER_URL });
+      } catch {
+        window.open(DEFAULT_INSTALLER_URL, "_blank");
+      }
+      el("updatePopup").classList.add("hidden");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Download & Install Update";
+      }
+    }
+  });
+  // Ensure external links (e.g. Telegram) always open in the user's system browser inside Tauri WebView2
+  document.querySelectorAll('a[target="_blank"]').forEach((link) => {
+    link.addEventListener("click", (e) => {
+      const href = link.getAttribute("href");
+      if (href && href.startsWith("http")) {
+        e.preventDefault();
+        invoke("open_external_url", { url: href }).catch(() => window.open(href, "_blank"));
+      }
+    });
+  });
   el("updatePopup").addEventListener("click", (e) => {
     if (e.target === el("updatePopup")) el("updatePopup").classList.add("hidden");
   });

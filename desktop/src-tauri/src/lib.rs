@@ -437,6 +437,104 @@ async fn sync_hot_patch_config(state: tauri::State<'_, AppState>) -> Result<HotP
     Ok(status)
 }
 
+#[tauri::command]
+async fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+        return Err("Only http/https URLs are supported".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .spawn()
+            .map_err(|e| format!("Failed opening browser: {}", e))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed opening browser: {}", e))?;
+    }
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed opening browser: {}", e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn install_desktop_update(
+    url: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<String, String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") {
+        return Err("Invalid update URL".to_string());
+    }
+    let base_dir = dirs::download_dir()
+        .or_else(dirs::home_dir)
+        .ok_or_else(|| "Could not find Downloads directory".to_string())?;
+    let target_dir = base_dir.join("CineNova");
+    tokio::fs::create_dir_all(&target_dir)
+        .await
+        .map_err(|e| format!("Failed creating update folder: {}", e))?;
+
+    #[cfg(target_os = "macos")]
+    let file_name = "CineNova-macOS-Update.dmg";
+    #[cfg(not(target_os = "macos"))]
+    let file_name = "CineNova-Windows-Update.msi";
+
+    let dest_path = target_dir.join(file_name);
+    let mut resp = state
+        .stream_client
+        .get(trimmed)
+        .header("User-Agent", "CineNova-Desktop-Updater/2.0")
+        .send()
+        .await
+        .map_err(|e| format!("Update download failed: {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("Update server returned HTTP {}", resp.status()));
+    }
+    let mut file = tokio::fs::File::create(&dest_path)
+        .await
+        .map_err(|e| format!("Could not write installer: {}", e))?;
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Download interrupted: {}", e))?
+    {
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| format!("Write error: {}", e))?;
+    }
+    file.flush()
+        .await
+        .map_err(|e| format!("Flush error: {}", e))?;
+    drop(file);
+
+    let path_str = dest_path.to_string_lossy().to_string();
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("msiexec")
+            .args(["/i", &path_str])
+            .spawn()
+            .map_err(|e| format!("Downloaded to {}, but failed launching installer: {}", path_str, e))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&path_str)
+            .spawn()
+            .map_err(|e| format!("Downloaded to {}, but failed opening DMG: {}", path_str, e))?;
+    }
+    Ok(path_str)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -450,7 +548,9 @@ pub fn run() {
             get_streams,
             download_media,
             get_platform_monthly,
-            sync_hot_patch_config
+            sync_hot_patch_config,
+            open_external_url,
+            install_desktop_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running CineNova desktop application");
