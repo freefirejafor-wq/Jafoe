@@ -450,22 +450,40 @@ async function handleStream(request, reqUrl) {
   const dlName = reqUrl.searchParams.get("dl") || "";
   if (!isSafeRemoteUrl(target)) return new Response("Invalid stream URL", { status: 400 });
 
-  const upstreamHeaders = new Headers({
-    "User-Agent": UA,
-    Accept: "*/*",
-    Referer: ref,
-    Origin: new URL(ref).origin,
-  });
+  const MOBILE_UA =
+    "com.community.oneroom/50020126 (Linux; U; Android 12; en_US; 2201117TG; Build/S1B.220414.015; Cronet/135.0.7012.3)";
   const range = request.headers.get("Range");
-  if (range && mode !== "sub" && mode !== "hls") upstreamHeaders.set("Range", range);
 
-  const upstream = await fetch(target, {
-    method: request.method === "HEAD" ? "HEAD" : "GET",
-    headers: upstreamHeaders,
-    redirect: "follow",
-  });
-  if (!upstream.ok && upstream.status !== 206) {
-    return new Response(`Upstream HTTP ${upstream.status}`, { status: upstream.status });
+  // Try optimal CDN header profiles without unsolicited Origin (which triggers CDN 429/403).
+  const profiles = mode === "mobile"
+    ? [
+        { "User-Agent": MOBILE_UA, Accept: "*/*" },
+        { "User-Agent": UA, Accept: "*/*", Referer: ref },
+        { "User-Agent": UA, Accept: "*/*" },
+      ]
+    : [
+        { "User-Agent": UA, Accept: "*/*", Referer: ref },
+        { "User-Agent": MOBILE_UA, Accept: "*/*" },
+        { "User-Agent": UA, Accept: "*/*" },
+      ];
+
+  let upstream = null;
+  for (const prof of profiles) {
+    const upstreamHeaders = new Headers(prof);
+    if (range && mode !== "sub" && mode !== "hls") upstreamHeaders.set("Range", range);
+    const res = await fetch(target, {
+      method: request.method === "HEAD" ? "HEAD" : "GET",
+      headers: upstreamHeaders,
+      redirect: "follow",
+    });
+    upstream = res;
+    if (res.ok || res.status === 206) break;
+  }
+
+  if (!upstream || (!upstream.ok && upstream.status !== 206)) {
+    return new Response(`Upstream HTTP ${upstream ? upstream.status : 502}`, {
+      status: upstream ? upstream.status : 502,
+    });
   }
 
   const lowerTarget = target.toLowerCase().split("?")[0];

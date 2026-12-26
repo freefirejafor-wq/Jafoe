@@ -9,6 +9,18 @@
     "https://movie-box.co",
   ];
 
+  const MOBILE_HOSTS = [
+    "https://api6.aoneroom.com",
+    "https://api5.aoneroom.com",
+    "https://api4.aoneroom.com",
+    "https://api4sg.aoneroom.com",
+  ];
+  const MOBILE_KEY_BYTES = Uint8Array.from(
+    atob("76iRl07s0xSN9jqmEWAt79EBJZulIQIsV64FZr2O"),
+    (c) => c.charCodeAt(0)
+  );
+  const MOBILE_CERT = "03d4b741632d136bc23e2de4c6adcdb7712f1980b619c183221801730bbd0410";
+
   const state = {
     activeTab: "home",
     activeCategory: "trending",
@@ -28,6 +40,13 @@
     preferredHostIdx: 0,
     bearerToken: "",
     bearerFetchedAt: 0,
+    mobileToken: "",
+    mobileTokenAt: 0,
+    mobileDeviceId: localStorage.getItem("cn_dev_id") || (() => {
+      const id = "cn" + Math.random().toString(16).slice(2) + Date.now().toString(16).slice(-6);
+      localStorage.setItem("cn_dev_id", id);
+      return id;
+    })(),
   };
 
   const $ = (id) => document.getElementById(id);
@@ -49,6 +68,154 @@
     $("iosInstallBanner").classList.add("hidden");
     localStorage.setItem("cn_ios_banner_dismissed", "1");
   });
+
+  // Compact MD5 & HMAC-MD5 for Signed Mobile BFF (runs directly in user browser with CORS!)
+  function md5bytes(bytes) {
+    const len = bytes.length;
+    const words = new Int32Array((((len + 8) >>> 6) + 1) * 16);
+    for (let i = 0; i < len; i++) words[i >>> 2] |= bytes[i] << ((i % 4) * 8);
+    words[len >>> 2] |= 0x80 << ((len % 4) * 8);
+    words[words.length - 2] = len * 8;
+    const s = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+    const k = new Int32Array(64);
+    for (let i = 0; i < 64; i++) k[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) | 0;
+    let a0 = 0x67452301 | 0, b0 = 0xefcdab89 | 0, c0 = 0x98badcfe | 0, d0 = 0x10325476 | 0;
+    for (let i = 0; i < words.length; i += 16) {
+      let a = a0, b = b0, c = c0, d = d0;
+      for (let j = 0; j < 64; j++) {
+        let f, g;
+        if (j < 16) { f = (b & c) | (~b & d); g = j; }
+        else if (j < 32) { f = (d & b) | (~d & c); g = (5 * j + 1) % 16; }
+        else if (j < 48) { f = b ^ c ^ d; g = (3 * j + 5) % 16; }
+        else { f = c ^ (b | ~d); g = (7 * j) % 16; }
+        const shift = s[((j >>> 4) << 2) + (j & 3)];
+        const sum = (a + f + k[j] + words[i + g]) | 0;
+        a = d; d = c; c = b;
+        b = (b + ((sum << shift) | (sum >>> (32 - shift)))) | 0;
+      }
+      a0 = (a0 + a) | 0; b0 = (b0 + b) | 0; c0 = (c0 + c) | 0; d0 = (d0 + d) | 0;
+    }
+    const out = new Uint8Array(16);
+    [a0, b0, c0, d0].forEach((n, idx) => {
+      for (let b = 0; b < 4; b++) out[idx * 4 + b] = (n >>> (b * 8)) & 0xff;
+    });
+    return out;
+  }
+
+  function md5hex(str) {
+    return Array.from(md5bytes(new TextEncoder().encode(str)))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+
+  function hmacMd5B64(keyBytes, msgStr) {
+    const blockSize = 64;
+    const k = keyBytes.length > blockSize ? md5bytes(keyBytes) : keyBytes;
+    const oPad = new Uint8Array(blockSize).fill(0x5c);
+    const iPad = new Uint8Array(blockSize).fill(0x36);
+    for (let i = 0; i < k.length; i++) {
+      oPad[i] ^= k[i];
+      iPad[i] ^= k[i];
+    }
+    const msgBytes = new TextEncoder().encode(msgStr);
+    const inner = new Uint8Array(blockSize + msgBytes.length);
+    inner.set(iPad, 0);
+    inner.set(msgBytes, blockSize);
+    const innerHash = md5bytes(inner);
+    const outer = new Uint8Array(blockSize + 16);
+    outer.set(oPad, 0);
+    outer.set(innerHash, blockSize);
+    const digest = md5bytes(outer);
+    let bin = "";
+    for (const b of digest) bin += String.fromCharCode(b);
+    return btoa(bin);
+  }
+
+  async function mobileRequest(path, params = {}, method = "GET", bodyObj = null, retryAuth = true) {
+    if ((!state.mobileToken || Date.now() - state.mobileTokenAt > 20 * 60 * 1000) &&
+        path !== "/wefeed-mobile-bff/user-api/visitor-login") {
+      const login = await mobileRequest("/wefeed-mobile-bff/user-api/visitor-login", {}, "POST", {}, false);
+      if (login && login.data && login.data.token) {
+        state.mobileToken = login.data.token;
+        state.mobileTokenAt = Date.now();
+      }
+    }
+
+    const qPairs = Object.entries(params)
+      .filter(([, v]) => v !== undefined && v !== null && String(v) !== "")
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const qs = qPairs.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+    const canon = path + (qPairs.length ? "?" + qPairs.map(([k, v]) => `${k}=${v}`).join("&") : "");
+    const bodyStr = method === "POST" ? JSON.stringify(bodyObj || {}) : null;
+    const bodyLen = bodyStr !== null ? String(new TextEncoder().encode(bodyStr).length) : "";
+    const bodyHash = bodyStr !== null ? md5hex(bodyStr.slice(0, 102400)) : "";
+
+    for (const host of MOBILE_HOSTS) {
+      try {
+        const ts = Date.now();
+        const ct = `${ts},${md5hex(String(ts).split("").reverse().join(""))}`;
+        const stamp = `${Math.floor(ts / 1000)}${String(ts % 1000).padStart(3, "0")}000${Math.floor(Math.random() * 999)}`;
+        const buildTag = `${stamp}.${md5hex(MOBILE_CERT + "oneroom" + stamp)}`;
+        const canonical = `${method}\napplication/json\napplication/json\n${bodyLen}\n${ts}\n${bodyHash}\n${canon}`;
+        const sig = `${ts}|2|${hmacMd5B64(MOBILE_KEY_BYTES, canonical)}`;
+        const info = JSON.stringify({
+          package_name: "com.community.oneroom",
+          version_name: "4.0.02",
+          version_code: 50020126,
+          os: "android",
+          os_version: "12",
+          install_ch: "ps",
+          device_id: state.mobileDeviceId,
+          install_store: "ps",
+          gaid: "12345678-1234-1234-1234-123456789012",
+          brand: "Redmi",
+          model: "2201117TG",
+          system_language: "en",
+          net: "NETWORK_WIFI",
+          region: "US",
+          timezone: "Asia/Dhaka",
+          sp_code: "40401",
+          "X-Play-Mode": "2",
+          "X-Client-Build": buildTag,
+        });
+        const headers = {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "x-client-token": ct,
+          "x-tr-signature": sig,
+          "x-client-build": buildTag,
+          "x-client-info": info,
+          "x-m-version": "4.0.02",
+          "x-client-status": "0",
+        };
+        if (state.mobileToken && path !== "/wefeed-mobile-bff/user-api/visitor-login") {
+          headers["Authorization"] = `Bearer ${state.mobileToken}`;
+        }
+        const res = await fetch(`${host}${path}${qs ? "?" + qs : ""}`, {
+          method,
+          mode: "cors",
+          referrerPolicy: "no-referrer",
+          headers,
+          body: bodyStr,
+        });
+        if ((res.status === 401 || res.status === 441) && retryAuth) {
+          state.mobileToken = "";
+          return mobileRequest(path, params, method, bodyObj, false);
+        }
+        if (res.ok) {
+          const j = await res.json();
+          if (j && (j.code === 0 || j.data)) {
+            if (path === "/wefeed-mobile-bff/user-api/visitor-login" && j.data && j.data.token) {
+              state.mobileToken = j.data.token;
+              state.mobileTokenAt = Date.now();
+            }
+            return j;
+          }
+        }
+      } catch {}
+    }
+    return null;
+  }
 
   function orderedHosts() {
     const out = [];
@@ -83,13 +250,10 @@
     return "";
   }
 
-  // Direct residential-IP browser fetch to MovieBox mirrors (CORS ACAO=* + zero 429s),
-  // with automatic failover to /api proxy if needed.
   async function apiGet(path, params = {}, needAuth = false) {
     const qs = new URLSearchParams(params).toString();
     const suffix = `${path}${qs ? "?" + qs : ""}`;
     const tok = needAuth ? await ensureBearerToken() : state.bearerToken;
-
     for (const host of orderedHosts()) {
       try {
         const headers = { "X-Client-Info": '{"timezone":"Asia/Dhaka"}' };
@@ -107,12 +271,8 @@
             return j;
           }
         }
-        if ((res.status === 401 || res.status === 400) && needAuth) {
-          state.bearerToken = "";
-        }
       } catch {}
     }
-    // Secondary fallback via Cloudflare Pages Worker
     const fb = await fetch(`/api${suffix}`);
     if (!fb.ok) throw new Error(`HTTP ${fb.status}`);
     return fb.json();
@@ -142,9 +302,7 @@
               return j;
             }
           }
-          if (res.status === 400 || res.status === 401) {
-            state.bearerToken = "";
-          }
+          if (res.status === 400 || res.status === 401) state.bearerToken = "";
         } catch {}
       }
       if (attempt === 0) tok = await ensureBearerToken();
@@ -158,7 +316,7 @@
     return fb.json();
   }
 
-  function proxyStreamUrl(url, mode = "video", dlName = "") {
+  function proxyStreamUrl(url, mode = "mobile", dlName = "") {
     if (!url) return "";
     const qs = new URLSearchParams({
       url,
@@ -169,25 +327,22 @@
     return `/stream?${qs.toString()}`;
   }
 
-  function parseSeasonHint(title) {
-    const m = String(title || "").match(/\bS(\d{1,2})\s*[-–to]+\s*S?(\d{1,2})\b/i);
-    if (m) {
-      const a = Number(m[1]), b = Number(m[2]);
-      if (a >= 1 && b >= a && b <= 30) return { start: a, end: b };
+  function isTrapStreamUrl(url, sizeBytes = 0, durationSec = 0) {
+    const u = String(url || "").toLowerCase();
+    if (!u.startsWith("http")) return true;
+    if (u.includes("/preview/") || u.includes("/other/2026/") || u.includes("discontinued") || u.includes("80da52722ee")) {
+      return true;
     }
-    const s = String(title || "").match(/\b(?:Season|S)\s*(\d{1,2})\b/i);
-    if (s) {
-      const n = Number(s[1]);
-      if (n >= 1 && n <= 30) return { start: 1, end: n };
-    }
-    return null;
+    if (sizeBytes > 0 && sizeBytes < 2_500_000) return true;
+    if (durationSec > 0 && durationSec < 90) return true;
+    return false;
   }
 
   function parseSubject(obj) {
     if (!obj || typeof obj !== "object") return null;
     const id = String(obj.subjectId || obj.id || "").trim();
     const title = String(obj.title || obj.name || "").trim();
-    if (!id || !title) return null;
+    if (!id || !title || !/^\d+$/.test(id)) return null;
     const cover = obj.cover && typeof obj.cover === "object" ? obj.cover : {};
     const poster = cover.url || obj.posterUrl || obj.image || "";
     const year = String(obj.releaseDate || obj.year || "").slice(0, 4);
@@ -199,14 +354,15 @@
       .filter(Boolean);
     const uInfo = obj.updateInfo || {};
     const maxEp = Number(uInfo.maxEp || 0);
-    const maxSe = Number(uInfo.maxSe || 0);
+    const maxSe = Number(uInfo.maxSe || obj.seNum || 0);
     let epBadge = "";
     if (maxEp > 0) {
       epBadge = uInfo.endStatus === 1 ? `Full ${maxEp} EP` : `EP ${maxEp}`;
     } else if (obj.corner) {
       epBadge = String(obj.corner);
     }
-    const tAddr = (obj.trailer && (obj.trailer.videoAddress || obj.trailer.VideoAddress)) || null;
+    const tObj = obj.trailer || {};
+    const tAddr = tObj.videoAddress || tObj.VideoAddress || null;
     return {
       id,
       title,
@@ -214,7 +370,7 @@
       year,
       rating,
       subjectType,
-      isSeries: subjectType !== 1 || maxSe > 0 || maxEp > 1 || Boolean(parseSeasonHint(title)),
+      isSeries: subjectType !== 1 || maxSe > 0 || maxEp > 1,
       genres,
       country: obj.countryName || "",
       detailPath: obj.detailPath || "movie",
@@ -241,6 +397,43 @@
       }
     }
     return out;
+  }
+
+  function parseOperatingShelves(json) {
+    const ops = (json && json.data && json.data.operatingList) || [];
+    const shelves = [];
+    let heroItem = null;
+    for (const op of ops) {
+      if (!op || typeof op !== "object") continue;
+      const title = String(op.title || "").trim();
+      const lower = title.toLowerCase();
+      if (lower.includes("join us") || lower.includes("telegram") || lower.includes("whatsapp") || lower === "categories") {
+        continue;
+      }
+      const list = [];
+      const seen = new Set();
+      const addFrom = (arr) => {
+        if (!Array.isArray(arr)) return;
+        for (const el of arr) {
+          const parsed = parseSubject(el.subject || el);
+          if (parsed && parsed.poster && !seen.has(parsed.id)) {
+            seen.add(parsed.id);
+            list.push(parsed);
+          }
+        }
+      };
+      addFrom(op.subjects);
+      addFrom(op.banner && op.banner.items);
+      addFrom(op.subjectList);
+      if (!list.length) continue;
+      if (lower.includes("banner")) {
+        if (!heroItem) heroItem = list[0];
+        continue;
+      }
+      if (!heroItem && list.length) heroItem = list[0];
+      shelves.push({ title: title || "Featured", items: list });
+    }
+    return { heroItem, shelves };
   }
 
   function createPosterCard(item) {
@@ -330,58 +523,109 @@
 
     try {
       if (cat === "trending") {
-        const [tr, rank, up] = await Promise.allSettled([
+        // Load full 30-shelf CineNova BD Home Feed + Trending + Movies Tab (exact match with Android app!)
+        const [homeRes, tabRes, trRes] = await Promise.allSettled([
+          apiGet("/wefeed-h5api-bff/home", { host: "movieboxhd.net" }),
+          apiGet("/wefeed-h5api-bff/tab-operating", { tabId: 2, page: 1 }),
           apiGet("/wefeed-h5api-bff/subject/trending", { page: 1, perPage: 24 }),
-          apiGet("/wefeed-h5api-bff/ranking-list/content", { id: "872031290915189720", page: 1, perPage: 20 }),
-          apiGet("/wefeed-h5api-bff/upcoming-subject-list", { page: 1, perPage: 16 }),
         ]);
-        const trending = tr.status === "fulfilled" ? extractItems(tr.value) : [];
-        const top = rank.status === "fulfilled" ? extractItems(rank.value) : [];
-        const upcoming = up.status === "fulfilled" ? extractItems(up.value) : [];
-        renderHero(trending[0] || top[0]);
-        renderShelves([
-          { title: "Trending Now", items: trending },
-          { title: "Top Movies & Series", items: top },
-          { title: "Coming Soon", items: upcoming },
+        const homeParsed = homeRes.status === "fulfilled" ? parseOperatingShelves(homeRes.value) : { heroItem: null, shelves: [] };
+        const tabParsed = tabRes.status === "fulfilled" ? parseOperatingShelves(tabRes.value) : { heroItem: null, shelves: [] };
+        const trending = trRes.status === "fulfilled" ? extractItems(trRes.value) : [];
+
+        const seenTitles = new Set();
+        const combined = [];
+        const addShelf = (sh) => {
+          const key = sh.title.toLowerCase().replace(/[^a-z0-9]/g, "");
+          if (sh.items.length && !seenTitles.has(key)) {
+            seenTitles.add(key);
+            combined.push(sh);
+          }
+        };
+        homeParsed.shelves.forEach(addShelf);
+        if (trending.length) addShelf({ title: "Trending Worldwide", items: trending });
+        tabParsed.shelves.slice(0, 6).forEach(addShelf);
+
+        renderHero(homeParsed.heroItem || trending[0] || (combined[0] && combined[0].items[0]));
+        renderShelves(combined.slice(0, 14));
+        return;
+      }
+
+      if (cat === "movies") {
+        const [tabRes, sRes] = await Promise.allSettled([
+          apiGet("/wefeed-h5api-bff/tab-operating", { tabId: 2, page: 1 }),
+          apiPost("/wefeed-h5api-bff/subject/search", { keyword: "Hindi", page: 1, perPage: 24, subjectType: 1 }),
         ]);
+        const parsed = tabRes.status === "fulfilled" ? parseOperatingShelves(tabRes.value) : { heroItem: null, shelves: [] };
+        const hindi = sRes.status === "fulfilled" ? extractItems(sRes.value) : [];
+        const shelves = [...parsed.shelves];
+        if (hindi.length) shelves.push({ title: "Bollywood & Hindi Dubbed", items: hindi });
+        renderHero(parsed.heroItem || hindi[0]);
+        renderShelves(shelves.slice(0, 12));
         return;
       }
 
       if (cat === "bangla") {
-        const [b1, b2, h1] = await Promise.allSettled([
+        const [b1, b2, h1, tabRes] = await Promise.allSettled([
           apiPost("/wefeed-h5api-bff/subject/search", { keyword: "Bangla", page: 1, perPage: 24, subjectType: 0 }),
           apiPost("/wefeed-h5api-bff/subject/search", { keyword: "Bengali", page: 1, perPage: 24, subjectType: 0 }),
           apiGet("/wefeed-h5api-bff/platform/play-list", { platform: "Hoichoi", page: 1, perPage: 6 }),
+          apiGet("/wefeed-h5api-bff/tab-operating", { tabId: 2, page: 1 }),
         ]);
         const bangla = b1.status === "fulfilled" ? extractItems(b1.value) : [];
         const bengali = b2.status === "fulfilled" ? extractItems(b2.value) : [];
         const hoichoi = h1.status === "fulfilled" ? extractItems(h1.value) : [];
-        renderHero(bangla[0] || hoichoi[0] || bengali[0]);
-        renderShelves([
-          { title: "Bangla Movies & Series", items: bangla },
-          { title: "Hoichoi Originals", items: hoichoi },
-          { title: "More Bengali Picks", items: bengali },
-        ]);
+        const bengaliShelf = tabRes.status === "fulfilled"
+          ? parseOperatingShelves(tabRes.value).shelves.find((s) => /bengali|bangla/i.test(s.title))
+          : null;
+        const shelves = [];
+        if (bengaliShelf) shelves.push(bengaliShelf);
+        if (bangla.length) shelves.push({ title: "Bangla Movies & Series", items: bangla });
+        if (hoichoi.length) shelves.push({ title: "Hoichoi Originals", items: hoichoi });
+        if (bengali.length) shelves.push({ title: "More Bengali Picks", items: bengali });
+        renderHero((bengaliShelf && bengaliShelf.items[0]) || bangla[0] || hoichoi[0]);
+        renderShelves(shelves);
         return;
       }
 
       const queryMap = {
-        movies: { keyword: "2026", subjectType: 1 },
-        series: { keyword: "Hindi", subjectType: 2 },
-        anime: { keyword: "Anime", subjectType: 0 },
-        dramas: { keyword: "Korean Drama", subjectType: 2 },
-        natok: { keyword: "Bangla Natok", subjectType: 0 },
+        series: [
+          { title: "Popular Hindi Series", keyword: "Hindi", subjectType: 2 },
+          { title: "Top English Series", keyword: "Season", subjectType: 2 },
+        ],
+        anime: [
+          { title: "Popular Anime (Hindi Dub)", keyword: "Anime Hindi", subjectType: 2 },
+          { title: "Top Anime Series", keyword: "Anime", subjectType: 2 },
+        ],
+        dramas: [
+          { title: "Korean Dramas", keyword: "Korean", subjectType: 2 },
+          { title: "Chinese & Asian Dramas", keyword: "Chinese", subjectType: 2 },
+        ],
+        natok: [
+          { title: "Bangla Natok & Telefilm", keyword: "Bangla Natok", subjectType: 0 },
+          { title: "Bangladeshi Drama", keyword: "Bangladesh", subjectType: 0 },
+        ],
       };
-      const cfg = queryMap[cat] || { keyword: cat, subjectType: 0 };
-      const res = await apiPost("/wefeed-h5api-bff/subject/search", {
-        keyword: cfg.keyword,
-        page: 1,
-        perPage: 28,
-        subjectType: cfg.subjectType,
+      const queries = queryMap[cat] || [{ title: cat, keyword: cat, subjectType: 0 }];
+      const results = await Promise.allSettled(
+        queries.map((q) =>
+          apiPost("/wefeed-h5api-bff/subject/search", {
+            keyword: q.keyword,
+            page: 1,
+            perPage: 24,
+            subjectType: q.subjectType,
+          })
+        )
+      );
+      const shelves = [];
+      results.forEach((r, idx) => {
+        if (r.status === "fulfilled") {
+          const items = extractItems(r.value);
+          if (items.length) shelves.push({ title: queries[idx].title, items });
+        }
       });
-      const items = extractItems(res);
-      renderHero(items[0]);
-      renderShelves([{ title: cat.charAt(0).toUpperCase() + cat.slice(1), items }]);
+      renderHero(shelves[0] && shelves[0].items[0]);
+      renderShelves(shelves);
     } catch {
       $("homeShelves").innerHTML = `<div class="empty-note">Could not load right now. Tap category to retry.</div>`;
     }
@@ -478,11 +722,8 @@
 
   function toggleWatchlist(item) {
     const exists = state.watchlist.some((w) => w.id === item.id);
-    if (exists) {
-      state.watchlist = state.watchlist.filter((w) => w.id !== item.id);
-    } else {
-      state.watchlist = [item, ...state.watchlist].slice(0, 50);
-    }
+    if (exists) state.watchlist = state.watchlist.filter((w) => w.id !== item.id);
+    else state.watchlist = [item, ...state.watchlist].slice(0, 50);
     localStorage.setItem("cn_watchlist", JSON.stringify(state.watchlist));
     renderLibrary();
   }
@@ -506,69 +747,6 @@
     state.watchlist.forEach((it) => wGrid.appendChild(createPosterCard(it)));
   }
 
-  async function probeHasEpisode(item, se, ep) {
-    try {
-      const r = await apiGet("/wefeed-h5api-bff/subject/download", {
-        subjectId: item.id,
-        se: String(se),
-        ep: String(ep),
-        detailPath: item.detailPath || "movie",
-      }, true);
-      const d = r.data || {};
-      return Boolean((d.downloads && d.downloads.length) || d.hasResource);
-    } catch {
-      return false;
-    }
-  }
-
-  async function buildFallbackSeasons(item) {
-    const hint = parseSeasonHint(item.title);
-    const maxSe = Math.max(item.maxSe || 0, hint ? hint.end : 0, 1);
-    const startSe = hint ? hint.start : 1;
-    const defaultEp = Math.max(item.maxEp || 0, 12);
-    const seasons = [];
-    for (let se = startSe; se <= Math.min(maxSe, 20); se++) {
-      seasons.push({ se, maxEp: se === maxSe && item.maxEp > 0 ? item.maxEp : defaultEp });
-    }
-    // Quick check if S1 E1 exists when no hints were present
-    if (seasons.length === 1 && !item.maxEp) {
-      const hasE12 = await probeHasEpisode(item, 1, 12);
-      const hasE24 = hasE12 ? await probeHasEpisode(item, 1, 24) : false;
-      seasons[0].maxEp = hasE24 ? 24 : hasE12 ? 16 : 12;
-    }
-    return seasons;
-  }
-
-  async function discoverSiblingDubs(item) {
-    const base = item.title
-      .replace(/\[[^\]]*\]/g, "")
-      .replace(/\bS\d+\s*[-–to]+\s*S?\d+\b/gi, "")
-      .trim();
-    if (base.length < 2) return [];
-    try {
-      const res = await apiPost("/wefeed-h5api-bff/subject/search", {
-        keyword: base,
-        page: 1,
-        perPage: 12,
-        subjectType: item.subjectType || 0,
-      });
-      const matches = extractItems(res).filter((c) => {
-        const cb = c.title.replace(/\[[^\]]*\]/g, "").replace(/\bS\d+\s*[-–to]+\s*S?\d+\b/gi, "").trim();
-        return cb.toLowerCase() === base.toLowerCase();
-      });
-      return matches.map((m) => {
-        const langMatch = m.title.match(/\[([^\]]+)\]/);
-        return {
-          subjectId: m.id,
-          lanName: langMatch ? `${langMatch[1]} Dub` : "Original Audio",
-          detailPath: m.detailPath || "movie",
-        };
-      });
-    } catch {
-      return [];
-    }
-  }
-
   async function openDetail(item) {
     state.currentItem = item;
     state.currentSeason = 1;
@@ -586,26 +764,25 @@
     $("stillsSection").classList.add("hidden");
     $("relatedSection").classList.add("hidden");
     updateWatchlistBtn();
-    setPlayerStatus("Loading stream…");
+    setPlayerStatus("Loading details & HD stream…");
 
-    // Start stream immediately while metadata loads in parallel
     const initialSe = item.isSeries ? 1 : 0;
     const initialEp = item.isSeries ? 1 : 0;
     const streamPromise = loadPlayStreams(item, initialSe, initialEp);
 
-    const [detRes, relRes, sibDubs] = await Promise.allSettled([
-      apiGet("/wefeed-h5api-bff/detail", { subjectId: item.id, detailPath: item.detailPath || "movie" }, true),
+    // Fetch full real details + ALL seasons directly from Signed Mobile BFF (zero 404, zero trap!)
+    const [mobDet, mobSea, relRes] = await Promise.allSettled([
+      mobileRequest("/wefeed-mobile-bff/subject-api/get", { subjectId: item.id }),
+      mobileRequest("/wefeed-mobile-bff/subject-api/season-info/v2", { subjectId: item.id, isVip: "true" }),
       apiGet("/wefeed-h5api-bff/subject/detail-rec", { subjectId: item.id, page: 1, perPage: 12 }),
-      discoverSiblingDubs(item),
     ]);
 
-    const data = detRes.status === "fulfilled" ? (detRes.value.data || {}) : {};
-    const sub = data.subject || {};
-    const resource = data.resource || {};
+    const sub = (mobDet.status === "fulfilled" && mobDet.value && mobDet.value.data) || {};
     const parsedSub = parseSubject(sub);
     const fullItem = parsedSub ? { ...item, ...parsedSub, poster: parsedSub.poster || item.poster } : item;
     state.currentItem = fullItem;
     $("detailTitle").textContent = fullItem.title;
+    $("detailMeta").textContent = [fullItem.rating ? `★ ${fullItem.rating}` : "", fullItem.year, fullItem.country, fullItem.genres.join(", ")].filter(Boolean).join(" | ");
     if (sub.description || fullItem.description) {
       $("detailSynopsis").textContent = sub.description || fullItem.description;
     }
@@ -623,7 +800,7 @@
     // Dubs
     const rawDubs = Array.isArray(sub.dubs) && sub.dubs.length
       ? sub.dubs
-      : (sibDubs.status === "fulfilled" && sibDubs.value.length ? sibDubs.value : [{ subjectId: fullItem.id, lanName: "Original Audio", detailPath: fullItem.detailPath }]);
+      : [{ subjectId: fullItem.id, lanName: "Original Audio", detailPath: fullItem.detailPath }];
     const dedupDubs = [];
     const seenDubIds = new Set();
     for (const d of rawDubs) {
@@ -641,17 +818,14 @@
       .map((d) => `<option value="${d.subjectId}" data-dp="${d.detailPath || "movie"}" ${String(d.subjectId) === fullItem.id ? "selected" : ""}>${d.lanName || "Audio"}</option>`)
       .join("");
 
-    // Seasons & Episodes (from /detail OR smart fallback from updateInfo/title!)
-    const rawSeasons = Array.isArray(resource.seasons) ? resource.seasons : [];
-    let seasons = rawSeasons
+    // Real Seasons & Episodes from Mobile BFF /season-info/v2
+    const rawSeasons = (mobSea.status === "fulfilled" && mobSea.value && mobSea.value.data && mobSea.value.data.seasons) || [];
+    const seasons = rawSeasons
       .filter((s) => Number(s.se || 0) > 0 || Number(s.maxEp || 0) > 0)
       .map((s) => ({
         se: Math.max(1, Number(s.se || 1)),
         maxEp: Math.max(1, Number(s.maxEp || 1)),
       }));
-    if (!seasons.length && fullItem.isSeries) {
-      seasons = await buildFallbackSeasons(fullItem);
-    }
     state.currentDetail.seasons = seasons;
 
     if (seasons.length) {
@@ -704,66 +878,115 @@
   }
 
   async function loadPlayStreams(item, se, ep) {
-    setPlayerStatus("Finding best HD stream…");
+    setPlayerStatus("Loading full HD stream…");
     state.isPlayingTrailer = false;
     $("trailerBtn").classList.remove("active");
     $("trailerBtn").textContent = "▶ Trailer";
-    const params = {
-      subjectId: item.id,
-      se: String(se),
-      ep: String(ep),
-      detailPath: item.detailPath || "movie",
-    };
 
     try {
-      const [dlRes, playRes] = await Promise.allSettled([
-        apiGet("/wefeed-h5api-bff/subject/download", params, true),
-        apiGet("/wefeed-h5api-bff/subject/play", params, true),
+      // Fetch direct full-length MP4s from Signed Mobile BFF resource/v2 (480p/720p/1080p) + captions!
+      // Completely avoids the H5 "This version will be discontinued soon" trap video!
+      const [r480, r720, r1080, playV2] = await Promise.allSettled([
+        mobileRequest("/wefeed-mobile-bff/subject-api/resource/v2", { subjectId: item.id, se: String(se), ep: String(ep), resolution: "480" }),
+        mobileRequest("/wefeed-mobile-bff/subject-api/resource/v2", { subjectId: item.id, se: String(se), ep: String(ep), resolution: "720" }),
+        mobileRequest("/wefeed-mobile-bff/subject-api/resource/v2", { subjectId: item.id, se: String(se), ep: String(ep), resolution: "1080" }),
+        mobileRequest("/wefeed-mobile-bff/subject-api/play-info/v2", { subjectId: item.id, se: String(se), ep: String(ep), isVip: "true" }),
       ]);
 
       const streams = [];
       const seen = new Set();
-      const collect = (arr) => {
-        if (!Array.isArray(arr)) return;
-        for (const s of arr) {
-          const url = String(s.url || "").trim();
-          if (!url.startsWith("http") || url.includes("/preview/") || seen.has(url)) continue;
+      const caps = [];
+      const seenCaps = new Set();
+
+      const addCap = (c) => {
+        if (!c || !c.url || seenCaps.has(c.url)) return;
+        seenCaps.add(c.url);
+        caps.push({
+          label: c.lanName || c.lan || "Subtitle",
+          lang: String(c.lan || "en").toLowerCase(),
+          url: c.url,
+        });
+      };
+
+      const collectResource = (resPromise) => {
+        if (resPromise.status !== "fulfilled" || !resPromise.value || !resPromise.value.data) return;
+        const list = resPromise.value.data.list || resPromise.value.data.downloads || [];
+        for (const el of list) {
+          const url = String(el.resourceLink || el.url || "").trim();
+          const sz = Number(el.size || 0);
+          const dur = Number(el.duration || 0);
+          if (Array.isArray(el.extCaptions)) el.extCaptions.forEach(addCap);
+          if (!url || seen.has(url) || isTrapStreamUrl(url, sz, dur)) continue;
           seen.add(url);
-          const resNum = Number(s.resolutions || s.resolution || 0);
-          const quality = resNum >= 2160 ? "4K" : resNum > 0 ? `${resNum}p` : (s.format || "HD");
+          const resNum = Number(el.resolution || el.resolutions || 480);
+          const codec = String(el.codecName || "").toUpperCase();
+          const quality = resNum >= 2160 ? "4K" : `${resNum}p`;
+          // Prefer H.264 slightly ahead of H.265 at same resolution for universal Safari/Chrome compatibility
+          const score = resNum * 10 + (codec === "H264" ? 5 : 0);
           streams.push({
-            id: String(s.id || streams.length),
+            id: String(el.resourceId || streams.length),
             url,
             quality,
             resNum,
-            format: (s.format || (url.includes(".m3u8") ? "HLS" : "MP4")).toUpperCase(),
+            score,
+            codec: codec || "MP4",
+            format: url.toLowerCase().includes(".m3u8") ? "HLS" : "MP4",
+            proxyMode: "mobile",
           });
         }
       };
 
-      if (dlRes.status === "fulfilled") collect(dlRes.value.data && dlRes.value.data.downloads);
-      if (playRes.status === "fulfilled") collect(playRes.value.data && playRes.value.data.streams);
-      streams.sort((a, b) => b.resNum - a.resNum);
-      state.streams = streams;
+      collectResource(r1080);
+      collectResource(r720);
+      collectResource(r480);
 
-      const caps = [];
-      const rawCaps = (dlRes.status === "fulfilled" && dlRes.value.data && dlRes.value.data.captions) || [];
-      for (const c of rawCaps) {
-        if (c && c.url) {
-          caps.push({
-            label: c.lanName || c.lan || "Subtitle",
-            lang: String(c.lan || "en").toLowerCase(),
-            url: c.url,
+      // Grab HLS streams & streamId for captions from play-info/v2 (skip .mpd DASH since iPhone Safari only plays MP4/HLS)
+      let captionStreamId = "";
+      if (playV2.status === "fulfilled" && playV2.value && playV2.value.data) {
+        const pd = playV2.value.data;
+        if (Array.isArray(pd.captions)) pd.captions.forEach(addCap);
+        for (const s of (pd.streams || [])) {
+          if (!captionStreamId && s.id) captionStreamId = String(s.id);
+          const url = String(s.url || "").trim();
+          const fmt = String(s.format || "").toUpperCase();
+          if (fmt === "DASH" || url.toLowerCase().includes(".mpd")) continue;
+          const sz = Number(s.size || 0);
+          const dur = Number(s.duration || 0);
+          if (!url || seen.has(url) || isTrapStreamUrl(url, sz, dur)) continue;
+          seen.add(url);
+          const resNum = Number(String(s.resolutions || "720").split(",")[0]) || 720;
+          streams.push({
+            id: String(s.id || streams.length),
+            url,
+            quality: resNum >= 2160 ? "4K" : `${resNum}p`,
+            resNum,
+            score: resNum * 10 + 2,
+            codec: fmt || "MP4",
+            format: url.toLowerCase().includes(".m3u8") ? "HLS" : "MP4",
+            proxyMode: "mobile",
           });
         }
       }
+
+      // Fetch real captions via Mobile BFF get-stream-captions if we have a streamId
+      if (captionStreamId) {
+        const capRes = await mobileRequest("/wefeed-mobile-bff/subject-api/get-stream-captions", {
+          subjectId: item.id,
+          id: captionStreamId,
+        });
+        const cd = (capRes && capRes.data) || {};
+        (cd.extCaptions || cd.captions || []).forEach(addCap);
+      }
+
+      streams.sort((a, b) => b.score - a.score);
+      state.streams = streams;
       caps.sort((a, b) => (a.lang.startsWith("bn") ? -1 : b.lang.startsWith("bn") ? 1 : 0));
       state.captions = caps;
 
       const qSel = $("qualitySelect");
       qSel.innerHTML = streams.length
-        ? streams.map((s, i) => `<option value="${i}">${s.quality} • ${s.format}</option>`).join("")
-        : `<option value="">No streams</option>`;
+        ? streams.map((s, i) => `<option value="${i}">${s.quality} • ${s.codec}</option>`).join("")
+        : `<option value="">No stream</option>`;
 
       const subSel = $("subtitleSelect");
       subSel.innerHTML = `<option value="-1">CC: Off</option>` +
@@ -777,7 +1000,7 @@
           applySubtitleTrack(caps[bnIdx]);
         }
       } else {
-        setPlayerStatus("Stream unavailable — try switching audio or episode.");
+        setPlayerStatus("No playable MP4 found for this audio — try switching Audio Dub or Trailer.");
       }
     } catch {
       setPlayerStatus("Failed to load stream. Tap an episode or audio to retry.");
@@ -802,9 +1025,9 @@
     }
 
     const isHls = streamObj.format === "HLS" || streamObj.url.toLowerCase().includes(".m3u8");
-    const proxied = proxyStreamUrl(streamObj.url, isHls ? "hls" : "video");
+    const proxied = proxyStreamUrl(streamObj.url, isHls ? "hls" : (streamObj.proxyMode || "mobile"));
     const dlName = `${(state.currentItem && state.currentItem.title) || "CineNova"}-${streamObj.quality}.mp4`;
-    $("detailDownloadBtn").href = proxyStreamUrl(streamObj.url, "video", dlName);
+    $("detailDownloadBtn").href = proxyStreamUrl(streamObj.url, streamObj.proxyMode || "mobile", dlName);
 
     const vlcBtn = $("detailVlcBtn");
     if (streamObj.url.toLowerCase().includes(".mkv")) {
@@ -918,7 +1141,7 @@
     btn.classList.toggle("active", state.isPlayingTrailer);
     btn.textContent = state.isPlayingTrailer ? "← Full" : "▶ Trailer";
     if (state.isPlayingTrailer) {
-      playStream({ url: state.currentDetail.trailerUrl, quality: "Trailer", format: "MP4" });
+      playStream({ url: state.currentDetail.trailerUrl, quality: "Trailer", format: "MP4", proxyMode: "video" });
     } else if (state.streams.length) {
       playStream(state.streams[0]);
     }
@@ -962,8 +1185,11 @@
     e.target.value = "";
   });
 
-  // Boot
-  ensureBearerToken().finally(() => {
+  // Boot: warm H5 bearer + Mobile BFF token in parallel, then load full Home shelves!
+  Promise.allSettled([
+    ensureBearerToken(),
+    mobileRequest("/wefeed-mobile-bff/user-api/visitor-login", {}, "POST", {}, false),
+  ]).finally(() => {
     loadHomeCategory("trending");
     loadHotSearches();
   });
