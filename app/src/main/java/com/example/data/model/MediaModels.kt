@@ -6,7 +6,8 @@ enum class ContentSource(val apiValue: String, val label: String) {
     ALL("all", "All Servers"),
     MOVIEBOX("moviebox", "Server 1"),
     MOVIELINKBD("movielinkbd", "Server 2"),
-    HDHUB4U("hdhub4u", "4K Server");
+    HDHUB4U("hdhub4u", "4K Server"),
+    MYFLIXBD("myflixbd", "Server 3");
 
     companion object {
         fun fromApi(value: String?): ContentSource =
@@ -16,7 +17,7 @@ enum class ContentSource(val apiValue: String, val label: String) {
 
 object BrandSanitizer {
     private val thirdPartyBrandRegex = Regex(
-        """(?i)(?:\s*[•|·\-–—]\s*)?(?:movielink\s*bd|movielinkbd|movie\s*box|moviebox|hdhub4u|hdhub|mlbd|mbox)(?:\s*[•|·\-–—]\s*)?"""
+        """(?i)(?:\s*[•|·\-–—]\s*)?(?:movielink\s*bd|movielinkbd|myflix\s*bd|myflixbd|movie\s*box|moviebox|hdhub4u|hdhub|mlbd|mbox)(?:\s*[•|·\-–—]\s*)?"""
     )
     private val extraSeparatorsRegex = Regex("""(?:\s*[•|·]\s*){2,}""")
     private val whitespaceRegex = Regex("""\s+""")

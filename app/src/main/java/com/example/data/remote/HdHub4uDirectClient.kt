@@ -651,7 +651,7 @@ class HdHub4uDirectClient {
             detail
         }
 
-    private fun resolveDirectVideoUrls(candidateUrl: String): List<String> {
+    internal fun resolveDirectVideoUrls(candidateUrl: String): List<String> {
         val lower = candidateUrl.lowercase(Locale.US)
         if ("r2.cloudflarestorage.com" in lower || lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".m3u8")) {
             return listOf(candidateUrl)
