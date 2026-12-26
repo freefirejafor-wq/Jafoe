@@ -667,8 +667,8 @@ internal fun DownloadQualitySheet(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         listOf(
-                            Triple(true, "Phone + App", "Gallery + App • 1×"),
-                            Triple(false, "In App Only", "Private Vault • 1×")
+                            Triple(true, "Phone Gallery", "Movies/CineNova • 1×"),
+                            Triple(false, "In-App Vault", "App Only • 1×")
                         ).forEach { (isGalleryOption, mainTitle, subHint) ->
                             val selected = saveToGallery == isGalleryOption
                             Surface(
@@ -857,14 +857,41 @@ internal fun DownloadQualitySheet(
 
                 isBatchMode -> {
                     val batchQualities = listOf("1080p", "720p", "480p", "Auto")
+                    fun estimateBatchSizeHint(q: String): String {
+                        val targetH = when (q) {
+                            "1080p" -> 1080
+                            "720p" -> 720
+                            "480p" -> 480
+                            else -> 0
+                        }
+                        val matching = if (targetH > 0) {
+                            downloadableStreams.filter {
+                                com.example.ui.components.HardwareCodecCapabilities.extractStreamHeight(it) in (targetH - 80)..(targetH + 80)
+                            }
+                        } else {
+                            downloadableStreams
+                        }
+                        val bestBytes = matching
+                            .mapNotNull { opt ->
+                                val probed = probedSizes[opt.url.trim()]?.bytes?.takeIf { it > 0L }
+                                probed ?: StreamSizeProbe.parseSizeTextToBytes(opt.sizeText).takeIf { it > 0L }
+                            }
+                            .minOrNull()
+                            ?: return ""
+                        val perEp = formatBytesDisplay(bestBytes)
+                        val total = formatBytesDisplay(bestBytes * selectedEpisodes.size.coerceAtLeast(1))
+                        return " · ~$perEp/ep (~$total total)"
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         batchQualities.forEach { q ->
-                            val desc = when (q) {
-                                "1080p" -> "Full HD • Best quality"
-                                "720p" -> "HD • Recommended"
-                                "480p" -> "Balanced • Data saver"
-                                else -> "Best available per episode"
+                            val sizeHint = estimateBatchSizeHint(q)
+                            val baseDesc = when (q) {
+                                "1080p" -> "Full HD • Compact priority"
+                                "720p" -> "HD • Recommended data saver"
+                                "480p" -> "SD • Smallest size"
+                                else -> "Best compact per episode"
                             }
+                            val desc = baseDesc + sizeHint
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = Color(0xFF131D33),
@@ -916,24 +943,54 @@ internal fun DownloadQualitySheet(
                 }
 
                 else -> {
-                    val highResStreams = remember(downloadableStreams) {
-                        downloadableStreams.filter { opt ->
-                            val q = opt.quality.lowercase()
-                            "2160" in q || "4k" in q || "1080" in q
+                    // Sort within each resolution tier so smaller compact files (e.g. 170 MB HEVC 720p)
+                    // appear FIRST above bloated high-bitrate files (e.g. 370 MB H.264 720p).
+                    fun resolvedBytesFor(opt: StreamOption): Long {
+                        val probed = probedSizes[opt.url.trim()]?.bytes ?: -1L
+                        if (probed > 0L) return probed
+                        return StreamSizeProbe.parseSizeTextToBytes(opt.sizeText)
+                    }
+                    val sortedDownloadable = downloadableStreams.sortedWith(
+                        compareByDescending<StreamOption> { opt ->
+                            val h = com.example.ui.components.HardwareCodecCapabilities.extractStreamHeight(opt)
+                            when {
+                                h >= 2100 -> 2160
+                                h >= 1400 -> 1440
+                                h >= 1000 -> 1080
+                                h >= 680 -> 720
+                                h >= 440 -> 480
+                                h >= 300 -> 360
+                                else -> 720
+                            }
+                        }.thenBy { StreamSizeProbe.isHlsStream(it) }
+                            .thenBy { opt ->
+                                val b = resolvedBytesFor(opt)
+                                if (b > 0L) b else Long.MAX_VALUE
+                            }
+                    )
+                    // Track smallest & largest real byte sizes per resolution bucket to label Compact vs High Bitrate honestly
+                    val bucketSizes = sortedDownloadable.groupBy { opt ->
+                        val h = com.example.ui.components.HardwareCodecCapabilities.extractStreamHeight(opt)
+                        when {
+                            h >= 2100 -> 2160
+                            h >= 1000 -> 1080
+                            h >= 680 -> 720
+                            h >= 440 -> 480
+                            else -> 360
                         }
+                    }.mapValues { (_, list) ->
+                        list.map { resolvedBytesFor(it) }.filter { it > 0L }
                     }
-                    val standardStreams = remember(downloadableStreams) {
-                        downloadableStreams.filterNot { opt ->
-                            val q = opt.quality.lowercase()
-                            "2160" in q || "4k" in q || "1080" in q
-                        }
+                    val highResStreams = sortedDownloadable.filter { opt ->
+                        val q = opt.quality.lowercase()
+                        "2160" in q || "4k" in q || "1080" in q
                     }
-                    val has4k = remember(highResStreams) {
-                        highResStreams.any { "2160" in it.quality.lowercase() || "4k" in it.quality.lowercase() }
+                    val standardStreams = sortedDownloadable.filterNot { opt ->
+                        val q = opt.quality.lowercase()
+                        "2160" in q || "4k" in q || "1080" in q
                     }
-                    val has720 = remember(standardStreams) {
-                        standardStreams.any { "720" in it.quality.lowercase() }
-                    }
+                    val has4k = highResStreams.any { "2160" in it.quality.lowercase() || "4k" in it.quality.lowercase() }
+                    val has720 = standardStreams.any { "720" in it.quality.lowercase() }
 
                     @Composable
                     fun SectionLabel(text: String, count: Int) {
@@ -972,11 +1029,29 @@ internal fun DownloadQualitySheet(
                         val isHls = StreamSizeProbe.isHlsStream(opt)
                         val isProtected = sizeInfo?.isEncrypted == true
                         val realBytes = sizeInfo?.bytes ?: -1L
-                        val isLargeFile = realBytes >= 1_800L * 1024L * 1024L
+                        val effectiveBytes = if (realBytes > 0L) realBytes else StreamSizeProbe.parseSizeTextToBytes(opt.sizeText)
+                        val isLargeFile = effectiveBytes >= 1_800L * 1024L * 1024L
                         val qLower = opt.quality.lowercase()
+                        val labelLower = opt.label.lowercase()
                         val is4k = "2160" in qLower || "4k" in qLower
                         val is1080 = "1080" in qLower
                         val is720 = "720" in qLower
+                        val resBucket = when {
+                            is4k -> 2160
+                            is1080 -> 1080
+                            is720 -> 720
+                            "480" in qLower -> 480
+                            else -> 360
+                        }
+                        val siblings = bucketSizes[resBucket].orEmpty()
+                        val minSibling = siblings.minOrNull() ?: -1L
+                        val maxSibling = siblings.maxOrNull() ?: -1L
+                        val isCompactOption = "hevc" in labelLower || "compact" in labelLower || "265" in labelLower ||
+                            (effectiveBytes > 0L && minSibling > 0L && maxSibling > minSibling * 13 / 10 && effectiveBytes <= minSibling * 11 / 10)
+                        val isHighBitrateOption = !isCompactOption && (
+                            (effectiveBytes > 0L && minSibling > 0L && effectiveBytes >= minSibling * 14 / 10) ||
+                                (is720 && effectiveBytes >= 900L * 1024L * 1024L)
+                            )
 
                         val badgeBrush = when {
                             is4k -> Brush.linearGradient(listOf(Color(0xFF3E3012), Color(0xFF281F0C)))
@@ -1027,6 +1102,8 @@ internal fun DownloadQualitySheet(
                             add(formatLabel)
                             when {
                                 isProtected -> add("DRM")
+                                isCompactOption -> add("Data Saver")
+                                isHighBitrateOption -> add("High Bitrate")
                                 isLargeFile -> add("Large")
                             }
                         }.joinToString(" · ")

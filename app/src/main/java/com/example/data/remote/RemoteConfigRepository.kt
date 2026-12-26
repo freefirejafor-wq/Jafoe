@@ -74,6 +74,7 @@ data class RemoteAppConfig(
     val movieBoxThiefHeader: String = "",
     val hdHub4uDomain: String = "",
     val movieLinkBdDomain: String = "",
+    val myFlixBdDomain: String = "",
     val ffmpegAudioMode: String = "auto",
     val enableTrailerButton: Boolean = true,
     val enableSceneGallery: Boolean = true,
@@ -127,6 +128,7 @@ object RemoteHotPatchRuntime {
     @Volatile var movieBoxThiefHeader: String = ""
     @Volatile var hdHub4uDomain: String = ""
     @Volatile var movieLinkBdDomain: String = ""
+    @Volatile var myFlixBdDomain: String = ""
     @Volatile var ffmpegAudioMode: String = "auto"
     @Volatile var enableTrailerButton: Boolean = true
     @Volatile var enableSceneGallery: Boolean = true
@@ -138,6 +140,7 @@ object RemoteHotPatchRuntime {
         if (cfg.movieBoxThiefHeader.isNotBlank()) movieBoxThiefHeader = cfg.movieBoxThiefHeader
         if (cfg.hdHub4uDomain.isNotBlank()) hdHub4uDomain = cfg.hdHub4uDomain
         if (cfg.movieLinkBdDomain.isNotBlank()) movieLinkBdDomain = cfg.movieLinkBdDomain
+        if (cfg.myFlixBdDomain.isNotBlank()) myFlixBdDomain = cfg.myFlixBdDomain
         ffmpegAudioMode = cfg.ffmpegAudioMode.lowercase().ifBlank { "auto" }
         enableTrailerButton = cfg.enableTrailerButton
         enableSceneGallery = cfg.enableSceneGallery
@@ -610,6 +613,7 @@ class RemoteConfigRepository {
             movieBoxThiefHeader = obj.optJSONObject("hotPatch")?.optString("movieBoxThiefHeader", "").orEmpty(),
             hdHub4uDomain = sanitizeHttpsUrl(obj.optJSONObject("hotPatch")?.optString("hdHub4uDomain", "").orEmpty()).trimEnd('/'),
             movieLinkBdDomain = sanitizeHttpsUrl(obj.optJSONObject("hotPatch")?.optString("movieLinkBdDomain", "").orEmpty()).trimEnd('/'),
+            myFlixBdDomain = sanitizeHttpsUrl(obj.optJSONObject("hotPatch")?.optString("myFlixBdDomain", "").orEmpty()).trimEnd('/'),
             ffmpegAudioMode = obj.optJSONObject("hotPatch")?.optString("ffmpegAudioMode", "auto")?.trim()?.lowercase().orEmpty().ifBlank { "auto" },
             enableTrailerButton = obj.optJSONObject("hotPatch")?.optBoolean("enableTrailerButton", true) ?: true,
             enableSceneGallery = obj.optJSONObject("hotPatch")?.optBoolean("enableSceneGallery", true) ?: true,

@@ -1181,8 +1181,15 @@ fun DetailPlayerScreen(
             isTvDevice = isTvDevice,
             isStreamLoading = state.isStreamLoading,
             downloadableStreams = downloadableStreams,
-            onDownloadStream = onDownloadStream,
-            onDownloadSelectedEpisodes = onDownloadSelectedEpisodes,
+            onDownloadStream = { chosenStream, toGallery ->
+                // Pause active foreground streaming on the same video so downloading never consumes 2x mobile data
+                com.example.ui.components.PipPlaybackBridge.onPauseForDownload?.invoke()
+                onDownloadStream(chosenStream, toGallery)
+            },
+            onDownloadSelectedEpisodes = { eps, qual, toGallery ->
+                com.example.ui.components.PipPlaybackBridge.onPauseForDownload?.invoke()
+                onDownloadSelectedEpisodes(eps, qual, toGallery)
+            },
             onRetryStream = onRetryStream,
             onDismiss = {
                 downloadSheetVisible = false

@@ -2090,15 +2090,19 @@ class MovieBoxDirectClient {
         if (sessionBearerToken.isBlank()) {
             runCatching { withTimeoutOrNull(2500L) { bootstrapSessionToken(lang) } }
         }
-        val queries = listOf(
-            baseTitle,
-            "$baseTitle Hindi",
-            "$baseTitle English",
-            "$baseTitle Dub"
-        )
+        val queries = buildList {
+            add(baseTitle)
+            add("$baseTitle Hindi")
+            add("$baseTitle English")
+            add("$baseTitle Bengali")
+            add("$baseTitle Bangla")
+            add("$baseTitle Tamil")
+            add("$baseTitle Telugu")
+            add("$baseTitle Dub")
+        }
         val allCandidates = queries.map { q ->
             async {
-                withTimeoutOrNull(2_400L) {
+                withTimeoutOrNull(2_600L) {
                     runCatching { search(q, 1, lang, safeMode) }.getOrDefault(emptyList())
                 }.orEmpty()
             }
@@ -2870,7 +2874,11 @@ class MovieBoxDirectClient {
                 ) ?: return@runCatching null
                 val (raw, caps) = CinePulseJsonParser.parseStreams(body)
                 attachPlaybackHeaders(
-                    raw.map { it.copy(label = "${it.quality} • Fast CDN") },
+                    raw.map { opt ->
+                        val isHevc = opt.label.contains("hevc", ignoreCase = true) || opt.label.contains("265", ignoreCase = true)
+                        val tag = if (isHevc) "Compact HEVC" else "Compact Download"
+                        opt.copy(label = "${opt.quality} • $tag")
+                    },
                     subjectId,
                     cleanPath,
                     DEFAULT_REFERER
@@ -2949,8 +2957,9 @@ class MovieBoxDirectClient {
             } ?: 0
         val downloadRes = when {
             needsFullLength() -> withTimeoutOrNull(3_200L) { downloadDeferred.await() }
-            bestPlayHeight < 1000 -> withTimeoutOrNull(1_400L) { downloadDeferred.await() }
-            else -> withTimeoutOrNull(250L) { downloadDeferred.await() }
+            bestPlayHeight < 1000 -> withTimeoutOrNull(1_600L) { downloadDeferred.await() }
+            // Give parallel /subject/download enough headroom to return MovieBox's compact (~150-170 MB) MP4 files!
+            else -> withTimeoutOrNull(1_200L) { downloadDeferred.await() }
         }
         if (downloadRes != null) {
             allStreams.addAll(downloadRes.first)
@@ -3005,7 +3014,11 @@ class MovieBoxDirectClient {
                     ) ?: return@runCatching null
                     val (raw, caps) = CinePulseJsonParser.parseStreams(body)
                     attachPlaybackHeaders(
-                        raw.map { it.copy(label = "${it.quality} • Fast CDN") },
+                        raw.map { opt ->
+                            val isHevc = opt.label.contains("hevc", ignoreCase = true) || opt.label.contains("265", ignoreCase = true)
+                            val tag = if (isHevc) "Compact HEVC" else "Compact Download"
+                            opt.copy(label = "${opt.quality} • $tag")
+                        },
                         subjectId,
                         cleanPath,
                         DEFAULT_REFERER

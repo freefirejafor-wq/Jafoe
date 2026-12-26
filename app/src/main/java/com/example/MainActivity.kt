@@ -574,6 +574,7 @@ fun CinedorMainShell(
     val isDualSiteActive by viewModel.isDualSiteActive.collectAsStateWithLifecycle()
     val staffState by viewModel.staffState.collectAsStateWithLifecycle()
     val remoteConfigState by viewModel.remoteConfigState.collectAsStateWithLifecycle()
+    val isCloudSyncing by viewModel.cloudSyncBusy.collectAsStateWithLifecycle()
 
     val watchlist = (watchlistState as? UiState.Success)?.data.orEmpty()
     val watchlistIds = remember(watchlist) {
@@ -1178,6 +1179,11 @@ fun CinedorMainShell(
                                 isCheckingUpdate = remoteConfigState.isLoading,
                                 hasUpdateAvailable = remoteConfig.hasUpdateAvailable,
                                 onCheckForUpdates = { viewModel.checkForAppUpdates() },
+                                isCloudSyncing = isCloudSyncing,
+                                onCreateCloudSyncCode = { viewModel.createCloudSyncCode() },
+                                onLinkCloudSyncCode = { viewModel.linkCloudSyncCode(it) },
+                                onSyncCloudNow = { viewModel.syncCloudNow(silent = false) },
+                                onDisconnectCloudSync = { viewModel.disconnectCloudSync() },
                                 onOpenSecretControl = { showSecretControl = true }
                             )
                         }

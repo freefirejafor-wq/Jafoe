@@ -159,6 +159,11 @@ fun LibraryProfileScreen(
     isCheckingUpdate: Boolean = false,
     hasUpdateAvailable: Boolean = false,
     onCheckForUpdates: () -> Unit = {},
+    isCloudSyncing: Boolean = false,
+    onCreateCloudSyncCode: () -> Unit = {},
+    onLinkCloudSyncCode: (String) -> Unit = {},
+    onSyncCloudNow: () -> Unit = {},
+    onDisconnectCloudSync: () -> Unit = {},
     onOpenSecretControl: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -166,6 +171,8 @@ fun LibraryProfileScreen(
     val haptics = LocalHapticFeedback.current
     val appName = stringResource(R.string.app_name)
     var activeSheet by remember { mutableStateOf(MeSheetType.NONE) }
+    var showLinkSyncDialog by remember { mutableStateOf(false) }
+    var linkSyncInput by remember { mutableStateOf("") }
     var secretTapCount by remember { mutableIntStateOf(0) }
     var lastSecretTapMs by remember { mutableLongStateOf(0L) }
 
@@ -418,6 +425,196 @@ fun LibraryProfileScreen(
                         onClick = onOpenDownloadsTab,
                         testTag = "me_downloads_row"
                     )
+                }
+            }
+        }
+
+        // GROUP CARD 1B: Cross-Device Cloud Sync (Phone <-> PC <-> Android TV)
+        item(key = "me_group_cloud_sync") {
+            val syncCode = preferences.cloudSyncCode.trim()
+            val isLinked = syncCode.isNotBlank()
+            val syncAccent = Color(0xFF4F8EFF)
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = ObsidianCard,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .border(
+                        width = 0.85.dp,
+                        color = if (isLinked) LiveEmerald.copy(alpha = 0.32f) else syncAccent.copy(alpha = 0.28f),
+                        shape = RoundedCornerShape(20.dp)
+                    )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Cloud Sync (Phone ↔ PC ↔ TV)",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp
+                                ),
+                                color = PureWhite
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = if (isLinked) {
+                                    "Exact resume timestamps & My List auto-sync across devices"
+                                } else {
+                                    "Pause on Laptop at 50:47, resume on Phone or TV — no login needed"
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                                color = TextSecondary
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (isLinked) LiveEmeraldContainer else syncAccent.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = when {
+                                    isCloudSyncing -> "SYNCING…"
+                                    isLinked -> "LINKED"
+                                    else -> "FREE"
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 10.sp
+                                ),
+                                color = if (isLinked) LiveEmerald else syncAccent,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    if (isLinked) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ObsidianSurfaceVariant)
+                                .border(0.7.dp, GlassSoftRim, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("CineNova Sync Code", syncCode))
+                                    Toast.makeText(context, "Sync Code copied: $syncCode", Toast.LENGTH_SHORT).show()
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    text = "YOUR SYNC CODE (TAP TO COPY)",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, letterSpacing = 0.8.sp),
+                                    color = TextMuted
+                                )
+                                Text(
+                                    text = syncCode,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 1.6.sp
+                                    ),
+                                    color = PureWhite
+                                )
+                            }
+                            Text(
+                                text = "COPY",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = syncAccent
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                onClick = { if (!isCloudSyncing) onSyncCloudNow() },
+                                shape = RoundedCornerShape(12.dp),
+                                color = PureWhite,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvFocusHighlight(RoundedCornerShape(12.dp))
+                            ) {
+                                Text(
+                                    text = if (isCloudSyncing) "Syncing…" else "Sync Now",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = OnPureWhite,
+                                    modifier = Modifier.padding(vertical = 10.dp),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            }
+                            Surface(
+                                onClick = onDisconnectCloudSync,
+                                shape = RoundedCornerShape(12.dp),
+                                color = ObsidianSurfaceVariant,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .border(0.7.dp, GlassSoftRim, RoundedCornerShape(12.dp))
+                                    .tvFocusHighlight(RoundedCornerShape(12.dp))
+                            ) {
+                                Text(
+                                    text = "Unlink Device",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = TextSecondary,
+                                    modifier = Modifier.padding(vertical = 10.dp),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                onClick = { if (!isCloudSyncing) onCreateCloudSyncCode() },
+                                shape = RoundedCornerShape(12.dp),
+                                color = PureWhite,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvFocusHighlight(RoundedCornerShape(12.dp))
+                            ) {
+                                Text(
+                                    text = if (isCloudSyncing) "Creating…" else "Create Sync Code",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = OnPureWhite,
+                                    modifier = Modifier.padding(vertical = 10.dp),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            }
+                            Surface(
+                                onClick = {
+                                    linkSyncInput = ""
+                                    showLinkSyncDialog = true
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = ObsidianSurfaceVariant,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .border(0.7.dp, GlassSoftRim, RoundedCornerShape(12.dp))
+                                    .tvFocusHighlight(RoundedCornerShape(12.dp))
+                            ) {
+                                Text(
+                                    text = "Link Existing Code",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = PureWhite,
+                                    modifier = Modifier.padding(vertical = 10.dp),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -825,6 +1022,54 @@ fun LibraryProfileScreen(
                 )
             }
         }
+    }
+
+    if (showLinkSyncDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showLinkSyncDialog = false },
+            containerColor = ObsidianSurface,
+            titleContentColor = PureWhite,
+            textContentColor = TextSecondary,
+            title = {
+                Text(
+                    text = "Link Sync Code",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = PureWhite
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Enter the 8-character Sync Code from your Phone, Laptop, or Android TV (example: CN-A7K9-M2).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = linkSyncInput,
+                        onValueChange = { linkSyncInput = it.uppercase().take(12) },
+                        singleLine = true,
+                        placeholder = { Text("CN-XXXX-XX", color = TextMuted) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val code = linkSyncInput.trim()
+                        showLinkSyncDialog = false
+                        if (code.isNotBlank()) onLinkCloudSyncCode(code)
+                    }
+                ) {
+                    Text("Link & Sync", color = LiveEmerald, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLinkSyncDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
     }
 
     if (activeSheet != MeSheetType.NONE) {

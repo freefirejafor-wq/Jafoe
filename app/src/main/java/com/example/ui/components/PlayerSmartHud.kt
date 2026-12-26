@@ -99,10 +99,20 @@ internal enum class GestureHudType {
 
 internal enum class SmartPanelTab(val label: String, val headerTitle: String) {
     ALL("Controls", "Smart Player"),
+    AUDIO("Audio", "Audio Track"),
     QUALITY("Quality", "Quality & Stream"),
     SUBTITLES("CC", "Subtitles (CC)"),
     SPEED("Speed", "Speed & Fit")
 }
+
+internal data class EmbeddedAudioTrack(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val label: String,
+    val languageCode: String = "",
+    val detailTag: String = "",
+    val isSelected: Boolean = false
+)
 
 internal enum class AudioBoostLevel(val label: String, val gainMb: Int) {
     OFF("Off", 0),
@@ -529,6 +539,8 @@ internal fun SmartPlayerSettingsDrawer(
     sleepRemainingSec: Int,
     streams: List<StreamOption>,
     selectedStream: StreamOption,
+    audioTracks: List<EmbeddedAudioTrack> = emptyList(),
+    onSelectAudioTrack: (EmbeddedAudioTrack) -> Unit = {},
     captions: List<CaptionTrack>,
     selectedCaption: CaptionTrack?,
     onBrightnessChange: (Float) -> Unit,
@@ -662,6 +674,7 @@ internal fun SmartPlayerSettingsDrawer(
                     ) {
                         items(SmartPanelTab.entries) { tab ->
                             if (tab == SmartPanelTab.QUALITY && streams.isEmpty()) return@items
+                            if (tab == SmartPanelTab.AUDIO && audioTracks.size <= 1) return@items
                             SmartSettingPill(
                                 text = tab.label,
                                 selected = activeTab == tab,
@@ -680,9 +693,75 @@ internal fun SmartPlayerSettingsDrawer(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         val showControlsSection = activeTab == SmartPanelTab.ALL
+                        val showAudioSection = (activeTab == SmartPanelTab.ALL || activeTab == SmartPanelTab.AUDIO) && audioTracks.size > 1
                         val showSpeedSection = activeTab == SmartPanelTab.ALL || activeTab == SmartPanelTab.SPEED
                         val showQualitySection = activeTab == SmartPanelTab.ALL || activeTab == SmartPanelTab.QUALITY
                         val showSubtitlesSection = activeTab == SmartPanelTab.ALL || activeTab == SmartPanelTab.SUBTITLES
+
+                        // 0. Embedded Multi-Audio Track Switcher (Bangla / Hindi / English / Japanese / Dual Audio MKV & HLS)
+                        if (showAudioSection) {
+                            val selectedAudioLabel = audioTracks.firstOrNull { it.isSelected }?.label ?: "Default"
+                            SettingsSectionHeader(
+                                icon = CinedorIcons.VolumeUp,
+                                title = "Audio Track",
+                                badge = selectedAudioLabel
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                audioTracks.forEach { track ->
+                                    Surface(
+                                        onClick = { onSelectAudioTrack(track) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (track.isSelected) PureWhite else Color(0xFF141824),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .border(
+                                                width = 0.75.dp,
+                                                color = if (track.isSelected) PureWhite else Color.White.copy(alpha = 0.12f),
+                                                shape = RoundedCornerShape(10.dp)
+                                            )
+                                            .tvFocusHighlight(RoundedCornerShape(10.dp))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = track.label,
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontWeight = FontWeight.Bold
+                                                    ),
+                                                    color = if (track.isSelected) OnPureWhite else PureWhite,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (track.detailTag.isNotBlank()) {
+                                                    Text(
+                                                        text = track.detailTag,
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                        color = if (track.isSelected) OnPureWhite.copy(alpha = 0.72f) else TextSecondary,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                            if (track.isSelected) {
+                                                Text(
+                                                    text = "ACTIVE",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        fontSize = 9.5.sp
+                                                    ),
+                                                    color = OnPureWhite
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
                         // 1. Brightness & Volume Precision Sliders + TV D-Pad -/+ Steppers
                         if (showControlsSection) {

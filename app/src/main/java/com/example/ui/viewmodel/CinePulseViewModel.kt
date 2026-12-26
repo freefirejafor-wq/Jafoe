@@ -41,8 +41,11 @@ import com.example.data.remote.SubtitleTargetLanguage
 import com.example.data.remote.CinePulseApiClient
 import com.example.data.remote.CinePulseApiException
 import com.example.data.remote.CinePulseJsonParser
+import com.example.data.remote.CloudSyncManager
+import com.example.data.remote.CloudSyncPayload
 import com.example.data.remote.FastLoadCache
 import com.example.data.remote.MovieBoxDirectClient
+import com.example.data.remote.StreamSizeProbe
 import com.example.data.remote.RemoteConfigRepository
 import com.example.data.remote.ServerHealthScorer
 import com.example.data.remote.YouTubeFeedClient
@@ -145,6 +148,10 @@ class CinePulseViewModel(
     private val _remoteConfigState = MutableStateFlow(RemoteConfigUiState())
     val remoteConfigState: StateFlow<RemoteConfigUiState> = _remoteConfigState.asStateFlow()
 
+    private val _cloudSyncBusy = MutableStateFlow(false)
+    val cloudSyncBusy: StateFlow<Boolean> = _cloudSyncBusy.asStateFlow()
+    private var cloudPushJob: Job? = null
+
     private var homeJob: Job? = null
     private var curatedShelvesJob: Job? = null
     private var homeTabJob: Job? = null
@@ -180,6 +187,9 @@ class CinePulseViewModel(
                     initialized = true
                     refreshRemoteConfig(showToast = false, prefsOverride = prefs)
                     loadHome(forceRefresh = false, prefsOverride = prefs)
+                    if (prefs.cloudSyncCode.isNotBlank()) {
+                        syncCloudNow(silent = true, codeOverride = prefs.cloudSyncCode)
+                    }
                     // Explore metadata/charts are loaded lazily on first Explore open so they
                     // never compete with the Home hero & poster requests during startup.
                 }
@@ -3256,6 +3266,138 @@ class CinePulseViewModel(
                 positionMs = positionMs,
                 durationMs = durationMs
             )
+            scheduleCloudPush(immediate = force)
+        }
+    }
+
+    fun createCloudSyncCode() {
+        if (_cloudSyncBusy.value) return
+        viewModelScope.launch {
+            _cloudSyncBusy.value = true
+            try {
+                val created = CloudSyncManager.createSyncCode()
+                created.onSuccess { code ->
+                    preferencesRepository.setCloudSyncCode(code)
+                    val hist = (historyState.value as? UiState.Success)?.data.orEmpty()
+                    val wl = (watchlistState.value as? UiState.Success)?.data.orEmpty()
+                    val eps = _episodeProgress.value
+                    val pushed = CloudSyncManager.pushSync(code, hist, wl, eps)
+                    if (pushed.isSuccess) {
+                        preferencesRepository.setLastCloudSyncAtMs(pushed.getOrDefault(System.currentTimeMillis()))
+                    }
+                    emitToast("Cloud Sync Ready: $code (enter this code on PC, TV or Phone)")
+                }.onFailure { err ->
+                    emitToast(err.localizedMessage ?: "Could not create sync code")
+                }
+            } finally {
+                _cloudSyncBusy.value = false
+            }
+        }
+    }
+
+    fun linkCloudSyncCode(rawCode: String) {
+        val normalized = CloudSyncManager.normalizeCode(rawCode)
+        if (!CloudSyncManager.isValidCodeFormat(normalized)) {
+            emitToast("Invalid Sync Code. Example: CN-A7K9-M2")
+            return
+        }
+        if (_cloudSyncBusy.value) return
+        viewModelScope.launch {
+            _cloudSyncBusy.value = true
+            try {
+                val pulled = CloudSyncManager.pullSync(normalized)
+                pulled.onSuccess { payload ->
+                    preferencesRepository.setCloudSyncCode(payload.code)
+                    mergeCloudPayload(payload)
+                    // Push merged local+remote state back so every linked device stays identical
+                    val hist = (historyState.value as? UiState.Success)?.data.orEmpty()
+                    val wl = (watchlistState.value as? UiState.Success)?.data.orEmpty()
+                    val eps = _episodeProgress.value
+                    val ts = CloudSyncManager.pushSync(payload.code, hist, wl, eps)
+                        .getOrDefault(System.currentTimeMillis())
+                    preferencesRepository.setLastCloudSyncAtMs(ts)
+                    emitToast("Linked ${payload.code} • ${payload.history.size} watched & ${payload.watchlist.size} saved synced!")
+                }.onFailure { err ->
+                    emitToast(err.localizedMessage ?: "Could not link sync code")
+                }
+            } finally {
+                _cloudSyncBusy.value = false
+            }
+        }
+    }
+
+    fun disconnectCloudSync() {
+        cloudPushJob?.cancel()
+        viewModelScope.launch {
+            preferencesRepository.setCloudSyncCode("")
+            preferencesRepository.setLastCloudSyncAtMs(0L)
+            emitToast("Cloud Sync disconnected (local history kept)")
+        }
+    }
+
+    fun syncCloudNow(silent: Boolean = false, codeOverride: String? = null) {
+        val code = (codeOverride ?: preferences.value.cloudSyncCode).trim()
+        if (code.isBlank()) {
+            if (!silent) emitToast("Create or link a Sync Code first")
+            return
+        }
+        if (_cloudSyncBusy.value) return
+        viewModelScope.launch {
+            _cloudSyncBusy.value = true
+            try {
+                val pulled = CloudSyncManager.pullSync(code)
+                pulled.onSuccess { payload ->
+                    mergeCloudPayload(payload)
+                    val hist = (historyState.value as? UiState.Success)?.data.orEmpty()
+                    val wl = (watchlistState.value as? UiState.Success)?.data.orEmpty()
+                    val eps = _episodeProgress.value
+                    val ts = CloudSyncManager.pushSync(code, hist, wl, eps)
+                        .getOrDefault(System.currentTimeMillis())
+                    preferencesRepository.setLastCloudSyncAtMs(ts)
+                    if (!silent) emitToast("Cloud Sync updated across devices")
+                }.onFailure { err ->
+                    if (!silent) emitToast(err.localizedMessage ?: "Cloud Sync offline")
+                }
+            } finally {
+                _cloudSyncBusy.value = false
+            }
+        }
+    }
+
+    private suspend fun mergeCloudPayload(payload: CloudSyncPayload) {
+        val localHistory = (historyState.value as? UiState.Success)?.data.orEmpty().associateBy { it.id }
+        val localWatchlist = (watchlistState.value as? UiState.Success)?.data.orEmpty().associateBy { it.id }
+        for (remote in payload.history) {
+            val existing = localHistory[remote.id]
+            if (existing == null || remote.updatedAtMillis > existing.updatedAtMillis) {
+                libraryRepository.upsertSyncedHistory(remote)
+            }
+        }
+        for (remote in payload.watchlist) {
+            val existing = localWatchlist[remote.id]
+            if (existing == null || remote.updatedAtMillis > existing.updatedAtMillis) {
+                libraryRepository.upsertSyncedWatchlist(remote)
+            }
+        }
+        if (payload.episodeProgress.isNotEmpty()) {
+            val mergedEps = preferencesRepository.mergeSyncedEpisodeProgress(payload.episodeProgress)
+            _episodeProgress.value = mergedEps
+        }
+    }
+
+    private fun scheduleCloudPush(immediate: Boolean = false) {
+        val code = preferences.value.cloudSyncCode.trim()
+        if (code.isBlank()) return
+        cloudPushJob?.cancel()
+        cloudPushJob = viewModelScope.launch(Dispatchers.IO) {
+            if (!immediate) delay(9_000L) else delay(450L)
+            val hist = (historyState.value as? UiState.Success)?.data.orEmpty()
+            val wl = (watchlistState.value as? UiState.Success)?.data.orEmpty()
+            val eps = _episodeProgress.value
+            val pushed = CloudSyncManager.pushSync(code, hist, wl, eps)
+            if (pushed.isSuccess) {
+                preferencesRepository.setLastCloudSyncAtMs(pushed.getOrDefault(System.currentTimeMillis()))
+            }
         }
     }
 
@@ -3267,6 +3409,7 @@ class CinePulseViewModel(
             val result = libraryRepository.toggleWatchlist(item, currentlyInList)
             result.onSuccess { added ->
                 emitToast(if (added) "Added \"${item.title}\" to My List" else "Removed from My List")
+                scheduleCloudPush(immediate = true)
             }.onFailure { err ->
                 emitToast(err.localizedMessage ?: "Could not update watchlist")
             }
@@ -3376,7 +3519,7 @@ class CinePulseViewModel(
             }
             CineNovaAnalytics.logDownloadStarted(item.title, stream.quality)
             val epTag = if (!current.isMovie) " (S${current.selectedSeason} E${current.selectedEpisode})" else ""
-            val destTag = if (saveToGallery) "Phone + App" else "App Vault"
+            val destTag = if (saveToGallery) "Phone Gallery" else "In-App Vault"
             emitToast("Downloading \"${item.title}\"$epTag • ${stream.quality.ifBlank { "HD" }} ($destTag)")
         }.onFailure { err ->
             emitToast(err.localizedMessage ?: "Cannot download this stream")
@@ -3415,8 +3558,17 @@ class CinePulseViewModel(
         }
         val wifiOnly = preferences.value.wifiOnlyDownloads
         val lang = preferences.value.language.code
-        val destTag = if (saveToGallery) "Phone + App" else "App Vault"
+        val destTag = if (saveToGallery) "Phone Gallery" else "In-App Vault"
         emitToast("Preparing ${episodes.size} episode(s) → $destTag…")
+
+        val targetHeight = when {
+            preferredQuality.contains("2160") || preferredQuality.contains("4k", true) -> 2160
+            preferredQuality.contains("1080") -> 1080
+            preferredQuality.contains("720") -> 720
+            preferredQuality.contains("480") -> 480
+            preferredQuality.contains("360") -> 360
+            else -> 0
+        }
 
         viewModelScope.launch(Dispatchers.IO) {
             val existingIds = downloadsState.value
@@ -3428,12 +3580,15 @@ class CinePulseViewModel(
             var skippedCount = 0
             var failedCount = 0
 
-            for (ep in episodes) {
+            episodes.forEachIndexed { epIdx, ep ->
                 val dlId = buildDownloadId(item.id, item.title, isMovie = false, season = ep.season, episode = ep.episode)
                 if (existingIds.contains(dlId)) {
                     skippedCount++
-                    continue
+                    return@forEachIndexed
                 }
+                // Polite spacing between episode stream fetches prevents MovieBox throttling Ep 2+ to 360p/480p
+                if (epIdx > 0) delay(350L)
+
                 val (fetched, fetchedCaptions) = runCatching {
                     apiClient.getStreams(
                         item = item,
@@ -3446,18 +3601,60 @@ class CinePulseViewModel(
                     )
                 }.getOrDefault(emptyList<StreamOption>() to emptyList())
 
-                val downloadable = fetched.filter { s ->
+                val directMp4s = fetched.filter { s ->
                     val url = s.url.trim()
                     (url.startsWith("http://", true) || url.startsWith("https://", true)) &&
-                        !s.format.equals("HLS", true) &&
-                        !s.format.equals("DASH", true) &&
-                        !url.contains(".m3u8", true) &&
-                        !url.contains(".mpd", true)
+                        !StreamSizeProbe.isDashStream(s) &&
+                        !StreamSizeProbe.isHlsStream(s)
                 }
-                val bestStream = downloadable.firstOrNull {
-                    preferredQuality != "Auto" && preferredQuality.isNotBlank() &&
-                        it.quality.contains(preferredQuality, ignoreCase = true)
-                } ?: downloadable.firstOrNull()
+                val hlsFallback = fetched.filter { s ->
+                    val url = s.url.trim()
+                    (url.startsWith("http://", true) || url.startsWith("https://", true)) &&
+                        StreamSizeProbe.isHlsStream(s)
+                }
+                val candidates = directMp4s.ifEmpty { hlsFallback }
+
+                fun pickCompactAtHeight(pool: List<StreamOption>): StreamOption? {
+                    if (pool.isEmpty()) return null
+                    // Within the matched resolution, prefer compact HEVC / Compact Download / smallest known MB!
+                    return pool.sortedWith(
+                        compareBy<StreamOption> { opt ->
+                            val b = StreamSizeProbe.parseSizeTextToBytes(opt.sizeText)
+                            if (b > 0L) b else Long.MAX_VALUE
+                        }.thenByDescending { opt ->
+                            val l = opt.label.lowercase()
+                            when {
+                                "compact" in l || "hevc" in l || "265" in l -> 2
+                                else -> 0
+                            }
+                        }
+                    ).firstOrNull()
+                }
+
+                val bestStream = if (targetHeight > 0) {
+                    val exactHeightMatches = candidates.filter { s ->
+                        val h = com.example.ui.components.HardwareCodecCapabilities.extractStreamHeight(s)
+                        h in (targetHeight - 80)..(targetHeight + 80)
+                    }
+                    pickCompactAtHeight(exactHeightMatches)
+                        ?: candidates.minByOrNull { s ->
+                            val h = com.example.ui.components.HardwareCodecCapabilities.extractStreamHeight(s)
+                            kotlin.math.abs(h - targetHeight)
+                        }
+                } else {
+                    // Auto: pick highest resolution up to 1080p, preferring compact file within that tier
+                    val grouped = candidates.groupBy { s ->
+                        val h = com.example.ui.components.HardwareCodecCapabilities.extractStreamHeight(s)
+                        when {
+                            h >= 1000 -> 1080
+                            h >= 680 -> 720
+                            h >= 440 -> 480
+                            else -> 360
+                        }
+                    }
+                    val bestTier = grouped.keys.maxOrNull()
+                    bestTier?.let { pickCompactAtHeight(grouped[it].orEmpty()) } ?: candidates.firstOrNull()
+                }
 
                 if (bestStream != null) {
                     val res = downloadManager.startDownload(

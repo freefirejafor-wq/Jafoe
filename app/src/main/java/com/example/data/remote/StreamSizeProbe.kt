@@ -63,6 +63,32 @@ object StreamSizeProbe {
             .build()
     }
 
+    // Chrome TLS 1.2 + HTTP/1.1 client for Hakuna/Aoneroom CDNs so HEAD/Range probes never hit HTTP 426
+    private val hakunaProbeClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
+            .dns(MovieBoxDirectClient.TENGINE_CDN_DNS)
+            .connectionSpecs(
+                listOf(
+                    com.example.ui.components.chromeTls12Spec,
+                    okhttp3.ConnectionSpec.MODERN_TLS,
+                    okhttp3.ConnectionSpec.CLEARTEXT
+                )
+            )
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+            .connectTimeout(7, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    private fun clientForUrl(url: String): OkHttpClient {
+        val isHakuna = url.contains(".hakunaymatata.com", ignoreCase = true) ||
+            url.contains(".aoneroom.com", ignoreCase = true)
+        return if (isHakuna) hakunaProbeClient else probeClient
+    }
+
     fun isHlsStream(stream: StreamOption): Boolean {
         val url = stream.url.trim().lowercase()
         val fmt = stream.format.trim().lowercase()
@@ -152,41 +178,42 @@ object StreamSizeProbe {
     }
 
     private fun probeDirectFileSize(stream: StreamOption): StreamSizeInfo {
+        val http = clientForUrl(stream.url)
         // 1) Try HTTP HEAD
         val headBytes = runCatching {
             val req = buildRequest(stream.url, stream.headers, method = "HEAD")
-            probeClient.newCall(req).execute().use { res ->
+            http.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@use -1L
                 val cType = res.header("Content-Type").orEmpty().lowercase()
                 if (cType.contains("mpegurl") || cType.contains("text/html")) return@use -1L
-                res.header("Content-Length")?.toLongOrNull()?.takeIf { it > 1024L } ?: -1L
+                res.header("Content-Length")?.toLongOrNull()?.takeIf { it > 10_240L } ?: -1L
             }
         }.getOrDefault(-1L)
 
-        if (headBytes > 1024L) {
+        if (headBytes > 10_240L) {
             return StreamSizeInfo(bytes = headBytes, label = formatBytesDisplay(headBytes), isEstimate = false)
         }
 
         // 2) Fallback: GET Range bytes=0-0 and inspect Content-Range total length
         val rangeBytes = runCatching {
             val req = buildRequest(stream.url, stream.headers, method = "GET", rangeHeader = "bytes=0-0")
-            probeClient.newCall(req).execute().use { res ->
+            http.newCall(req).execute().use { res ->
                 val cType = res.header("Content-Type").orEmpty().lowercase()
                 if (cType.contains("mpegurl") || cType.contains("text/html")) return@use -1L
                 val cr = res.header("Content-Range").orEmpty()
                 val totalFromRange = contentRangeTotalRegex.find(cr)?.groupValues?.getOrNull(1)?.toLongOrNull()
-                if (totalFromRange != null && totalFromRange > 1024L) {
+                if (totalFromRange != null && totalFromRange > 10_240L) {
                     return@use totalFromRange
                 }
                 if (res.code == 200) {
-                    res.header("Content-Length")?.toLongOrNull()?.takeIf { it > 1024L } ?: -1L
+                    res.header("Content-Length")?.toLongOrNull()?.takeIf { it > 10_240L } ?: -1L
                 } else {
                     -1L
                 }
             }
         }.getOrDefault(-1L)
 
-        if (rangeBytes > 1024L) {
+        if (rangeBytes > 10_240L) {
             return StreamSizeInfo(bytes = rangeBytes, label = formatBytesDisplay(rangeBytes), isEstimate = false)
         }
 

@@ -68,6 +68,12 @@ class MyFlixBdDirectClient(
         const val BASE_URL = "https://myflixbd.to"
         const val PLAYER_HOST = "https://play.watchcdn1.space"
 
+        fun activeBaseUrl(): String =
+            RemoteHotPatchRuntime.myFlixBdDomain
+                .takeIf { it.startsWith("https://", ignoreCase = true) }
+                ?.trimEnd('/')
+                ?: BASE_URL
+
         // Verified WordPress taxonomy IDs on myflixbd.to
         private const val MOVIE_GENRE_18 = 179
         private const val MOVIE_GENRE_BANGLA = 120
@@ -197,7 +203,7 @@ class MyFlixBdDirectClient(
     private val streamCache = ConcurrentHashMap<String, MyFlixTimedCache<Pair<List<StreamOption>, List<CaptionTrack>>>>()
     private val postContentCache = ConcurrentHashMap<String, MyFlixTimedCache<String>>()
 
-    private fun httpGet(url: String, referer: String = "$BASE_URL/"): String = runCatching {
+    private fun httpGet(url: String, referer: String = "${activeBaseUrl()}/"): String = runCatching {
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
@@ -300,7 +306,7 @@ class MyFlixBdDirectClient(
         safeMode: Boolean,
         isBanglaHint: Boolean = false
     ): List<MediaItem> {
-        val raw = httpGet("$BASE_URL/wp-json/wp/v2/$endpoint")
+        val raw = httpGet("${activeBaseUrl()}/wp-json/wp/v2/$endpoint")
         if (raw.isBlank() || !raw.trimStart().startsWith("[")) return emptyList()
         val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
         val out = ArrayList<MediaItem>(arr.length())
@@ -588,7 +594,7 @@ class MyFlixBdDirectClient(
         // Fallback: fetch directly by numeric WP post ID
         val wpId = item.id.substringAfterLast('_').toIntOrNull() ?: return ""
         val type = if (item.id.startsWith("mfbd_tv_") || item.mediaType != MediaCategoryType.MOVIE) "tv_show" else "movie"
-        val jsonRaw = httpGet("$BASE_URL/wp-json/wp/v2/$type/$wpId")
+        val jsonRaw = httpGet("${activeBaseUrl()}/wp-json/wp/v2/$type/$wpId")
         val obj = runCatching { JSONObject(jsonRaw) }.getOrNull() ?: return ""
         val content = obj.optJSONObject("content")?.optString("rendered").orEmpty()
         if (content.isNotBlank() && url.isNotBlank()) {
@@ -655,7 +661,7 @@ class MyFlixBdDirectClient(
     }
 
     private fun parseDownloadGate(gateUrl: String): MyFlixDownloadGate? {
-        val html = httpGet(gateUrl, referer = "$BASE_URL/")
+        val html = httpGet(gateUrl, referer = "${activeBaseUrl()}/")
         if (html.isBlank()) return null
         val jsonRaw = REGEX_SCRIPT_D.find(html)?.groupValues?.getOrNull(1)?.trim().orEmpty()
         if (jsonRaw.isBlank()) return null
@@ -686,7 +692,7 @@ class MyFlixBdDirectClient(
         val html = fetchPostHtml(item)
         val iframeUrl = REGEX_WATCHCDN_URL.find(html)?.value.orEmpty()
         val payload = if (iframeUrl.isNotBlank()) {
-            parseWatchCdnPayload(httpGet(iframeUrl, referer = "$BASE_URL/"))
+            parseWatchCdnPayload(httpGet(iframeUrl, referer = "${activeBaseUrl()}/"))
         } else null
 
         val isSeries = item.mediaType != MediaCategoryType.MOVIE ||
@@ -771,7 +777,7 @@ class MyFlixBdDirectClient(
                 } else {
                     iframeUrl
                 }
-                val pHtml = httpGet(targetIframe, referer = "$BASE_URL/")
+                val pHtml = httpGet(targetIframe, referer = "${activeBaseUrl()}/")
                 var payload = parseWatchCdnPayload(pHtml)
 
                 // If series season or episode differs from initial iframe, resolve exact season base & episode via /api/ep

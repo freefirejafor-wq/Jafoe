@@ -237,6 +237,8 @@ internal fun CinedorPlayerControlsOverlay(
     hasNextEpisode: Boolean,
     streams: List<StreamOption>,
     selectedStream: StreamOption,
+    audioTracks: List<EmbeddedAudioTrack> = emptyList(),
+    onSelectAudioTrack: (EmbeddedAudioTrack) -> Unit = {},
     captions: List<CaptionTrack>,
     selectedCaption: CaptionTrack?,
     onBack: () -> Unit,
@@ -1788,6 +1790,16 @@ internal fun CinedorPlayerControlsOverlay(
                                 )
                                 val isYouTubeStream = selectedStream.format.equals("YOUTUBE", ignoreCase = true)
                                 if (!isYouTubeStream) {
+                                    if (audioTracks.size > 1) {
+                                        val activeAudio = audioTracks.firstOrNull { it.isSelected }?.label ?: "Audio"
+                                        GlassTopPillButton(
+                                            icon = CinedorIcons.VolumeUp,
+                                            label = activeAudio.take(10),
+                                            active = true,
+                                            onClick = { openPlayerPanel(SmartPanelTab.AUDIO) },
+                                            testTag = "player_audio_track_button"
+                                        )
+                                    }
                                     GlassTopPillButton(
                                         icon = CinedorIcons.ClosedCaption,
                                         label = if (isTranslatingBangla) "বাংলা…" else "Subtitles",
@@ -2051,6 +2063,26 @@ internal fun CinedorPlayerControlsOverlay(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 if (!selectedStream.format.equals("YOUTUBE", ignoreCase = true)) {
+                                    if (audioTracks.size > 1) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color.White.copy(alpha = 0.16f),
+                                            onClick = { openPlayerPanel(SmartPanelTab.AUDIO) },
+                                            modifier = Modifier
+                                                .tvFocusHighlight(RoundedCornerShape(6.dp))
+                                                .testTag("player_audio_track_button")
+                                        ) {
+                                            Text(
+                                                text = "AUDIO",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp
+                                                ),
+                                                color = PureWhite,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
                                         color = if (selectedCaption != null) PureWhite else Color.White.copy(alpha = 0.14f),
@@ -2257,6 +2289,12 @@ internal fun CinedorPlayerControlsOverlay(
             sleepRemainingSec = sleepRemainingSec,
             streams = streams,
             selectedStream = selectedStream,
+            audioTracks = audioTracks,
+            onSelectAudioTrack = { track ->
+                onSelectAudioTrack(track)
+                statusToastText = "Audio: ${track.label}"
+                statusToastTick++
+            },
             captions = captions,
             selectedCaption = selectedCaption,
             onBrightnessChange = { next ->

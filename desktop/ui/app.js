@@ -5,6 +5,185 @@ const RELEASES_API = "https://api.github.com/repos/adriyanmimu-tech/CineNova-Rel
 const DEFAULT_MSI_URL = "https://github.com/adriyanmimu-tech/CineNova-Releases/releases/latest/download/CineNova-Windows-Setup.msi";
 const ADULT_PIN_KEY = "cn_adult_pin_hash";
 const ADULT_SALT = "cinenova_win_18plus_v1:";
+const CLOUD_SYNC_API = "https://cinenova-app.pages.dev/api/sync";
+const CLOUD_SYNC_CODE_KEY = "cn_cloud_sync_code";
+
+function normalizeSyncCode(raw) {
+  const cleaned = String(raw || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const body = cleaned.startsWith("CN") && cleaned.length >= 8 ? cleaned.slice(2) : cleaned;
+  if (body.length < 6) return String(raw || "").trim().toUpperCase();
+  const six = body.slice(0, 6);
+  return `CN-${six.slice(0, 4)}-${six.slice(4, 6)}`;
+}
+
+function isValidSyncCode(raw) {
+  return /^CN-[A-Z0-9]{4}-[A-Z0-9]{2}$/.test(normalizeSyncCode(raw));
+}
+
+function getCloudSyncCode() {
+  try {
+    return localStorage.getItem(CLOUD_SYNC_CODE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function setCloudSyncCode(code) {
+  try {
+    if (code) localStorage.setItem(CLOUD_SYNC_CODE_KEY, normalizeSyncCode(code));
+    else localStorage.removeItem(CLOUD_SYNC_CODE_KEY);
+  } catch {}
+  updateCloudSyncUI();
+}
+
+function updateCloudSyncUI() {
+  const code = getCloudSyncCode();
+  const pill = el("cloudSyncCodePill");
+  const sub = el("cloudSyncStatusSub");
+  const setupRow = el("cloudSyncSetupRow");
+  const linkedRow = el("cloudSyncLinkedRow");
+  if (!sub) return;
+  if (code) {
+    if (pill) { pill.textContent = code; pill.classList.remove("hidden"); }
+    sub.textContent = "Linked · Resume timestamps & My List sync automatically";
+    setupRow?.classList.add("hidden");
+    linkedRow?.classList.remove("hidden");
+  } else {
+    pill?.classList.add("hidden");
+    sub.textContent = "Not linked · Sync exact resume time (e.g. 50:47) & My List";
+    setupRow?.classList.remove("hidden");
+    linkedRow?.classList.add("hidden");
+  }
+}
+
+function buildCloudSyncPayload(code) {
+  const history = Object.values(state.progressMap || {})
+    .filter((entry) => entry && entry.item)
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+    .slice(0, 45)
+    .map((entry) => ({
+      id: String(entry.item.id || ""),
+      title: String(entry.item.title || "Untitled"),
+      poster: String(entry.item.posterUrl || ""),
+      mediaType: String(entry.item.mediaType || "MOVIE"),
+      source: String(entry.item.source || "moviebox"),
+      season: Number(entry.season || 1),
+      episode: Number(entry.episode || 1),
+      posMs: Math.max(0, Math.round((entry.positionSec || 0) * 1000)),
+      durMs: Math.max(0, Math.round((entry.durationSec || 0) * 1000)),
+      updatedAt: Number(entry.updatedAt || Date.now()),
+    }));
+  const watchlist = (state.watchlist || []).slice(0, 60).map((w) => ({
+    id: String(w.id || ""),
+    title: String(w.title || "Untitled"),
+    poster: String(w.posterUrl || ""),
+    mediaType: String(w.mediaType || "MOVIE"),
+    source: String(w.source || "moviebox"),
+    year: String(w.year || ""),
+    rating: String(w.rating || ""),
+    lang: String(w.languageBadge || ""),
+    updatedAt: Number(w.updatedAt || Date.now()),
+  }));
+  return { code, history, watchlist, episodes: {}, updatedAt: Date.now() };
+}
+
+function mergeRemoteCloudData(data) {
+  if (!data || typeof data !== "object") return;
+  let changed = false;
+  (data.history || []).forEach((h) => {
+    if (!h || (!h.id && !h.title)) return;
+    const item = {
+      id: h.id || h.docId,
+      title: h.title || "Untitled",
+      posterUrl: h.poster || h.posterUrl || "",
+      backdropUrl: h.poster || h.posterUrl || "",
+      mediaType: h.mediaType || "MOVIE",
+      source: h.source || "moviebox",
+    };
+    const k = progressKey(item);
+    const prev = state.progressMap[k];
+    const remoteTs = Number(h.updatedAt || 0);
+    if (!prev || remoteTs > (prev.updatedAt || 0)) {
+      state.progressMap[k] = {
+        item,
+        season: Number(h.season || 1),
+        episode: Number(h.episode || 1),
+        positionSec: Math.max(0, Number(h.posMs || 0) / 1000),
+        durationSec: Math.max(0, Number(h.durMs || 0) / 1000),
+        updatedAt: remoteTs || Date.now(),
+      };
+      changed = true;
+    }
+    if (!state.history.some((x) => x.id === item.id && x.source === item.source)) {
+      state.history.unshift(item);
+      changed = true;
+    }
+  });
+  (data.watchlist || []).forEach((w) => {
+    if (!w || (!w.id && !w.title)) return;
+    const item = {
+      id: w.id || w.docId,
+      title: w.title || "Untitled",
+      posterUrl: w.poster || w.posterUrl || "",
+      backdropUrl: w.poster || w.posterUrl || "",
+      mediaType: w.mediaType || "MOVIE",
+      source: w.source || "moviebox",
+      year: w.year || "",
+      rating: w.rating || "",
+      languageBadge: w.lang || w.languageBadge || "",
+      updatedAt: Number(w.updatedAt || Date.now()),
+    };
+    if (!state.watchlist.some((x) => x.id === item.id && x.source === item.source)) {
+      state.watchlist.unshift(item);
+      changed = true;
+    }
+  });
+  if (changed) {
+    safeSaveStorage("cn_progress", state.progressMap);
+    safeSaveStorage("cn_history", state.history.slice(0, 40));
+    safeSaveStorage("cn_watchlist", state.watchlist.slice(0, 60));
+    renderContinueWatchingDock();
+    if (state.activeTab === "mylist") renderMyList();
+  }
+}
+
+let cloudPushTimer = null;
+function scheduleDesktopCloudPush(immediate = false) {
+  const code = getCloudSyncCode();
+  if (!code) return;
+  clearTimeout(cloudPushTimer);
+  cloudPushTimer = setTimeout(async () => {
+    try {
+      await fetch(`${CLOUD_SYNC_API}/push`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildCloudSyncPayload(code)),
+      });
+    } catch (e) {
+      console.warn("Cloud sync push skipped:", e);
+    }
+  }, immediate ? 400 : 8000);
+}
+
+async function syncDesktopCloudNow(silent = false) {
+  const code = getCloudSyncCode();
+  if (!code) return;
+  try {
+    const res = await fetch(`${CLOUD_SYNC_API}/pull?code=${encodeURIComponent(code)}`, { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      mergeRemoteCloudData(data);
+    }
+    await fetch(`${CLOUD_SYNC_API}/push`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(buildCloudSyncPayload(code)),
+    });
+    if (!silent) showToast(`Cloud Synced (${code}) across devices!`);
+  } catch (e) {
+    if (!silent) showToast("Cloud Sync offline right now.");
+  }
+}
 
 function safeLoadStorage(key, fallback = []) {
   try {
@@ -208,7 +387,11 @@ async function init() {
   bindEvents();
   initOttCalendarBar();
   updatePinStatusUI();
+  updateCloudSyncUI();
   renderContinueWatchingDock();
+  if (getCloudSyncCode()) {
+    syncDesktopCloudNow(true);
+  }
   await loadHome();
 
   setTimeout(() => {
@@ -329,7 +512,50 @@ function bindEvents() {
 
   el("settingsBtn").addEventListener("click", () => {
     updatePinStatusUI();
+    updateCloudSyncUI();
     el("settingsModal").classList.remove("hidden");
+  });
+  el("cloudSyncCodePill")?.addEventListener("click", () => {
+    const code = getCloudSyncCode();
+    if (code && navigator.clipboard) {
+      navigator.clipboard.writeText(code).then(() => showToast(`Copied Sync Code: ${code}`)).catch(() => {});
+    }
+  });
+  el("createSyncCodeBtn")?.addEventListener("click", async () => {
+    try {
+      showToast("Creating Cloud Sync Code...");
+      const res = await fetch(`${CLOUD_SYNC_API}/create`, { method: "POST" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      if (!json.code) throw new Error("Empty code");
+      setCloudSyncCode(json.code);
+      await syncDesktopCloudNow(true);
+      showToast(`Cloud Sync Code created: ${json.code} (enter on Phone/TV!)`, 5000);
+    } catch {
+      showToast("Could not create Sync Code right now.");
+    }
+  });
+  el("linkSyncCodeBtn")?.addEventListener("click", async () => {
+    const raw = el("linkSyncInput")?.value || "";
+    const code = normalizeSyncCode(raw);
+    if (!isValidSyncCode(code)) return showToast("Invalid code format (example: CN-A7K9-M2)");
+    try {
+      showToast(`Linking ${code}...`);
+      const res = await fetch(`${CLOUD_SYNC_API}/pull?code=${encodeURIComponent(code)}`, { cache: "no-store" });
+      if (!res.ok) return showToast("Sync Code not found. Check spelling.");
+      const data = await res.json();
+      setCloudSyncCode(code);
+      mergeRemoteCloudData(data);
+      scheduleDesktopCloudPush(true);
+      showToast(`Linked ${code}! Watch progress & My List synced.`, 4500);
+    } catch {
+      showToast("Could not reach Cloud Sync server.");
+    }
+  });
+  el("syncCloudNowBtn")?.addEventListener("click", () => syncDesktopCloudNow(false));
+  el("unlinkSyncBtn")?.addEventListener("click", () => {
+    setCloudSyncCode("");
+    showToast("Cloud Sync unlinked (local history kept).");
   });
   el("settingsBackdrop").addEventListener("click", () => el("settingsModal").classList.add("hidden"));
   el("settingsCloseBtn").addEventListener("click", () => el("settingsModal").classList.add("hidden"));
@@ -796,6 +1022,7 @@ function savePlaybackProgress(item, se, ep, posSec, durSec) {
       .forEach((old) => delete state.progressMap[old]);
   }
   safeSaveStorage("cn_progress", state.progressMap);
+  scheduleDesktopCloudPush(false);
 }
 
 /* ---------- Shelves & Cards ---------- */
@@ -1009,6 +1236,7 @@ function toggleWatchlist(item) {
     showToast("Added to My List");
   }
   safeSaveStorage("cn_watchlist", state.watchlist.slice(0, 60));
+  scheduleDesktopCloudPush(true);
 }
 
 function addToHistory(item) {
@@ -1539,6 +1767,7 @@ function closePlayer() {
   const v = el("videoEl");
   if (state.playerItem && isFinite(v.currentTime) && v.currentTime >= 5) {
     savePlaybackProgress(state.playerItem, state.playerSeason, state.playerEpisode, v.currentTime, v.duration);
+    scheduleDesktopCloudPush(true);
   }
   state.playerReqId += 1;
   v.onloadedmetadata = null;
