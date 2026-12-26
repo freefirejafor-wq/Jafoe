@@ -95,7 +95,7 @@ class CinePulseApiClient(
 
     private fun dubGroupCacheKey(item: MediaItem): String {
         val isMovieFlag = if (item.mediaType == MediaCategoryType.MOVIE) "m" else "s"
-        return "${item.source.lowercase()}:$isMovieFlag:${item.canonicalDedupeKey()}"
+        return "${item.source.lowercase()}:$isMovieFlag:${item.year.trim()}:${item.canonicalDedupeKey()}"
     }
 
     private fun sortDubOptions(dubs: List<DubOption>): List<DubOption> {
@@ -256,14 +256,18 @@ class CinePulseApiClient(
             }
             .filter { sec -> sec.items.size >= 3 }
             .distinctBy { sec -> sec.title.lowercase().trim() }
-        // Keep exact MovieBox Home operatingList order FIRST, then MovieLinkBD & HDHub4u sections cleanly after.
+        // Keep exact MovieBox Home operatingList order FIRST, then HDHub4u, MyFlixBD & MovieLinkBD sections cleanly after.
         val mbSecs = deduped.filter {
             val s = it.items.firstOrNull()?.source.orEmpty()
-            !s.equals("movielinkbd", ignoreCase = true) && !s.equals("hdhub4u", ignoreCase = true)
+            !s.equals("movielinkbd", ignoreCase = true) &&
+                !s.equals("hdhub4u", ignoreCase = true) &&
+                !s.equals("myflixbd", ignoreCase = true)
         }
         val otherSecs = deduped.filterNot {
             val s = it.items.firstOrNull()?.source.orEmpty()
-            !s.equals("movielinkbd", ignoreCase = true) && !s.equals("hdhub4u", ignoreCase = true)
+            !s.equals("movielinkbd", ignoreCase = true) &&
+                !s.equals("hdhub4u", ignoreCase = true) &&
+                !s.equals("myflixbd", ignoreCase = true)
         }
         return mbSecs + otherSecs
     }
@@ -505,11 +509,12 @@ class CinePulseApiClient(
         language: ContentLanguage,
         safeMode: Boolean
     ): HomeFeed? = withContext(Dispatchers.Default) {
-        if (source == ContentSource.MOVIELINKBD || source == ContentSource.HDHUB4U) return@withContext null
+        if (source == ContentSource.MOVIELINKBD || source == ContentSource.HDHUB4U || source == ContentSource.MYFLIXBD) return@withContext null
         val alreadyHasMovieBoxSections = baseFeed.sections.any { sec ->
             !sec.id.startsWith("yt_") &&
                 !sec.id.startsWith("movielinkbd:") &&
                 !sec.id.startsWith("hdhub4u:") &&
+                !sec.id.startsWith("myflixbd:") &&
                 sec.items.any { it.source.equals("moviebox", ignoreCase = true) }
         }
         if (alreadyHasMovieBoxSections) return@withContext null
@@ -767,22 +772,29 @@ class CinePulseApiClient(
         if (source == ContentSource.HDHUB4U) {
             return@supervisorScope hdHub4uDirect.getLatestReleases(1, safeMode)
         }
+        if (source == ContentSource.MYFLIXBD) {
+            return@supervisorScope runCatching { myFlixBdDirect.getLatestReleases(1, safeMode) }.getOrDefault(emptyList())
+        }
         if (source == ContentSource.MOVIELINKBD) {
             return@supervisorScope runCatching { movieLinkBdDirect.getTrending(safeMode) }.getOrDefault(emptyList())
-        }
-        val directMlbdDef = async {
-            runCatching { movieLinkBdDirect.getTrending(safeMode) }.getOrDefault(emptyList())
-        }
-        val directHdHubDef = async {
-            runCatching { hdHub4uDirect.getLatestReleases(1, safeMode) }.getOrDefault(emptyList())
         }
         val directDef = async {
             runCatching { movieBoxDirect.getTrending(1, lang, safeMode) }.getOrDefault(emptyList())
         }
-        val directMlbd = withTimeoutOrNull(5500L) { directMlbdDef.await() }.orEmpty()
-        val directHdHub = withTimeoutOrNull(4500L) { directHdHubDef.await() }.orEmpty()
+        val directHdHubDef = async {
+            runCatching { hdHub4uDirect.getLatestReleases(1, safeMode) }.getOrDefault(emptyList())
+        }
+        val directMyFlixDef = async {
+            runCatching { myFlixBdDirect.getLatestReleases(1, safeMode) }.getOrDefault(emptyList())
+        }
+        val directMlbdDef = async {
+            runCatching { movieLinkBdDirect.getTrending(safeMode) }.getOrDefault(emptyList())
+        }
         val direct = withTimeoutOrNull(4500L) { directDef.await() }.orEmpty()
-        interleaveMultiSite(direct, directMlbd, directHdHub)
+        val directHdHub = withTimeoutOrNull(4500L) { directHdHubDef.await() }.orEmpty()
+        val directMyFlix = withTimeoutOrNull(4500L) { directMyFlixDef.await() }.orEmpty()
+        val directMlbd = withTimeoutOrNull(5500L) { directMlbdDef.await() }.orEmpty()
+        interleaveMultiSite(direct, directHdHub, interleaveDualSite(directMyFlix, directMlbd))
             .filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
     }
 
@@ -793,55 +805,70 @@ class CinePulseApiClient(
         if (source == ContentSource.HDHUB4U) {
             return@supervisorScope hdHub4uDirect.get4kCatalog(1, safeMode)
         }
+        if (source == ContentSource.MYFLIXBD) {
+            return@supervisorScope runCatching { myFlixBdDirect.getLatestReleases(1, safeMode) }.getOrDefault(emptyList())
+        }
         if (source == ContentSource.MOVIELINKBD) {
             return@supervisorScope runCatching { movieLinkBdDirect.getTrending(safeMode) }.getOrDefault(emptyList())
-        }
-        val directMlbdDef = async {
-            runCatching { movieLinkBdDirect.getTrending(safeMode) }.getOrDefault(emptyList())
-        }
-        val directHdHubDef = async {
-            runCatching { hdHub4uDirect.get4kCatalog(1, safeMode) }.getOrDefault(emptyList())
         }
         val directDef = async {
             runCatching { movieBoxDirect.getRanking(1, lang, safeMode) }.getOrDefault(emptyList())
         }
-        val directMlbd = withTimeoutOrNull(5500L) { directMlbdDef.await() }.orEmpty()
-        val directHdHub = withTimeoutOrNull(4500L) { directHdHubDef.await() }.orEmpty()
+        val directHdHubDef = async {
+            runCatching { hdHub4uDirect.get4kCatalog(1, safeMode) }.getOrDefault(emptyList())
+        }
+        val directMyFlixDef = async {
+            runCatching { myFlixBdDirect.getLatestReleases(1, safeMode) }.getOrDefault(emptyList())
+        }
+        val directMlbdDef = async {
+            runCatching { movieLinkBdDirect.getTrending(safeMode) }.getOrDefault(emptyList())
+        }
         val direct = withTimeoutOrNull(4500L) { directDef.await() }.orEmpty()
-        interleaveMultiSite(direct, directMlbd, directHdHub)
+        val directHdHub = withTimeoutOrNull(4500L) { directHdHubDef.await() }.orEmpty()
+        val directMyFlix = withTimeoutOrNull(4500L) { directMyFlixDef.await() }.orEmpty()
+        val directMlbd = withTimeoutOrNull(5500L) { directMlbdDef.await() }.orEmpty()
+        interleaveMultiSite(direct, directHdHub, interleaveDualSite(directMyFlix, directMlbd))
             .filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
     }
 
     suspend fun getUpdates24h(source: ContentSource, safeMode: Boolean): List<MediaItem> = supervisorScope {
         val todayIso = com.example.data.model.currentDeviceDateIso()
-        val mlbdDef = async {
-            if (source == ContentSource.MOVIEBOX || source == ContentSource.HDHUB4U) return@async emptyList()
-            withTimeoutOrNull(5000L) {
-                runCatching { movieLinkBdDirect.getLatestReleases(safeMode) }.getOrDefault(emptyList())
-            }.orEmpty()
-        }
         val mbDef = async {
-            if (source == ContentSource.MOVIELINKBD || source == ContentSource.HDHUB4U) return@async emptyList()
+            if (source != ContentSource.ALL && source != ContentSource.MOVIEBOX) return@async emptyList()
             withTimeoutOrNull(4500L) {
                 runCatching { movieBoxDirect.getLatestReleases(page = 1, lang = "en", safeMode = safeMode) }
                     .getOrDefault(emptyList())
             }.orEmpty()
         }
         val hdHubDef = async {
-            if (source == ContentSource.MOVIEBOX || source == ContentSource.MOVIELINKBD) return@async emptyList()
+            if (source != ContentSource.ALL && source != ContentSource.HDHUB4U) return@async emptyList()
             withTimeoutOrNull(4500L) {
                 runCatching { hdHub4uDirect.getLatestReleases(page = 1, safeMode = safeMode) }.getOrDefault(emptyList())
             }.orEmpty()
         }
-        val mlbd = mlbdDef.await()
-            .filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) || CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+        val myFlixDef = async {
+            if (source != ContentSource.ALL && source != ContentSource.MYFLIXBD) return@async emptyList()
+            withTimeoutOrNull(4500L) {
+                runCatching { myFlixBdDirect.getLatestReleases(page = 1, safeMode = safeMode) }.getOrDefault(emptyList())
+            }.orEmpty()
+        }
+        val mlbdDef = async {
+            if (source != ContentSource.ALL && source != ContentSource.MOVIELINKBD) return@async emptyList()
+            withTimeoutOrNull(5000L) {
+                runCatching { movieLinkBdDirect.getLatestReleases(safeMode) }.getOrDefault(emptyList())
+            }.orEmpty()
+        }
         val mb = mbDef.await()
             .filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) || CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
             .sortedByDescending { it.releaseDateSortKey() }
         val hdHub = hdHubDef.await()
             .filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) || CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+        val myFlix = myFlixDef.await()
+            .filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) || CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+        val mlbd = mlbdDef.await()
+            .filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) || CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
 
-        val merged = interleaveMultiSite(mlbd, mb, hdHub)
+        val merged = interleaveMultiSite(mb, hdHub, interleaveDualSite(myFlix, mlbd))
         val (hdFirst, camLast) = merged.partition {
             !it.title.contains("[CAM]", ignoreCase = true) && !it.title.contains("[HDTC]", ignoreCase = true)
         }
@@ -856,6 +883,9 @@ class CinePulseApiClient(
         if (source == ContentSource.MOVIELINKBD) {
             return@supervisorScope runCatching { movieLinkBdDirect.getHome(safeMode).upcomingItems }.getOrDefault(emptyList())
                 .filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+        }
+        if (source == ContentSource.HDHUB4U || source == ContentSource.MYFLIXBD) {
+            return@supervisorScope emptyList()
         }
         val directMlbdDef = async {
             runCatching { movieLinkBdDirect.getHome(safeMode).upcomingItems }.getOrDefault(emptyList())
@@ -900,6 +930,7 @@ class CinePulseApiClient(
         val includeMb = source == ContentSource.ALL || source == ContentSource.MOVIEBOX
         val includeMlbd = source == ContentSource.ALL || source == ContentSource.MOVIELINKBD
         val includeHd = source == ContentSource.ALL || source == ContentSource.HDHUB4U
+        val includeMf = source == ContentSource.ALL || source == ContentSource.MYFLIXBD
         val specs = listOf(
             ShelfSpec("curated_new_2026", "New Releases 2026", "genre:new2026") {
                 val todayIso = com.example.data.model.currentDeviceDateIso()
@@ -909,30 +940,34 @@ class CinePulseApiClient(
                         .filter { it.extractReleaseYear() >= 2026 || it.year.isBlank() }
                         .filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
                 }.getOrDefault(emptyList())
-                val mlbdLatest = runCatching {
-                    if (!includeMlbd) emptyList()
-                    else movieLinkBdDirect.getLatestReleases(safeMode)
-                        .filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
-                }.getOrDefault(emptyList())
                 val hdHubLatest = runCatching {
                     if (!includeHd) emptyList()
                     else hdHub4uDirect.getLatestReleases(page = 1, safeMode = safeMode)
                         .filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
                 }.getOrDefault(emptyList())
+                val mfLatest = runCatching {
+                    if (!includeMf) emptyList()
+                    else myFlixBdDirect.getLatestReleases(page = 1, safeMode = safeMode)
+                        .filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+                }.getOrDefault(emptyList())
+                val mlbdLatest = runCatching {
+                    if (!includeMlbd) emptyList()
+                    else movieLinkBdDirect.getLatestReleases(safeMode)
+                        .filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+                }.getOrDefault(emptyList())
 
-                val mlbd2026 = mlbdLatest.filter { it.extractReleaseYear() >= 2026 }
-                val mlbd2025 = mlbdLatest.filter { it.extractReleaseYear() == 2025 }
                 val mb2026 = mbLatest
                     .filter { it.extractReleaseYear() >= 2026 }
                     .sortedByDescending { it.releaseDateSortKey() }
                 val hdHub2026 = hdHubLatest.filter { it.extractReleaseYear() >= 2026 }
+                val mf2026 = mfLatest.filter { it.extractReleaseYear() >= 2026 }
+                val mlbd2026 = mlbdLatest.filter { it.extractReleaseYear() >= 2026 }
 
-                val merged2026 = interleaveMultiSite(mlbd2026, mb2026, hdHub2026)
-
+                val merged2026 = interleaveMultiSite(mb2026, hdHub2026, interleaveDualSite(mf2026, mlbd2026))
                 val combined = if (merged2026.size >= 10) {
                     merged2026
                 } else {
-                    (merged2026 + mlbd2025 + hdHubLatest).deduplicateByCanonicalTitle()
+                    (merged2026 + hdHubLatest + mfLatest + mlbdLatest).deduplicateByCanonicalTitle()
                 }
                 val (cleanHd, camPrints) = combined.partition {
                     !it.title.contains("[CAM]", ignoreCase = true) && !it.title.contains("[HDTC]", ignoreCase = true)
@@ -947,60 +982,59 @@ class CinePulseApiClient(
             ShelfSpec("curated_anime", "Top Anime Hits", "genre:anime") {
                 val mbAnime = if (includeMb) runCatching { movieBoxDirect.filter("anime", "", "", 1, lang, safeMode) }.getOrDefault(emptyList()) else emptyList()
                 val hdAnime = if (includeHd) runCatching { hdHub4uDirect.filter("anime", "", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
-                interleaveMultiSite(mbAnime, hdAnime)
+                val mfAnime = if (includeMf) runCatching { myFlixBdDirect.filter("anime", "", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
+                val mlAnime = if (includeMlbd) runCatching { movieLinkBdDirect.filter("anime", "", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
+                interleaveMultiSite(mbAnime, hdAnime, interleaveDualSite(mfAnime, mlAnime))
             },
             ShelfSpec("curated_kdrama", "K-Drama & Asian Hits", "genre:kdrama") {
                 val mbKd = if (includeMb) runCatching { movieBoxDirect.filter("kdrama", "", "", 1, lang, safeMode) }.getOrDefault(emptyList()) else emptyList()
                 val hdKd = if (includeHd) runCatching { hdHub4uDirect.filter("kdrama", "", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
-                interleaveMultiSite(mbKd, hdKd)
+                val mfKd = if (includeMf) runCatching { myFlixBdDirect.filter("kdrama", "", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
+                val mlKd = if (includeMlbd) runCatching { movieLinkBdDirect.filter("kdrama", "", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
+                interleaveMultiSite(mbKd, hdKd, interleaveDualSite(mfKd, mlKd))
             },
             ShelfSpec("curated_bengali", "Bangla & Kolkata Cinema", "genre:bengali") {
-                if (source == ContentSource.MOVIELINKBD) {
+                val mbBangla = if (includeMb) {
+                    runCatching { movieBoxDirect.fetchBanglaCatalog(1, 24) }
+                        .getOrDefault(emptyList())
+                        .ifEmpty {
+                            runCatching { movieBoxDirect.filter("movies", "Bengali", "", 1, lang, safeMode) }
+                                .getOrDefault(emptyList())
+                        }
+                        .ifEmpty { runCatching { movieBoxDirect.search("Bengali", 1, lang, safeMode) }.getOrDefault(emptyList()) }
+                } else emptyList()
+                val hdBangla = if (includeHd) {
+                    runCatching { hdHub4uDirect.search("Bengali", 1, safeMode) }.getOrDefault(emptyList())
+                } else emptyList()
+                val myFlixBangla = if (includeMf) {
+                    runCatching { myFlixBdDirect.getBanglaCatalog(1, safeMode) }.getOrDefault(emptyList())
+                } else emptyList()
+                val mlbdBangla = if (includeMlbd) {
                     runCatching { movieLinkBdDirect.search("Bangla", 1, safeMode) }.getOrDefault(emptyList())
-                } else {
-                    val mbBangla = if (includeMb) {
-                        runCatching { movieBoxDirect.fetchBanglaCatalog(1, 24) }
-                            .getOrDefault(emptyList())
-                            .ifEmpty {
-                                runCatching { movieBoxDirect.filter("movies", "Bengali", "", 1, lang, safeMode) }
-                                    .getOrDefault(emptyList())
-                            }
-                            .ifEmpty { runCatching { movieBoxDirect.search("Bengali", 1, lang, safeMode) }.getOrDefault(emptyList()) }
-                    } else emptyList()
-                    val mlbdBangla = if (includeMlbd) {
-                        runCatching { movieLinkBdDirect.search("Bangla", 1, safeMode) }.getOrDefault(emptyList())
-                    } else {
-                        emptyList()
-                    }
-                    val myFlixBangla = if (source == ContentSource.ALL || source == ContentSource.MYFLIXBD) {
-                        runCatching { myFlixBdDirect.getBanglaCatalog(1, safeMode) }.getOrDefault(emptyList())
-                    } else {
-                        emptyList()
-                    }
-                    interleaveMultiSite(mbBangla, myFlixBangla, mlbdBangla)
-                }
+                } else emptyList()
+                interleaveMultiSite(mbBangla, myFlixBangla, interleaveDualSite(hdBangla, mlbdBangla))
             },
             ShelfSpec("curated_bollywood", "Bollywood & South Hits", "genre:bollywood") {
-                val mbBollywood = runCatching {
-                    if (!includeMb) emptyList()
-                    else movieBoxDirect.filter("movies", "Bollywood", "", 1, lang, safeMode)
-                        .ifEmpty { movieBoxDirect.search("Hindi", 1, lang, safeMode) }
-                }.getOrDefault(emptyList())
+                val mbBollywood = if (includeMb) {
+                    runCatching {
+                        movieBoxDirect.filter("movies", "Bollywood", "", 1, lang, safeMode)
+                            .ifEmpty { movieBoxDirect.search("Hindi", 1, lang, safeMode) }
+                    }.getOrDefault(emptyList())
+                } else emptyList()
+                val hdBollywood = if (includeHd) {
+                    runCatching { hdHub4uDirect.filter("movies", "Bollywood", "", 1, safeMode) }.getOrDefault(emptyList())
+                } else emptyList()
+                val mfBollywood = if (includeMf) {
+                    runCatching { myFlixBdDirect.filter("movies", "Bollywood", "", 1, safeMode) }.getOrDefault(emptyList())
+                } else emptyList()
                 val mlbdIndian = if (includeMlbd) {
                     runCatching {
                         movieLinkBdDirect.getHome(safeMode).sections.firstOrNull {
                             it.title.contains("south", ignoreCase = true) || it.title.contains("hindi", ignoreCase = true)
                         }?.items.orEmpty()
                     }.getOrDefault(emptyList())
-                } else {
-                    emptyList()
-                }
-                val hdBollywood = if (includeHd) {
-                    runCatching { hdHub4uDirect.filter("movies", "Bollywood", "", 1, safeMode) }.getOrDefault(emptyList())
-                } else {
-                    emptyList()
-                }
-                interleaveMultiSite(mbBollywood, mlbdIndian, hdBollywood)
+                } else emptyList()
+                interleaveMultiSite(mbBollywood, hdBollywood, interleaveDualSite(mfBollywood, mlbdIndian))
             },
             ShelfSpec("curated_music", "Trending Songs & Music", "music") {
                 if (!includeMb) emptyList()
@@ -1010,22 +1044,30 @@ class CinePulseApiClient(
             ShelfSpec("curated_action", "Action & Sci-Fi", "genre:action") {
                 val mb = if (includeMb) runCatching { movieBoxDirect.filter("movies", "Action", "", 1, lang, safeMode) }.getOrDefault(emptyList()) else emptyList()
                 val hd = if (includeHd) runCatching { hdHub4uDirect.filter("movies", "Action", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
-                interleaveMultiSite(mb, hd)
+                val mf = if (includeMf) runCatching { myFlixBdDirect.filter("movies", "Action", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
+                val ml = if (includeMlbd) runCatching { movieLinkBdDirect.filter("movies", "Action", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
+                interleaveMultiSite(mb, hd, interleaveDualSite(mf, ml))
             },
             ShelfSpec("curated_thriller", "Thriller & Crime", "genre:thriller") {
                 val mb = if (includeMb) runCatching { movieBoxDirect.filter("movies", "Thriller", "", 1, lang, safeMode) }.getOrDefault(emptyList()) else emptyList()
                 val hd = if (includeHd) runCatching { hdHub4uDirect.filter("movies", "Thriller", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
-                interleaveMultiSite(mb, hd)
+                val mf = if (includeMf) runCatching { myFlixBdDirect.filter("movies", "Thriller", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
+                val ml = if (includeMlbd) runCatching { movieLinkBdDirect.filter("movies", "Thriller", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
+                interleaveMultiSite(mb, hd, interleaveDualSite(mf, ml))
             },
             ShelfSpec("curated_horror", "Horror & Supernatural", "genre:horror") {
                 val mb = if (includeMb) runCatching { movieBoxDirect.filter("movies", "Horror", "", 1, lang, safeMode) }.getOrDefault(emptyList()) else emptyList()
                 val hd = if (includeHd) runCatching { hdHub4uDirect.filter("movies", "Horror", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
-                interleaveMultiSite(mb, hd)
+                val mf = if (includeMf) runCatching { myFlixBdDirect.filter("movies", "Horror", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
+                val ml = if (includeMlbd) runCatching { movieLinkBdDirect.filter("movies", "Horror", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
+                interleaveMultiSite(mb, hd, interleaveDualSite(mf, ml))
             },
             ShelfSpec("curated_romance", "Romance & Comedy", "genre:romance") {
                 val mb = if (includeMb) runCatching { movieBoxDirect.filter("movies", "Romance", "", 1, lang, safeMode) }.getOrDefault(emptyList()) else emptyList()
                 val hd = if (includeHd) runCatching { hdHub4uDirect.filter("movies", "Romance", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
-                interleaveMultiSite(mb, hd)
+                val mf = if (includeMf) runCatching { myFlixBdDirect.filter("movies", "Romance", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
+                val ml = if (includeMlbd) runCatching { movieLinkBdDirect.filter("movies", "Romance", "", 1, safeMode) }.getOrDefault(emptyList()) else emptyList()
+                interleaveMultiSite(mb, hd, interleaveDualSite(mf, ml))
             }
         )
 
@@ -1080,8 +1122,29 @@ class CinePulseApiClient(
             return@supervisorScope when (gKey) {
                 "new2026" -> {
                     val todayIso = com.example.data.model.currentDeviceDateIso()
+                    val mbDef = async {
+                        if (source != ContentSource.ALL && source != ContentSource.MOVIEBOX) emptyList()
+                        else runCatching {
+                            movieBoxDirect.getLatestReleases(page = page, lang = lang, safeMode = safeMode)
+                                .filter { it.extractReleaseYear() >= 2026 || it.year.isBlank() }
+                        }.getOrDefault(emptyList())
+                    }
+                    val hdHubDef = async {
+                        if (source != ContentSource.ALL && source != ContentSource.HDHUB4U) emptyList()
+                        else runCatching {
+                            hdHub4uDirect.getLatestReleases(page = page, safeMode = safeMode)
+                                .filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) }
+                        }.getOrDefault(emptyList())
+                    }
+                    val myFlixDef = async {
+                        if (source != ContentSource.ALL && source != ContentSource.MYFLIXBD) emptyList()
+                        else runCatching {
+                            myFlixBdDirect.getLatestReleases(page = page, safeMode = safeMode)
+                                .filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) }
+                        }.getOrDefault(emptyList())
+                    }
                     val mlbdDef = async {
-                        if (source == ContentSource.MOVIEBOX || source == ContentSource.HDHUB4U) emptyList()
+                        if (source != ContentSource.ALL && source != ContentSource.MOVIELINKBD) emptyList()
                         else runCatching {
                             val m = movieLinkBdDirect.getCatalog("/category/movies", page, safeMode)
                             val s = movieLinkBdDirect.getCatalog("/category/series", page, safeMode)
@@ -1090,24 +1153,11 @@ class CinePulseApiClient(
                                 .filter { it.extractReleaseYear() >= 2026 || it.year.isBlank() }
                         }.getOrDefault(emptyList())
                     }
-                    val mbDef = async {
-                        if (source == ContentSource.MOVIELINKBD || source == ContentSource.HDHUB4U) emptyList()
-                        else runCatching {
-                            movieBoxDirect.getLatestReleases(page = page, lang = lang, safeMode = safeMode)
-                                .filter { it.extractReleaseYear() >= 2026 || it.year.isBlank() }
-                        }.getOrDefault(emptyList())
-                    }
-                    val hdHubDef = async {
-                        if (source == ContentSource.MOVIEBOX || source == ContentSource.MOVIELINKBD) emptyList()
-                        else runCatching {
-                            hdHub4uDirect.getLatestReleases(page = page, safeMode = safeMode)
-                                .filterNot { it.isUnreleasedOrUpcoming(todayIso = todayIso) }
-                        }.getOrDefault(emptyList())
-                    }
-                    val mlbd = mlbdDef.await().filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
                     val mb = mbDef.await().filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
                     val hdHub = hdHubDef.await().filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
-                    val merged = interleaveMultiSite(mb, mlbd, hdHub)
+                    val myFlix = myFlixDef.await().filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+                    val mlbd = mlbdDef.await().filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+                    val merged = interleaveMultiSite(mb, hdHub, interleaveDualSite(myFlix, mlbd))
                     val (hd, cam) = merged.partition {
                         !it.title.contains("[CAM]", ignoreCase = true) && !it.title.contains("[HDTC]", ignoreCase = true)
                     }
@@ -1118,14 +1168,15 @@ class CinePulseApiClient(
                 "kdrama" -> filterCatalog(source, "kdrama", "", "", page, safeMode, lang)
                 "drama" -> filterCatalog(source, "drama", "", "", page, safeMode, lang)
                 "series", "tv" -> filterCatalog(source, "tv", "", "", page, safeMode, lang)
-                "bengali" -> filterCatalog(source, "movies", "Bengali", "", page, safeMode, lang)
-                    .ifEmpty { runCatching { movieLinkBdDirect.search("Bangla", page, safeMode) }.getOrDefault(emptyList()) }
+                "bengali" -> fetchAllBanglaCatalog(page, source, safeMode, lang)
                 "bollywood" -> filterCatalog(source, "movies", "Bollywood", "", page, safeMode, lang)
                     .ifEmpty { runCatching { movieBoxDirect.search("Hindi", page, lang, safeMode) }.getOrDefault(emptyList()) }
                 "south" -> {
-                    val mlbdSouth = async { runCatching { movieLinkBdDirect.search("South", page, safeMode) }.getOrDefault(emptyList()) }
-                    val hdSouth = async { runCatching { hdHub4uDirect.filter("movies", "South", "", page, safeMode) }.getOrDefault(emptyList()) }
-                    interleaveMultiSite(mlbdSouth.await(), hdSouth.await())
+                    val mbSouth = async { if (source == ContentSource.ALL || source == ContentSource.MOVIEBOX) runCatching { movieBoxDirect.search("South", page, lang, safeMode) }.getOrDefault(emptyList()) else emptyList() }
+                    val hdSouth = async { if (source == ContentSource.ALL || source == ContentSource.HDHUB4U) runCatching { hdHub4uDirect.filter("movies", "South", "", page, safeMode) }.getOrDefault(emptyList()) else emptyList() }
+                    val mfSouth = async { if (source == ContentSource.ALL || source == ContentSource.MYFLIXBD) runCatching { myFlixBdDirect.filter("movies", "South", "", page, safeMode) }.getOrDefault(emptyList()) else emptyList() }
+                    val mlbdSouth = async { if (source == ContentSource.ALL || source == ContentSource.MOVIELINKBD) runCatching { movieLinkBdDirect.search("South", page, safeMode) }.getOrDefault(emptyList()) else emptyList() }
+                    interleaveMultiSite(mbSouth.await(), hdSouth.await(), interleaveDualSite(mfSouth.await(), mlbdSouth.await()))
                         .ifEmpty { filterCatalog(source, "movies", "Action", "", page, safeMode, lang) }
                 }
                 else -> filterCatalog(source, "movies", gKey.replaceFirstChar { it.uppercase() }, "", page, safeMode, lang)
@@ -1142,17 +1193,14 @@ class CinePulseApiClient(
         if (source == ContentSource.HDHUB4U) {
             return@supervisorScope hdHub4uDirect.filter(category, "", "", page, safeMode)
         }
+        if (source == ContentSource.MYFLIXBD) {
+            return@supervisorScope myFlixBdDirect.filter(category, "", "", page, safeMode)
+        }
         val cleaned = category.substringAfterLast("/").replace("-", " ").trim()
         val mbDef = async {
             runCatching {
                 if (cleaned.isNotBlank()) movieBoxDirect.search(cleaned, page, lang, safeMode)
                 else movieBoxDirect.getTrending(page, lang, safeMode)
-            }.getOrDefault(emptyList())
-        }
-        val mlbdDef = async {
-            runCatching {
-                if (cleaned.isNotBlank()) movieLinkBdDirect.search(cleaned, page, safeMode)
-                else movieLinkBdDirect.getTrending(safeMode)
             }.getOrDefault(emptyList())
         }
         val hdDef = async {
@@ -1161,7 +1209,19 @@ class CinePulseApiClient(
                 else hdHub4uDirect.getLatestReleases(page, safeMode)
             }.getOrDefault(emptyList())
         }
-        return@supervisorScope interleaveMultiSite(mbDef.await(), mlbdDef.await(), hdDef.await())
+        val mfDef = async {
+            runCatching {
+                if (cleaned.isNotBlank()) myFlixBdDirect.search(cleaned, page, safeMode)
+                else myFlixBdDirect.getLatestReleases(page, safeMode)
+            }.getOrDefault(emptyList())
+        }
+        val mlbdDef = async {
+            runCatching {
+                if (cleaned.isNotBlank()) movieLinkBdDirect.search(cleaned, page, safeMode)
+                else movieLinkBdDirect.getTrending(safeMode)
+            }.getOrDefault(emptyList())
+        }
+        return@supervisorScope interleaveMultiSite(mbDef.await(), hdDef.await(), interleaveDualSite(mfDef.await(), mlbdDef.await()))
     }
 
     suspend fun getPlatformCatalog(
@@ -1177,30 +1237,38 @@ class CinePulseApiClient(
         if (source == ContentSource.HDHUB4U) {
             return@supervisorScope hdHub4uDirect.getPlatformCatalog(platform, page, safeMode)
         }
+        if (source == ContentSource.MYFLIXBD) {
+            return@supervisorScope myFlixBdDirect.search(platform, page, safeMode)
+        }
         if (source == ContentSource.MOVIELINKBD) {
             return@supervisorScope runCatching { movieLinkBdDirect.getPlatformCatalog(platform, page, safeMode) }
                 .getOrDefault(emptyList())
         }
 
-        // 3-Site Direct Platform Catalog (ALL): MovieBox + MovieLinkBD + HDHub4u 4K in parallel!
-        val directMlbdDef = async {
-            runCatching { movieLinkBdDirect.getPlatformCatalog(platform, page, safeMode) }
+        // 4-Site Direct Platform Catalog (ALL)
+        val directDef = async {
+            runCatching { movieBoxDirect.getPlatformCatalog(platform, page, lang, safeMode) }
                 .getOrDefault(emptyList())
         }
         val directHdHubDef = async {
             runCatching { hdHub4uDirect.getPlatformCatalog(platform, page, safeMode) }
                 .getOrDefault(emptyList())
         }
-        val directDef = async {
-            runCatching { movieBoxDirect.getPlatformCatalog(platform, page, lang, safeMode) }
+        val directMyFlixDef = async {
+            runCatching { myFlixBdDirect.search(platform, page, safeMode) }
+                .getOrDefault(emptyList())
+        }
+        val directMlbdDef = async {
+            runCatching { movieLinkBdDirect.getPlatformCatalog(platform, page, safeMode) }
                 .getOrDefault(emptyList())
         }
 
-        val directMlbd = withTimeoutOrNull(6500L) { directMlbdDef.await() }.orEmpty()
-        val directHdHub = withTimeoutOrNull(4500L) { directHdHubDef.await() }.orEmpty()
         val direct = withTimeoutOrNull(5000L) { directDef.await() }.orEmpty()
+        val directHdHub = withTimeoutOrNull(4500L) { directHdHubDef.await() }.orEmpty()
+        val directMyFlix = withTimeoutOrNull(4500L) { directMyFlixDef.await() }.orEmpty()
+        val directMlbd = withTimeoutOrNull(6500L) { directMlbdDef.await() }.orEmpty()
 
-        interleaveMultiSite(direct, directMlbd, directHdHub)
+        interleaveMultiSite(direct, directHdHub, interleaveDualSite(directMyFlix, directMlbd))
     }
 
     suspend fun getPlatformMonthlyCatalog(
@@ -1289,37 +1357,41 @@ class CinePulseApiClient(
     ): List<MediaItem> = supervisorScope {
         if (category.equals("adult", ignoreCase = true) || category.equals("18+", ignoreCase = true)) {
             if (safeMode) return@supervisorScope emptyList()
-            // Source 1: MovieLinkBD (strict data-18="1" + 18+ categories/OTTs/searches, zero kids/normal leakage)
-            val mlbdAdultDef = async {
-                if (source == ContentSource.MOVIEBOX) emptyList()
-                else withTimeoutOrNull(9500L) {
-                    runCatching { movieLinkBdDirect.getAdultCatalog(page, safeMode = false) }.getOrDefault(emptyList())
-                }.orEmpty()
-            }
-            // Source 2: MovieBox (Vivamax multi-page + strictly verified Erotic/18+ catalog & searches)
+            // Strict 4-site 18+ catalog: MovieBox + HDHub4u + MyFlixBD (genre 179) + MovieLinkBD
             val mbAdultDef = async {
-                if (source == ContentSource.MOVIELINKBD) emptyList()
+                if (source != ContentSource.ALL && source != ContentSource.MOVIEBOX) emptyList()
                 else withTimeoutOrNull(9000L) {
                     runCatching { movieBoxDirect.getAdultCatalog(page, lang, safeMode = false) }.getOrDefault(emptyList())
                 }.orEmpty()
             }
-            // Source 3: HDHub4u 18+ [Adult] direct catalog
             val hdHubAdultDef = async {
-                if (source == ContentSource.MOVIEBOX || source == ContentSource.MOVIELINKBD) emptyList()
+                if (source != ContentSource.ALL && source != ContentSource.HDHUB4U) emptyList()
                 else withTimeoutOrNull(6500L) {
                     runCatching { hdHub4uDirect.getAdultCatalog(page) }.getOrDefault(emptyList())
                 }.orEmpty()
             }
+            val myFlixAdultDef = async {
+                if (source != ContentSource.ALL && source != ContentSource.MYFLIXBD) emptyList()
+                else withTimeoutOrNull(6500L) {
+                    runCatching { myFlixBdDirect.getAdultCatalog(page, safeMode = false) }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            val mlbdAdultDef = async {
+                if (source != ContentSource.ALL && source != ContentSource.MOVIELINKBD) emptyList()
+                else withTimeoutOrNull(9500L) {
+                    runCatching { movieLinkBdDirect.getAdultCatalog(page, safeMode = false) }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
 
-            val mlbdAdult = mlbdAdultDef.await()
             val mbAdult = mbAdultDef.await()
             val hdHubAdult = hdHubAdultDef.await()
+            val myFlixAdult = myFlixAdultDef.await()
+            val mlbdAdult = mlbdAdultDef.await()
 
-            val combined = interleaveMultiSite(mlbdAdult, mbAdult, hdHubAdult)
+            val combined = interleaveMultiSite(mbAdult, hdHubAdult, interleaveDualSite(myFlixAdult, mlbdAdult))
             return@supervisorScope combined
                 .filter { it.title.isNotBlank() && it.posterUrl.isNotBlank() && !AdultContentFilter.isBlockedKidsOrFamily(it) }
                 .deduplicateByCanonicalTitle()
-                .sortedByDescending { it.extractReleaseYear() }
         }
         if (category.equals("bangla", ignoreCase = true) || category.equals("bengali", ignoreCase = true)) {
             return@supervisorScope fetchAllBanglaCatalog(page, source, safeMode, lang)
@@ -1630,41 +1702,31 @@ class CinePulseApiClient(
                 return emptyList()
             }
 
-            // Round-robin mix across MovieBox + MyFlixBD + HDHub4u 4K + MovieLinkBD
-            val rawTriCatalog = buildList {
-                val maxLen = maxOf(mbItems.size, mlbdItems.size, hdHubItems.size, myFlixItems.size)
-                for (i in 0 until maxLen) {
-                    if (i < mbItems.size) add(mbItems[i])
-                    if (i < myFlixItems.size) add(myFlixItems[i])
-                    if (i < hdHubItems.size) add(hdHubItems[i])
-                    if (i < mlbdItems.size) add(mlbdItems[i])
-                }
-            }
-            val hasCoreMatches = coreTokens.isNotEmpty() && rawTriCatalog.any { relevanceScore(it, 0) > 0 }
-            val triCatalog = if (coreTokens.isNotEmpty()) {
-                val filtered = if (hasCoreMatches) {
-                    rawTriCatalog.filter { relevanceScore(it, 0) > 0 }
-                } else {
-                    rawTriCatalog
-                }
-                filtered.withIndex()
+            // Rank softly INSIDE each site bucket without dropping any valid result,
+            // then output strictly in order: MovieBox -> HDHub4u -> MyFlixBD -> MovieLinkBD!
+            fun rankBucket(items: List<MediaItem>): List<MediaItem> {
+                if (coreTokens.isEmpty() || items.size <= 1) return items
+                val (strong, weak) = items.partition { isStrongMatch(it) }
+                val sortedStrong = strong.withIndex()
                     .sortedByDescending { (idx, item) -> relevanceScore(item, idx) }
                     .map { it.value }
-            } else {
-                rawTriCatalog
+                val sortedWeak = weak.withIndex()
+                    .sortedByDescending { (idx, item) -> relevanceScore(item, idx) }
+                    .map { it.value }
+                return sortedStrong + sortedWeak
             }
 
-            val (strongCatalog, weakCatalog) = triCatalog.partition { isStrongMatch(it) }
+            val orderedCatalog = rankBucket(mbItems) +
+                rankBucket(hdHubItems) +
+                rankBucket(myFlixItems) +
+                rankBucket(mlbdItems)
+
             val merged = if (ytPriority) {
-                // Explicit Natok/Song/YouTube query: lead with YouTube + cinema matches
-                interleaveDualSite(ytMatched, strongCatalog) + weakCatalog
-            } else if (strongCatalog.isNotEmpty()) {
-                // Primary Cinema/OTT/4K matches ALWAYS lead; YouTube stays optional & lower priority at the bottom
-                strongCatalog + weakCatalog + ytMatched.take(10)
-            } else if (weakCatalog.size >= 4) {
-                weakCatalog + ytMatched.take(10)
+                interleaveDualSite(ytMatched, orderedCatalog)
+            } else if (orderedCatalog.isNotEmpty()) {
+                orderedCatalog + ytMatched.take(10)
             } else {
-                weakCatalog + ytMatched
+                ytMatched
             }
             return merged.distinctBy { searchIdentityKey(it, includeSource = true) }
         }
@@ -1676,6 +1738,7 @@ class CinePulseApiClient(
                 val snap = buildMerged()
                 val hasCinemaResult = directListRef.get().isNotEmpty() ||
                     directHdHubListRef.get().isNotEmpty() ||
+                    directMyFlixListRef.get().isNotEmpty() ||
                     directMlbdListRef.get().isNotEmpty()
                 val readyForFirstEmit = if (ytPriority) {
                     ytMatchedRef.get().isNotEmpty() || hasCinemaResult
@@ -1763,6 +1826,11 @@ class CinePulseApiClient(
                 runCatching { hdHub4uDirect.search(cleanQuery, 1, safeMode) }.getOrDefault(emptyList())
             }.orEmpty()
         }
+        val myFlixDef = async {
+            withTimeoutOrNull(2500L) {
+                runCatching { myFlixBdDirect.search(cleanQuery, 1, safeMode) }.getOrDefault(emptyList())
+            }.orEmpty()
+        }
         val mlbdDef = async {
             withTimeoutOrNull(3000L) {
                 runCatching { movieLinkBdDirect.search(cleanQuery, 1, safeMode) }.getOrDefault(emptyList())
@@ -1774,12 +1842,13 @@ class CinePulseApiClient(
             }.orEmpty()
         }
         val hdHubRes = hdHubDef.await()
+        val myFlixRes = myFlixDef.await()
         val mlbdRes = mlbdDef.await()
         val ytRes = ytDef.await()
         val combined = if (isYouTubePriorityQuery(cleanQuery)) {
-            ytRes + hdHubRes + mlbdRes
+            ytRes + hdHubRes + myFlixRes + mlbdRes
         } else {
-            interleaveMultiSite(hdHubRes, mlbdRes) + ytRes.take(3)
+            hdHubRes + myFlixRes + mlbdRes + ytRes.take(3)
         }
         combined.distinctBy { "${it.source.lowercase()}:${it.id}:${it.title.lowercase()}" }
     }
@@ -1796,6 +1865,16 @@ class CinePulseApiClient(
                 runCatching { movieBoxDirect.search(cleanQuery, 1, lang, safeMode) }.getOrDefault(emptyList())
             }.orEmpty()
         }
+        val hdDef = async {
+            withTimeoutOrNull(2500L) {
+                runCatching { hdHub4uDirect.search(cleanQuery, 1, safeMode) }.getOrDefault(emptyList())
+            }.orEmpty()
+        }
+        val mfDef = async {
+            withTimeoutOrNull(2500L) {
+                runCatching { myFlixBdDirect.search(cleanQuery, 1, safeMode) }.getOrDefault(emptyList())
+            }.orEmpty()
+        }
         val mlbdDef = async {
             withTimeoutOrNull(2800L) {
                 runCatching { movieLinkBdDirect.search(cleanQuery, 1, safeMode) }.getOrDefault(emptyList())
@@ -1806,10 +1885,7 @@ class CinePulseApiClient(
                 runCatching { youTubeFeed.searchYouTube(cleanQuery, maxResults = 6) }.getOrDefault(emptyList())
             }.orEmpty()
         }
-        val mbList = mbDef.await()
-        val mlbdList = mlbdDef.await()
-        val ytMatched = ytDef.await()
-        (interleaveDualSite(mbList, mlbdList) + ytMatched)
+        (mbDef.await() + hdDef.await() + mfDef.await() + mlbdDef.await() + ytDef.await())
             .distinctBy { "${it.source.lowercase()}:${it.id}" }
     }
 
@@ -1856,9 +1932,7 @@ class CinePulseApiClient(
             }
         }
         supervisorScope {
-        val cacheKey = "${item.source}:${item.id}:${item.title}:$lang"
-        detailCache.getFresh(cacheKey)?.let { return@supervisorScope mergeSearchDubs(item, it) }
-
+        val cacheKey = "${item.source}:${item.id}:${item.detailPath}:$lang:$safeMode"
         val isMyFlixBdSource = item.source.equals("myflixbd", ignoreCase = true) ||
             item.id.startsWith("mfbd_", ignoreCase = true) ||
             item.detailPath.contains("myflixbd.", ignoreCase = true)
@@ -1875,6 +1949,10 @@ class CinePulseApiClient(
         val isMovieBoxSource = !isMovieLinkBdSource && !isHdHub4uSource && !isMyFlixBdSource
         val hasNumericId = item.id.isNotBlank() && item.id.all(Char::isDigit)
 
+        detailCache.getFresh(cacheKey)?.let { cached ->
+            return@supervisorScope if (isMovieBoxSource) mergeSearchDubs(item, cached) else cached
+        }
+
         if (isMyFlixBdSource) {
             val directMfDetail = runCatching { myFlixBdDirect.getDetails(item, safeMode) }
                 .onFailure { err -> Log.w(TAG, "Direct MyFlixBD getDetails failed: ${err.message}") }
@@ -1887,13 +1965,15 @@ class CinePulseApiClient(
                             runCatching {
                                 val matched = movieBoxDirect.search(cleanTarget, 1, lang, safeMode)
                                     .firstOrNull { cand ->
-                                        isStrictCrossSourceMatch(cleanTarget, cand.title, item.year, cand.year)
+                                        (cand.mediaType == MediaCategoryType.MOVIE) == (directMfDetail.item.mediaType == MediaCategoryType.MOVIE) &&
+                                            isStrictCrossSourceMatch(cleanTarget, cand.title, item.year, cand.year)
                                     }
                                 if (matched != null) movieBoxDirect.getDetails(matched, lang, safeMode) else null
                             }.getOrNull()
                         }
                     } else null
                     if (mbMeta != null) {
+                        // NEVER overwrite MyFlixBD seasons/episodes with MovieBox seasons!
                         directMfDetail.copy(
                             item = directMfDetail.item.copy(
                                 rating = directMfDetail.item.rating.ifBlank { mbMeta.item.rating },
@@ -1901,15 +1981,14 @@ class CinePulseApiClient(
                                 description = directMfDetail.item.description.ifBlank { mbMeta.synopsis }
                             ),
                             synopsis = directMfDetail.synopsis.ifBlank { mbMeta.synopsis },
-                            cast = directMfDetail.cast.ifEmpty { mbMeta.cast },
-                            seasons = directMfDetail.seasons.ifEmpty { mbMeta.seasons },
-                            seasonCount = maxOf(directMfDetail.seasonCount, mbMeta.seasonCount)
+                            cast = directMfDetail.cast.ifEmpty { mbMeta.cast }
                         )
                     } else directMfDetail
                 } else directMfDetail
                 detailCache[cacheKey] = TimedCacheEntry(enriched, System.currentTimeMillis() + CACHE_TTL_MS)
                 return@supervisorScope enriched
             }
+            return@supervisorScope MediaDetail(item = item)
         }
 
         if (isHdHub4uSource) {
@@ -1917,20 +1996,22 @@ class CinePulseApiClient(
                 .onFailure { err -> Log.w(TAG, "Direct HDHub4u getDetails failed: ${err.message}") }
                 .getOrNull()
             if (directHdDetail != null) {
-                val enriched = if (directHdDetail.cast.isEmpty() || directHdDetail.synopsis.isBlank() || (item.mediaType != MediaCategoryType.MOVIE && directHdDetail.seasons.isEmpty())) {
+                val enriched = if (directHdDetail.cast.isEmpty() || directHdDetail.synopsis.isBlank()) {
                     val cleanTarget = MovieBoxDirectClient.cleanSearchTitle(directHdDetail.item.title.ifBlank { item.title })
                     val mbMeta = if (cleanTarget.length >= 2) {
                         withTimeoutOrNull(2600L) {
                             runCatching {
                                 val matched = movieBoxDirect.search(cleanTarget, 1, lang, safeMode)
                                     .firstOrNull { cand ->
-                                        isStrictCrossSourceMatch(cleanTarget, cand.title, item.year, cand.year)
+                                        (cand.mediaType == MediaCategoryType.MOVIE) == (directHdDetail.item.mediaType == MediaCategoryType.MOVIE) &&
+                                            isStrictCrossSourceMatch(cleanTarget, cand.title, item.year, cand.year)
                                     }
                                 if (matched != null) movieBoxDirect.getDetails(matched, lang, safeMode) else null
                             }.getOrNull()
                         }
                     } else null
                     if (mbMeta != null) {
+                        // NEVER overwrite HDHub4u seasons/episodes with MovieBox seasons!
                         directHdDetail.copy(
                             item = directHdDetail.item.copy(
                                 rating = directHdDetail.item.rating.ifBlank { mbMeta.item.rating },
@@ -1938,15 +2019,14 @@ class CinePulseApiClient(
                                 description = directHdDetail.item.description.ifBlank { mbMeta.synopsis }
                             ),
                             synopsis = directHdDetail.synopsis.ifBlank { mbMeta.synopsis },
-                            cast = directHdDetail.cast.ifEmpty { mbMeta.cast },
-                            seasons = directHdDetail.seasons.ifEmpty { mbMeta.seasons },
-                            seasonCount = maxOf(directHdDetail.seasonCount, mbMeta.seasonCount)
+                            cast = directHdDetail.cast.ifEmpty { mbMeta.cast }
                         )
                     } else directHdDetail
                 } else directHdDetail
                 detailCache[cacheKey] = TimedCacheEntry(enriched, System.currentTimeMillis() + CACHE_TTL_MS)
                 return@supervisorScope enriched
             }
+            return@supervisorScope MediaDetail(item = item)
         }
 
         if (isMovieLinkBdSource) {
@@ -2013,9 +2093,9 @@ class CinePulseApiClient(
             }
         }
 
-        val fallback = if (hasNumericId && !isMovieLinkBdSource) {
+        val fallback = if (isMovieBoxSource && hasNumericId) {
             movieBoxDirect.getDetails(item, lang, safeMode)
-        } else if (!isMovieLinkBdSource) {
+        } else if (isMovieBoxSource) {
             val cleanTarget = MovieBoxDirectClient.cleanSearchTitle(item.title)
             val found = movieBoxDirect.search(cleanTarget, 1, lang, safeMode)
                 .firstOrNull { cand ->
@@ -2023,6 +2103,7 @@ class CinePulseApiClient(
                 }
             if (found != null) movieBoxDirect.getDetails(found, lang, safeMode) else MediaDetail(item = item)
         } else {
+            // Non-MovieBox sources NEVER hijack detail identity with a MovieBox item!
             MediaDetail(item = item)
         }
         detailCache[cacheKey] = TimedCacheEntry(fallback, System.currentTimeMillis() + detailCacheTtl(fallback))
@@ -2031,8 +2112,8 @@ class CinePulseApiClient(
     }
 
     /**
-     * Strict title + year matcher for cross-source fallbacks (MovieBox <-> HDHub4u <-> MovieLinkBD).
-     * Prevents single-word or unrelated titles (e.g. "King" matching "King Kong") from playing the wrong movie.
+     * Strict title + year + season matcher for cross-source fallbacks (MovieBox <-> HDHub4u <-> MyFlixBD <-> MovieLinkBD).
+     * Prevents single-word or unrelated titles (e.g. "King" matching "King Kong", or Season 1 matching Season 4).
      */
     private fun isStrictCrossSourceMatch(
         targetTitle: String,
@@ -2053,12 +2134,16 @@ class CinePulseApiClient(
         val yB = Regex("""\b(19\d{2}|20\d{2})\b""").find("$candidateYear $candidateTitle")?.groupValues?.getOrNull(1)?.toIntOrNull()
         if (yA != null && yB != null && kotlin.math.abs(yA - yB) > 1) return false
 
+        val seRegex = Regex("""(?i)\b(?:season|s)\s*[-:]?\s*(\d{1,2})\b""")
+        val seA = seRegex.find(targetTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val seB = seRegex.find(candidateTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        if (seA != null && seB != null && seA != seB) return false
+
         if (a == b) return true
-        val stopWords = setOf("the", "a", "an", "of", "and", "in", "on", "to", "for", "part", "season", "vol")
+        val stopWords = setOf("the", "a", "an", "of", "and", "in", "on", "to", "for", "vol")
         val tokensA = a.split(" ").filter { it.length >= 2 && it !in stopWords }
         val tokensB = b.split(" ").filter { it.length >= 2 && it !in stopWords }
         if (tokensA.isEmpty() || tokensB.isEmpty()) return a == b
-        // Single-word titles must match the exact title (no "King" -> "King Kong" hijacks!)
         if (tokensA.size == 1 || tokensB.size == 1) {
             return tokensA == tokensB
         }
@@ -2066,7 +2151,7 @@ class CinePulseApiClient(
         val setB = tokensB.toSet()
         val intersection = setA.intersect(setB).size
         val maxSize = maxOf(setA.size, setB.size)
-        return intersection.toDouble() / maxSize.toDouble() >= 0.75
+        return intersection.toDouble() / maxSize.toDouble() >= 0.78
     }
 
     /**
@@ -2098,11 +2183,15 @@ class CinePulseApiClient(
                 item.id.startsWith("hd4u_", ignoreCase = true) ||
                 item.detailPath.contains("hdhub4u", ignoreCase = true)
             )
-        val isMovieLinkBdItem = !isMyFlixBdItem && !isHdHub4uItem && item.source.equals("movielinkbd", ignoreCase = true)
+        val isMovieLinkBdItem = !isMyFlixBdItem && !isHdHub4uItem && (
+            item.source.equals("movielinkbd", ignoreCase = true) ||
+                item.detailPath.contains("movielinkbd", ignoreCase = true) ||
+                item.id.startsWith("mKs_", ignoreCase = true)
+            )
         val isMovieBoxItem = !isMovieLinkBdItem && !isHdHub4uItem && !isMyFlixBdItem
         val hasDirectId = item.id.isNotBlank() && item.id.all(Char::isDigit)
 
-        val streamCacheKey = "${item.source}:${item.id}:${item.title}:$effectiveSe:$effectiveEp:$lang"
+        val streamCacheKey = "${item.source}:${item.id}:${item.detailPath}:$isMovie:$effectiveSe:$effectiveEp:$lang"
         if (!forceRefresh) {
             streamCache.getFresh(streamCacheKey)?.let { cached ->
                 if (!awaitOnlineCaptions || cached.second.isNotEmpty()) {
@@ -2617,11 +2706,21 @@ class CinePulseApiClient(
             withTimeoutOrNull(4500L) {
                 runCatching {
                     val hit = hdHub4uDirect.search(cleanTitle, 1, safeMode = true).firstOrNull { h ->
-                        val hk = MovieBoxDirectClient.cleanSearchTitle(h.title)
-                            .lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
-                        hk == targetKey || (hk.isNotBlank() && (hk.contains(targetKey) || targetKey.contains(hk)))
+                        (h.mediaType == MediaCategoryType.MOVIE) == isMovie &&
+                            isStrictCrossSourceMatch(item.title, h.title, item.year, h.year)
                     } ?: return@runCatching null
                     hdHub4uDirect.getStreams(hit, isMovie, effectiveSe, effectiveEp)
+                }.getOrNull()
+            }
+        }
+        val mfDef = async {
+            withTimeoutOrNull(4500L) {
+                runCatching {
+                    val hit = myFlixBdDirect.search(cleanTitle, 1, safeMode = true).firstOrNull { h ->
+                        (h.mediaType == MediaCategoryType.MOVIE) == isMovie &&
+                            isStrictCrossSourceMatch(item.title, h.title, item.year, h.year)
+                    } ?: return@runCatching null
+                    myFlixBdDirect.getStreams(hit, isMovie, effectiveSe, effectiveEp)
                 }.getOrNull()
             }
         }
@@ -2629,9 +2728,8 @@ class CinePulseApiClient(
             withTimeoutOrNull(4500L) {
                 runCatching {
                     val hit = movieLinkBdDirect.search(cleanTitle, 1, safeMode = true).firstOrNull { h ->
-                        val hk = MovieBoxDirectClient.cleanSearchTitle(h.title)
-                            .lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
-                        hk == targetKey || (hk.isNotBlank() && (hk.contains(targetKey) || targetKey.contains(hk)))
+                        (h.mediaType == MediaCategoryType.MOVIE) == isMovie &&
+                            isStrictCrossSourceMatch(item.title, h.title, item.year, h.year)
                     } ?: return@runCatching null
                     movieLinkBdDirect.getStreams(hit, isMovie, effectiveSe, effectiveEp)
                 }.getOrNull()
@@ -2641,6 +2739,10 @@ class CinePulseApiClient(
         val streams = mutableListOf<StreamOption>()
         val captions = mutableListOf<CaptionTrack>()
         hdDef.await()?.let { (s, c) ->
+            streams.addAll(s.map(::decorateBackup))
+            captions.addAll(c)
+        }
+        mfDef.await()?.let { (s, c) ->
             streams.addAll(s.map(::decorateBackup))
             captions.addAll(c)
         }
@@ -2669,7 +2771,11 @@ class CinePulseApiClient(
                 movieBoxDirect.search(cleanTitle, 1, lang, safeMode = true)
             }.orEmpty()
         }.getOrDefault(emptyList())
-            .filter { it.id.all(Char::isDigit) }
+            .filter { cand ->
+                cand.id.all(Char::isDigit) &&
+                    (cand.mediaType == MediaCategoryType.MOVIE) == isMovie &&
+                    isStrictCrossSourceMatch(rawTitle, cand.title)
+            }
             .take(3)
 
         if (candidates.isEmpty()) return@withContext emptyList()

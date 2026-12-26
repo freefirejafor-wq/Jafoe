@@ -758,7 +758,7 @@ internal fun DownloadQualitySheet(
                 ) {
                     itemsIndexed(
                         episodes,
-                        key = { _, ep -> "dl_ep_${ep.season}_${ep.episode}" }
+                        key = { idx, ep -> "dl_ep_${ep.season}_${ep.episode}_$idx" }
                     ) { _, ep ->
                         val picked = ep.episode in selectedEpisodes
                         Surface(

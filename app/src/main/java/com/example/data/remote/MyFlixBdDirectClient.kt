@@ -449,10 +449,10 @@ class MyFlixBdDirectClient(
         val exclude18 = if (safeMode) "&movie_genre_exclude=$MOVIE_GENRE_18" else ""
         val results = supervisorScope {
             val mvDef = async {
-                fetchWpList("movie?search=$encoded&per_page=12&page=$page&_embed=wp:featuredmedia$exclude18", isSeries = false, safeMode = safeMode)
+                fetchWpList("movie?search=$encoded&per_page=14&page=$page&_embed=wp:featuredmedia$exclude18", isSeries = false, safeMode = safeMode)
             }
             val tvDef = async {
-                fetchWpList("tv_show?search=$encoded&per_page=12&page=$page&_embed=wp:featuredmedia", isSeries = true, safeMode = safeMode)
+                fetchWpList("tv_show?search=$encoded&per_page=14&page=$page&_embed=wp:featuredmedia", isSeries = true, safeMode = safeMode)
             }
             val mv = withTimeoutOrNull(6000L) { mvDef.await() }.orEmpty()
             val tv = withTimeoutOrNull(6000L) { tvDef.await() }.orEmpty()
@@ -462,12 +462,55 @@ class MyFlixBdDirectClient(
                     if (i < mv.size) add(mv[i])
                     if (i < tv.size) add(tv[i])
                 }
-            }.deduplicateByCanonicalTitle()
+            }.distinctBy { it.id }
         }
         if (results.isNotEmpty()) {
             listCache[cacheKey] = MyFlixTimedCache(results, now + CACHE_TTL_MS)
         }
         results
+    }
+
+    suspend fun getAdultCatalog(page: Int = 1, safeMode: Boolean = false): List<MediaItem> = withContext(Dispatchers.IO) {
+        if (safeMode) return@withContext emptyList()
+        val cacheKey = "adult:$page"
+        val now = System.currentTimeMillis()
+        listCache[cacheKey]?.takeIf { now < it.expiresAtMs }?.let { return@withContext it.value }
+
+        val items = fetchWpList(
+            "movie?movie_genre=$MOVIE_GENRE_18&per_page=24&page=$page&_embed=wp:featuredmedia",
+            isSeries = false,
+            safeMode = false
+        ).map { item ->
+            if (item.genres.any { it.contains("18+") }) item
+            else item.copy(genres = (listOf("18+") + item.genres).distinct())
+        }.filterNot { AdultContentFilter.isBlockedKidsOrFamily(it) }
+
+        if (items.isNotEmpty()) {
+            listCache[cacheKey] = MyFlixTimedCache(items, now + CACHE_TTL_MS)
+        }
+        items
+    }
+
+    suspend fun getLatestReleases(page: Int = 1, safeMode: Boolean = true): List<MediaItem> = withContext(Dispatchers.IO) {
+        val cacheKey = "latest:$page:$safeMode"
+        val now = System.currentTimeMillis()
+        listCache[cacheKey]?.takeIf { now < it.expiresAtMs }?.let { return@withContext it.value }
+        val exclude18 = if (safeMode) "&movie_genre_exclude=$MOVIE_GENRE_18" else ""
+        val items = supervisorScope {
+            val mv = async { fetchWpList("movie?per_page=14&page=$page&_embed=wp:featuredmedia$exclude18", isSeries = false, safeMode = safeMode) }
+            val tv = async { fetchWpList("tv_show?per_page=10&page=$page&_embed=wp:featuredmedia", isSeries = true, safeMode = safeMode) }
+            val mList = withTimeoutOrNull(6000L) { mv.await() }.orEmpty()
+            val tList = withTimeoutOrNull(6000L) { tv.await() }.orEmpty()
+            buildList {
+                val maxLen = maxOf(mList.size, tList.size)
+                for (i in 0 until maxLen) {
+                    if (i < mList.size) add(mList[i])
+                    if (i < tList.size) add(tList[i])
+                }
+            }.distinctBy { it.id }
+        }
+        if (items.isNotEmpty()) listCache[cacheKey] = MyFlixTimedCache(items, now + CACHE_TTL_MS)
+        items
     }
 
     suspend fun filter(
@@ -481,13 +524,23 @@ class MyFlixBdDirectClient(
         val g = genre.lowercase(Locale.US).trim()
         val exclude18 = if (safeMode) "&movie_genre_exclude=$MOVIE_GENRE_18" else ""
 
-        when {
+        if (cat == "adult" || cat == "18+" || g == "18+" || g == "adult") {
+            return@withContext if (safeMode) emptyList() else getAdultCatalog(page, safeMode = false)
+        }
+
+        val raw = when {
             "bangla" in cat || "bengali" in cat || "bangla" in g || "bengali" in g ->
                 getBanglaCatalog(page, safeMode)
-            "anime" in cat || "anime" in g ->
-                fetchWpList("tv_show?tv_genre=$TV_GENRE_ANIME&per_page=18&page=$page&_embed=wp:featuredmedia", isSeries = true, safeMode = safeMode)
-            "kdrama" in cat || "korean" in cat || "kdrama" in g || "korean" in g ->
-                fetchWpList("tv_show?tv_genre=$TV_GENRE_KDRAMA&per_page=18&page=$page&_embed=wp:featuredmedia", isSeries = true, safeMode = safeMode)
+            "anime" in cat || "anime" in g -> supervisorScope {
+                val tv = async { fetchWpList("tv_show?tv_genre=$TV_GENRE_ANIME&per_page=14&page=$page&_embed=wp:featuredmedia", isSeries = true, safeMode = safeMode) }
+                val mv = async { fetchWpList("movie?movie_genre=$MOVIE_GENRE_ANIME&per_page=8&page=$page&_embed=wp:featuredmedia$exclude18", isSeries = false, safeMode = safeMode) }
+                (tv.await() + mv.await()).distinctBy { it.id }
+            }
+            "kdrama" in cat || "k-drama" in cat || "korean" in cat || "kdrama" in g || "k-drama" in g || "korean" in g -> supervisorScope {
+                val tv = async { fetchWpList("tv_show?tv_genre=$TV_GENRE_KDRAMA&per_page=14&page=$page&_embed=wp:featuredmedia", isSeries = true, safeMode = safeMode) }
+                val mv = async { fetchWpList("movie?movie_genre=$MOVIE_GENRE_KDRAMA&per_page=8&page=$page&_embed=wp:featuredmedia$exclude18", isSeries = false, safeMode = safeMode) }
+                (tv.await() + mv.await()).distinctBy { it.id }
+            }
             "series" in cat || "tv" in cat || "drama" in cat -> {
                 val tvGenreParam = when {
                     "bollywood" in g || "hindi" in g -> "&tv_genre=$TV_GENRE_HINDI"
@@ -510,6 +563,12 @@ class MyFlixBdDirectClient(
                 val gp = if (mvGenre.isNotBlank()) "&movie_genre=$mvGenre" else ""
                 fetchWpList("movie?per_page=18&page=$page$gp&_embed=wp:featuredmedia$exclude18", isSeries = false, safeMode = safeMode)
             }
+        }
+        val cleanYear = year.trim()
+        if (cleanYear.length == 4 && cleanYear.all(Char::isDigit)) {
+            raw.filter { it.year == cleanYear || it.title.contains(cleanYear) }.ifEmpty { raw }
+        } else {
+            raw
         }
     }
 
@@ -715,12 +774,18 @@ class MyFlixBdDirectClient(
                 val pHtml = httpGet(targetIframe, referer = "$BASE_URL/")
                 var payload = parseWatchCdnPayload(pHtml)
 
-                // If series episode differs from initial iframe episode, query /api/ep JSON directly
-                if (!isMovie && episode > 1 && payload != null && payload.epBase.isNotBlank() && targetIframe == iframeUrl) {
-                    val epJsonRaw = httpGet("$PLAYER_HOST/api/ep${payload.epBase}$episode", referer = targetIframe)
-                    runCatching { JSONObject(epJsonRaw) }.getOrNull()?.let { epObj ->
-                        val epPayload = parseWatchCdnJson(epObj)
-                        if (epPayload.srcUrl.startsWith("http")) payload = epPayload
+                // If series season or episode differs from initial iframe, resolve exact season base & episode via /api/ep
+                if (!isMovie && payload != null && targetIframe == iframeUrl) {
+                    val seasonBase = payload.seasons.firstOrNull { it.first == season }?.second
+                        ?.takeIf { it.isNotBlank() }
+                        ?: payload.epBase
+                    val targetEp = episode.coerceAtLeast(1)
+                    if (seasonBase.isNotBlank() && (targetEp > 1 || seasonBase != payload.epBase)) {
+                        val epJsonRaw = httpGet("$PLAYER_HOST/api/ep$seasonBase$targetEp", referer = targetIframe)
+                        runCatching { JSONObject(epJsonRaw) }.getOrNull()?.let { epObj ->
+                            val epPayload = parseWatchCdnJson(epObj)
+                            if (epPayload.srcUrl.startsWith("http")) payload = epPayload
+                        }
                     }
                 }
 
@@ -728,7 +793,7 @@ class MyFlixBdDirectClient(
                     val langTag = item.languageBadge.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
                     streams.add(
                         StreamOption(
-                            id = "mfbd_hls",
+                            id = "mfbd_hls_${item.id}_s${season}_e${episode}",
                             label = "1080p HD • Adaptive$langTag",
                             quality = "1080p",
                             url = payload.srcUrl,
@@ -745,11 +810,14 @@ class MyFlixBdDirectClient(
             }
 
             // Engine 2: downloadd.space / fifadekho.com -> HubCloud -> Cloudflare R2 / PixelDrain MP4/MKV
-            if (streams.isEmpty()) {
-                val gateUrls = REGEX_DOWNLOAD_GATE.findAll(html).map { it.value }.distinct().take(3).toList()
+            // Also resolve 1 direct MP4/MKV mirror for movies alongside HLS so offline downloads always have full audio!
+            val shouldResolveGates = streams.isEmpty() || isMovie
+            if (shouldResolveGates) {
+                val gateLimit = if (streams.isEmpty()) 3 else 1
+                val gateUrls = REGEX_DOWNLOAD_GATE.findAll(html).map { it.value }.distinct().take(gateLimit).toList()
                 val resolvedLists = gateUrls.map { gateUrl ->
                     async {
-                        withTimeoutOrNull(7500L) {
+                        withTimeoutOrNull(if (streams.isEmpty()) 7500L else 3200L) {
                             val gate = parseDownloadGate(gateUrl) ?: return@withTimeoutOrNull emptyList<StreamOption>()
                             val hubCloudUrl = gate.mirrors.firstOrNull { "hubcloud." in it.lowercase(Locale.US) }
                                 ?: gate.mirrors.firstOrNull()
@@ -762,7 +830,7 @@ class MyFlixBdDirectClient(
                             } else ""
                             directUrls.take(2).mapIndexed { idx, u ->
                                 StreamOption(
-                                    id = "mfbd_hc_${gate.quality}_$idx",
+                                    id = "mfbd_hc_${item.id}_s${season}_e${episode}_${gate.quality}_$idx",
                                     label = "${gate.quality} ${gate.format}$sizeMb",
                                     quality = gate.quality,
                                     url = u,

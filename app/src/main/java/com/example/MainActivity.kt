@@ -981,7 +981,7 @@ fun CinedorMainShell(
                                 remoteConfig.categoryTabOrder
                             ) {
                                 // Dedicated Bangla category right after Trending for all Bengali movies, series, Hoichoi/Chorki & Natok.
-                                val base = listOf("All", "Bangla", "Movies", "Series", "Anime", "Dramas", "Natok", "Music", "18+", "Upcoming")
+                                val base = listOf("All", "Bangla", "Movies", "Series", "Anime", "Dramas", "4K", "Natok", "Music", "18+", "Upcoming")
                                 val adultAllowed = !preferences.safeMode && remoteConfig.adultTabEnabled
                                 val hidden = remoteConfig.hiddenCategoryTabs
                                 fun adminKey(tab: String): String = when (tab) {

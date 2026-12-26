@@ -613,7 +613,11 @@ private fun parseSrtOrVttCues(rawText: String): List<ParsedSubtitleCue> {
     return cues.sortedBy { it.startMs }
 }
 
-private suspend fun loadExternalSubtitleCues(context: Context, captionUrl: String): List<ParsedSubtitleCue> =
+private suspend fun loadExternalSubtitleCues(
+    context: Context,
+    captionUrl: String,
+    referer: String = ""
+): List<ParsedSubtitleCue> =
     withContext(Dispatchers.IO) {
         val trimmed = captionUrl.trim()
         if (trimmed.isBlank()) return@withContext emptyList()
@@ -627,11 +631,11 @@ private suspend fun loadExternalSubtitleCues(context: Context, captionUrl: Strin
                     context.contentResolver.openInputStream(Uri.parse(trimmed))?.use { it.readBytes() } ?: ByteArray(0)
                 }
                 trimmed.startsWith("http", ignoreCase = true) -> {
-                    val req = Request.Builder()
+                    val rb = Request.Builder()
                         .url(trimmed)
                         .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
-                        .get()
-                        .build()
+                    if (referer.isNotBlank()) rb.header("Referer", referer)
+                    val req = rb.get().build()
                     sharedMediaOkHttpClient.newCall(req).execute().use { resp ->
                         if (resp.isSuccessful) resp.body?.bytes() ?: ByteArray(0) else ByteArray(0)
                     }
@@ -930,7 +934,7 @@ fun CinePulseVideoPlayer(
     var softwareBrightnessLevel by remember { mutableFloatStateOf(1.0f) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
     var sleepRemainingSec by remember { mutableIntStateOf(0) }
-    var preservedPositionMs by remember(stream.id.ifBlank { title }) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
+    var preservedPositionMs by remember(stream.id.ifBlank { title }, stream.url) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
     val playbackAttemptStartMs = remember(stream.url, profileIndex, retryNonce) { android.os.SystemClock.elapsedRealtime() }
     var recordedTtffForAttempt by remember(stream.url, profileIndex, retryNonce) { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -1312,7 +1316,7 @@ fun CinePulseVideoPlayer(
         externalSubCues = if (capUrl.isBlank()) {
             emptyList()
         } else {
-            loadExternalSubtitleCues(context, capUrl)
+            loadExternalSubtitleCues(context, capUrl, referer = stream.headers["Referer"].orEmpty())
         }
     }
 

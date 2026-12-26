@@ -1415,14 +1415,23 @@ class MovieBoxDirectClient {
                         if (sections.isEmpty()) {
                             emptyList()
                         } else {
-                            // Spread curated rows across scroll pages so page 1 loads fast and every row arrives
-                            val chunkSize = 5
-                            val startIdx = ((page - 1) * chunkSize) % sections.size
-                            val slice = (0 until minOf(chunkSize, sections.size)).map { off ->
-                                sections[(startIdx + off) % sections.size]
+                            val adultSectionRegex = Regex("""(?i)(18\+|midnight|vivamax|ullu|erotic|hentai|uncensored|adult|bold|kooku|altbalaji|hot|late.?night|cinepop|tbonx|uncut)""")
+                            val adultSections = sections.filter { sec ->
+                                adultSectionRegex.containsMatchIn(sec.title) ||
+                                    sec.items.any { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = false) }
                             }
-                            slice.flatMap { it.items }
-                                .filter { !AdultContentFilter.isBlockedKidsOrFamily(it) }
+                            if (adultSections.isEmpty()) {
+                                emptyList()
+                            } else {
+                                // Spread curated adult rows across scroll pages so non-18+ promo rows never leak
+                                val chunkSize = 5
+                                val startIdx = ((page - 1) * chunkSize) % adultSections.size
+                                val slice = (0 until minOf(chunkSize, adultSections.size)).map { off ->
+                                    adultSections[(startIdx + off) % adultSections.size]
+                                }
+                                slice.flatMap { it.items }
+                                    .filter { !AdultContentFilter.isBlockedKidsOrFamily(it) }
+                            }
                         }
                     }.getOrDefault(emptyList())
                 }
@@ -1458,7 +1467,7 @@ class MovieBoxDirectClient {
                             lang = lang
                         )
                         CinePulseJsonParser.parseMediaList(body, safeMode = false, defaultSource = "moviebox")
-                            .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = false) }
+                            .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = true) }
                     }.getOrDefault(emptyList())
                 }
             }
@@ -1479,7 +1488,7 @@ class MovieBoxDirectClient {
                             lang = lang
                         )
                         CinePulseJsonParser.parseMediaList(body, safeMode = false, defaultSource = "moviebox")
-                            .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = false) }
+                            .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = true) }
                     }.getOrDefault(emptyList())
                 }
             }
@@ -2071,7 +2080,7 @@ class MovieBoxDirectClient {
         val itemIsAnimeKnown = item.mediaType == MediaCategoryType.ANIME ||
             item.genres.any { it.equals("anime", ignoreCase = true) }
 
-        val cacheKey = "$baseTitle|$itemIsMovie|$itemIsNetflix|$itemIsAnimeKnown"
+        val cacheKey = "$baseTitle|${item.year}|$itemIsMovie|$itemIsNetflix|$itemIsAnimeKnown"
         dubsCache[cacheKey]?.let { cached ->
             if (cached.size > 1) {
                 return@supervisorScope cached.map { it.copy(isCurrent = it.subjectId == item.id) }

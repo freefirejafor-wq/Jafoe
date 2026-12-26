@@ -820,8 +820,11 @@ fun DetailPlayerScreen(
                         isFullscreen = isFullscreen,
                         allowSkipIntro = !state.isMovie && !isSportsStream,
                         onBack = handleBackAction,
-                        onToggleFullscreen = { if (!isTvDevice) isFullscreen = !isFullscreen },
-                        onSelectStream = onSelectStream,
+                        onToggleFullscreen = { isFullscreen = !isFullscreen },
+                        onSelectStream = { opt ->
+                            isPlayingTrailer = false
+                            onSelectStream(opt)
+                        },
                         onSelectCaption = onSelectCaption,
                         onOpenAddSubtitle = { addSubtitleDialogVisible = true },
                         onTranslateCaptionToBangla = onTranslateCaptionToBangla,
@@ -833,12 +836,17 @@ fun DetailPlayerScreen(
                             onTranslateMovieToBangla()
                         },
                         onProgressUpdate = { pos, dur, force ->
-                            if (dur > 0L) {
-                                miniPlaybackFraction = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                            if (!isPlayingTrailer) {
+                                if (dur > 0L) {
+                                    miniPlaybackFraction = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                                }
+                                onProgressUpdate(pos, dur, force)
                             }
-                            onProgressUpdate(pos, dur, force)
                         },
-                        onStreamExhausted = onStreamExhausted,
+                        onStreamExhausted = { failedOpt, errCode ->
+                            isPlayingTrailer = false
+                            onStreamExhausted(failedOpt, errCode)
+                        },
                         onRefreshStream = onRetryStream,
                         hasNextEpisode = nextEpisodeTarget != null,
                         onNextEpisode = {

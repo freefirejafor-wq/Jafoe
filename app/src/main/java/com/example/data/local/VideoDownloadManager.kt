@@ -1346,12 +1346,14 @@ class VideoDownloadManager(
                         errorMessage = msg.take(140)
                     )
                     postDownloadFinishedNotification(record.id, record.title, succeeded = false, detail = msg.take(80))
+                } finally {
+                    val myJob = coroutineContext[kotlinx.coroutines.Job]
+                    if (myJob != null) activeJobs.remove(record.id, myJob) else activeJobs.remove(record.id)
+                    val canonicalTitleKey = MovieBoxDirectClient.cleanDubBaseTitle(record.title).ifBlank { record.title.trim().lowercase() }
+                    activeEpisodeKeys.remove("$canonicalTitleKey|s${record.season}|e${record.episode}", record.id)
+                    if (activeJobs.isEmpty()) BackgroundDownloadService.stop(appContext)
                 }
             }
-            activeJobs.remove(record.id)
-            val canonicalTitleKey = MovieBoxDirectClient.cleanDubBaseTitle(record.title).ifBlank { record.title.trim().lowercase() }
-            activeEpisodeKeys.remove("$canonicalTitleKey|s${record.season}|e${record.episode}", record.id)
-            if (activeJobs.isEmpty()) BackgroundDownloadService.stop(appContext)
         }
 
         activeJobs[record.id] = job

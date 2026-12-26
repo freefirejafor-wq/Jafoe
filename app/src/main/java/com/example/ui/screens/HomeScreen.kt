@@ -832,9 +832,7 @@ fun HomeScreen(
         val pureItems = CategoryPurityFilter.filterForCategory(homeState.filteredItems, homeState.selectedTab)
             .deduplicateByCanonicalTitle()
         if (homeState.selectedTab == "18+") {
-            pureItems
-                .filter { !AdultContentFilter.isBlockedKidsOrFamily(it) }
-                .sortedByDescending { it.releaseYearRank() }
+            pureItems.filter { !AdultContentFilter.isBlockedKidsOrFamily(it) }
         } else if (isTvDevice) {
             pureItems.sortedByDescending { it.releaseDateSortKey() }
         } else {

@@ -323,7 +323,7 @@ class CinePulseViewModel(
             loadHome(forceRefresh = true, prefsOverride = updated)
             refreshExploreMetadataIfLoaded(updated)
             val curTab = _homeState.value.selectedTab
-            if (curTab in setOf("Movies", "Series", "Anime", "Dramas", "18+")) {
+            if (curTab in setOf("Movies", "Series", "Anime", "Dramas", "Bangla", "4K", "Natok", "Music", "18+")) {
                 selectHomeTab(curTab, prefsOverride = updated)
             }
         }
@@ -337,7 +337,7 @@ class CinePulseViewModel(
             loadHome(forceRefresh = true, prefsOverride = updated)
             refreshExploreMetadataIfLoaded(updated)
             val curTab = _homeState.value.selectedTab
-            if (curTab in setOf("Movies", "Series", "Anime", "Dramas", "18+")) {
+            if (curTab in setOf("Movies", "Series", "Anime", "Dramas", "Bangla", "4K", "Natok", "Music", "18+")) {
                 selectHomeTab(curTab, prefsOverride = updated)
             }
         }
@@ -349,6 +349,7 @@ class CinePulseViewModel(
             val updated = preferences.value.copy(safeMode = enabled)
             if (enabled && _homeState.value.selectedTab == "18+") {
                 homeTabJob?.cancel()
+        homeTabMoreJob?.cancel()
                 _homeState.update {
                     it.copy(
                         selectedTab = "All",
@@ -715,6 +716,7 @@ class CinePulseViewModel(
         val activePrefs = prefsOverride ?: preferences.value
         val effectiveTab = if (tab == "18+" && activePrefs.safeMode) "All" else tab
         homeTabJob?.cancel()
+        homeTabMoreJob?.cancel()
         _homeState.update {
             it.copy(
                 selectedTab = effectiveTab,
@@ -873,6 +875,7 @@ class CinePulseViewModel(
             }
             val currentToken = (_homeState.value.feedState as? UiState.Success)?.data?.banners?.firstOrNull()?.id.orEmpty()
             if (currentToken != discoverToken || _homeState.value.discoverMorePage != nextPage - 1) {
+                _homeState.update { it.copy(isLoadingDiscoverMore = false) }
                 return@launch
             }
             val previous = _homeState.value.discoverMoreItems
@@ -1578,7 +1581,7 @@ class CinePulseViewModel(
                     it.copy(
                         itemsState = UiState.Success(merged),
                         page = nextPage,
-                        canLoadMore = fetched.size >= 8,
+                        canLoadMore = fetched.size >= 8 && (reset || merged.size > currentList.size),
                         isLoadingMore = false
                     )
                 }
@@ -2341,22 +2344,29 @@ class CinePulseViewModel(
             }
         }
         captionResolveJob?.cancel()
+        val epKey = com.example.data.local.buildEpisodeProgressKey(item.id, item.title, season, episode)
+        val epSaved = _episodeProgress.value[epKey]
         val historyMatch = (historyState.value as? UiState.Success)?.data?.firstOrNull {
             (it.id == sanitizeLocalDocId(item.id, item.title) || it.contentId == item.id) &&
                 it.season == season &&
                 it.episode == episode
         }
-        val savedPos = historyMatch?.let { h ->
+        val savedPos = epSaved?.let { e ->
+            val finished = e.durationMs > 60_000L && e.positionMs >= (e.durationMs * 95L) / 100L
+            if (finished) 0L else e.positionMs.coerceAtLeast(0L)
+        } ?: historyMatch?.let { h ->
             val finished = h.durationMs > 60_000L && h.positionMs >= (h.durationMs * 95L) / 100L
             if (finished) 0L else h.positionMs.coerceAtLeast(0L)
         } ?: 0L
         lastSavedProgressMs = savedPos
+        // Guard against old player onDispose writing previous episode's timestamp onto the newly selected episode
         _detailState.update {
             it.copy(
                 isMovie = false,
                 selectedSeason = season,
                 selectedEpisode = episode,
-                resumePositionMs = savedPos
+                resumePositionMs = savedPos,
+                selectedStream = null
             )
         }
         loadStreamForEpisode(item, season, episode, isMovie = false)
