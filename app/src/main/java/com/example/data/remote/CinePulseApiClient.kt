@@ -1390,7 +1390,16 @@ class CinePulseApiClient(
 
             val combined = interleaveMultiSite(mbAdult, hdHubAdult, interleaveDualSite(myFlixAdult, mlbdAdult))
             return@supervisorScope combined
-                .filter { it.title.isNotBlank() && it.posterUrl.isNotBlank() && !AdultContentFilter.isBlockedKidsOrFamily(it) }
+                .filter { item ->
+                    item.title.isNotBlank() &&
+                        item.posterUrl.isNotBlank() &&
+                        !AdultContentFilter.isBlockedKidsOrFamily(item) &&
+                        (
+                            item.genres.any { g ->
+                                g.contains("18+", true) || g.contains("adult", true) || g.contains("erotic", true)
+                            } || AdultContentFilter.isStrictlyAdultItem(item, trustedAdultSource = false)
+                            )
+                }
                 .deduplicateByCanonicalTitle()
         }
         if (category.equals("bangla", ignoreCase = true) || category.equals("bengali", ignoreCase = true)) {

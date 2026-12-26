@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import android.util.Log
+import com.example.data.model.AdultContentFilter
 import com.example.data.model.CaptionTrack
 import com.example.data.model.CastMember
 import com.example.data.model.CategoryPurityFilter
@@ -405,7 +406,12 @@ class HdHub4uDirectClient {
             filterBy = "category:=`18+ [Adult]`",
             sortBy = "sort_by_date:desc",
             safeMode = false
-        )
+        ).filter { item ->
+            !AdultContentFilter.isBlockedKidsOrFamily(item) && (
+                item.genres.any { g -> g.contains("18+", true) || g.contains("adult", true) } ||
+                    AdultContentFilter.isStrictlyAdultItem(item, trustedAdultSource = false)
+                )
+        }
     }
 
     suspend fun getPlatformCatalog(platform: String, page: Int = 1, safeMode: Boolean = true): List<MediaItem> =

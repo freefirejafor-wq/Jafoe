@@ -695,14 +695,16 @@ class MovieLinkBdDirectClient {
             ) ?: continue
             if (AdultContentFilter.isBlockedKidsOrFamily(parsed)) continue
 
-            // Dedicated 18+ OTT/category pages are already curated 18+; only apply strict token filter on general scan pages
+            // Strictly verify every card is genuinely 18+ so fallback homepage/mainstream cards (e.g. Naruto, Indian Idol, K-Dramas) NEVER leak into 18+
             val isGenuineAdult = if (requireData18Only) {
                 hasData18 && AdultContentFilter.isStrictlyAdultItem(parsed, trustedAdultSource = false)
             } else {
-                hasData18 || AdultContentFilter.isStrictlyAdultItem(parsed, trustedAdultSource = true)
+                hasData18 || AdultContentFilter.isStrictlyAdultItem(parsed, trustedAdultSource = false)
             }
             if (isGenuineAdult && seen.add(parsed.id.lowercase())) {
-                verified.add(parsed)
+                val tagged = if (parsed.genres.any { g -> g.contains("18+") }) parsed
+                else parsed.copy(genres = (listOf("18+") + parsed.genres).distinct())
+                verified.add(tagged)
             }
         }
         return verified

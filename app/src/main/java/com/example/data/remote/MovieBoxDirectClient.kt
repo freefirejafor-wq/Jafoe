@@ -1415,10 +1415,9 @@ class MovieBoxDirectClient {
                         if (sections.isEmpty()) {
                             emptyList()
                         } else {
-                            val adultSectionRegex = Regex("""(?i)(18\+|midnight|vivamax|ullu|erotic|hentai|uncensored|adult|bold|kooku|altbalaji|hot|late.?night|cinepop|tbonx|uncut)""")
+                            val adultSectionRegex = Regex("""(?i)(18\+|midnight|vivamax|ullu|erotic|hentai|uncensored|adult|bold|kooku|altbalaji|late.?night|cinepop|tbonx|uncut)""")
                             val adultSections = sections.filter { sec ->
-                                adultSectionRegex.containsMatchIn(sec.title) ||
-                                    sec.items.any { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = false) }
+                                adultSectionRegex.containsMatchIn(sec.title)
                             }
                             if (adultSections.isEmpty()) {
                                 emptyList()
@@ -1431,6 +1430,10 @@ class MovieBoxDirectClient {
                                 }
                                 slice.flatMap { it.items }
                                     .filter { !AdultContentFilter.isBlockedKidsOrFamily(it) }
+                                    .map { item ->
+                                        if (item.genres.any { g -> g.contains("18+") }) item
+                                        else item.copy(genres = (listOf("18+") + item.genres).distinct())
+                                    }
                             }
                         }
                     }.getOrDefault(emptyList())
@@ -1444,7 +1447,11 @@ class MovieBoxDirectClient {
                     adultFetchSemaphore.withPermit {
                         runCatching { getPlatformCatalog("Vivamax", vmxBasePage + offset, lang, safeMode = false) }
                             .getOrDefault(emptyList())
-                            .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = true) }
+                            .filter { !AdultContentFilter.isBlockedKidsOrFamily(it) }
+                            .map { item ->
+                                if (item.genres.any { g -> g.contains("18+") }) item
+                                else item.copy(genres = (listOf("18+") + item.genres).distinct())
+                            }
                     }
                 }
             }
@@ -1467,7 +1474,7 @@ class MovieBoxDirectClient {
                             lang = lang
                         )
                         CinePulseJsonParser.parseMediaList(body, safeMode = false, defaultSource = "moviebox")
-                            .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = true) }
+                            .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = false) }
                     }.getOrDefault(emptyList())
                 }
             }
@@ -1488,7 +1495,7 @@ class MovieBoxDirectClient {
                             lang = lang
                         )
                         CinePulseJsonParser.parseMediaList(body, safeMode = false, defaultSource = "moviebox")
-                            .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = true) }
+                            .filter { AdultContentFilter.isStrictlyAdultItem(it, trustedAdultSource = false) }
                     }.getOrDefault(emptyList())
                 }
             }

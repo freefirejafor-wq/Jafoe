@@ -3519,7 +3519,7 @@ class CinePulseViewModel(
             }
             CineNovaAnalytics.logDownloadStarted(item.title, stream.quality)
             val epTag = if (!current.isMovie) " (S${current.selectedSeason} E${current.selectedEpisode})" else ""
-            val destTag = if (saveToGallery) "Phone Gallery" else "In-App Vault"
+            val destTag = if (saveToGallery) "Phone + App (1×)" else "App Only (1×)"
             emitToast("Downloading \"${item.title}\"$epTag • ${stream.quality.ifBlank { "HD" }} ($destTag)")
         }.onFailure { err ->
             emitToast(err.localizedMessage ?: "Cannot download this stream")
@@ -3558,7 +3558,7 @@ class CinePulseViewModel(
         }
         val wifiOnly = preferences.value.wifiOnlyDownloads
         val lang = preferences.value.language.code
-        val destTag = if (saveToGallery) "Phone Gallery" else "In-App Vault"
+        val destTag = if (saveToGallery) "Phone + App (1×)" else "App Only (1×)"
         emitToast("Preparing ${episodes.size} episode(s) → $destTag…")
 
         val targetHeight = when {
