@@ -316,6 +316,8 @@
     return fb.json();
   }
 
+  const STREAM_PROXY_ORIGIN = "https://cinenova-stream.vercel.app";
+
   function proxyStreamUrl(url, mode = "mobile", dlName = "") {
     if (!url) return "";
     const qs = new URLSearchParams({
@@ -324,7 +326,7 @@
       ref: "https://movieboxhd.net/",
     });
     if (dlName) qs.set("dl", dlName);
-    return `/stream?${qs.toString()}`;
+    return `${STREAM_PROXY_ORIGIN}/api/stream?${qs.toString()}`;
   }
 
   function isTrapStreamUrl(url, sizeBytes = 0, durationSec = 0) {
@@ -1032,7 +1034,8 @@
     const vlcBtn = $("detailVlcBtn");
     if (streamObj.url.toLowerCase().includes(".mkv")) {
       vlcBtn.classList.remove("hidden");
-      vlcBtn.href = `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(window.location.origin + proxied)}`;
+      const absStream = proxied.startsWith("http") ? proxied : (window.location.origin + proxied);
+      vlcBtn.href = `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(absStream)}`;
     } else {
       vlcBtn.classList.add("hidden");
     }
