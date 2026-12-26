@@ -348,6 +348,7 @@
     const cover = obj.cover && typeof obj.cover === "object" ? obj.cover : {};
     const poster = cover.url || obj.posterUrl || obj.image || "";
     const year = String(obj.releaseDate || obj.year || "").slice(0, 4);
+    const releaseDate = String(obj.releaseDate || "").trim();
     const rating = obj.imdbRatingValue ? String(obj.imdbRatingValue) : "";
     const subjectType = Number(obj.subjectType || 1);
     const genres = String(obj.genre || "")
@@ -370,6 +371,7 @@
       title,
       poster,
       year,
+      releaseDate,
       rating,
       subjectType,
       isSeries: subjectType !== 1 || maxSe > 0 || maxEp > 1,
@@ -409,7 +411,17 @@
       if (!op || typeof op !== "object") continue;
       const title = String(op.title || "").trim();
       const lower = title.toLowerCase();
-      if (lower.includes("join us") || lower.includes("telegram") || lower.includes("whatsapp") || lower === "categories") {
+      if (
+        lower.includes("join us") ||
+        lower.includes("telegram") ||
+        lower.includes("whatsapp") ||
+        lower.includes("short tv") ||
+        lower.includes("short drama") ||
+        lower.includes("reelshort") ||
+        lower.includes("football live") ||
+        lower === "live" ||
+        lower === "categories"
+      ) {
         continue;
       }
       const list = [];
@@ -525,31 +537,90 @@
 
     try {
       if (cat === "trending") {
-        // Load full 30-shelf CineNova BD Home Feed + Trending + Movies Tab (exact match with Android app!)
-        const [homeRes, tabRes, trRes] = await Promise.allSettled([
+        // Match Android CineNova Home layout: Featured Hero -> Latest Releases (7d) -> Continue Watching -> Trending Movies -> Trending Series -> Bangla & more
+        const [homeRes, tabRes, trRes, bnRes] = await Promise.allSettled([
           apiGet("/wefeed-h5api-bff/home", { host: "movieboxhd.net" }),
           apiGet("/wefeed-h5api-bff/tab-operating", { tabId: 2, page: 1 }),
-          apiGet("/wefeed-h5api-bff/subject/trending", { page: 1, perPage: 24 }),
+          apiGet("/wefeed-h5api-bff/subject/trending", { page: 1, perPage: 28 }),
+          apiPost("/wefeed-h5api-bff/subject/search", { keyword: "2026", page: 1, perPage: 24, subjectType: 0 }),
         ]);
         const homeParsed = homeRes.status === "fulfilled" ? parseOperatingShelves(homeRes.value) : { heroItem: null, shelves: [] };
         const tabParsed = tabRes.status === "fulfilled" ? parseOperatingShelves(tabRes.value) : { heroItem: null, shelves: [] };
         const trending = trRes.status === "fulfilled" ? extractItems(trRes.value) : [];
+        const freshSearch = bnRes.status === "fulfilled" ? extractItems(bnRes.value) : [];
+
+        // Build "Latest Releases" (released within last 7–14 days, strictly newest 2026)
+        const allPool = [];
+        const poolSeen = new Set();
+        const addToPool = (arr) => {
+          for (const it of arr) {
+            if (it && it.poster && !poolSeen.has(it.id)) {
+              poolSeen.add(it.id);
+              allPool.push(it);
+            }
+          }
+        };
+        tabParsed.shelves.forEach((s) => addToPool(s.items));
+        homeParsed.shelves.forEach((s) => addToPool(s.items));
+        addToPool(trending);
+        addToPool(freshSearch);
+
+        const nowMs = Date.now();
+        const parseRelMs = (d) => {
+          if (!d || d.length < 10) return 0;
+          const t = Date.parse(d.slice(0, 10));
+          return Number.isFinite(t) ? t : 0;
+        };
+        let latest7d = allPool
+          .filter((it) => {
+            const ms = parseRelMs(it.releaseDate);
+            if (!ms) return false;
+            const ageDays = (nowMs - ms) / 86400000;
+            return ageDays >= -2 && ageDays <= 14;
+          })
+          .sort((a, b) => parseRelMs(b.releaseDate) - parseRelMs(a.releaseDate));
+        if (latest7d.length < 6) {
+          latest7d = allPool
+            .filter((it) => it.year === "2026")
+            .sort((a, b) => parseRelMs(b.releaseDate) - parseRelMs(a.releaseDate))
+            .slice(0, 18);
+        }
 
         const seenTitles = new Set();
         const combined = [];
         const addShelf = (sh) => {
           const key = sh.title.toLowerCase().replace(/[^a-z0-9]/g, "");
-          if (sh.items.length && !seenTitles.has(key)) {
+          if (sh.items && sh.items.length && !seenTitles.has(key)) {
             seenTitles.add(key);
             combined.push(sh);
           }
         };
-        homeParsed.shelves.forEach(addShelf);
-        if (trending.length) addShelf({ title: "Trending Worldwide", items: trending });
-        tabParsed.shelves.slice(0, 6).forEach(addShelf);
 
-        renderHero(homeParsed.heroItem || trending[0] || (combined[0] && combined[0].items[0]));
-        renderShelves(combined.slice(0, 14));
+        if (latest7d.length) addShelf({ title: "Latest Releases", items: latest7d.slice(0, 18) });
+        if (state.history.length) addShelf({ title: "Continue Watching", items: state.history.slice(0, 12) });
+
+        // Trending Movies first, then Trending Series, then New Bengali & rest
+        const cinemaShelf = tabParsed.shelves.find((s) => /cinema|top movies/i.test(s.title));
+        const movieList = (cinemaShelf && cinemaShelf.items.length ? cinemaShelf.items : allPool.filter((i) => !i.isSeries)).slice(0, 20);
+        if (movieList.length) addShelf({ title: "Trending Movies", items: movieList });
+
+        const seriesList = allPool.filter((i) => i.isSeries).slice(0, 20);
+        if (seriesList.length) addShelf({ title: "Trending Series", items: seriesList });
+
+        tabParsed.shelves.forEach((s) => {
+          if (/bengali|bangla|bollywood|hollywood|action|south/i.test(s.title)) addShelf(s);
+        });
+        homeParsed.shelves.forEach(addShelf);
+
+        // Pick top high-rated Featured Movie for Hero (matches Android CineNova!)
+        const heroPick =
+          movieList.find((m) => Number(m.rating || 0) >= 6.5) ||
+          latest7d.find((m) => Number(m.rating || 0) >= 6.0) ||
+          homeParsed.heroItem ||
+          movieList[0] ||
+          trending[0];
+        renderHero(heroPick);
+        renderShelves(combined.slice(0, 12));
         return;
       }
 
@@ -886,9 +957,17 @@
     $("trailerBtn").textContent = "▶ Trailer";
 
     try {
-      // Fetch direct full-length MP4s from Signed Mobile BFF resource/v2 (480p/720p/1080p) + captions!
-      // Completely avoids the H5 "This version will be discontinued soon" trap video!
-      const [r480, r720, r1080, playV2] = await Promise.allSettled([
+      // 1. Primary: Vercel Raw-TLS H5 /api/play -> returns FULL 1080p/720p/480p H.264 MP4 streams (plays on 100% of browsers!) + captions
+      // 2. Secondary: Signed Mobile BFF resource/v2 + captions fallback
+      const playQs = new URLSearchParams({
+        subjectId: item.id,
+        se: String(se),
+        ep: String(ep),
+        detailPath: item.detailPath || "movie",
+      }).toString();
+
+      const [h5PlayRes, r480, r720, r1080, playV2] = await Promise.allSettled([
+        fetch(`${STREAM_PROXY_ORIGIN}/api/play?${playQs}`).then((r) => (r.ok ? r.json() : null)),
         mobileRequest("/wefeed-mobile-bff/subject-api/resource/v2", { subjectId: item.id, se: String(se), ep: String(ep), resolution: "480" }),
         mobileRequest("/wefeed-mobile-bff/subject-api/resource/v2", { subjectId: item.id, se: String(se), ep: String(ep), resolution: "720" }),
         mobileRequest("/wefeed-mobile-bff/subject-api/resource/v2", { subjectId: item.id, se: String(se), ep: String(ep), resolution: "1080" }),
@@ -904,12 +983,14 @@
         if (!c || !c.url || seenCaps.has(c.url)) return;
         seenCaps.add(c.url);
         caps.push({
-          label: c.lanName || c.lan || "Subtitle",
-          lang: String(c.lan || "en").toLowerCase(),
+          label: c.lanName || c.label || c.lan || "Subtitle",
+          lang: String(c.lan || c.lang || "en").toLowerCase(),
           url: c.url,
         });
       };
 
+      // Collect Mobile resource/v2 streams FIRST (bcdn.hakunaymatata.com is verified HTTP 206 on Vercel!).
+      // Keep /api/play streams as backup so bcdnxw/bcdnw (which block AWS with 426) never preempt working 206 streams.
       const collectResource = (resPromise) => {
         if (resPromise.status !== "fulfilled" || !resPromise.value || !resPromise.value.data) return;
         const list = resPromise.value.data.list || resPromise.value.data.downloads || [];
@@ -921,17 +1002,18 @@
           if (!url || seen.has(url) || isTrapStreamUrl(url, sz, dur)) continue;
           seen.add(url);
           const resNum = Number(el.resolution || el.resolutions || 480);
-          const codec = String(el.codecName || "").toUpperCase();
+          const codec = String(el.codecName || (url.includes("/h265/") ? "HEVC" : "H264")).toUpperCase();
+          const isH264 = codec === "H264" || !url.includes("/h265/");
+          const isVerifiedCdn = url.includes("bcdn.hakunaymatata.com") || url.includes("macdn.aoneroom.com");
           const quality = resNum >= 2160 ? "4K" : `${resNum}p`;
-          // Prefer H.264 slightly ahead of H.265 at same resolution for universal Safari/Chrome compatibility
-          const score = resNum * 10 + (codec === "H264" ? 5 : 0);
+          const score = (isVerifiedCdn ? 500000 : 0) + (isH264 ? 50000 : 0) + resNum * 10;
           streams.push({
             id: String(el.resourceId || streams.length),
             url,
             quality,
             resNum,
             score,
-            codec: codec || "MP4",
+            codec: isH264 ? "MP4" : codec,
             format: url.toLowerCase().includes(".m3u8") ? "HLS" : "MP4",
             proxyMode: "mobile",
           });
@@ -941,6 +1023,27 @@
       collectResource(r1080);
       collectResource(r720);
       collectResource(r480);
+
+      if (h5PlayRes.status === "fulfilled" && h5PlayRes.value) {
+        (h5PlayRes.value.captions || []).forEach(addCap);
+        for (const s of (h5PlayRes.value.streams || [])) {
+          if (!s.url || seen.has(s.url) || isTrapStreamUrl(s.url, Number(s.size || 0), Number(s.duration || 0))) continue;
+          seen.add(s.url);
+          const isH264 = String(s.codec || "H264").toUpperCase() === "H264";
+          const resNum = Number(s.resNum || 720);
+          const isBlockedOnAws = s.url.includes("bcdnxw.") || s.url.includes("bcdnw.");
+          streams.push({
+            id: String(s.id || streams.length),
+            url: s.url,
+            quality: s.quality || `${resNum}p`,
+            resNum,
+            score: (isBlockedOnAws ? 100 : 400000) + (isH264 ? 50000 : 0) + resNum * 10,
+            codec: isH264 ? "MP4" : String(s.codec || "HEVC"),
+            format: s.format || "MP4",
+            proxyMode: "video",
+          });
+        }
+      }
 
       // Grab HLS streams & streamId for captions from play-info/v2 (skip .mpd DASH since iPhone Safari only plays MP4/HLS)
       let captionStreamId = "";
@@ -995,7 +1098,7 @@
         caps.map((c, i) => `<option value="${i}">CC: ${c.label}</option>`).join("");
 
       if (streams.length) {
-        playStream(streams[0]);
+        playStream(streams[0], 0);
         const bnIdx = caps.findIndex((c) => c.lang.startsWith("bn"));
         if (bnIdx >= 0) {
           subSel.value = String(bnIdx);
@@ -1018,7 +1121,7 @@
     }
   }
 
-  function playStream(streamObj) {
+  function playStream(streamObj, streamIdx = -1) {
     state.selectedStream = streamObj;
     const video = $("videoPlayer");
     if (state.hlsInstance) {
@@ -1032,7 +1135,8 @@
     $("detailDownloadBtn").href = proxyStreamUrl(streamObj.url, streamObj.proxyMode || "mobile", dlName);
 
     const vlcBtn = $("detailVlcBtn");
-    if (streamObj.url.toLowerCase().includes(".mkv")) {
+    const isHevc = String(streamObj.codec || "").toUpperCase() === "HEVC" || streamObj.url.includes("/h265/");
+    if (streamObj.url.toLowerCase().includes(".mkv") || isHevc) {
       vlcBtn.classList.remove("hidden");
       const absStream = proxied.startsWith("http") ? proxied : (window.location.origin + proxied);
       vlcBtn.href = `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(absStream)}`;
@@ -1049,8 +1153,21 @@
       video.src = proxied;
     }
 
+    video.onloadedmetadata = () => setPlayerStatus("");
+    video.onloadeddata = () => setPlayerStatus("");
     video.oncanplay = () => setPlayerStatus("");
-    video.onerror = () => setPlayerStatus("Tap ▶ or switch quality.");
+    video.onplaying = () => setPlayerStatus("");
+    video.onerror = () => {
+      if (streamIdx >= 0 && streamIdx + 1 < state.streams.length) {
+        const nextIdx = streamIdx + 1;
+        $("qualitySelect").value = String(nextIdx);
+        playStream(state.streams[nextIdx], nextIdx);
+      } else if (isHevc) {
+        setPlayerStatus("HEVC stream — plays natively in iPhone/Mac Safari & Chrome, or tap Save / VLC.");
+      } else {
+        setPlayerStatus("Tap ▶ or switch quality.");
+      }
+    };
     video.play().catch(() => setPlayerStatus("Tap ▶ to play"));
   }
 
