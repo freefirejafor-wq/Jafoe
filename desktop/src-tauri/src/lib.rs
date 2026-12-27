@@ -1,6 +1,8 @@
+mod hdhub4u;
 mod models;
 mod moviebox;
 mod movielinkbd;
+mod myflixbd;
 mod proxy;
 mod youtube;
 
@@ -77,29 +79,48 @@ async fn get_home(
     if src == "moviebox" {
         return Ok(moviebox::fetch_home(client).await);
     }
+    if src == "hdhub4u" {
+        return Ok(hdhub4u::fetch_home(client).await);
+    }
+    if src == "myflixbd" {
+        return Ok(myflixbd::fetch_home(client).await);
+    }
 
-    let (mb_feed, ml_feed, (yt_natok, yt_music)) = tokio::join!(
+    let (mb_feed, ml_feed, hd_feed, mf_feed, (yt_natok, yt_music)) = tokio::join!(
         moviebox::fetch_home(client),
         movielinkbd::fetch_home(client),
+        hdhub4u::fetch_home(client),
+        myflixbd::fetch_home(client),
         youtube::fetch_natok_and_music(client)
     );
 
     let mut banners = Vec::new();
     banners.extend(mb_feed.banners);
     banners.extend(ml_feed.banners.into_iter().take(4));
+    banners.extend(hd_feed.banners.into_iter().take(3));
 
     let mut trending_items = Vec::new();
     trending_items.extend(mb_feed.trending_items);
     trending_items.extend(ml_feed.trending_items);
+    trending_items.extend(hd_feed.trending_items);
+    trending_items.extend(mf_feed.trending_items);
 
     let mut sections: Vec<HomeSection> = Vec::new();
     let mut ml_iter = ml_feed.sections.into_iter();
     let mut mb_iter = mb_feed.sections.into_iter();
+    let mut hd_iter = hd_feed.sections.into_iter();
+    let mut mf_iter = mf_feed.sections.into_iter();
 
     if let Some(s) = mb_iter.next() {
         sections.push(s);
     }
     if let Some(s) = ml_iter.next() {
+        sections.push(s);
+    }
+    if let Some(s) = hd_iter.next() {
+        sections.push(s);
+    }
+    if let Some(s) = mf_iter.next() {
         sections.push(s);
     }
     if !yt_natok.is_empty() {
@@ -124,7 +145,13 @@ async fn get_home(
     for s in mb_iter {
         sections.push(s);
     }
+    for s in hd_iter {
+        sections.push(s);
+    }
     for s in ml_iter {
+        sections.push(s);
+    }
+    for s in mf_iter {
         sections.push(s);
     }
 
@@ -154,11 +181,22 @@ async fn search_media(
         movielinkbd::search(client, &q, p).await
     } else if src == "moviebox" {
         moviebox::search(client, &q, p).await
+    } else if src == "hdhub4u" {
+        hdhub4u::search(client, &q, p).await
+    } else if src == "myflixbd" {
+        myflixbd::search(client, &q, p).await
     } else {
-        let (mb, ml) = tokio::join!(moviebox::search(client, &q, p), movielinkbd::search(client, &q, p));
+        let (mb, ml, hd, mf) = tokio::join!(
+            moviebox::search(client, &q, p),
+            movielinkbd::search(client, &q, p),
+            hdhub4u::search(client, &q, p),
+            myflixbd::search(client, &q, p)
+        );
         let mut combined = Vec::new();
         combined.extend(mb);
         combined.extend(ml);
+        combined.extend(hd);
+        combined.extend(mf);
         combined
     };
 
@@ -179,18 +217,39 @@ async fn get_catalog(
     let g = genre.unwrap_or_default();
     let y = year.unwrap_or_default();
     if category.eq_ignore_ascii_case("anime") && g.is_empty() {
-        let (mb, ml) = tokio::join!(
+        let (mb, ml, hd) = tokio::join!(
             moviebox::filter_catalog(&state.client, &category, &g, &y, p),
-            movielinkbd::fetch_anime_catalog(&state.client, p)
+            movielinkbd::fetch_anime_catalog(&state.client, p),
+            hdhub4u::fetch_catalog(&state.client, "anime", p)
         );
         let mut merged = Vec::new();
-        let max_len = mb.len().max(ml.len());
+        let max_len = mb.len().max(ml.len()).max(hd.len());
         for i in 0..max_len {
             if let Some(a) = ml.get(i) {
                 merged.push(a.clone());
             }
             if let Some(b) = mb.get(i) {
                 merged.push(b.clone());
+            }
+            if let Some(c) = hd.get(i) {
+                merged.push(c.clone());
+            }
+        }
+        return Ok(merged);
+    }
+    if category.eq_ignore_ascii_case("4k") || category.eq_ignore_ascii_case("movies") || category.eq_ignore_ascii_case("series") || category.eq_ignore_ascii_case("kdrama") {
+        let (mb, hd) = tokio::join!(
+            moviebox::filter_catalog(&state.client, &category, &g, &y, p),
+            hdhub4u::fetch_catalog(&state.client, &category, p)
+        );
+        let mut merged = Vec::new();
+        let max_len = mb.len().max(hd.len());
+        for i in 0..max_len {
+            if let Some(b) = mb.get(i) {
+                merged.push(b.clone());
+            }
+            if let Some(c) = hd.get(i) {
+                merged.push(c.clone());
             }
         }
         return Ok(merged);
@@ -217,20 +276,16 @@ async fn get_detail(
             stills: Vec::new(),
         });
     }
-    if item.source == "movielinkbd" {
-        let mut detail = movielinkbd::get_detail(&state.client, &item).await;
+    if item.source == "movielinkbd" || item.source == "hdhub4u" || item.source == "myflixbd" {
+        let mut detail = if item.source == "hdhub4u" {
+            hdhub4u::get_detail(&state.client, &item).await
+        } else if item.source == "myflixbd" {
+            myflixbd::get_detail(&state.client, &item).await
+        } else {
+            movielinkbd::get_detail(&state.client, &item).await
+        };
         if detail.cast.is_empty() && !detail.item.title.trim().is_empty() {
-            let clean = detail
-                .item
-                .title
-                .split('(')
-                .next()
-                .unwrap_or(&detail.item.title)
-                .split('[')
-                .next()
-                .unwrap_or(&detail.item.title)
-                .trim()
-                .to_string();
+            let clean = clean_cross_source_title(&detail.item.title);
             if clean.len() >= 2 {
                 if let Ok(found) = tokio::time::timeout(
                     std::time::Duration::from_millis(2400),
@@ -238,7 +293,10 @@ async fn get_detail(
                 )
                 .await
                 {
-                    if let Some(m) = found.into_iter().next() {
+                    if let Some(m) = found
+                        .into_iter()
+                        .find(|cand| is_strict_cross_source_match(&detail.item, cand))
+                    {
                         if let Ok(mb_det) = tokio::time::timeout(
                             std::time::Duration::from_millis(2400),
                             moviebox::get_detail(&state.client, &m),
@@ -274,6 +332,86 @@ async fn get_detail(
     Ok(moviebox::get_detail(&state.client, &item).await)
 }
 
+fn clean_cross_source_title(raw: &str) -> String {
+    let base = raw
+        .split('(')
+        .next()
+        .unwrap_or(raw)
+        .split('[')
+        .next()
+        .unwrap_or(raw)
+        .trim();
+    let mut out = Vec::new();
+    for tok in base.split_whitespace() {
+        let lower = tok.to_ascii_lowercase();
+        let trimmed = lower.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+        if trimmed.is_empty() {
+            continue;
+        }
+        if matches!(
+            trimmed,
+            "hindi" | "bengali" | "bangla" | "english" | "tamil" | "telugu" | "korean" | "japanese"
+                | "dual" | "audio" | "dub" | "dubbed" | "sub" | "subbed" | "4k" | "2160p" | "1080p"
+                | "720p" | "480p" | "webdl" | "webrip" | "bluray" | "hd" | "uhd" | "fhd" | "season"
+                | "series" | "full" | "movie" | "hq"
+        ) {
+            continue;
+        }
+        if trimmed.len() == 4 && (trimmed.starts_with("19") || trimmed.starts_with("20")) && trimmed.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        out.push(trimmed.to_string());
+    }
+    if out.is_empty() {
+        base.trim().to_string()
+    } else {
+        out.join(" ")
+    }
+}
+
+fn is_movie_like(item: &MediaItem) -> bool {
+    let mt = item.media_type.to_ascii_lowercase();
+    if mt == "series" || mt == "tv" || mt == "anime" || mt == "drama" {
+        return false;
+    }
+    let tl = item.title.to_ascii_lowercase();
+    if tl.contains("season ") || tl.contains(" s0") || tl.contains(" s1") || tl.contains("web series") || tl.contains("episode") {
+        return false;
+    }
+    true
+}
+
+fn is_strict_cross_source_match(target: &MediaItem, cand: &MediaItem) -> bool {
+    if is_movie_like(target) != is_movie_like(cand) {
+        return false;
+    }
+    let a = clean_cross_source_title(&target.title);
+    let b = clean_cross_source_title(&cand.title);
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    if a != b {
+        let a_tokens: Vec<&str> = a.split_whitespace().collect();
+        let b_tokens: Vec<&str> = b.split_whitespace().collect();
+        if a_tokens.len() <= 1 || b_tokens.len() <= 1 {
+            return false;
+        }
+        let shared = a_tokens.iter().filter(|t| b_tokens.contains(t)).count();
+        let max_len = a_tokens.len().max(b_tokens.len());
+        if shared * 100 < max_len * 80 {
+            return false;
+        }
+    }
+    let ty: Option<i32> = target.year.chars().take(4).collect::<String>().parse().ok();
+    let cy: Option<i32> = cand.year.chars().take(4).collect::<String>().parse().ok();
+    if let (Some(y1), Some(y2)) = (ty, cy) {
+        if (y1 - y2).abs() > 1 {
+            return false;
+        }
+    }
+    true
+}
+
 #[tauri::command]
 async fn get_streams(
     item: MediaItem,
@@ -284,10 +422,70 @@ async fn get_streams(
     let _ = state.ensure_proxy().await;
     let s = se.unwrap_or(0);
     let e = ep.unwrap_or(0);
-    if item.source == "movielinkbd" {
-        return Ok(movielinkbd::get_streams(&state.client, &item, s, e).await);
+    let client = &state.client;
+
+    let mut res = if item.source == "movielinkbd" {
+        movielinkbd::get_streams(client, &item, s, e).await
+    } else if item.source == "hdhub4u" {
+        hdhub4u::get_streams(client, &item, s, e).await
+    } else if item.source == "myflixbd" {
+        myflixbd::get_streams(client, &item, s, e).await
+    } else {
+        moviebox::get_streams(client, &item, s, e).await
+    };
+
+    // Strict cross-source fallback if primary source has no playable stream
+    if res.streams.is_empty() {
+        let clean = clean_cross_source_title(&item.title);
+        if clean.len() >= 2 {
+            let (mb_hits, hd_hits, ml_hits, mf_hits) = tokio::join!(
+                async {
+                    if item.source == "moviebox" { Vec::new() } else { moviebox::search(client, &clean, 1).await }
+                },
+                async {
+                    if item.source == "hdhub4u" { Vec::new() } else { hdhub4u::search(client, &clean, 1).await }
+                },
+                async {
+                    if item.source == "movielinkbd" { Vec::new() } else { movielinkbd::search(client, &clean, 1).await }
+                },
+                async {
+                    if item.source == "myflixbd" { Vec::new() } else { myflixbd::search(client, &clean, 1).await }
+                }
+            );
+            if let Some(m) = mb_hits.into_iter().find(|c| is_strict_cross_source_match(&item, c)) {
+                let fb = moviebox::get_streams(client, &m, s, e).await;
+                if !fb.streams.is_empty() {
+                    res = fb;
+                }
+            }
+            if res.streams.is_empty() {
+                if let Some(m) = hd_hits.into_iter().find(|c| is_strict_cross_source_match(&item, c)) {
+                    let fb = hdhub4u::get_streams(client, &m, s, e).await;
+                    if !fb.streams.is_empty() {
+                        res = fb;
+                    }
+                }
+            }
+            if res.streams.is_empty() {
+                if let Some(m) = ml_hits.into_iter().find(|c| is_strict_cross_source_match(&item, c)) {
+                    let fb = movielinkbd::get_streams(client, &m, s, e).await;
+                    if !fb.streams.is_empty() {
+                        res = fb;
+                    }
+                }
+            }
+            if res.streams.is_empty() {
+                if let Some(m) = mf_hits.into_iter().find(|c| is_strict_cross_source_match(&item, c)) {
+                    let fb = myflixbd::get_streams(client, &m, s, e).await;
+                    if !fb.streams.is_empty() {
+                        res = fb;
+                    }
+                }
+            }
+        }
     }
-    Ok(moviebox::get_streams(&state.client, &item, s, e).await)
+
+    Ok(res)
 }
 
 #[tauri::command]
@@ -375,13 +573,37 @@ async fn get_platform_monthly(
     page: Option<i32>,
     state: tauri::State<'_, AppState>,
 ) -> Result<PlatformMonthlyResult, String> {
-    Ok(moviebox::get_platform_monthly(
-        &state.client,
-        &platform,
-        month.as_deref().unwrap_or(""),
-        page.unwrap_or(1),
-    )
-    .await)
+    let p = page.unwrap_or(1).max(1);
+    let m = month.as_deref().unwrap_or("");
+    let (mut mb_res, hd_items) = tokio::join!(
+        moviebox::get_platform_monthly(&state.client, &platform, m, p),
+        hdhub4u::fetch_platform(&state.client, &platform, p)
+    );
+    let mut seen: HashSet<String> = mb_res
+        .items
+        .iter()
+        .map(|it| it.title.to_ascii_lowercase())
+        .collect();
+    for it in hd_items {
+        if seen.insert(it.title.to_ascii_lowercase()) {
+            mb_res.items.push(it);
+        }
+    }
+    if mb_res.items.is_empty() {
+        let fallback_q = platform.trim();
+        if !fallback_q.is_empty() {
+            let (ml_items, mf_items) = tokio::join!(
+                movielinkbd::search(&state.client, fallback_q, p),
+                myflixbd::search(&state.client, fallback_q, p)
+            );
+            for it in ml_items.into_iter().chain(mf_items.into_iter()) {
+                if seen.insert(it.title.to_ascii_lowercase()) {
+                    mb_res.items.push(it);
+                }
+            }
+        }
+    }
+    Ok(mb_res)
 }
 
 #[tauri::command]

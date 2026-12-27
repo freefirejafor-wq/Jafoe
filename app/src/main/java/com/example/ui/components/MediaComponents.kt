@@ -237,7 +237,7 @@ fun CinedorPosterImage(
         contentAlignment = Alignment.Center
     ) {
         if (activeUrl != null) {
-            val request = remember(activeUrl, effWidthPx, effHeightPx, isLowRam, isTvDevice) {
+            val request = remember(activeUrl, effWidthPx, effHeightPx, isLowRam, isBudgetRam, isTvDevice) {
                 ImageRequest.Builder(context)
                     .data(activeUrl)
                     // Include the decoded size in the memory key so a small grid thumbnail can
@@ -247,7 +247,7 @@ fun CinedorPosterImage(
                     .size(effWidthPx, effHeightPx)
                     .precision(Precision.INEXACT)
                     .allowRgb565(true)
-                    .allowHardware(!isLowRam)
+                    .allowHardware(!isLowRam && !isTvDevice && !isBudgetRam)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .crossfade(false)
@@ -900,6 +900,7 @@ private fun SportsTeamBadge(
 ) {
     val context = LocalContext.current
     val isLowRam = remember(context) { context.isLowRamHardware() }
+    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally
@@ -913,7 +914,7 @@ private fun SportsTeamBadge(
             contentAlignment = Alignment.Center
         ) {
             if (logoUrl.isNotBlank()) {
-                val logoRequest = remember(logoUrl, isLowRam) {
+                val logoRequest = remember(logoUrl, isLowRam, isTvDevice) {
                     ImageRequest.Builder(context)
                         .data(logoUrl)
                         .memoryCacheKey("$logoUrl@160x160")
@@ -921,7 +922,7 @@ private fun SportsTeamBadge(
                         .size(160, 160)
                         .precision(Precision.INEXACT)
                         .allowRgb565(true)
-                        .allowHardware(!isLowRam)
+                        .allowHardware(!isLowRam && !isTvDevice)
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .build()

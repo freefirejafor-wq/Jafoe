@@ -685,7 +685,8 @@ class RemoteConfigRepository {
         suspendCancellableCoroutine { cont ->
             task.addOnCompleteListener { done ->
                 if (cont.isActive) {
-                    cont.resume(if (done.isSuccessful) done.result else null)
+                    val value = runCatching { if (done.isSuccessful) done.result else null }.getOrNull()
+                    cont.resume(value)
                 }
             }
         }

@@ -1,6 +1,6 @@
 const invoke = (cmd, args = {}) => window.__TAURI__.core.invoke(cmd, args);
 
-const CURRENT_VERSION = "1.215.0";
+const CURRENT_VERSION = "1.216.0";
 const RELEASES_API = "https://api.github.com/repos/adriyanmimu-tech/CineNova-Releases/releases/latest";
 const IS_MACOS_CLIENT = /Mac|Macintosh/i.test(navigator.platform || navigator.userAgent || "");
 const DEFAULT_INSTALLER_URL = IS_MACOS_CLIENT
@@ -1176,9 +1176,13 @@ const OTT_CALENDAR_PLATFORMS = [
   { key: "Netflix", label: "Netflix" },
   { key: "PrimeVideo", label: "Prime Video" },
   { key: "Disney", label: "Disney+" },
+  { key: "JioHotstar", label: "JioHotstar" },
   { key: "Hoichoi", label: "Hoichoi" },
+  { key: "Chorki", label: "Chorki" },
   { key: "AppleTV", label: "Apple TV+" },
   { key: "Zee5", label: "ZEE5" },
+  { key: "SonyLIV", label: "SonyLIV" },
+  { key: "Crunchyroll", label: "Crunchyroll" },
   { key: "Hulu", label: "Hulu" },
   { key: "Viu", label: "Viu" },
 ];

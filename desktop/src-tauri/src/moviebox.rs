@@ -273,6 +273,22 @@ impl StrExt for String {
     }
 }
 
+fn random_bd_ip() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
+    const PREFIXES: &[&str] = &["103.106", "103.108", "103.134", "103.145", "118.179", "202.134", "27.147", "43.224"];
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(99)
+        .wrapping_add(COUNTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(2654435761));
+    let p = PREFIXES[(seed as usize) % PREFIXES.len()];
+    let c = ((seed >> 8) % 253) + 1;
+    let d = ((seed >> 16) % 253) + 1;
+    format!("{}.{}.{}", p, c, d)
+}
+
 async fn mb_get(client: &Client, path: &str, query: &[(&str, &str)], referer: &str) -> Result<Value, String> {
     let tok = client_token();
     let sec_headers = effective_h5_sec_headers();
@@ -291,8 +307,10 @@ async fn mb_get(client: &Client, path: &str, query: &[(&str, &str)], referer: &s
             .header("X-Vip-Restrict", "0")
             .header("X-Request-Lang", "en")
             .header("X-Client-Token", &tok)
-            .header("X-Forwarded-For", "103.106.238.10")
-            .header("X-Real-IP", "103.106.238.10");
+            let bd_ip = random_bd_ip();
+            req = req
+                .header("X-Forwarded-For", &bd_ip)
+                .header("X-Real-IP", &bd_ip);
         for (hk, hv_bytes) in &sec_headers {
             if let (Ok(name), Ok(val)) = (
                 HeaderName::from_bytes(hk.as_bytes()),
@@ -331,7 +349,7 @@ async fn fetch_bearer_token(client: &Client, host: &str) -> String {
         .header("X-Client-Info", r#"{"timezone":"Asia/Dhaka"}"#)
         .header("X-Vip-Restrict", "0")
         .header("X-Client-Token", &tok)
-        .header("X-Forwarded-For", "103.106.238.10")
+        .header("X-Forwarded-For", random_bd_ip())
         .send()
         .await
     else {
@@ -681,44 +699,48 @@ pub async fn get_platform_monthly(
         _ => platform.trim(),
     };
     let page_str = page.max(1).to_string();
-    let qp_month = if month.trim().is_empty() { "202604" } else { month.trim() };
-    let qp = [
+    let qp_month = if month.trim().is_empty() { "" } else { month.trim() };
+    let mut qp = vec![
         ("page", page_str.as_str()),
-        ("perPage", "6"),
+        ("perPage", "18"),
         ("platform", display),
-        ("month", qp_month),
     ];
-    let Ok(val) = mb_get(
+    if !qp_month.is_empty() {
+        qp.push(("month", qp_month));
+    }
+    let val_res = mb_get(
         client,
         "/wefeed-h5api-bff/platform/play-list-month",
         &qp,
         STREAM_REFERER,
     )
-    .await
-    else {
-        return PlatformMonthlyResult::default();
+    .await;
+    let (available_months, mut active_month, mut items) = if let Ok(val) = val_res {
+        let months: Vec<String> = val
+            .pointer("/data/allMonth")
+            .and_then(|x| x.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(|t| t.trim().to_string()))
+                    .filter(|m| m.len() == 6 && m.chars().all(|c| c.is_ascii_digit()))
+                    .take(12)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let active = val
+            .pointer("/data/month")
+            .and_then(|x| x.as_str())
+            .unwrap_or(qp_month)
+            .to_string();
+        let list: Vec<MediaItem> = val
+            .pointer("/data/subjects")
+            .and_then(|x| x.as_array())
+            .map(|arr| arr.iter().filter_map(parse_subject).collect())
+            .unwrap_or_default();
+        (months, active, list)
+    } else {
+        (Vec::new(), qp_month.to_string(), Vec::new())
     };
-    let available_months: Vec<String> = val
-        .pointer("/data/allMonth")
-        .and_then(|x| x.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|x| x.as_str().map(|t| t.trim().to_string()))
-                .filter(|m| m.len() == 6 && m.chars().all(|c| c.is_ascii_digit()))
-                .take(12)
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut active_month = val
-        .pointer("/data/month")
-        .and_then(|x| x.as_str())
-        .unwrap_or(qp_month)
-        .to_string();
-    let mut items: Vec<MediaItem> = val
-        .pointer("/data/subjects")
-        .and_then(|x| x.as_array())
-        .map(|arr| arr.iter().filter_map(parse_subject).collect())
-        .unwrap_or_default();
 
     if items.is_empty() && month.trim().is_empty() {
         if let Some(first_m) = available_months.first().cloned() {
@@ -726,7 +748,7 @@ pub async fn get_platform_monthly(
                 active_month = first_m.clone();
                 let qp2 = [
                     ("page", page_str.as_str()),
-                    ("perPage", "6"),
+                    ("perPage", "18"),
                     ("platform", display),
                     ("month", first_m.as_str()),
                 ];
@@ -746,6 +768,10 @@ pub async fn get_platform_monthly(
                 }
             }
         }
+    }
+
+    if items.is_empty() {
+        items = search(client, display, page).await;
     }
 
     PlatformMonthlyResult {

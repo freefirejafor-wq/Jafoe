@@ -256,14 +256,16 @@ class MainActivity : ComponentActivity() {
                     .dispatcher(
                         Dispatcher().apply {
                             maxRequests = when {
-                                isLowRam -> 6
-                                isBudgetRam -> 10
-                                else -> 16
+                                isLowRam -> 4
+                                isTv -> 6
+                                isBudgetRam -> 8
+                                else -> 14
                             }
                             maxRequestsPerHost = when {
-                                isLowRam -> 3
-                                isBudgetRam -> 5
-                                else -> 8
+                                isLowRam -> 2
+                                isTv -> 3
+                                isBudgetRam -> 4
+                                else -> 6
                             }
                         }
                     )
@@ -297,7 +299,9 @@ class MainActivity : ComponentActivity() {
                 ImageLoader.Builder(appCtx)
                     .okHttpClient(imageOkHttp)
                     .allowRgb565(true)
-                    .allowHardware(!isLowRam)
+                    // Budget Android TV boxes & 1-4GB RAM devices frequently crash/OOM on GPU Hardware Bitmaps;
+                    // software RGB_565 eliminates native GPU crashes and halves bitmap RAM!
+                    .allowHardware(!isLowRam && !isTv && !isBudgetRam)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
                             .maxSizePercent(
@@ -476,13 +480,16 @@ class MainActivity : ComponentActivity() {
         val loader = getOrCreateImageLoader(applicationContext)
         Coil.setImageLoader(loader)
 
-        // Pre-warm codec capabilities + SharedPrefs + caches off the Main Thread so first video tap has zero jank!
-        lifecycleScope.launch(Dispatchers.IO) {
+        // Pre-warm codec capabilities + SharedPrefs + caches off the Main Thread with crash isolation
+        val startupExceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, err ->
+            android.util.Log.w("CineNovaStartup", "Deferred startup task skipped: ${err.message}")
+        }
+        lifecycleScope.launch(Dispatchers.IO + startupExceptionHandler) {
             runCatching { com.example.ui.components.HardwareCodecCapabilities.profile }
             runCatching { com.example.data.local.InAppApkUpdater.clearStaleUpdateApks(applicationContext) }
             runCatching { com.example.data.remote.ServerHealthScorer.init(applicationContext) }
             runCatching { com.example.data.remote.FastLoadCache.init(applicationContext) }
-            delay(if (applicationContext.isAndroidTvDevice()) 3_000L else 1_200L)
+            delay(if (applicationContext.isAndroidTvDevice()) 3_500L else 1_500L)
             runCatching { CineNovaAnalytics.initialize(applicationContext) }
             runCatching { ContentAlertScheduler.ensureNotificationChannel(applicationContext) }
             runCatching { ContentAlertScheduler.schedule(applicationContext) }

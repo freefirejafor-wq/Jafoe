@@ -1273,6 +1273,14 @@ fun SecretControlBottomSheet(
                                     appendLine("Synced: ${remoteState.isLiveSynced} | RemoteVer=${cfg.latestVersionName}")
                                     appendLine("Engine: ${apiStatus?.statusText ?: "Unchecked"}")
                                     appendLine("ConfigURL: ${remoteState.activeUrl}")
+                                    val lastCrash = runCatching {
+                                        context.applicationContext
+                                            .getSharedPreferences("cinenova_crash_log", Context.MODE_PRIVATE)
+                                            .getString("last_crash", null)
+                                    }.getOrNull()
+                                    if (!lastCrash.isNullOrBlank()) {
+                                        appendLine("LastCrash: $lastCrash")
+                                    }
                                 }
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                                 cm?.setPrimaryClip(android.content.ClipData.newPlainText("CineNova Diagnostics", report))

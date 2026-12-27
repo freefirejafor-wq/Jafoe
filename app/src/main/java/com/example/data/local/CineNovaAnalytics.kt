@@ -31,6 +31,13 @@ object CineNovaAnalytics {
                 Log.w(TAG, "google_app_id resource missing; analytics disabled for this build.")
                 return
             }
+            if (com.google.firebase.FirebaseApp.getApps(appCtx).isEmpty()) {
+                runCatching { com.google.firebase.FirebaseApp.initializeApp(appCtx) }
+            }
+            if (com.google.firebase.FirebaseApp.getApps(appCtx).isEmpty()) {
+                Log.w(TAG, "FirebaseApp not initialized; skipping analytics.")
+                return
+            }
             val fa = FirebaseAnalytics.getInstance(appCtx)
             fa.setAnalyticsCollectionEnabled(true)
             fa.setUserProperty("app_version", BuildConfig.VERSION_NAME.take(36))
@@ -40,7 +47,11 @@ object CineNovaAnalytics {
                 putLong("version_code", BuildConfig.VERSION_CODE.toLong())
             })
             runCatching {
-                FirebaseMessaging.getInstance().subscribeToTopic("cinenova_all")
+                FirebaseMessaging.getInstance()
+                    .subscribeToTopic("cinenova_all")
+                    .addOnFailureListener { err ->
+                        Log.w(TAG, "FCM topic subscribe skipped: ${err.message}")
+                    }
             }
         }.onFailure { err ->
             Log.w(TAG, "Firebase Analytics init skipped: ${err.message}")

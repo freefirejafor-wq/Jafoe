@@ -2791,24 +2791,20 @@ private fun boostLevelFromCombinedVolume(combined: Float): AudioBoostLevel = whe
 private var cachedIsAndroidTvDevice: Boolean? = null
 
 internal fun Context.isAndroidTvDevice(): Boolean {
-    return when (com.example.BuildConfig.APP_PLATFORM) {
-        "TV" -> true
-        "MOBILE" -> false
-        else -> {
-            cachedIsAndroidTvDevice?.let { return it }
-            val detected = runCatching {
-                val uiModeMgr = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-                val isTvMode = uiModeMgr?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
-                    (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
-                val pm = packageManager
-                val hasLeanback = pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-                val noTouch = !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
-                isTvMode || hasLeanback || noTouch
-            }.getOrDefault(false)
-            cachedIsAndroidTvDevice = detected
-            detected
-        }
-    }
+    if (com.example.BuildConfig.APP_PLATFORM == "TV") return true
+    cachedIsAndroidTvDevice?.let { return it }
+    // Always detect real Android TV / TV Box hardware even if the Mobile/Universal APK is installed on TV
+    val detected = runCatching {
+        val uiModeMgr = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val isTvMode = uiModeMgr?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+            (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+        val pm = packageManager
+        val hasLeanback = pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val noTouch = !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+        isTvMode || hasLeanback || noTouch
+    }.getOrDefault(false)
+    cachedIsAndroidTvDevice = detected
+    return detected
 }
 
 @Volatile
