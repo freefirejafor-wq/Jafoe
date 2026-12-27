@@ -205,10 +205,23 @@ fun DetailPlayerScreen(
     var downloadSheetSelectAll by remember(activeItemKey) { mutableStateOf(false) }
     var addSubtitleDialogVisible by remember(activeItemKey) { mutableStateOf(false) }
     var selectedBottomTab by remember(activeItemKey) { mutableIntStateOf(0) }
-    var streamDialogueTranslateEnabled by rememberSaveable { mutableStateOf(false) }
+    // Auto-Bangla subtitles ON by default for all content; turning subtitles Off disables this cleanly.
+    var streamDialogueTranslateEnabled by rememberSaveable(activeItemKey) { mutableStateOf(true) }
 
     val toggleStreamDialogueTranslate: () -> Unit = {
         streamDialogueTranslateEnabled = !streamDialogueTranslateEnabled
+    }
+    val handleSelectCaption: (CaptionTrack?) -> Unit = { track ->
+        if (track == null) {
+            streamDialogueTranslateEnabled = false
+        } else if (
+            track.language.lowercase().startsWith("bn") ||
+            track.label.contains("বাংলা") ||
+            track.label.contains("bangla", ignoreCase = true)
+        ) {
+            streamDialogueTranslateEnabled = true
+        }
+        onSelectCaption(track)
     }
 
     // On Android TV, yield home poster bitmap RAM to Media3's 4K/HEVC decoder & FFmpeg audio buffers when opening a title
@@ -545,9 +558,14 @@ fun DetailPlayerScreen(
                             if (isTvDevice) isFullscreen = true
                         },
                         onSelectStream = onSelectStream,
-                        onSelectCaption = onSelectCaption,
+                        onSelectCaption = handleSelectCaption,
                         onTranslateCaptionToBangla = onTranslateCaptionToBangla,
-                        onTranslateToLanguage = onTranslateToLanguage,
+                        onTranslateToLanguage = { lang ->
+                            if (lang == com.example.data.remote.SubtitleTargetLanguage.BENGALI) {
+                                streamDialogueTranslateEnabled = true
+                            }
+                            onTranslateToLanguage(lang)
+                        },
                         onToggleStreamDialogueTranslate = toggleStreamDialogueTranslate,
                         onTranslateMovieToBangla = {
                             streamDialogueTranslateEnabled = true
@@ -835,7 +853,7 @@ fun DetailPlayerScreen(
                             isPlayingTrailer = false
                             onSelectStream(opt)
                         },
-                        onSelectCaption = onSelectCaption,
+                        onSelectCaption = handleSelectCaption,
                         onOpenAddSubtitle = { addSubtitleDialogVisible = true },
                         onTranslateCaptionToBangla = onTranslateCaptionToBangla,
                         isTranslatingBangla = state.isTranslatingBangla,

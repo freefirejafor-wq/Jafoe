@@ -849,25 +849,29 @@ internal fun DetailResourcesSection(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    FilterChip(
-                        selected = state.selectedCaption == null,
+                    val offSelected = state.selectedCaption == null && !streamDialogueTranslateEnabled
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (offSelected) PureWhite else ObsidianCard,
+                        border = BorderStroke(0.75.dp, if (offSelected) PureWhite else GlassHairline),
                         onClick = { onSelectCaption(null) },
-                        label = {
+                        modifier = Modifier
+                            .height(32.dp)
+                            .tvFocusHighlight(RoundedCornerShape(8.dp))
+                            .testTag("detail_subtitle_off_chip")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Text(
                                 text = "Off",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (offSelected) OnPureWhite else TextSecondary,
+                                maxLines = 1
                             )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = PureWhite,
-                            selectedLabelColor = OnPureWhite,
-                            containerColor = ObsidianCard,
-                            labelColor = TextSecondary
-                        ),
-                        modifier = Modifier
-                            .height(30.dp)
-                            .testTag("detail_subtitle_off_chip")
-                    )
+                        }
+                    }
 
                     curatedSubLangs.forEach { (lang, chipLabel) ->
                         val matchedTrack = findTrackForLang(lang)
@@ -882,53 +886,64 @@ internal fun DetailResourcesSection(
                                 SubtitleTargetLanguage.ARABIC -> sc.startsWith("ar") || sl.contains("arabic") || sl.contains("العربية")
                                 else -> false
                             }
-                        } ?: false
+                        } ?: (lang == SubtitleTargetLanguage.BENGALI && streamDialogueTranslateEnabled)
 
-                        FilterChip(
-                            selected = isSelected,
-                            enabled = !state.isTranslatingBangla,
+                        // Keep Surface always focus-enabled on Android TV so clicking বাংলা never disables
+                        // a focused Material3 FilterChip mid-click (which crashed Compose FocusTargetNode on TV).
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isSelected) PureWhite else ObsidianCard,
+                            border = BorderStroke(0.75.dp, if (isSelected) PureWhite else GlassHairline),
                             onClick = {
-                                if (matchedTrack != null) {
-                                    onSelectCaption(matchedTrack)
-                                } else {
-                                    onTranslateToLanguage(lang)
+                                if (!state.isTranslatingBangla) {
+                                    if (matchedTrack != null) {
+                                        onSelectCaption(matchedTrack)
+                                    } else {
+                                        onTranslateToLanguage(lang)
+                                    }
                                 }
                             },
-                            label = {
+                            modifier = Modifier
+                                .height(32.dp)
+                                .tvFocusHighlight(RoundedCornerShape(8.dp))
+                                .testTag("subtitle_translate_${lang.code}")
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Text(
                                     text = chipLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (isSelected) OnPureWhite else TextPrimary,
+                                    maxLines = 1
                                 )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PureWhite,
-                                selectedLabelColor = OnPureWhite,
-                                containerColor = ObsidianCard,
-                                labelColor = TextPrimary
-                            ),
-                            modifier = Modifier
-                                .height(30.dp)
-                                .testTag("subtitle_translate_${lang.code}")
-                        )
+                            }
+                        }
                     }
 
-                    FilterChip(
-                        selected = false,
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = ObsidianSurfaceVariant,
+                        border = BorderStroke(0.75.dp, GlassHairline),
                         onClick = onOpenAddSubtitle,
-                        label = {
+                        modifier = Modifier
+                            .height(32.dp)
+                            .tvFocusHighlight(RoundedCornerShape(8.dp))
+                            .testTag("detail_add_subtitle_chip")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Text(
                                 text = "+ Upload",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = PureWhite,
+                                maxLines = 1
                             )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = ObsidianSurfaceVariant,
-                            labelColor = PureWhite
-                        ),
-                        modifier = Modifier
-                            .height(30.dp)
-                            .testTag("detail_add_subtitle_chip")
-                    )
+                        }
+                    }
                 }
             }
         }

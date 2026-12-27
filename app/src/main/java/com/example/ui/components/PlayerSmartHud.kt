@@ -1089,21 +1089,28 @@ internal fun SmartPlayerSettingsDrawer(
                                     }
                                 )
                             }
-                            val canTranslateSelected = selectedCaption != null &&
-                                !BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(selectedCaption)
-                            if (canTranslateSelected && selectedCaption != null) {
-                                item {
-                                    SmartSettingPill(
-                                        text = "→ বাংলা অনুবাদ",
-                                        selected = isTranslatingBangla,
-                                        onClick = { onTranslateCaptionToBangla(selectedCaption) }
-                                    )
-                                }
+                            item(key = "hud_cap_translate_bn") {
+                                val alreadyBangla = selectedCaption != null &&
+                                    BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(selectedCaption)
+                                SmartSettingPill(
+                                    text = if (isTranslatingBangla) "বাংলা হচ্ছে…" else "→ বাংলা অনুবাদ",
+                                    selected = isTranslatingBangla || alreadyBangla,
+                                    onClick = {
+                                        if (!isTranslatingBangla) {
+                                            val cap = selectedCaption
+                                            if (cap != null && !alreadyBangla) {
+                                                onTranslateCaptionToBangla(cap)
+                                            } else {
+                                                onTranslateMovieToBangla()
+                                            }
+                                        }
+                                    }
+                                )
                             }
-                            item {
+                            item(key = "hud_cap_off") {
                                 SmartSettingPill(
                                     text = "Off",
-                                    selected = selectedCaption == null,
+                                    selected = selectedCaption == null && !streamDialogueTranslateEnabled,
                                     onClick = { onSelectCaption(null) }
                                 )
                             }

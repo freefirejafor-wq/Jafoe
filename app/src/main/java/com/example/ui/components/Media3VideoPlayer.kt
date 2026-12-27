@@ -647,17 +647,19 @@ private suspend fun loadExternalSubtitleCues(
             BanglaSubtitleEngine.decodeSubtitleBytes(bytes, trimmed)
         }.getOrDefault("")
         if (rawText.isBlank()) return@withContext emptyList()
-        val parsedEngineCues = BanglaSubtitleEngine.parseSubtitleCues(rawText)
-        if (parsedEngineCues.isNotEmpty()) {
-            parsedEngineCues.mapNotNull { cue ->
-                val startMs = parseSubtitleTimestampMs(cue.startVtt) ?: return@mapNotNull null
-                val endMs = (parseSubtitleTimestampMs(cue.endVtt) ?: (startMs + 1_200L))
-                    .coerceAtLeast(startMs + 800L)
-                ParsedSubtitleCue(startMs, endMs, cue.text)
-            }.sortedBy { it.startMs }
-        } else {
-            parseSrtOrVttCues(rawText)
-        }
+        runCatching {
+            val parsedEngineCues = BanglaSubtitleEngine.parseSubtitleCues(rawText)
+            if (parsedEngineCues.isNotEmpty()) {
+                parsedEngineCues.mapNotNull { cue ->
+                    val startMs = parseSubtitleTimestampMs(cue.startVtt) ?: return@mapNotNull null
+                    val endMs = (parseSubtitleTimestampMs(cue.endVtt) ?: (startMs + 1_200L))
+                        .coerceAtLeast(startMs + 800L)
+                    ParsedSubtitleCue(startMs, endMs, cue.text)
+                }.sortedBy { it.startMs }
+            } else {
+                parseSrtOrVttCues(rawText)
+            }
+        }.getOrDefault(emptyList())
     }
 
 private fun findActiveCueText(cues: List<ParsedSubtitleCue>, positionMs: Long): String {
@@ -1427,7 +1429,7 @@ fun CinePulseVideoPlayer(
 
     LaunchedEffect(exoPlayer, streamDialogueTranslateEnabled, effectiveCaption?.id) {
         val player = exoPlayer ?: return@LaunchedEffect
-        applyCaptionTrackSelection(player, effectiveCaption, streamDialogueTranslateEnabled)
+        runCatching { applyCaptionTrackSelection(player, effectiveCaption, streamDialogueTranslateEnabled) }
         if (!liveCueOverlayActive) {
             liveStreamCueRaw = ""
             liveStreamCueBangla = ""
@@ -1695,7 +1697,9 @@ fun CinePulseVideoPlayer(
                 }
                 liveStreamCueRaw = joined
                 scope.launch {
-                    val translated = BanglaSubtitleEngine.translateTextToBengali(joined)
+                    val translated = runCatching {
+                        BanglaSubtitleEngine.translateTextToBengali(joined)
+                    }.getOrDefault("")
                     if (liveStreamCueRaw == joined && translated.isNotBlank()) {
                         liveStreamCueBangla = translated
                     }

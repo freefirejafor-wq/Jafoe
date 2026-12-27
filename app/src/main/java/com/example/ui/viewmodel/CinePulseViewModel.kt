@@ -2317,7 +2317,7 @@ class CinePulseViewModel(
                     val isAnimeTitle = detail.item.mediaType == MediaCategoryType.ANIME ||
                         detail.item.genres.any { it.equals("anime", ignoreCase = true) }
                     val initialAutoCap = if (!userDisabledCaptionForSession) {
-                        orderedEmbedded.firstOrNull { BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(it) }
+                        BanglaSubtitleEngine.pickPreferredBanglaTrack(orderedEmbedded)
                             ?: if (isAnimeTitle) orderedEmbedded.firstOrNull { BanglaSubtitleEngine.isEnglishTrack(it) } else null
                     } else {
                         null
@@ -2615,7 +2615,7 @@ class CinePulseViewModel(
                 val isAnimeTitle = item.mediaType == MediaCategoryType.ANIME ||
                     item.genres.any { it.equals("anime", ignoreCase = true) }
                 val initialAutoCap = if (!userDisabledCaptionForSession) {
-                    orderedCaptions.firstOrNull { BanglaSubtitleEngine.isVerifiedAutoBanglaTrack(it) }
+                    BanglaSubtitleEngine.pickPreferredBanglaTrack(orderedCaptions)
                         ?: if (isAnimeTitle) orderedCaptions.firstOrNull { BanglaSubtitleEngine.isEnglishTrack(it) } else null
                 } else {
                     null
@@ -2978,7 +2978,16 @@ class CinePulseViewModel(
 
     fun selectCaptionTrack(track: CaptionTrack?) {
         userDisabledCaptionForSession = (track == null)
-        _detailState.update { it.copy(selectedCaption = track) }
+        if (track == null) {
+            captionResolveJob?.cancel()
+        }
+        _detailState.update {
+            it.copy(
+                selectedCaption = track,
+                isTranslatingBangla = if (track == null) false else it.isTranslatingBangla,
+                subtitleStatusMessage = if (track == null) null else it.subtitleStatusMessage
+            )
+        }
     }
 
     fun translateCaptionToBangla(context: Context, track: CaptionTrack) {
@@ -2987,15 +2996,19 @@ class CinePulseViewModel(
         userDisabledCaptionForSession = false
         emitToast("বাংলায় অনুবাদ হচ্ছে…")
         viewModelScope.launch {
-            attachCustomTrackAndMaybeTranslate(
-                item = item,
-                season = current.selectedSeason,
-                episode = current.selectedEpisode,
-                rawTrack = track,
-                translateToBangla = true,
-                cacheDir = apiClient.subtitleCacheDir ?: context.cacheDir,
-                forceTranslate = true
-            )
+            runCatching {
+                attachCustomTrackAndMaybeTranslate(
+                    item = item,
+                    season = current.selectedSeason,
+                    episode = current.selectedEpisode,
+                    rawTrack = track,
+                    translateToBangla = true,
+                    cacheDir = apiClient.subtitleCacheDir ?: context.cacheDir,
+                    forceTranslate = true
+                )
+            }.onFailure {
+                _detailState.update { cur -> cur.copy(isTranslatingBangla = false, subtitleStatusMessage = null) }
+            }
         }
     }
 
