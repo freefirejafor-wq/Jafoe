@@ -306,11 +306,11 @@ async fn mb_get(client: &Client, path: &str, query: &[(&str, &str)], referer: &s
             .header("X-Client-Info", r#"{"timezone":"Asia/Dhaka"}"#)
             .header("X-Vip-Restrict", "0")
             .header("X-Request-Lang", "en")
-            .header("X-Client-Token", &tok)
-            let bd_ip = random_bd_ip();
-            req = req
-                .header("X-Forwarded-For", &bd_ip)
-                .header("X-Real-IP", &bd_ip);
+            .header("X-Client-Token", &tok);
+        let bd_ip = random_bd_ip();
+        req = req
+            .header("X-Forwarded-For", &bd_ip)
+            .header("X-Real-IP", &bd_ip);
         for (hk, hv_bytes) in &sec_headers {
             if let (Ok(name), Ok(val)) = (
                 HeaderName::from_bytes(hk.as_bytes()),
