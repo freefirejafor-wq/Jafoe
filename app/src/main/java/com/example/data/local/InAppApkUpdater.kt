@@ -220,9 +220,10 @@ object InAppApkUpdater {
                     if (deltaResult.isSuccess) {
                         val apkPackageName = readApkPackageName(context, finalFile)
                         val apkVersionCode = readApkVersionCode(context, finalFile)
-                        if ((apkPackageName.isNullOrBlank() || apkPackageName == context.packageName) &&
+                        if (apkPackageName == context.packageName &&
                             isApkAbiCompatible(finalFile) &&
-                            (apkVersionCode == null || apkVersionCode > BuildConfig.VERSION_CODE.toLong())
+                            isApkSignatureCompatible(context, finalFile) &&
+                            apkVersionCode != null && apkVersionCode > BuildConfig.VERSION_CODE.toLong()
                         ) {
                             return@runCatching finalFile
                         }
@@ -294,22 +295,28 @@ object InAppApkUpdater {
                 tempFile.delete()
             }
 
-            // Guard against corrupted/wrong package APKs
+            // Fail CLOSED on corrupted/non-APK files or wrong package name
             val apkPackageName = readApkPackageName(context, finalFile)
-            if (!apkPackageName.isNullOrBlank() && apkPackageName != context.packageName) {
+            if (apkPackageName.isNullOrBlank() || apkPackageName != context.packageName) {
                 finalFile.delete()
-                throw IllegalStateException("Incompatible update package ($apkPackageName).")
+                throw IllegalStateException("Corrupted or incompatible update package (${apkPackageName ?: "invalid APK"}). Please retry.")
             }
 
             // Guard against ABI mismatch (e.g. arm64-only Mobile APK on 32-bit armeabi-v7a Android TV)
             if (!isApkAbiCompatible(finalFile)) {
                 finalFile.delete()
-                throw IllegalStateException("This APK does not support your device CPU (${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}). Please install the TV/Universal build.")
+                throw IllegalStateException("This APK does not support your device CPU (${Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}).")
+            }
+
+            // Verify signing certificate matches installed package so incompatible/tampered APKs fail cleanly
+            if (!isApkSignatureCompatible(context, finalFile)) {
+                finalFile.delete()
+                throw IllegalStateException("Update signing certificate does not match the installed app.")
             }
 
             // Guard against server metadata mismatch: never reinstall the same or older APK in a loop
             val apkVersionCode = readApkVersionCode(context, finalFile)
-            if (apkVersionCode != null && apkVersionCode <= BuildConfig.VERSION_CODE.toLong()) {
+            if (apkVersionCode == null || apkVersionCode <= BuildConfig.VERSION_CODE.toLong()) {
                 finalFile.delete()
                 throw IllegalStateException("Already up to date (v${BuildConfig.VERSION_NAME}).")
             }
@@ -340,7 +347,33 @@ object InAppApkUpdater {
                 }
                 apkAbis.isEmpty() || apkAbis.any { it in supportedAbis }
             }
-        }.getOrDefault(true)
+        }.getOrDefault(false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isApkSignatureCompatible(context: Context, apkFile: File): Boolean {
+        return runCatching {
+            val pm = context.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                android.content.pm.PackageManager.GET_SIGNATURES
+            }
+            val installedInfo = pm.getPackageInfo(context.packageName, flags) ?: return@runCatching true
+            val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags) ?: return@runCatching false
+            fun certSet(info: android.content.pm.PackageInfo): Set<String> {
+                val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    info.signingInfo?.apkContentsSigners ?: info.signingInfo?.signingCertificateHistory
+                } else {
+                    info.signatures
+                }
+                return sigs?.map { it.toCharsString() }?.toSet().orEmpty()
+            }
+            val installedCerts = certSet(installedInfo)
+            val archiveCerts = certSet(archiveInfo)
+            if (installedCerts.isEmpty() || archiveCerts.isEmpty()) return@runCatching false
+            installedCerts.intersect(archiveCerts).isNotEmpty()
+        }.getOrDefault(false)
     }
 
     @Suppress("DEPRECATION")

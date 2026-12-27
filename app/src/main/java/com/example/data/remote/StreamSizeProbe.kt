@@ -27,7 +27,8 @@ data class HlsMediaPlan(
     val width: Int = 0,
     val height: Int = 0,
     val isFmp4: Boolean = false,
-    val isEncrypted: Boolean = false
+    val isEncrypted: Boolean = false,
+    val audioPlaylistUrl: String? = null
 ) {
     val estimatedBytes: Long
         get() = if (totalDurationSec > 0.0 && bandwidthBps > 0L) {
@@ -45,12 +46,15 @@ data class HlsMediaPlan(
 object StreamSizeProbe {
 
     private const val CACHE_TTL_MS = 10L * 60L * 1000L
+    private const val MAX_CACHE_ENTRIES = 250
     private val cache = ConcurrentHashMap<String, Pair<StreamSizeInfo, Long>>()
     private val contentRangeTotalRegex = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
     private val extInfRegex = Regex("""#EXTINF:\s*([0-9.]+)""")
     private val bandwidthRegex = Regex("""BANDWIDTH=(\d+)""", RegexOption.IGNORE_CASE)
     private val resolutionRegex = Regex("""RESOLUTION=(\d+)x(\d+)""", RegexOption.IGNORE_CASE)
     private val mapUriRegex = Regex("""URI="([^"]+)"""")
+    private val audioGroupRegex = Regex("""AUDIO="([^"]+)"""", RegexOption.IGNORE_CASE)
+    private val groupIdRegex = Regex("""GROUP-ID="([^"]+)"""", RegexOption.IGNORE_CASE)
 
     private val probeClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -172,9 +176,24 @@ object StreamSizeProbe {
         }
 
         if (!info.isUnavailable || stream.sizeText.isBlank()) {
-            cache[cacheKey] = info to (now + CACHE_TTL_MS)
+            putCache(cacheKey, info, now + CACHE_TTL_MS)
         }
         info
+    }
+
+    private fun putCache(key: String, info: StreamSizeInfo, expiresAtMs: Long) {
+        if (cache.size >= MAX_CACHE_ENTRIES) {
+            val now = System.currentTimeMillis()
+            cache.entries.removeIf { it.value.second <= now }
+            if (cache.size >= MAX_CACHE_ENTRIES) {
+                val dropKeys = cache.entries
+                    .sortedBy { it.value.second }
+                    .take((cache.size - MAX_CACHE_ENTRIES) + 32)
+                    .map { it.key }
+                dropKeys.forEach { cache.remove(it) }
+            }
+        }
+        cache[key] = info to expiresAtMs
     }
 
     private fun probeDirectFileSize(stream: StreamOption): StreamSizeInfo {
@@ -261,17 +280,36 @@ object StreamSizeProbe {
         if (!firstBody.contains("#EXTM3U")) return null
 
         if (firstBody.contains("#EXT-X-STREAM-INF")) {
-            data class Variant(val url: String, val bandwidth: Long, val width: Int, val height: Int)
+            data class Variant(val url: String, val bandwidth: Long, val width: Int, val height: Int, val audioGroup: String? = null)
+            data class AudioTrack(val groupId: String, val url: String, val isDefault: Boolean)
             val variants = mutableListOf<Variant>()
+            val audioTracks = mutableListOf<AudioTrack>()
             val lines = firstBody.lines()
             var i = 0
             while (i < lines.size) {
                 val line = lines[i].trim()
+                if (line.startsWith("#EXT-X-MEDIA", ignoreCase = true) &&
+                    line.contains("TYPE=AUDIO", ignoreCase = true)
+                ) {
+                    val uri = mapUriRegex.find(line)?.groupValues?.getOrNull(1)
+                    if (!uri.isNullOrBlank()) {
+                        val resolvedAudio = resolveUrl(masterOrMediaUrl, uri)
+                        if (resolvedAudio.startsWith("http", ignoreCase = true)) {
+                            val groupId = groupIdRegex.find(line)?.groupValues?.getOrNull(1).orEmpty()
+                            val isDef = line.contains("DEFAULT=YES", ignoreCase = true) ||
+                                line.contains("AUTOSELECT=YES", ignoreCase = true)
+                            audioTracks.add(AudioTrack(groupId, resolvedAudio, isDef))
+                        }
+                    }
+                    i++
+                    continue
+                }
                 if (line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) {
                     val bw = bandwidthRegex.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
                     val res = resolutionRegex.find(line)
                     val w = res?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
                     val h = res?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+                    val audioGroup = audioGroupRegex.find(line)?.groupValues?.getOrNull(1)
                     var j = i + 1
                     while (j < lines.size && (lines[j].isBlank() || lines[j].trim().startsWith("#"))) {
                         j++
@@ -279,7 +317,7 @@ object StreamSizeProbe {
                     if (j < lines.size) {
                         val resolved = resolveUrl(masterOrMediaUrl, lines[j].trim())
                         if (resolved.startsWith("http", ignoreCase = true)) {
-                            variants.add(Variant(resolved, bw, w, h))
+                            variants.add(Variant(resolved, bw, w, h, audioGroup))
                         }
                     }
                     i = j
@@ -294,13 +332,23 @@ object StreamSizeProbe {
                 ?: variants.maxWithOrNull(compareBy<Variant> { it.height }.thenBy { it.bandwidth })
                 ?: variants.first()
 
+            val chosenAudioUrl = audioTracks.firstOrNull {
+                !chosen.audioGroup.isNullOrBlank() && it.groupId == chosen.audioGroup && it.isDefault
+            }?.url
+                ?: audioTracks.firstOrNull {
+                    !chosen.audioGroup.isNullOrBlank() && it.groupId == chosen.audioGroup
+                }?.url
+                ?: audioTracks.firstOrNull { it.isDefault }?.url
+                ?: audioTracks.firstOrNull()?.url
+
             val mediaBody = fetchText(chosen.url, headers, client) ?: return null
             return parseMediaPlaylist(
                 mediaPlaylistUrl = chosen.url,
                 body = mediaBody,
                 bandwidthBps = chosen.bandwidth,
                 width = chosen.width,
-                height = chosen.height
+                height = chosen.height,
+                audioPlaylistUrl = chosenAudioUrl
             )
         }
 
@@ -309,7 +357,8 @@ object StreamSizeProbe {
             body = firstBody,
             bandwidthBps = 0L,
             width = 0,
-            height = preferredHeight
+            height = preferredHeight,
+            audioPlaylistUrl = null
         )
     }
 
@@ -318,7 +367,8 @@ object StreamSizeProbe {
         body: String,
         bandwidthBps: Long,
         width: Int,
-        height: Int
+        height: Int,
+        audioPlaylistUrl: String? = null
     ): HlsMediaPlan? {
         if (!body.contains("#EXTM3U")) return null
         val isEncrypted = body.lineSequence().any { line ->
@@ -362,7 +412,8 @@ object StreamSizeProbe {
             width = width,
             height = height,
             isFmp4 = initMapUrl != null,
-            isEncrypted = isEncrypted
+            isEncrypted = isEncrypted,
+            audioPlaylistUrl = audioPlaylistUrl
         )
     }
 

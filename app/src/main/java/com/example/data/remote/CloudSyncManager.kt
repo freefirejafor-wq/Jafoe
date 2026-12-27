@@ -142,18 +142,20 @@ object CloudSyncManager {
                     )
                 }
 
+            val nowMs = System.currentTimeMillis()
             val body = JSONObject().apply {
                 put("code", cleanCode)
                 put("history", historyArr)
                 put("watchlist", watchlistArr)
                 put("episodes", epObj)
-                put("updatedAt", System.currentTimeMillis())
+                put("updatedAt", nowMs)
             }.toString()
 
             val req = Request.Builder()
                 .url("$SYNC_API_BASE/push")
                 .post(body.toRequestBody(JSON_MEDIA))
                 .header("Accept", "application/json")
+                .header("X-Sync-Code", cleanCode)
                 .build()
             client.newCall(req).execute().use { res ->
                 val raw = res.body?.string().orEmpty()
@@ -161,7 +163,7 @@ object CloudSyncManager {
                     throw IllegalStateException("Push failed (HTTP ${res.code})")
                 }
                 val obj = runCatching { JSONObject(raw) }.getOrNull()
-                obj?.optLong("updatedAt", System.currentTimeMillis()) ?: System.currentTimeMillis()
+                sanitizeTimestamp(obj?.optLong("updatedAt", nowMs) ?: nowMs, fallback = nowMs)
             }
         }.onFailure { Log.w(TAG, "pushSync failed: ${it.message}") }
     }
@@ -176,6 +178,7 @@ object CloudSyncManager {
                 .url("$SYNC_API_BASE/pull?code=$cleanCode")
                 .get()
                 .header("Accept", "application/json")
+                .header("X-Sync-Code", cleanCode)
                 .header("Cache-Control", "no-cache")
                 .build()
             client.newCall(req).execute().use { res ->
@@ -186,8 +189,12 @@ object CloudSyncManager {
                 if (!res.isSuccessful) {
                     throw IllegalStateException("Pull failed (HTTP ${res.code})")
                 }
+                if (raw.isBlank()) {
+                    throw IllegalStateException("Sync server returned an empty payload")
+                }
+                val nowMs = System.currentTimeMillis()
                 val obj = JSONObject(raw)
-                val updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
+                val updatedAt = sanitizeTimestamp(obj.optLong("updatedAt", nowMs), fallback = nowMs)
 
                 val historyList = mutableListOf<WatchHistoryItem>()
                 val hArr = obj.optJSONArray("history")
@@ -201,7 +208,7 @@ object CloudSyncManager {
                             .ifBlank { sanitizeLocalDocId(cid, title) }
                         val posMs = o.optLong("posMs", o.optLong("positionMs", 0L)).coerceAtLeast(0L)
                         val durMs = o.optLong("durMs", o.optLong("durationMs", 0L)).coerceAtLeast(0L)
-                        val ts = o.optLong("updatedAt", updatedAt)
+                        val ts = sanitizeTimestamp(o.optLong("updatedAt", updatedAt), fallback = updatedAt)
                         historyList.add(
                             WatchHistoryItem(
                                 id = docId,
@@ -241,7 +248,7 @@ object CloudSyncManager {
                                 year = o.optString("year", "").take(16),
                                 rating = o.optString("rating", "").take(16),
                                 languageBadge = o.optString("lang", o.optString("languageBadge", "")).take(48),
-                                updatedAtMillis = o.optLong("updatedAt", updatedAt)
+                                updatedAtMillis = sanitizeTimestamp(o.optLong("updatedAt", updatedAt), fallback = updatedAt)
                             )
                         )
                     }
@@ -256,7 +263,7 @@ object CloudSyncManager {
                         val v = epObj.optJSONObject(k) ?: continue
                         val posMs = v.optLong("posMs", 0L).coerceAtLeast(0L)
                         val durMs = v.optLong("durMs", 0L).coerceAtLeast(0L)
-                        val ts = v.optLong("updatedAt", updatedAt)
+                        val ts = sanitizeTimestamp(v.optLong("updatedAt", updatedAt), fallback = updatedAt)
                         if (durMs > 0L) {
                             epMap[k] = EpisodeWatchProgress(posMs, durMs, ts)
                         }
@@ -272,5 +279,10 @@ object CloudSyncManager {
                 )
             }
         }.onFailure { Log.w(TAG, "pullSync failed: ${it.message}") }
+    }
+
+    private fun sanitizeTimestamp(ts: Long, fallback: Long): Long {
+        val maxReasonable = System.currentTimeMillis() + 86_400_000L
+        return if (ts in 1_000_000_000_000L..maxReasonable) ts else fallback
     }
 }

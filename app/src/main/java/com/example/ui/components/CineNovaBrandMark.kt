@@ -18,14 +18,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.CinemaRed
-import com.example.ui.theme.CinemaRedDark
-import com.example.ui.theme.GlassHairline
-import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.PureWhite
 
 /**
- * Crisp vector Cinema 'N' brand emblem matching the adaptive launcher icon.
- * Renders sharp at any DPI across Top Bar, Launch Splash, Profile, and Maintenance screens.
+ * Crisp vector Cinema 'N' brand emblem matching the adaptive launcher icon,
+ * featuring CineNova's signature Sapphire-Blue + Cinema-Scarlet dual-tone ribbon on Obsidian.
  */
 @Composable
 fun CineNovaBrandMark(
@@ -43,11 +40,11 @@ fun CineNovaBrandMark(
                     Modifier
                         .clip(shape)
                         .background(
-                            Brush.verticalGradient(
-                                listOf(Color(0xFF1F2D4F), Color(0xFF0E1528))
+                            Brush.linearGradient(
+                                listOf(Color(0xFF161F38), Color(0xFF0D0E14), Color(0xFF221318))
                             )
                         )
-                        .border(0.8.dp, Color.White.copy(alpha = 0.28f), shape)
+                        .border(0.8.dp, Color.White.copy(alpha = 0.24f), shape)
                 } else {
                     Modifier
                 }
@@ -63,18 +60,28 @@ fun CineNovaBrandMark(
             val innerH = h - padY * 2f
             val pillarW = innerW * 0.28f
 
-            val backBrush = Brush.verticalGradient(
-                colors = listOf(CinemaRedDark, Color(0xFF153278)),
+            val leftBlueBrush = Brush.verticalGradient(
+                colors = listOf(Color(0xFF2F6BFF), Color(0xFF163582)),
                 startY = padY,
                 endY = padY + innerH
             )
-            val frontBrush = Brush.linearGradient(
-                colors = listOf(Color(0xFF82B6FF), CinemaRed, CinemaRedDark),
+            val rightRedBrush = Brush.verticalGradient(
+                colors = listOf(Color(0xFFD62834), Color(0xFF780E16)),
+                startY = padY,
+                endY = padY + innerH
+            )
+            val frontBlendBrush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF54A8FF),
+                    Color(0xFF4C6FFF),
+                    Color(0xFFB6336F),
+                    CinemaRed
+                ),
                 start = Offset(padX, padY),
                 end = Offset(padX + innerW, padY + innerH)
             )
 
-            // Left vertical pillar
+            // Left vertical pillar (Electric Sapphire Blue)
             val leftPillar = Path().apply {
                 moveTo(padX, padY)
                 lineTo(padX + pillarW, padY + innerH * 0.34f)
@@ -82,9 +89,9 @@ fun CineNovaBrandMark(
                 lineTo(padX, padY + innerH)
                 close()
             }
-            drawPath(leftPillar, brush = backBrush)
+            drawPath(leftPillar, brush = leftBlueBrush)
 
-            // Right vertical pillar
+            // Right vertical pillar (Cinema Crimson Red)
             val rightX = padX + innerW - pillarW
             val rightPillar = Path().apply {
                 moveTo(rightX, padY)
@@ -93,9 +100,9 @@ fun CineNovaBrandMark(
                 lineTo(rightX, padY + innerH * 0.66f)
                 close()
             }
-            drawPath(rightPillar, brush = backBrush)
+            drawPath(rightPillar, brush = rightRedBrush)
 
-            // Elevated diagonal ribbon
+            // Elevated diagonal ribbon (Sapphire-Blue -> Scarlet Red signature blend)
             val ribbon = Path().apply {
                 moveTo(padX, padY)
                 lineTo(padX + pillarW * 1.05f, padY)
@@ -103,7 +110,7 @@ fun CineNovaBrandMark(
                 lineTo(padX + innerW - pillarW * 1.05f, padY + innerH)
                 close()
             }
-            drawPath(ribbon, brush = frontBrush)
+            drawPath(ribbon, brush = frontBlendBrush)
 
             // Subtle crisp white center play spark
             val cx = w * 0.50f

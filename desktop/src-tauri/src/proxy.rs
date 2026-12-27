@@ -81,25 +81,49 @@ async fn handle_proxy(
     headers: HeaderMap,
 ) -> Response {
     let target = q.url.trim();
-    if !target.starts_with("http://") && !target.starts_with("https://") {
+    let parsed = match Url::parse(target) {
+        Ok(u) if u.scheme() == "http" || u.scheme() == "https" => u,
+        _ => {
+            return Response::builder()
+                .status(StatusCode::BAD_REQUEST)
+                .body(Body::from("Invalid URL"))
+                .unwrap();
+        }
+    };
+    let host_lower = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    if host_lower == "localhost"
+        || host_lower.starts_with("127.")
+        || host_lower.starts_with("10.")
+        || host_lower.starts_with("192.168.")
+        || host_lower.starts_with("169.254.")
+        || host_lower == "::1"
+        || host_lower == "0.0.0.0"
+    {
         return Response::builder()
-            .status(StatusCode::BAD_REQUEST)
-            .body(Body::from("Invalid URL"))
+            .status(StatusCode::FORBIDDEN)
+            .body(Body::from("Private host blocked"))
             .unwrap();
     }
     let ua = q.ua.as_deref().filter(|s| !s.is_empty()).unwrap_or(DEFAULT_UA);
     let referer = q.referer.as_deref().unwrap_or("");
+    let is_hakuna = host_lower.contains("hakunaymatata.com") || host_lower.contains("aoneroom.com");
 
     let mut req = state
         .client
         .get(target)
         .header("User-Agent", ua)
-        .header("Accept", "*/*");
+        .header("Accept", "*/*")
+        .header("Sec-Fetch-Dest", "video")
+        .header("Sec-Fetch-Mode", "no-cors")
+        .header("Sec-Fetch-Site", "cross-site");
     if !referer.is_empty() {
         req = req.header("Referer", referer);
-        if let Ok(u) = Url::parse(referer) {
-            if let Some(host) = u.host_str() {
-                req = req.header("Origin", format!("{}://{}", u.scheme(), host));
+        // Never send unsolicited Origin on MovieBox/Hakuna video GETs (triggers CDN 429/403)
+        if !is_hakuna {
+            if let Ok(u) = Url::parse(referer) {
+                if let Some(host) = u.host_str() {
+                    req = req.header("Origin", format!("{}://{}", u.scheme(), host));
+                }
             }
         }
     }
@@ -130,6 +154,13 @@ async fn handle_proxy(
         || content_type.to_lowercase().contains("mpegurl");
 
     if is_m3u8 {
+        if !status.is_success() {
+            return Response::builder()
+                .status(status)
+                .header("Access-Control-Allow-Origin", "*")
+                .body(Body::from("Upstream playlist error"))
+                .unwrap();
+        }
         let text = resp.text().await.unwrap_or_default();
         let rewritten = rewrite_m3u8(&text, &final_url, referer, ua, state.port);
         return Response::builder()
@@ -145,6 +176,7 @@ async fn handle_proxy(
         .status(status)
         .header("Content-Type", content_type)
         .header("Access-Control-Allow-Origin", "*")
+        .header("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
         .header("Accept-Ranges", "bytes");
 
     if let Some(cr) = resp.headers().get("content-range").and_then(|v| v.to_str().ok()) {
@@ -187,11 +219,13 @@ async fn handle_subtitle(
         Ok(r) => r.text().await.unwrap_or_default(),
         Err(_) => String::new(),
     };
-    let vtt = if text.trim_start().starts_with("WEBVTT") {
-        text
+    let trimmed = text.trim_start_matches('\u{FEFF}').trim_start();
+    let vtt = if trimmed.starts_with("WEBVTT") {
+        trimmed.to_string()
     } else {
-        let normalized = text.replace("\r\n", "\n");
-        let ts_re = Regex::new(r"(\d{2}:\d{2}:\d{2}),(\d{3})").unwrap();
+        let normalized = trimmed.replace("\r\n", "\n");
+        static TS_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+        let ts_re = TS_RE.get_or_init(|| Regex::new(r"(\d{1,2}:\d{2}:\d{2}),(\d{3})").unwrap());
         let converted = ts_re.replace_all(&normalized, "$1.$2");
         format!("WEBVTT\n\n{converted}")
     };

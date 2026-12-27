@@ -4,7 +4,6 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,13 +12,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -30,9 +27,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
@@ -46,25 +43,25 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ui.theme.CinemaRed
+import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SoraFontFamily
+import com.example.ui.theme.TextMuted
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-private val MinimalBg = Color(0xFF070A12)
-private val NovaAccent = Color(0xFF8AB4FF)
-private val RailTrack = Color(0xFF1A2236)
-private val HairlineTint = Color(0x33FFFFFF)
-
-private val CrispEase = CubicBezierEasing(0.20f, 0.90f, 0.25f, 1.0f)
+private val StudioEaseOut = CubicBezierEasing(0.16f, 1.0f, 0.30f, 1.0f)
+private val StudioEaseIn = CubicBezierEasing(0.40f, 0.0f, 0.20f, 1.0f)
 
 /**
- * Minimal horizontal studio lockup launch screen for CineNova.
- * Clean, compact, calm breathing room — no full-screen rings, laser slits, or corner brackets.
- * Skippable immediately on tap or TV remote key press; hard failsafe exit timer guarantees zero hang.
+ * Cinema-studio emblem intro for CineNova:
+ * - Pure GPU graphicsLayer transforms (zero per-frame Compose relayout)
+ * - Fast, confident studio reveal (~1.05s mobile, ~0.55s TV / 1-4GB RAM) with subtle scarlet spotlight halo
+ * - Instant tap/remote skip + guaranteed failsafe timer
  */
 @Composable
 fun CineNovaLaunchSplash(
@@ -73,10 +70,11 @@ fun CineNovaLaunchSplash(
 ) {
     val context = LocalContext.current
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
-    val isLowRam = remember(context) { context.isLowRamHardware() }
+    val isBudgetRam = remember(context) { context.isBudgetRamHardware() }
+    val fastIntro = isTvDevice || isBudgetRam
 
-    val progress = remember { Animatable(0f) }
-    val exitFade = remember { Animatable(0f) }
+    val reveal = remember { Animatable(0f) }
+    val exit = remember { Animatable(0f) }
     var isExiting by remember { mutableStateOf(false) }
     val splashFocusRequester = remember { FocusRequester() }
     val finishedOnce = remember { AtomicBoolean(false) }
@@ -88,51 +86,58 @@ fun CineNovaLaunchSplash(
         }
     }
 
-    // Off-main-thread non-blocking startup chime (skipped on low-RAM devices)
+    // Off-main-thread startup chime (skipped on TV & 1-4GB RAM for zero cold-start contention)
     val audioDisposed = remember { AtomicBoolean(false) }
     val audioPlayerRef = remember { AtomicReference<MediaPlayer?>(null) }
 
-    LaunchedEffect(context, isLowRam, isTvDevice) {
-        if (isLowRam || isTvDevice) return@LaunchedEffect
+    LaunchedEffect(context, fastIntro) {
+        if (fastIntro) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             if (audioDisposed.get()) return@withContext
             runCatching {
                 val afd = context.resources.openRawResourceFd(R.raw.cinenova_startup) ?: return@runCatching
                 val mp = MediaPlayer()
+                var handedOff = false
                 try {
-                    mp.setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
-                    mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-                } finally {
-                    runCatching { afd.close() }
-                }
-                if (audioDisposed.get()) {
-                    runCatching { mp.release() }
-                    return@runCatching
-                }
-                audioPlayerRef.set(mp)
-                mp.setVolume(0.75f, 0.75f)
-                mp.setOnPreparedListener { ready ->
-                    if (audioDisposed.get()) {
-                        runCatching { ready.release() }
-                    } else {
-                        runCatching { ready.start() }
+                    try {
+                        mp.setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                        mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                    } finally {
+                        runCatching { afd.close() }
                     }
+                    if (audioDisposed.get()) return@runCatching
+                    audioPlayerRef.set(mp)
+                    handedOff = true
+                    mp.setVolume(0.65f, 0.65f)
+                    mp.setOnPreparedListener { ready ->
+                        if (audioDisposed.get()) {
+                            audioPlayerRef.compareAndSet(ready, null)
+                            runCatching { ready.release() }
+                        } else {
+                            runCatching { ready.start() }
+                        }
+                    }
+                    mp.setOnCompletionListener { done ->
+                        audioPlayerRef.compareAndSet(done, null)
+                        runCatching { done.release() }
+                    }
+                    mp.setOnErrorListener { failed, _, _ ->
+                        audioPlayerRef.compareAndSet(failed, null)
+                        runCatching { failed.release() }
+                        true
+                    }
+                    mp.prepareAsync()
+                } catch (_: Throwable) {
+                    if (handedOff) audioPlayerRef.compareAndSet(mp, null)
+                    runCatching { mp.release() }
+                } finally {
+                    if (!handedOff) runCatching { mp.release() }
                 }
-                mp.setOnCompletionListener { done ->
-                    audioPlayerRef.compareAndSet(done, null)
-                    runCatching { done.release() }
-                }
-                mp.setOnErrorListener { failed, _, _ ->
-                    audioPlayerRef.compareAndSet(failed, null)
-                    runCatching { failed.release() }
-                    true
-                }
-                mp.prepareAsync()
             }
         }
     }
@@ -147,61 +152,55 @@ fun CineNovaLaunchSplash(
         }
     }
 
-    // Hard failsafe timer: guarantees splash always exits cleanly without blocking startup
-    LaunchedEffect(isTvDevice) {
+    LaunchedEffect(fastIntro) {
         runCatching { splashFocusRequester.requestFocus() }
-        delay(if (isTvDevice) 1_100L else 3_800L)
+        delay(if (fastIntro) 950L else 1_750L)
         triggerFinished()
     }
 
-    LaunchedEffect(isExiting, isTvDevice) {
+    LaunchedEffect(isExiting, fastIntro) {
         if (!isExiting) {
-            progress.animateTo(
+            reveal.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
-                    durationMillis = if (isTvDevice) 580 else 2200,
-                    easing = FastOutSlowInEasing
+                    durationMillis = if (fastIntro) 420 else 860,
+                    easing = StudioEaseOut
                 )
             )
-            delay(if (isTvDevice) 100L else 450L)
+            delay(if (fastIntro) 100L else 220L)
             isExiting = true
         } else {
-            exitFade.animateTo(
+            exit.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
-                    durationMillis = if (isTvDevice) 160 else 350,
-                    easing = CrispEase
+                    durationMillis = if (fastIntro) 150 else 260,
+                    easing = StudioEaseIn
                 )
             )
             triggerFinished()
         }
     }
 
-    val p = progress.value
-    // On Android TV, render the complete N | CineNova lockup crisp and visible from frame 1 so cold-start
-    // frame drops never hide the "CineNova" wordmark before entering Home.
-    val iconIn = if (isTvDevice) 1f else CrispEase.transform((p / 0.42f).coerceIn(0f, 1f))
-    val barIn = if (isTvDevice) 1f else CrispEase.transform(((p - 0.16f) / 0.34f).coerceIn(0f, 1f))
-    val textIn = if (isTvDevice) 1f else CrispEase.transform(((p - 0.24f) / 0.44f).coerceIn(0f, 1f))
-    val railProgress = if (isTvDevice) p.coerceIn(0.18f, 1f) else CrispEase.transform(((p - 0.10f) / 0.90f).coerceIn(0f, 1f))
-    val rootAlpha = 1f - exitFade.value
-
     val wordmark = remember {
         buildAnnotatedString {
-            withStyle(SpanStyle(color = PureWhite, fontWeight = FontWeight.Bold)) {
-                append("Cine")
+            withStyle(SpanStyle(color = PureWhite, fontWeight = FontWeight.ExtraBold)) {
+                append("CINE")
             }
-            withStyle(SpanStyle(color = NovaAccent, fontWeight = FontWeight.Medium)) {
-                append("Nova")
+            withStyle(SpanStyle(color = CinemaRed, fontWeight = FontWeight.Bold)) {
+                append("NOVA")
             }
         }
     }
 
-    val markSize = if (isTvDevice) 44.dp else 36.dp
-    val markRadius = if (isTvDevice) 12.dp else 10.dp
-    val dividerHeight = if (isTvDevice) 26.dp else 22.dp
-    val titleSize = if (isTvDevice) 31.sp else 26.sp
-    val railWidth = if (isTvDevice) 132.dp else 108.dp
+    val spotlightBrush = remember {
+        Brush.radialGradient(
+            colors = listOf(
+                CinemaRed.copy(alpha = 0.24f),
+                CinemaRed.copy(alpha = 0.06f),
+                Color.Transparent
+            )
+        )
+    }
 
     Box(
         modifier = modifier
@@ -216,8 +215,14 @@ fun CineNovaLaunchSplash(
                     false
                 }
             }
-            .graphicsLayer { alpha = rootAlpha }
-            .background(MinimalBg)
+            .graphicsLayer {
+                val e = exit.value
+                alpha = 1f - e
+                val zoomOut = 1f + e * 0.06f
+                scaleX = zoomOut
+                scaleY = zoomOut
+            }
+            .background(ObsidianBackground)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -226,71 +231,75 @@ fun CineNovaLaunchSplash(
             },
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            // Compact horizontal brand lockup — clean, centered, ample negative space
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (isTvDevice) 14.dp else 12.dp)
-            ) {
-                Box(
-                    modifier = Modifier.graphicsLayer {
-                        alpha = iconIn
-                        translationX = (1f - iconIn) * -10.dp.toPx()
-                        val s = 0.90f + 0.10f * iconIn
+        // Subtle Crimson Cinema Projector Glow behind emblem (skip on 1-4GB RAM for zero overdraw)
+        if (!isBudgetRam) {
+            Box(
+                modifier = Modifier
+                    .size(if (isTvDevice) 260.dp else 210.dp)
+                    .graphicsLayer {
+                        val p = reveal.value
+                        alpha = (p * 1.15f).coerceIn(0f, 1f)
+                        val s = 0.65f + 0.35f * p
                         scaleX = s
                         scaleY = s
                     }
-                ) {
-                    CineNovaBrandMark(
-                        size = markSize,
-                        cornerRadius = markRadius,
-                        showContainer = true
-                    )
-                }
+                    .background(spotlightBrush, CircleShape)
+            )
+        }
 
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(dividerHeight)
-                        .graphicsLayer {
-                            alpha = barIn
-                            scaleY = barIn
-                        }
-                        .background(HairlineTint)
-                )
-
-                Text(
-                    text = wordmark,
-                    fontFamily = SoraFontFamily,
-                    fontSize = titleSize,
-                    letterSpacing = (-0.5).sp,
-                    maxLines = 1,
-                    modifier = Modifier.graphicsLayer {
-                        alpha = textIn
-                        translationX = (1f - textIn) * 12.dp.toPx()
-                    }
-                )
-            }
-
-            Spacer(modifier = Modifier.height(if (isTvDevice) 22.dp else 18.dp))
-
-            // Minimal hairline progress glide
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
             Box(
-                modifier = Modifier
-                    .width(railWidth)
-                    .height(2.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(RailTrack)
-                    .graphicsLayer { alpha = barIn }
+                modifier = Modifier.graphicsLayer {
+                    val p = reveal.value
+                    val emblemT = (p / 0.62f).coerceIn(0f, 1f)
+                    alpha = emblemT
+                    val s = 0.72f + 0.28f * emblemT
+                    scaleX = s
+                    scaleY = s
+                }
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .width(railWidth * railProgress)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(NovaAccent)
+                CineNovaBrandMark(
+                    size = if (isTvDevice) 72.dp else 62.dp,
+                    cornerRadius = if (isTvDevice) 20.dp else 17.dp,
+                    showContainer = true
                 )
             }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Text(
+                text = wordmark,
+                fontFamily = SoraFontFamily,
+                fontSize = if (isTvDevice) 26.sp else 22.sp,
+                letterSpacing = 3.2.sp,
+                maxLines = 1,
+                modifier = Modifier.graphicsLayer {
+                    val p = reveal.value
+                    val wordT = ((p - 0.25f) / 0.65f).coerceIn(0f, 1f)
+                    alpha = wordT
+                    translationY = (1f - wordT) * 10.dp.toPx()
+                }
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
+                text = "CINEMA STREAMING",
+                fontFamily = SoraFontFamily,
+                fontSize = if (isTvDevice) 10.5.sp else 9.5.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 3.8.sp,
+                color = TextMuted,
+                maxLines = 1,
+                modifier = Modifier.graphicsLayer {
+                    val p = reveal.value
+                    val subT = ((p - 0.48f) / 0.52f).coerceIn(0f, 1f)
+                    alpha = subT * 0.85f
+                }
+            )
         }
     }
 }

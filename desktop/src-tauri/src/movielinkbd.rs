@@ -369,7 +369,7 @@ fn push_stream(
         label: label.to_string(),
         quality: q.to_string(),
         url: u.to_string(),
-        format: if u.contains(".m3u8") { "HLS" } else { "MP4" }.to_string(),
+        format: if u.contains(".m3u8") || u.contains("/m/") || label.contains("HLS") { "HLS" } else { "MP4" }.to_string(),
         headers,
     });
 }
@@ -401,7 +401,13 @@ pub async fn get_streams(client: &Client, item: &MediaItem, se: i32, ep: i32) ->
             if let Some(subs) = ep_obj.get("subs").or_else(|| ep_obj.get("subtitles")).and_then(|x| x.as_array()) {
                 for (idx, sub) in subs.iter().enumerate() {
                     if let Some(su) = sub.get("url").or_else(|| sub.get("src")).and_then(|x| x.as_str()) {
-                        let full = if su.starts_with("http") { su.to_string() } else { format!("{player_base}{su}") };
+                        let full = if su.starts_with("http") {
+                            su.to_string()
+                        } else if su.starts_with("//") {
+                            format!("https:{su}")
+                        } else {
+                            format!("{player_base}{su}")
+                        };
                         let label = sub.get("label").and_then(|x| x.as_str()).unwrap_or("Subtitle").to_string();
                         let lang = sub.get("srclang").or_else(|| sub.get("lang")).and_then(|x| x.as_str()).unwrap_or("en").to_string();
                         captions.push(CaptionTrack { id: format!("mlbd_sub_{idx}"), language: lang, label, url: full });
@@ -417,6 +423,24 @@ pub async fn get_streams(client: &Client, item: &MediaItem, se: i32, ep: i32) ->
         }
         if let Some(mp4) = pd2.get("mp4").and_then(|x| x.as_str()) {
             push_stream(&mut streams, &ref_header, mp4, "Server 2 • MP4 Direct", "HD");
+        }
+    }
+    if captions.is_empty() {
+        if let Some(subs) = pd2.get("subs").or_else(|| pd2.get("subtitles")).and_then(|x| x.as_array()) {
+            for (idx, sub) in subs.iter().enumerate() {
+                if let Some(su) = sub.get("url").or_else(|| sub.get("src")).and_then(|x| x.as_str()) {
+                    let full = if su.starts_with("http") {
+                        su.to_string()
+                    } else if su.starts_with("//") {
+                        format!("https:{su}")
+                    } else {
+                        format!("{player_base}{su}")
+                    };
+                    let label = sub.get("label").and_then(|x| x.as_str()).unwrap_or("Subtitle").to_string();
+                    let lang = sub.get("srclang").or_else(|| sub.get("lang")).and_then(|x| x.as_str()).unwrap_or("en").to_string();
+                    captions.push(CaptionTrack { id: format!("mlbd_msub_{idx}"), language: lang, label, url: full });
+                }
+            }
         }
     }
 

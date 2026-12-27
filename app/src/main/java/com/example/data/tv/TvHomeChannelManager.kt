@@ -536,6 +536,7 @@ object TvHomeChannelManager {
                 item.id.isNotBlank() &&
                     item.title.isNotBlank() &&
                     CinePulseJsonParser.isSafeText(item.title) &&
+                    !com.example.data.model.CategoryPurityFilter.isAdultLeak(item) &&
                     item.posterUrl.trim().startsWith("http", ignoreCase = true) &&
                     !item.source.equals("youtube", ignoreCase = true)
             }

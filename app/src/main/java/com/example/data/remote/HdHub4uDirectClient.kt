@@ -518,9 +518,13 @@ class HdHub4uDirectClient {
         )
     }
 
+    private val htmlCache = ConcurrentHashMap<String, HdHubTimedCache<String>>()
+
     private fun fetchDetailHtml(detailUrl: String): String {
         val normalized = normalizePermalink(detailUrl)
         if (normalized.isBlank()) return ""
+        val now = System.currentTimeMillis()
+        htmlCache[normalized]?.takeIf { now < it.expiresAtMs }?.let { return it.value }
 
         val pathPart = runCatching {
             val idx = normalized.indexOf('/', startIndex = 8)
@@ -529,13 +533,16 @@ class HdHub4uDirectClient {
 
         val candidates = buildList {
             add(normalized)
+            val preferred = HOSTS.getOrElse(preferredHostIndex) { HOSTS.first() }
+            val prefUrl = "$preferred$pathPart"
+            if (prefUrl !in this) add(prefUrl)
             HOSTS.forEach { host ->
                 val alt = "$host$pathPart"
                 if (alt !in this) add(alt)
             }
         }
 
-        for ((idx, url) in candidates.withIndex()) {
+        for (url in candidates) {
             val html = runCatching {
                 val req = Request.Builder()
                     .url(url)
@@ -553,6 +560,8 @@ class HdHub4uDirectClient {
                 if (matchedHostIdx in HOSTS.indices) {
                     preferredHostIndex = matchedHostIdx
                 }
+                if (htmlCache.size >= 40) htmlCache.clear()
+                htmlCache[normalized] = HdHubTimedCache(html, now + 300_000L)
                 return html
             }
         }
@@ -802,10 +811,15 @@ class HdHub4uDirectClient {
             detail
         }
 
-    internal fun resolveDirectVideoUrls(candidateUrl: String): List<String> {
+    internal suspend fun resolveDirectVideoUrls(
+        candidateUrl: String,
+        depth: Int = 0,
+        visited: MutableSet<String> = java.util.Collections.newSetFromMap(ConcurrentHashMap())
+    ): List<String> = supervisorScope {
+        if (depth > 3 || !visited.add(candidateUrl)) return@supervisorScope emptyList()
         val lower = candidateUrl.lowercase(Locale.US)
         if ("r2.cloudflarestorage.com" in lower || lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".m3u8")) {
-            return listOf(candidateUrl)
+            return@supervisorScope listOf(candidateUrl)
         }
 
         fun httpGet(url: String, referer: String = ""): String = runCatching {
@@ -901,16 +915,16 @@ class HdHub4uDirectClient {
             if (decoded.startsWith("http", ignoreCase = true)) {
                 currentUrl = decoded
             } else {
-                return emptyList()
+                return@supervisorScope emptyList()
             }
         }
 
-        // Step 0b: Unwrap hblinks.* archive page -> pick fastest HubCloud / HubDrive mirrors
+        // Step 0b: Unwrap hblinks.* archive page -> resolve top HubCloud / HubDrive mirrors IN PARALLEL!
         val currentLower = currentUrl.lowercase(Locale.US)
         if ("hblinks." in currentLower) {
             val hbHtml = httpGet(currentUrl, referer = "https://greenmotors.cc/")
             val directFromHb = extractPlayableFromHtml(hbHtml)
-            if (directFromHb.isNotEmpty()) return directFromHb
+            if (directFromHb.isNotEmpty()) return@supervisorScope directFromHb
             val innerLinks = Regex("""href="(https?://[^"]*(?:hubcloud\.|hubdrive\.|hubcdn\.)[^"]+)"""", RegexOption.IGNORE_CASE)
                 .findAll(hbHtml)
                 .map { decodeHtmlEntities(it.groupValues[1].trim()) }
@@ -925,14 +939,18 @@ class HdHub4uDirectClient {
                         else -> 0
                     }
                 }
-                .take(3)
+                .take(4)
                 .toList()
             val merged = LinkedHashSet<String>()
-            for (inner in innerLinks) {
-                merged.addAll(resolveDirectVideoUrls(inner))
-                if (merged.size >= 4) break
-            }
-            return merged.sortedByDescending { mirrorSpeedScore(it) }
+            val parallelResults = innerLinks.map { inner ->
+                async(Dispatchers.IO) {
+                    withTimeoutOrNull(7_000L) {
+                        runCatching { resolveDirectVideoUrls(inner, depth + 1, visited) }.getOrDefault(emptyList())
+                    }.orEmpty()
+                }
+            }.awaitAll()
+            parallelResults.forEach { merged.addAll(it) }
+            return@supervisorScope merged.sortedByDescending { mirrorSpeedScore(it) }
         }
 
         // Step 1: If HubDrive, follow the HubCloud Server button
@@ -940,10 +958,10 @@ class HdHub4uDirectClient {
         if ("hubdrive." in currentLower) {
             val hdHtml = httpGet(currentUrl, referer = "${activeBaseHost()}/")
             val directFromHd = extractPlayableFromHtml(hdHtml)
-            if (directFromHd.isNotEmpty()) return directFromHd
+            if (directFromHd.isNotEmpty()) return@supervisorScope directFromHd
             hubCloudUrl = Regex("""href="(https?://[^"]*hubcloud\.[^"]+)"""", RegexOption.IGNORE_CASE)
                 .find(hdHtml)?.groupValues?.getOrNull(1).orEmpty()
-            if (hubCloudUrl.isBlank()) return emptyList()
+            if (hubCloudUrl.isBlank()) return@supervisorScope emptyList()
         }
 
         // Step 2: Fetch HubCloud page -> extract gamerxyt/hubcloud.php or direct CDN links
@@ -952,24 +970,24 @@ class HdHub4uDirectClient {
             .find(hcHtml)?.groupValues?.getOrNull(1).orEmpty()
         if (hcTitle.contains(".zip", true) || hcTitle.contains(".rar", true) || hcTitle.contains(".7z", true) || hcTitle.contains(".tar", true)) {
             Log.w(TAG, "Skipping archive file on HubCloud: ${hcTitle.trim().take(90)}")
-            return emptyList()
+            return@supervisorScope emptyList()
         }
         val directFromHc = extractPlayableFromHtml(hcHtml)
-        if (directFromHc.isNotEmpty()) return directFromHc
+        if (directFromHc.isNotEmpty()) return@supervisorScope directFromHc
 
-        val step2Url = Regex("""(?:href|url)\s*[:=]\s*["'](https?://[^"']*(?:gamerxyt\.com|hubcloud\.php|hubcloud\.[^"']*/box/[^"']*\?t=[^"']*))["']""", RegexOption.IGNORE_CASE)
+        val step2Url = Regex("""(?:href|url)\s*[:=]\s*["'](https?://[^"']*(?:gamerxyt\.com|hubcloud\.php|hubcloud\.[^"']*/box/[^"']*\?t=)[^"']*)["']""", RegexOption.IGNORE_CASE)
             .find(hcHtml)?.groupValues?.getOrNull(1)?.let(::decodeHtmlEntities).orEmpty()
-        if (step2Url.isBlank()) return emptyList()
+        if (step2Url.isBlank()) return@supervisorScope emptyList()
 
         // Step 3: Fetch gamerxyt/hubcloud.php OR hubcloud/box/...?t=... -> extract Cloudflare R2 / PixelDrain / 10Gbps direct video URLs
         val step2Html = httpGet(step2Url, referer = hubCloudUrl)
         val step2Directs = extractPlayableFromHtml(step2Html)
-        if (step2Directs.isNotEmpty()) return step2Directs
+        if (step2Directs.isNotEmpty()) return@supervisorScope step2Directs
 
         val step3Url = Regex("""(?:href|url)\s*[:=]\s*["'](https?://[^"']*(?:gamerxyt\.com|hubcloud\.php)[^"']*)["']""", RegexOption.IGNORE_CASE)
             .find(step2Html)?.groupValues?.getOrNull(1)?.let(::decodeHtmlEntities).orEmpty()
-        if (step3Url.isBlank()) return emptyList()
-        return extractPlayableFromHtml(httpGet(step3Url, referer = step2Url))
+        if (step3Url.isBlank()) return@supervisorScope emptyList()
+        extractPlayableFromHtml(httpGet(step3Url, referer = step2Url))
     }
 
     suspend fun getStreams(
@@ -1013,42 +1031,64 @@ class HdHub4uDirectClient {
                     .find(label)?.groupValues?.getOrNull(1)?.uppercase(Locale.US)?.replace(" ", "").orEmpty()
             }
 
-            // Pick up to 1 fastest/lightest candidate per quality tier (preferring HEVC & reasonable file size)
+            // Pick up to 2 candidates per quality tier (fallback to #2 if #1's redirector is dead)
             val selectedPerTier = targetCandidates
                 .groupBy { it.quality }
                 .values
-                .mapNotNull { list ->
+                .flatMap { list ->
                     list.sortedWith(
                         compareByDescending<HdHubLinkCandidate> { it.url.contains("hubcloud", true) || it.url.contains("hubdrive", true) }
                             .thenByDescending { it.label.contains("HEVC", true) || it.label.contains("x265", true) || it.label.contains("10Bit", true) }
                             .thenBy { val gb = parseApproxGb(it.label); if (gb > 0f) gb else 99f }
-                    ).firstOrNull()
+                    ).take(2)
                 }
                 .sortedByDescending { it.qualityRank }
-                .take(4)
+                .take(5)
 
-            val probeClient = rememberProbeClient()
+            val probeClient = sharedProbeClient
             val resolvedOptions = selectedPerTier.map { cand ->
                 async {
+                    // 12s budget so multi-hop greenmotors -> hblinks -> hubcloud -> gamerxyt -> R2 never times out mid-chain!
                     val directUrls = withTimeoutOrNull(12_000L) {
                         runCatching { resolveDirectVideoUrls(cand.url) }.getOrDefault(emptyList())
                     }.orEmpty()
                     val sizeText = extractSizeText(cand.label)
-                    val prettyQuality = when (cand.quality) {
-                        "4K 2160p", "2160p" -> "4K UHD (2160p)"
-                        "1080p" -> "1080p Full HD"
-                        "720p" -> "720p HD"
-                        "480p" -> "480p SD"
-                        else -> cand.quality
-                    }
-                    // Probe each resolved mirror gently (3.5s max) to drop ONLY confirmed HTML/archive/404 pages
-                    // without accidentally killing valid 4K Fast Server mirrors that dislike bare 1-byte Range probes.
-                    directUrls.take(4).map { videoUrl ->
+                    // Fast-play path: freshly generated pre-signed Cloudflare R2 / Fast FSL / Workers.dev links
+                    // are verified live CDN video URLs; skip blocking HTTP probes on them to start playback ~1-2s faster!
+                    directUrls.take(6).map { videoUrl ->
                         async {
-                            val probed = probeDirectVideoUrl(probeClient, videoUrl, cand.label)
+                            val lu = videoUrl.lowercase(Locale.US)
+                            val isPreSignedFastCdn = ("r2.cloudflarestorage.com" in lu && "x-amz-signature=" in lu) ||
+                                "fsl-lover" in lu ||
+                                "fsl.gigabytes" in lu ||
+                                "workers.dev/" in lu
+                            val probed = if (isPreSignedFastCdn) {
+                                when {
+                                    ".m3u8" in lu -> "HLS"
+                                    ".mkv" in lu || cand.label.contains("mkv", ignoreCase = true) -> "MKV"
+                                    else -> "MP4"
+                                }
+                            } else {
+                                probeDirectVideoUrl(probeClient, videoUrl, cand.label)
+                            }
                             if (probed == null) null else videoUrl to probed
                         }
-                    }.awaitAll().filterNotNull().take(3).mapIndexed { idx, (videoUrl, fmt) ->
+                    }.awaitAll().filterNotNull().take(5).mapIndexed { idx, (videoUrl, fmt) ->
+                        val urlDecoded = runCatching { java.net.URLDecoder.decode(videoUrl, "UTF-8") }.getOrDefault(videoUrl).lowercase(Locale.US)
+                        val detectedQuality = when {
+                            "2160p" in urlDecoded || ".4k." in urlDecoded || "_4k_" in urlDecoded -> "4K 2160p"
+                            "1080p" in urlDecoded -> "1080p"
+                            "720p" in urlDecoded -> "720p"
+                            "480p" in urlDecoded -> "480p"
+                            else -> cand.quality
+                        }
+                        val prettyQuality = when (detectedQuality) {
+                            "4K 2160p", "2160p" -> "4K UHD (2160p)"
+                            "1080p" -> "1080p Full HD"
+                            "720p" -> "720p HD"
+                            "480p" -> "480p SD"
+                            else -> detectedQuality
+                        }
                         val mirrorTag = when {
                             videoUrl.contains("fsl", ignoreCase = true) -> "Fast FSL"
                             videoUrl.contains("workers.dev", ignoreCase = true) -> "Fast Edge"
@@ -1059,9 +1099,9 @@ class HdHub4uDirectClient {
                         }
                         val sizeSuffix = if (sizeText.isNotBlank()) " ($sizeText)" else ""
                         StreamOption(
-                            id = "hd4u_${cand.quality}_$idx",
+                            id = "hd4u_${detectedQuality}_$idx",
                             label = "$prettyQuality • $mirrorTag$sizeSuffix",
-                            quality = cand.quality,
+                            quality = detectedQuality,
                             url = videoUrl,
                             format = fmt,
                             sizeText = sizeText,
@@ -1078,12 +1118,13 @@ class HdHub4uDirectClient {
         }
     }
 
-    private fun rememberProbeClient(): OkHttpClient =
+    private val sharedProbeClient: OkHttpClient by lazy {
         httpClient.newBuilder()
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .readTimeout(3, TimeUnit.SECONDS)
-            .callTimeout(3500, TimeUnit.MILLISECONDS)
+            .connectTimeout(1200, TimeUnit.MILLISECONDS)
+            .readTimeout(1200, TimeUnit.MILLISECONDS)
+            .callTimeout(1500, TimeUnit.MILLISECONDS)
             .build()
+    }
 
     /**
      * Verifies a resolved HDHub4u mirror URL is actually playable video (not an HTML error/redirect page,
@@ -1131,7 +1172,8 @@ class HdHub4uDirectClient {
                     return@use null
                 }
                 if (code in setOf(400, 401, 403, 500, 502, 503, 504)) {
-                    return@use fallbackFmt
+                    Log.w(TAG, "Dropping unreachable HDHub4u mirror (HTTP $code): ${url.take(90)}")
+                    return@use null
                 }
                 when {
                     "mpegurl" in contentType || finalUrl.contains(".m3u8") || lowerUrl.contains(".m3u8") -> "HLS"

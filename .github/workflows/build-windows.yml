@@ -26,6 +26,8 @@ concurrency:
 
 jobs:
   build-windows:
+    permissions:
+      contents: read
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -77,7 +79,7 @@ jobs:
           path: CineNova-Windows-Setup.msi
 
       - name: Publish CineNova-Windows-Setup.msi to CineNova-Releases
-        if: ${{ contains(github.event.head_commit.message, '[release]') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) }}
+        if: ${{ (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release]')) || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || github.token }}
@@ -116,7 +118,8 @@ jobs:
               with urllib.request.urlopen(req, timeout=15) as r:
                   meta = json.loads(r.read().decode("utf-8"))
               cfg = json.loads(base64.b64decode(meta["content"]).decode("utf-8"))
-              cfg["winLatestVersionName"] = tag.lstrip("v") or "1.130.0"
+              desktop_ver = json.load(open("desktop/src-tauri/tauri.conf.json", encoding="utf-8")).get("version", "1.215.0")
+              cfg["winLatestVersionName"] = desktop_ver
               cfg["winUpdateUrl"] = f"https://github.com/{repo}/releases/download/{tag}/CineNova-Windows-Setup.msi"
               updated = json.dumps(cfg, indent=2) + "\n"
               payload = json.dumps({

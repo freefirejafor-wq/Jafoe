@@ -36,34 +36,39 @@ object FastLoadCache {
     private var prefs: SharedPreferences? = null
 
     private val entries = ConcurrentHashMap<String, Entry>()
+    private val RESOLUTION_HEIGHT_REGEX = Regex("""(2160|1440|1080|720|540|480|360)""")
 
     fun init(context: Context) {
         if (prefs != null) return
-        val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs = sp
-        val raw = sp.getString(KEY_ENTRIES_JSON, null)
-        if (raw.isNullOrBlank()) return
-        runCatching {
-            val root = JSONObject(raw)
-            val now = System.currentTimeMillis()
-            val keys = root.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                val obj = root.optJSONObject(key) ?: continue
-                val savedAt = obj.optLong("savedAtMs", 0L)
-                val streamUrl = obj.optString("url", "")
-                if (savedAt <= 0L || streamUrl.isBlank() || now - savedAt > MAX_AGE_MS) continue
-                entries[key] = Entry(
-                    streamUrl = streamUrl,
-                    streamLabel = obj.optString("label", ""),
-                    quality = obj.optString("quality", ""),
-                    format = obj.optString("format", ""),
-                    verifiedAtMs = obj.optLong("verifiedAtMs", 0L),
-                    savedAtMs = savedAt,
-                    useCount = obj.optInt("useCount", 0),
-                    pinned = obj.optBoolean("pinned", false)
-                )
+        synchronized(this) {
+            if (prefs != null) return
+            val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = sp.getString(KEY_ENTRIES_JSON, null)
+            if (!raw.isNullOrBlank()) {
+                runCatching {
+                    val root = JSONObject(raw)
+                    val now = System.currentTimeMillis()
+                    val keys = root.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val obj = root.optJSONObject(key) ?: continue
+                        val savedAt = obj.optLong("savedAtMs", 0L)
+                        val streamUrl = obj.optString("url", "")
+                        if (savedAt <= 0L || streamUrl.isBlank() || now - savedAt > MAX_AGE_MS) continue
+                        entries[key] = Entry(
+                            streamUrl = streamUrl,
+                            streamLabel = obj.optString("label", ""),
+                            quality = obj.optString("quality", ""),
+                            format = obj.optString("format", ""),
+                            verifiedAtMs = obj.optLong("verifiedAtMs", 0L),
+                            savedAtMs = savedAt,
+                            useCount = obj.optInt("useCount", 0),
+                            pinned = obj.optBoolean("pinned", false)
+                        )
+                    }
+                }
             }
+            prefs = sp
         }
     }
 
@@ -212,7 +217,7 @@ object FastLoadCache {
 
     private fun resolutionHeight(opt: StreamOption): Int? {
         val text = "${opt.quality} ${opt.label}".lowercase()
-        Regex("""(2160|1440|1080|720|540|480|360)""").find(text)?.value?.toIntOrNull()?.let { return it }
+        RESOLUTION_HEIGHT_REGEX.find(text)?.value?.toIntOrNull()?.let { return it }
         return when {
             text.contains("4k") || text.contains("uhd") -> 2160
             text.contains("2k") -> 1440

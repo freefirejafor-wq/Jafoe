@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.CinedorIcons
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.PureWhite
@@ -66,36 +67,36 @@ private val FloatingDockShape = RoundedCornerShape(30.dp)
 private val ActiveTabCapsuleShape = RoundedCornerShape(22.dp)
 private val DockGlassFillBrush = Brush.verticalGradient(
     colors = listOf(
-        Color(0xF018223A),
-        Color(0xF80B1120)
+        Color(0xF2121318),
+        Color(0xFA0A0B0F)
     )
 )
 private val DockSpecularRimBrush = Brush.verticalGradient(
     colors = listOf(
-        Color(0x66DCE6FF),
-        Color(0x188EA8E6)
+        Color(0x28FFFFFF),
+        Color(0x0AFFFFFF)
     )
 )
 private val ActiveCapsuleFillBrush = Brush.verticalGradient(
     colors = listOf(
-        Color(0x38FFFFFF),
-        Color(0x145E8CFF)
+        Color(0x1EFFFFFF),
+        Color(0x0DFFFFFF)
     )
 )
 private val ActiveCapsuleRimBrush = Brush.verticalGradient(
     colors = listOf(
-        Color(0x70E8EEFF),
-        Color(0x1E6C96FF)
+        Color(0x36FFFFFF),
+        Color(0x10FFFFFF)
     )
 )
 private val DockBottomAmbientScrim = Brush.verticalGradient(
     colorStops = arrayOf(
         0.0f to Color.Transparent,
-        0.48f to Color(0xBA090E1A),
-        1.0f to Color(0xF5080D18)
+        0.48f to Color(0xB8070709),
+        1.0f to Color(0xF5070709)
     )
 )
-private val UnselectedNavSilver = Color(0xFF8C9BB8)
+private val UnselectedNavSilver = Color(0xFF8A909E)
 
 /**
  * Modern Floating Liquid-Glass Obsidian Bottom Navigation Dock:
@@ -123,7 +124,7 @@ fun CinedorPremium3DNavBar(
                 .fillMaxWidth()
                 .height(50.dp)
                 .shadow(
-                    elevation = 16.dp,
+                    elevation = 8.dp,
                     shape = FloatingDockShape,
                     ambientColor = Color.Black,
                     spotColor = Color.Black
@@ -211,7 +212,7 @@ private fun ModernFloatingNavItem(
         label = "nav_label_${destination.name}"
     )
     val beamWidth by animateDpAsState(
-        targetValue = if (selected) 14.dp else 0.dp,
+        targetValue = if (selected) 12.dp else 0.dp,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
         label = "nav_beam_${destination.name}"
     )
@@ -247,17 +248,9 @@ private fun ModernFloatingNavItem(
                     .align(Alignment.TopCenter)
                     .padding(top = 3.dp)
                     .width(beamWidth)
-                    .height(2.5.dp)
+                    .height(2.dp)
                     .clip(CircleShape)
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                Color(0xFF7EA9FF),
-                                PureWhite,
-                                Color(0xFF7EA9FF)
-                            )
-                        )
-                    )
+                    .background(CinemaRed)
             )
         }
 

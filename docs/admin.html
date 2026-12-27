@@ -1176,13 +1176,16 @@
       }
 
       function buildFcmPayload() {
+        // FCM HTTP v1 API format (Legacy API was shut down June 2024)
         var payload = {
-          to: '/topics/cinenova_all',
-          data: {
-            title: $('fcm-title').value.trim() || 'CineNova Update',
-            body: $('fcm-body').value.trim() || 'New HD movies & anime added!',
-            image: $('fcm-image').value.trim(),
-            url: $('fcm-url').value.trim()
+          message: {
+            topic: 'cinenova_all',
+            data: {
+              title: $('fcm-title').value.trim() || 'CineNova Update',
+              body: $('fcm-body').value.trim() || 'New HD movies & anime added!',
+              image: $('fcm-image').value.trim(),
+              url: $('fcm-url').value.trim()
+            }
           }
         };
         $('fcm-output').value = JSON.stringify(payload, null, 2);
@@ -1215,7 +1218,9 @@
       }
 
       function collectConfigObject() {
-        var out = Object.assign({}, baseConfigObj, {
+        // Return ONLY form-controlled fields so publishing does NOT overwrite newer CI fields
+        // (mobileLatestVersionCode, winUpdateUrl, macUpdateUrl, hotPatch) with a stale page-load snapshot!
+        var out = {
           pinnedHero: pinnedHero,
           featuredShelfTitle: $('featuredShelfTitle').value.trim() || 'Featured Picks',
           pinnedShelf: pinnedShelf,
@@ -1242,16 +1247,16 @@
           autoPushDailyCap: Math.max(0, Math.min(50, parseInt($('autoPushDailyCap').value, 10) || 0)),
           autoPushIntervalMinutes: Math.max(15, Math.min(1440, parseInt($('autoPushIntervalMinutes').value, 10) || 180)),
           autoPushFirstDelayMinutes: Math.max(1, Math.min(120, parseInt($('autoPushFirstDelayMinutes').value, 10) || 10))
-        });
+        };
 
         var mobVer = $('mobileLatestVersionName').value.trim();
         var mobUrl = $('mobileUpdateUrl').value.trim();
         var tvVer = $('tvLatestVersionName').value.trim();
         var tvUrl = $('tvUpdateUrl').value.trim();
-        if (mobVer) out.mobileLatestVersionName = mobVer; else delete out.mobileLatestVersionName;
-        if (mobUrl) out.mobileUpdateUrl = mobUrl; else delete out.mobileUpdateUrl;
-        if (tvVer) out.tvLatestVersionName = tvVer; else delete out.tvLatestVersionName;
-        if (tvUrl) out.tvUpdateUrl = tvUrl; else delete out.tvUpdateUrl;
+        if (mobVer) out.mobileLatestVersionName = mobVer;
+        if (mobUrl) out.mobileUpdateUrl = mobUrl;
+        if (tvVer) out.tvLatestVersionName = tvVer;
+        if (tvUrl) out.tvUpdateUrl = tvUrl;
         return out;
       }
 

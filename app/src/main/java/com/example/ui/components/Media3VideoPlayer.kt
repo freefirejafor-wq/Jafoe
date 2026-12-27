@@ -940,9 +940,11 @@ fun CinePulseVideoPlayer(
     var softwareBrightnessLevel by remember { mutableFloatStateOf(1.0f) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
     var sleepRemainingSec by remember { mutableIntStateOf(0) }
-    // Key by title+subtitle+initialPositionMs (NOT stream.url) so switching quality/mirror preserves current playback time!
-    var preservedPositionMs by remember(title, subtitle, initialPositionMs) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
-    var manualAudioLangCode by remember(title, subtitle) { mutableStateOf("") }
+    // Key by title+initialPositionMs (NOT stream.url or changing quality) so switching quality/mirror preserves current playback time & audio!
+    var preservedPositionMs by remember(title, initialPositionMs) { mutableLongStateOf(initialPositionMs.coerceAtLeast(0L)) }
+    var manualAudioLangCode by remember(title) { mutableStateOf("") }
+    var blackScreenFailedUrls by remember(title) { mutableStateOf<Set<String>>(emptySet()) }
+    var nextEpisodeDispatched by remember(stream.url) { mutableStateOf(false) }
     val playbackAttemptStartMs = remember(stream.url, profileIndex, retryNonce) { android.os.SystemClock.elapsedRealtime() }
     var recordedTtffForAttempt by remember(stream.url, profileIndex, retryNonce) { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -1062,7 +1064,9 @@ fun CinePulseVideoPlayer(
                 .setConstantBitrateSeekingAlwaysEnabled(true)
                 .setMp4ExtractorFlags(Mp4Extractor.FLAG_WORKAROUND_IGNORE_EDIT_LISTS)
             val extractorsFactory: ExtractorsFactory = if (isMkvOrLargeDirect && activeProfile.url.startsWith("http", ignoreCase = true)) {
-                val cueHeaders = requestHeaders.toMap()
+                val cueHeaders = LinkedHashMap(requestHeaders).apply {
+                    put("User-Agent", activeProfile.userAgent)
+                }
                 ExtractorsFactory {
                     baseExtractorsFactory.createExtractors().map { ext ->
                         if (ext is MatroskaExtractor) {
@@ -1083,61 +1087,73 @@ fun CinePulseVideoPlayer(
             val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
                 .setLoadErrorHandlingPolicy(CinedorLoadErrorHandlingPolicy())
 
-            // Fast startup + generous RAM-backed buffer: start playback quickly while keeping 4K/HD buffered ahead.
+            // Fast startup + RAM-tiered buffer: prevents LMK/OOM on 1/2/3/4 GB RAM devices while staying instant on 6GB+.
+            val isBudgetRamDevice = context.isBudgetRamHardware()
             val fastLoadControl = if (isLowRamDevice && !is4kStream) {
+                // 1–2 GB RAM: ultra-lean 24MB cap so OS never kills the app mid-movie
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        15_000,
-                        35_000,
-                        if (isTvDevice) 450 else 650,
-                        if (isTvDevice) 1_800 else 2_500
+                        12_000,
+                        28_000,
+                        if (isTvDevice) 450 else 550,
+                        if (isTvDevice) 1_600 else 2_000
                     )
-                    .setBackBuffer(if (isTvDevice) 12_000 else 6_000, isTvDevice)
-                    .setTargetBufferBytes(28 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .setBackBuffer(if (isTvDevice) 8_000 else 5_000, isTvDevice)
+                    .setTargetBufferBytes(24 * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(false)
                     .build()
             } else if (is4kStream && isTvDevice) {
-                // TV 4K anti-buffering profile: builds a solid 3s head-start cushion + deep forward lookahead
-                // while keeping back-buffer lean so RAM goes toward preventing mid-scene 4K HEVC/MKV stalls.
+                // TV 4K fast-start + OOM-safe profile: strictly enforces byte cap on 1–4GB TV boxes
+                // while starting frame 1 in ~1s instead of waiting 3s!
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        /* minBufferMs = */ if (isLowRamDevice) 25_000 else 35_000,
-                        /* maxBufferMs = */ if (isLowRamDevice) 50_000 else 75_000,
-                        /* bufferForPlaybackMs = */ 3_000,
-                        /* bufferForPlaybackAfterRebufferMs = */ 5_500
+                        /* minBufferMs = */ if (isLowRamDevice) 14_000 else if (isBudgetRamDevice) 20_000 else 28_000,
+                        /* maxBufferMs = */ if (isLowRamDevice) 28_000 else if (isBudgetRamDevice) 42_000 else 60_000,
+                        /* bufferForPlaybackMs = */ 1_000,
+                        /* bufferForPlaybackAfterRebufferMs = */ 4_000
                     )
-                    .setBackBuffer(if (isLowRamDevice) 4_000 else 8_000, false)
-                    .setTargetBufferBytes((if (isLowRamDevice) 80 else 144) * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .setBackBuffer(if (isLowRamDevice) 3_000 else 6_000, false)
+                    .setTargetBufferBytes((if (isLowRamDevice) 40 else if (isBudgetRamDevice) 68 else 96) * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(false)
                     .build()
             } else if (is4kStream) {
-                // Mobile 4K anti-stall profile.
+                // Mobile 4K fast-start anti-stall profile (strictly byte-capped on 1–4GB phones).
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        /* minBufferMs = */ if (isLowRamDevice) 24_000 else 35_000,
-                        /* maxBufferMs = */ if (isLowRamDevice) 50_000 else 90_000,
-                        /* bufferForPlaybackMs = */ 2_200,
-                        /* bufferForPlaybackAfterRebufferMs = */ 5_000
+                        /* minBufferMs = */ if (isLowRamDevice) 16_000 else if (isBudgetRamDevice) 22_000 else 30_000,
+                        /* maxBufferMs = */ if (isLowRamDevice) 32_000 else if (isBudgetRamDevice) 50_000 else 75_000,
+                        /* bufferForPlaybackMs = */ 800,
+                        /* bufferForPlaybackAfterRebufferMs = */ 3_500
                     )
-                    .setBackBuffer(if (isLowRamDevice) 8_000 else 16_000, true)
-                    .setTargetBufferBytes((if (isLowRamDevice) 72 else 160) * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .setBackBuffer(if (isLowRamDevice) 5_000 else if (isBudgetRamDevice) 10_000 else 16_000, !isLowRamDevice)
+                    .setTargetBufferBytes((if (isLowRamDevice) 48 else if (isBudgetRamDevice) 80 else 140) * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(!isBudgetRamDevice)
                     .build()
             } else if (isTvDevice) {
-                // TV fast-start profile: faster first frame + 25s RAM back-buffer so -10s/-20s rewind is instant.
+                // TV fast-start profile: faster first frame + RAM-safe back-buffer.
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(20_000, 55_000, 350, 1_500)
-                    .setBackBuffer(25_000, true)
-                    .setTargetBufferBytes(64 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .setBufferDurationsMs(
+                        if (isBudgetRamDevice) 16_000 else 20_000,
+                        if (isBudgetRamDevice) 40_000 else 55_000,
+                        350,
+                        1_500
+                    )
+                    .setBackBuffer(if (isBudgetRamDevice) 14_000 else 25_000, true)
+                    .setTargetBufferBytes((if (isBudgetRamDevice) 44 else 64) * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(!isBudgetRamDevice)
                     .build()
             } else {
-                // Mobile snappy instant-start profile: start first frame at 300ms while keeping 50s buffered ahead.
+                // Mobile snappy instant-start profile: start first frame at 300ms while staying lean on 3–4GB RAM.
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(18_000, 50_000, 300, 1_200)
-                    .setBackBuffer(15_000, true)
-                    .setTargetBufferBytes(64 * 1024 * 1024)
-                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .setBufferDurationsMs(
+                        if (isBudgetRamDevice) 15_000 else 18_000,
+                        if (isBudgetRamDevice) 38_000 else 50_000,
+                        300,
+                        1_200
+                    )
+                    .setBackBuffer(if (isBudgetRamDevice) 10_000 else 15_000, true)
+                    .setTargetBufferBytes((if (isBudgetRamDevice) 42 else 64) * 1024 * 1024)
+                    .setPrioritizeTimeOverSizeThresholds(!isBudgetRamDevice)
                     .build()
             }
 
@@ -1180,11 +1196,23 @@ fun CinePulseVideoPlayer(
                     enableFloatOutput: Boolean,
                     enableAudioTrackPlaybackParams: Boolean
                 ): AudioSink {
+                    // Downmix 5.1 / 7.1 surround (Dolby AC-3 / E-AC-3 Atmos / DTS / TrueHD / Opus 5.1) cleanly
+                    // into crisp 2.0 stereo PCM so 4K & MKV movies NEVER play silent or drop center dialogue!
+                    val downmixProcessor = androidx.media3.common.audio.ChannelMixingAudioProcessor().apply {
+                        for (inCh in intArrayOf(3, 4, 5, 6, 7, 8)) {
+                            runCatching {
+                                putChannelMixingMatrix(
+                                    androidx.media3.common.audio.ChannelMixingMatrix.create(inCh, 2)
+                                )
+                            }
+                        }
+                    }
                     // Disable float output on TV and 4K/MKV streams so multi-channel audio downmixes cleanly to 16-bit PCM.
                     val useFloat = if (isTvDevice || is4kStream || isMkvOrLargeDirect) false else enableFloatOutput
                     return DefaultAudioSink.Builder(context)
                         .setEnableFloatOutput(useFloat)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                        .setAudioProcessors(arrayOf(downmixProcessor))
                         .build()
                 }
             }
@@ -1253,12 +1281,16 @@ fun CinePulseVideoPlayer(
                                 setPreferredAudioLanguage(isoAudio)
                             }
                             if (isTvDevice || is4kStream || isMkvOrLargeDirect) {
-                                // Prefer broadly compatible AAC/MP3 first, then AC-3/E-AC-3/Opus/FLAC via FFmpeg fallback.
+                                // Prefer broadly compatible AAC/MP3 first, then AC-3/E-AC-3/Atmos/DTS/TrueHD/Opus/FLAC via FFmpeg.
                                 setPreferredAudioMimeTypes(
                                     MimeTypes.AUDIO_AAC,
                                     MimeTypes.AUDIO_MPEG,
                                     MimeTypes.AUDIO_AC3,
                                     MimeTypes.AUDIO_E_AC3,
+                                    MimeTypes.AUDIO_E_AC3_JOC,
+                                    MimeTypes.AUDIO_DTS,
+                                    MimeTypes.AUDIO_DTS_HD,
+                                    MimeTypes.AUDIO_TRUEHD,
                                     MimeTypes.AUDIO_OPUS,
                                     MimeTypes.AUDIO_FLAC
                                 )
@@ -1346,34 +1378,36 @@ fun CinePulseVideoPlayer(
     }
 
     // Load external subtitles asynchronously on Dispatchers.IO with ZERO ExoPlayer buffer reset or stall.
-    // Key by caption (not stream.url) so switching quality/mirrors never erases active external subtitles!
+    // Key ONLY by caption (NOT stream.url) so switching quality/mirrors never reloads or wipes subtitles!
     var externalSubCues by remember(effectiveCaption?.url, effectiveCaption?.id) { mutableStateOf<List<ParsedSubtitleCue>>(emptyList()) }
-    LaunchedEffect(effectiveCaption?.url, effectiveCaption?.id, stream.url) {
+    LaunchedEffect(effectiveCaption?.url, effectiveCaption?.id) {
         val capUrl = effectiveCaption?.url.orEmpty()
-        externalSubCues = if (capUrl.isBlank()) {
-            emptyList()
+        if (capUrl.isBlank()) {
+            externalSubCues = emptyList()
         } else {
-            loadExternalSubtitleCues(context, capUrl, referer = stream.headers["Referer"].orEmpty())
+            val loaded = loadExternalSubtitleCues(context, capUrl, referer = stream.headers["Referer"].orEmpty())
+            if (loaded.isNotEmpty() || externalSubCues.isEmpty()) {
+                externalSubCues = loaded
+            }
         }
     }
 
-    // Zero-frame startup watchdog: if a CDN POP stalls at 00:00, jump to next mirror/transport.
-    // Give MKV / direct 4K mirrors extra time (6.5s) to fetch Matroska headers & Cues index before switching.
+    // Zero-frame startup watchdog: if a CDN POP stalls at startup OR resume, jump to next mirror/transport.
     LaunchedEffect(exoPlayer, profileIndex, retryNonce, isBuffering, playbackError) {
         if (exoPlayer == null || !isBuffering || playbackError != null) return@LaunchedEffect
-        if (currentPositionMs > 500L || profileIndex >= profiles.lastIndex) return@LaunchedEffect
+        if (profileIndex >= profiles.lastIndex) return@LaunchedEffect
+        val startPos = currentPositionMs
         val isSlowHeaderStream = isMkvOrDirectMirrorStream(activeProfile.url, stream.format, stream.id)
         val is4kWatchdog = HardwareCodecCapabilities.extractStreamHeight(stream) >= 2160 ||
             stream.quality.contains("4k", ignoreCase = true) ||
             stream.quality.contains("2160", ignoreCase = true)
         val watchdogDelayMs = when {
-            (isSlowHeaderStream || is4kWatchdog) && isTvDevice -> 9_500L
-            isSlowHeaderStream || is4kWatchdog -> 10_500L
-            else -> 3_000L
+            isSlowHeaderStream || is4kWatchdog -> 4_500L
+            else -> 2_200L
         }
         delay(watchdogDelayMs)
-        if (exoPlayer.currentPosition <= 500L &&
-            exoPlayer.bufferedPosition <= 2_000L &&
+        if (exoPlayer.currentPosition <= startPos + 500L &&
+            exoPlayer.bufferedPosition <= startPos + 2_000L &&
             exoPlayer.playbackState == Player.STATE_BUFFERING &&
             playbackError == null
         ) {
@@ -1384,7 +1418,7 @@ fun CinePulseVideoPlayer(
 
     // Black-screen self-healing watchdog (fixes 4K / 10-bit HEVC audio playing with black screen on phones):
     // 1. On phones, retry once with TextureView (bypasses buggy OEM SurfaceView HDR/10-bit overlay planes)
-    // 2. If still no video frames, auto-fallback to a compatible 1080p/720p non-10bit stream.
+    // 2. If still no video frames, auto-fallback to a compatible 1080p/720p non-10bit stream (tracking tried URLs to prevent ping-pong loops).
     LaunchedEffect(exoPlayer, isPlaying, isBuffering, hasRenderedFirstFrame, playbackError, useTextureViewFallback) {
         if (exoPlayer == null || isWebViewMode || isYouTubeMode || playbackError != null) return@LaunchedEffect
         if (hasRenderedFirstFrame || !isPlaying || isBuffering) return@LaunchedEffect
@@ -1396,8 +1430,10 @@ fun CinePulseVideoPlayer(
                 blackScreenNotice = "Fixing blank video display..."
                 useTextureViewFallback = true
             } else {
+                val updatedBlackList = blackScreenFailedUrls + stream.url
+                blackScreenFailedUrls = updatedBlackList
                 val safeFallback = streams
-                    .filter { it.url != stream.url && !it.format.equals("YOUTUBE", true) }
+                    .filter { it.url !in updatedBlackList && !it.format.equals("YOUTUBE", true) }
                     .sortedByDescending { opt ->
                         val is4k = HardwareCodecCapabilities.extractStreamHeight(opt) >= 2160
                         val is10Bit = HardwareCodecCapabilities.is10BitOrHdrStream(opt)
@@ -1444,18 +1480,37 @@ fun CinePulseVideoPlayer(
         }
     }
 
-    // Auto-Play Next Episode countdown when current episode ends
+    // Auto-Play Next Episode countdown when current episode ends (guarded against double-dispatch)
     LaunchedEffect(isEnded, hasNextEpisode, autoPlayNextEpisode) {
-        if (isEnded && hasNextEpisode && autoPlayNextEpisode) {
+        if (isEnded && hasNextEpisode && autoPlayNextEpisode && !nextEpisodeDispatched) {
             for (sec in 5 downTo 1) {
                 nextEpisodeCountdownSec = sec
                 delay(1000L)
+                if (!isEnded) {
+                    nextEpisodeCountdownSec = 0
+                    return@LaunchedEffect
+                }
             }
             nextEpisodeCountdownSec = 0
-            latestOnNextEpisode()
+            if (!nextEpisodeDispatched) {
+                nextEpisodeDispatched = true
+                latestOnNextEpisode()
+            }
         } else {
             nextEpisodeCountdownSec = 0
         }
+    }
+
+    // Pause cleanly if the user dismisses Android PiP window via X/swipe (ON_STOP fires before onPiPChanged(false)!)
+    var wasInPipMode by remember { mutableStateOf(false) }
+    LaunchedEffect(isInPipMode) {
+        if (wasInPipMode && !isInPipMode && !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            if (!latestBackgroundAudio) {
+                runCatching { exoPlayer?.pause() }
+                runCatching { BackgroundPlaybackService.stop(context) }
+            }
+        }
+        wasInPipMode = isInPipMode
     }
 
     var activeAudioSessionId by remember(exoPlayer) {
@@ -1736,17 +1791,15 @@ fun CinePulseVideoPlayer(
                 // This exact stream URL failed: clear it from FastLoad memory so next load re-probes
                 FastLoadCache.forgetUrl(activeProfile.url)
 
-                // If the stream itself is unreadable/non-video (e.g. .zip archive or HTML page triggering
-                // UnrecognizedInputFormatException), skip retrying other HTTP transports and jump straight
-                // to the next mirror / cross-source fallback.
+                // Skip redundant HTTP transport retries on fatal decoder failures once software decoder was already tried
                 val isUnrecognizedContainer = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
                     error.cause?.message?.contains("None of the available extractors", ignoreCase = true) == true
-                if (isUnrecognizedContainer && latestOnStreamExhausted(stream, httpCode)) {
+                if ((isUnrecognizedContainer || isDecoderOrAudioFailure) && latestOnStreamExhausted(stream, httpCode)) {
                     return
                 }
 
-                if (!isUnrecognizedContainer &&
+                if (!isUnrecognizedContainer && !isDecoderOrAudioFailure &&
                     (httpCode == null || httpCode in setOf(426, 428, 429, 403, 401, 502, 503)) &&
                     profileIndex < profiles.lastIndex
                 ) {
@@ -1858,10 +1911,15 @@ fun CinePulseVideoPlayer(
             PipPlaybackBridge.onTogglePlayPause = null
             PipPlaybackBridge.onSeekBy = null
             PipPlaybackBridge.onSeekTo = null
+            PipPlaybackBridge.onNextEpisode = null
             PipPlaybackBridge.onStopBackgroundPlayback = null
             PipPlaybackBridge.onPauseForDownload = null
             PipPlaybackBridge.onPlaybackStateChanged?.invoke(false)
-            runCatching { BackgroundPlaybackService.stop(context) }
+            // Do NOT kill BackgroundPlaybackService while background-audio is active and playing (e.g. auto-next episode or retry)
+            val keepBgFgsAlive = latestBackgroundAudio && !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            if (!keepBgFgsAlive) {
+                runCatching { BackgroundPlaybackService.stop(context) }
+            }
             runCatching {
                 val pos = exoPlayer.currentPosition
                 val dur = exoPlayer.duration
@@ -2040,10 +2098,11 @@ fun CinePulseVideoPlayer(
             }
             return@LaunchedEffect
         }
-        // Keep updates flowing when BackgroundPlaybackService is already active (started on ON_STOP).
-        // Avoid calling startForegroundService() prematurely while user is still watching in foreground.
-        if (BackgroundPlaybackService.isServiceRunning) {
-            BackgroundPlaybackService.updateIfRunning(
+        // Android 12-16 (targetSdk 36) requires starting mediaPlayback FGS while the Activity is in foreground!
+        // When backgroundAudioEnabled is ON and actively playing, start/update FGS proactively while foregrounded
+        // so leaving the app / locking the screen NEVER throws ForegroundServiceStartNotAllowedException.
+        if (isPlaying || BackgroundPlaybackService.isServiceRunning) {
+            BackgroundPlaybackService.startOrUpdate(
                 context = context,
                 title = latestTitle,
                 subtitle = latestSubtitle,
@@ -2300,21 +2359,14 @@ fun CinePulseVideoPlayer(
                     .clipToBounds(),
                 contentAlignment = Alignment.Center
             ) {
-                // On Android TV fullscreen (SurfaceView): use clean fillMaxSize() at 1.0x so SurfaceView
-                // snaps cleanly to the exact fullscreen viewport without bottom clipping; only apply
-                // requiredSize when user explicitly picks TV Safe (94%) or Zoom Out/In (!= 1.0x).
+                // On Android TV fullscreen (SurfaceView): use clean fillMaxSize() at 1.0x; never apply graphicsLayer scale
+                // to SurfaceView in inline preview (!isFullscreen) because hardware SurfaceView bleeds over controls below.
                 val isScaledOnTv = kotlin.math.abs(zoomScale - 1.0f) >= 0.005f
                 val videoZoomModifier = when {
                     isTvDevice && isFullscreen && isScaledOnTv -> Modifier.requiredSize(
                         width = maxWidth * zoomScale,
                         height = maxHeight * zoomScale
                     )
-                    isTvDevice && !isFullscreen && isScaledOnTv -> Modifier
-                        .fillMaxSize()
-                        .graphicsLayer(
-                            scaleX = zoomScale,
-                            scaleY = zoomScale
-                        )
                     else -> Modifier.fillMaxSize()
                 }
                 key(useTextureViewFallback) {
@@ -2454,12 +2506,12 @@ fun CinePulseVideoPlayer(
                     modifier = Modifier.size(34.dp)
                 )
                 val lighterFallback = remember(streams, stream.url) {
-                    val curRes = Regex("""\d+""").find(stream.quality)?.value?.toIntOrNull() ?: 9999
+                    val curRes = HardwareCodecCapabilities.extractStreamHeight(stream)
                     streams
                         .filter { it.url != stream.url && !it.format.equals("YOUTUBE", true) }
                         .mapNotNull { opt ->
-                            val r = Regex("""\d+""").find(opt.quality.ifBlank { opt.label })?.value?.toIntOrNull()
-                            if (r != null && r < curRes) r to opt else null
+                            val r = HardwareCodecCapabilities.extractStreamHeight(opt)
+                            if (r in 240 until curRes) r to opt else null
                         }
                         .maxByOrNull { it.first }
                         ?.second
@@ -2895,12 +2947,12 @@ fun CinePulseVideoPlayer(
                             start = 14.dp,
                             end = 14.dp,
                             bottom = when {
-                                playerControlsShown && isFullscreen && isTvDevice -> 86.dp
-                                playerControlsShown && isFullscreen -> 62.dp
-                                playerControlsShown -> 52.dp
+                                playerControlsShown && isFullscreen && isTvDevice -> 90.dp
+                                playerControlsShown && isFullscreen -> 68.dp
+                                playerControlsShown -> 58.dp
                                 isFullscreen && isTvDevice -> 16.dp
-                                isFullscreen -> 6.dp
-                                else -> 4.dp
+                                isFullscreen -> 8.dp
+                                else -> 8.dp
                             }
                         )
                         .clip(RoundedCornerShape(5.dp))
@@ -2928,12 +2980,12 @@ fun CinePulseVideoPlayer(
                         .align(Alignment.BottomCenter)
                         .padding(
                             bottom = when {
-                                playerControlsShown && isFullscreen && isTvDevice -> 86.dp
-                                playerControlsShown && isFullscreen -> 62.dp
-                                playerControlsShown -> 52.dp
+                                playerControlsShown && isFullscreen && isTvDevice -> 90.dp
+                                playerControlsShown && isFullscreen -> 68.dp
+                                playerControlsShown -> 58.dp
                                 isFullscreen && isTvDevice -> 16.dp
-                                isFullscreen -> 6.dp
-                                else -> 4.dp
+                                isFullscreen -> 8.dp
+                                else -> 8.dp
                             }
                         )
                 )

@@ -16,6 +16,7 @@ import com.example.data.model.deduplicateByCanonicalTitle
 import com.example.data.model.releaseDateSortKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -295,8 +296,38 @@ class MovieLinkBdDirectClient {
                 }
             }
 
-            for ((idx, host) in orderedHosts()) {
-                attemptHost(host, idx)?.let { return@withContext it }
+            val hostList = orderedHosts()
+            if (hostList.size >= 2) {
+                // Hedged race across top 2 mirrors so 1 dead/slow mirror never burns 5-10s before fallback!
+                val hedgedWinner = kotlinx.coroutines.coroutineScope {
+                    val won = kotlinx.coroutines.CompletableDeferred<Pair<String, String>?>()
+                    val first = hostList[0]
+                    val second = hostList[1]
+                    val j1 = launch(Dispatchers.IO) {
+                        attemptHost(first.second, first.first)?.let { won.complete(it) }
+                    }
+                    val j2 = launch(Dispatchers.IO) {
+                        kotlinx.coroutines.delay(900L)
+                        if (!won.isCompleted) {
+                            attemptHost(second.second, second.first)?.let { won.complete(it) }
+                        }
+                    }
+                    launch {
+                        j1.join(); j2.join()
+                        if (!won.isCompleted) won.complete(null)
+                    }
+                    val res = won.await()
+                    j1.cancel(); j2.cancel()
+                    res
+                }
+                if (hedgedWinner != null) return@withContext hedgedWinner
+                for ((idx, host) in hostList.drop(2)) {
+                    attemptHost(host, idx)?.let { return@withContext it }
+                }
+            } else {
+                for ((idx, host) in hostList) {
+                    attemptHost(host, idx)?.let { return@withContext it }
+                }
             }
 
             // Auto-discover fresh active mirror from movielinkbd.com hub if all static mirrors rotate/block

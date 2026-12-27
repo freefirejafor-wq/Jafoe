@@ -768,12 +768,25 @@ object ContentAlertScheduler {
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Android) CineNova")
             }
             if (conn?.responseCode !in 200..299) return@runCatching null
-            val bytes = conn?.inputStream?.use { it.readBytes() } ?: return@runCatching null
-            if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return@runCatching null
+            val maxBytes = 2 * 1024 * 1024
+            val bytes = conn?.inputStream?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (total < maxBytes) {
+                    val n = input.read(buf, 0, minOf(buf.size, maxBytes - total))
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                    total += n
+                }
+                if (total >= maxBytes) return@use ByteArray(0)
+                out.toByteArray()
+            } ?: return@runCatching null
+            if (bytes.isEmpty()) return@runCatching null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             var sample = 1
-            val maxDim = 960
+            val maxDim = 480
             while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
                 sample *= 2
             }
@@ -822,7 +835,7 @@ object ContentAlertScheduler {
             runCatching {
                 roundCornersCenterCrop(
                     src = it,
-                    targetW = (48 * density).toInt().coerceAtLeast(96),
+                    targetW = (44 * density).toInt().coerceIn(72, 128),
                     targetH = (60 * density).toInt().coerceAtLeast(120),
                     radiusPx = 9f * density
                 )

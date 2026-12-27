@@ -81,7 +81,7 @@ class BackgroundPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null) {
+        if (intent == null || !shouldBeRunning.get()) {
             if (!isForegroundActive) promoteToForegroundIfNeeded()
             stopSelfSafely()
             return START_NOT_STICKY
@@ -154,16 +154,20 @@ class BackgroundPlaybackService : Service() {
                 currentPositionMs = intent.getLongExtra(EXTRA_POSITION_MS, 0L).coerceAtLeast(0L)
                 currentDurationMs = intent.getLongExtra(EXTRA_DURATION_MS, 0L).coerceAtLeast(0L)
                 currentIsPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, true)
-                // Always call startForeground() first on Android 12+ to satisfy FGS start deadline
-                if (!promoteToForegroundIfNeeded()) {
-                    stopSelfSafely()
-                    return START_NOT_STICKY
+                updateMediaSessionState()
+                if (!isForegroundActive) {
+                    if (!promoteToForegroundIfNeeded()) {
+                        stopSelfSafely()
+                        return START_NOT_STICKY
+                    }
+                } else {
+                    val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    runCatching { mgr?.notify(NOTIFICATION_ID, buildMediaNotification()) }
                 }
                 if (artUrl.isNotBlank() && artUrl != currentArtworkUrl) {
                     loadArtworkAsync(artUrl)
                 }
                 updateWakeLock(currentIsPlaying)
-                updateMediaSessionState()
                 return START_NOT_STICKY
             }
         }
@@ -518,6 +522,8 @@ class BackgroundPlaybackService : Service() {
         var isServiceRunning: Boolean = false
             private set
 
+        private val shouldBeRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+
         fun syncPlaybackState(isPlaying: Boolean) {
             val svc = activeInstance?.get() ?: return
             svc.mainHandler.post {
@@ -537,6 +543,7 @@ class BackgroundPlaybackService : Service() {
             positionMs: Long = 0L,
             durationMs: Long = 0L
         ) {
+            shouldBeRunning.set(true)
             val appCtx = context.applicationContext
             val intent = Intent(appCtx, BackgroundPlaybackService::class.java).apply {
                 action = if (isServiceRunning) ACTION_UPDATE_STATE else ACTION_START
@@ -572,7 +579,7 @@ class BackgroundPlaybackService : Service() {
         }
 
         fun stop(context: Context) {
-            if (!isServiceRunning) return
+            shouldBeRunning.set(false)
             isServiceRunning = false
             val appCtx = context.applicationContext
             runCatching {

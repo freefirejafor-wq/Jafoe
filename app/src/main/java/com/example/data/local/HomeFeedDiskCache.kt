@@ -16,12 +16,15 @@ import java.io.File
  */
 object HomeFeedDiskCache {
     private const val MAX_AGE_MS = 6L * 60L * 60L * 1000L // 6 hours
+    private val LANG_SANITIZE_REGEX = Regex("[^a-z0-9_-]")
 
-    private fun cacheFile(context: Context, source: ContentSource): File =
-        File(context.cacheDir, "cinenova_home_v1_${source.apiValue}.json")
+    private fun cacheFile(context: Context, source: ContentSource, lang: String = "en"): File {
+        val safeLang = lang.trim().lowercase().replace(LANG_SANITIZE_REGEX, "").ifBlank { "en" }
+        return File(context.cacheDir, "cinenova_home_v1_${source.apiValue}_${safeLang}.json")
+    }
 
-    fun load(context: Context, source: ContentSource): HomeFeed? = runCatching {
-        val file = cacheFile(context, source)
+    fun load(context: Context, source: ContentSource, lang: String = "en"): HomeFeed? = runCatching {
+        val file = cacheFile(context, source, lang)
         if (!file.exists() || file.length() < 64L) return null
         val root = JSONObject(file.readText(Charsets.UTF_8))
         val savedAt = root.optLong("savedAt", 0L)
@@ -39,7 +42,7 @@ object HomeFeedDiskCache {
         )
     }.getOrNull()
 
-    fun save(context: Context, source: ContentSource, feed: HomeFeed) {
+    fun save(context: Context, source: ContentSource, feed: HomeFeed, lang: String = "en") {
         if (feed.banners.isEmpty() && feed.sections.isEmpty() && feed.trendingItems.isEmpty()) return
         runCatching {
             val root = JSONObject().apply {
@@ -49,11 +52,12 @@ object HomeFeedDiskCache {
                 put("upcoming", encodeItems(feed.upcomingItems.take(12)))
                 put("sections", encodeSections(feed.sections.take(14)))
             }
-            val file = cacheFile(context, source)
-            val tmp = File(context.cacheDir, "${file.name}.tmp")
-            tmp.writeText(root.toString(), Charsets.UTF_8)
+            val file = cacheFile(context, source, lang)
+            val tmp = File(context.cacheDir, "${file.name}.${System.nanoTime()}.tmp")
+            val jsonStr = root.toString()
+            tmp.writeText(jsonStr, Charsets.UTF_8)
             if (!tmp.renameTo(file)) {
-                file.writeText(root.toString(), Charsets.UTF_8)
+                file.writeText(jsonStr, Charsets.UTF_8)
                 tmp.delete()
             }
         }

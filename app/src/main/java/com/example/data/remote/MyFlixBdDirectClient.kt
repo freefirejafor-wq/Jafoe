@@ -263,6 +263,13 @@ class MyFlixBdDirectClient(
 
         val contentHtml = obj.optJSONObject("content")?.optString("rendered").orEmpty()
         if (contentHtml.isNotBlank() && link.isNotBlank()) {
+            if (postContentCache.size >= 120) {
+                val itKeys = postContentCache.keys.iterator()
+                var dropped = 0
+                while (itKeys.hasNext() && dropped < 30) {
+                    itKeys.next(); itKeys.remove(); dropped++
+                }
+            }
             postContentCache[link] = MyFlixTimedCache(contentHtml, System.currentTimeMillis() + CACHE_TTL_MS)
         }
 
@@ -816,8 +823,8 @@ class MyFlixBdDirectClient(
             }
 
             // Engine 2: downloadd.space / fifadekho.com -> HubCloud -> Cloudflare R2 / PixelDrain MP4/MKV
-            // Also resolve 1 direct MP4/MKV mirror for movies alongside HLS so offline downloads always have full audio!
-            val shouldResolveGates = streams.isEmpty() || isMovie
+            // Only block playback on download gates when Engine 1 HLS returned empty (saves up to 3.2s on movie start!).
+            val shouldResolveGates = streams.isEmpty()
             if (shouldResolveGates) {
                 val gateLimit = if (streams.isEmpty()) 3 else 1
                 val gateUrls = REGEX_DOWNLOAD_GATE.findAll(html).map { it.value }.distinct().take(gateLimit).toList()

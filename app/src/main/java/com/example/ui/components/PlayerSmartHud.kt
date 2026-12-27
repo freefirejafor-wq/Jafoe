@@ -166,6 +166,8 @@ internal fun VerticalEdgeMeterHud(
 ) {
     val isBrightness = type == GestureHudType.BRIGHTNESS
     val maxLevel = if (isBrightness) 1f else 2f
+    val latestOnLevelChange by androidx.compose.runtime.rememberUpdatedState(onLevelChange)
+    val latestOnInteractionFinished by androidx.compose.runtime.rememberUpdatedState(onInteractionFinished)
     val clamped = level.coerceIn(0f, maxLevel)
     val barFraction = if (isBrightness) clamped else (clamped / 2f).coerceIn(0f, 1f)
     val animatedLevel by animateFloatAsState(
@@ -204,10 +206,10 @@ internal fun VerticalEdgeMeterHud(
                 modifier = Modifier.size(if (isFullscreen) 19.dp else 17.dp)
             )
 
-            // Interactive vertical frosted capsule bar (touch & drag up/down directly; volume supports 0..200%)
+            // Interactive vertical frosted capsule bar (full-width touch target for smooth dragging; volume supports 0..200%)
             Box(
                 modifier = Modifier
-                    .width(if (isFullscreen) 10.dp else 8.dp)
+                    .fillMaxWidth()
                     .height(trackHeightDp)
                     .pointerInput(isBrightness, maxLevel) {
                         awaitEachGesture {
@@ -215,22 +217,27 @@ internal fun VerticalEdgeMeterHud(
                             down.consume()
                             val h = size.height.toFloat().coerceAtLeast(1f)
                             val minVal = if (isBrightness) 0.01f else 0f
-                            onLevelChange(((1f - (down.position.y / h)).coerceIn(minVal, 1f)) * maxLevel)
+                            latestOnLevelChange(((1f - (down.position.y / h)).coerceIn(minVal, 1f)) * maxLevel)
                             try {
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     if (change.changedToUpIgnoreConsumed() || !change.pressed) break
                                     change.consume()
-                                    onLevelChange(((1f - (change.position.y / h)).coerceIn(minVal, 1f)) * maxLevel)
+                                    latestOnLevelChange(((1f - (change.position.y / h)).coerceIn(minVal, 1f)) * maxLevel)
                                 }
                             } finally {
-                                onInteractionFinished()
+                                latestOnInteractionFinished()
                             }
                         }
-                    }
+                    },
+                contentAlignment = Alignment.Center
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
+                Canvas(
+                    modifier = Modifier
+                        .width(if (isFullscreen) 10.dp else 8.dp)
+                        .fillMaxHeight()
+                ) {
                     val radius = CornerRadius(size.width / 2f, size.width / 2f)
                     drawRoundRect(
                         color = Color.White.copy(alpha = 0.18f),
@@ -1021,6 +1028,7 @@ internal fun SmartPlayerSettingsDrawer(
                                                 color = if (isCurrent) PureWhite.copy(alpha = 0.55f) else ObsidianBorder,
                                                 shape = RoundedCornerShape(10.dp)
                                             )
+                                            .tvFocusHighlight(RoundedCornerShape(10.dp), PureWhite)
                                             .clickable {
                                                 onSelectStream(opt)
                                                 onDismiss()

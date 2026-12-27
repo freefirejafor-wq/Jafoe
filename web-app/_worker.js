@@ -1,6 +1,35 @@
 const CHROME_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+const ALLOWED_PROXY_SUFFIXES = [
+  "hakunaymatata.com",
+  "aoneroom.com",
+  "movieboxhd.net",
+  "moviebox01.com",
+  "themoviebox.xyz",
+  "movielinkbd.tv",
+  "movielinkbd.at",
+  "movielinkbd.com",
+  "watchcdn1.space",
+  "r2.cloudflarestorage.com",
+  "pixeldrain.com",
+  "pixeldrain.dev",
+  "workers.dev",
+  "hubcdn.fans",
+  "opensubtitles.org",
+  "strem.io",
+  "subdl.com",
+  "sbcdn"
+];
+
+function isAllowedStreamHost(hostLower) {
+  if (!hostLower) return false;
+  if (/^(localhost|127\.|10\.|192\.168\.|169\.254\.|0\.|\[?::1\]?|172\.(1[6-9]|2\d|3[01])\.)/.test(hostLower)) {
+    return false;
+  }
+  return ALLOWED_PROXY_SUFFIXES.some((s) => hostLower === s || hostLower.endsWith("." + s) || hostLower.startsWith(s));
+}
+
 function srtToVtt(raw) {
   const clean = String(raw || "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   if (clean.trimStart().startsWith("WEBVTT")) return clean;
@@ -43,6 +72,9 @@ export default {
       } catch {
         return new Response("Invalid url", { status: 400, headers: corsHeaders() });
       }
+      if (!isAllowedStreamHost(hostLower)) {
+        return new Response("Host not allowed", { status: 403, headers: corsHeaders() });
+      }
 
       const defaultRef = hostLower.startsWith("sbcdn")
         ? "https://sportslive.wine/"
@@ -67,6 +99,9 @@ export default {
       try {
         if (mode === "sub") {
           const up = await fetch(targetUrl, { headers: buildHeaders(ref, false), redirect: "follow" });
+          if (!up.ok) {
+            return new Response("Subtitle upstream error", { status: up.status, headers: corsHeaders() });
+          }
           const text = await up.text();
           return new Response(srtToVtt(text), {
             status: 200,
@@ -77,10 +112,11 @@ export default {
           });
         }
 
+        const includeRange = request.method !== "HEAD" && mode !== "hls";
         const refs = [ref, "https://moviebox01.com/", "https://themoviebox.xyz/", "https://123movienow.cc/"];
         let up = null;
         for (const r of refs) {
-          up = await fetch(targetUrl, { headers: buildHeaders(r, true), redirect: "follow" });
+          up = await fetch(targetUrl, { method: request.method === "HEAD" ? "HEAD" : "GET", headers: buildHeaders(r, includeRange), redirect: "follow" });
           if (up.status === 200 || up.status === 206) break;
           if (up.status !== 403 && up.status !== 426 && up.status !== 429) break;
         }

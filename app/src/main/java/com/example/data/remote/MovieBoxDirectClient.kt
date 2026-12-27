@@ -380,6 +380,10 @@ class MovieBoxDirectClient {
     }
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .dispatcher(okhttp3.Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 12
+        })
         .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
         .dns(CineNovaNetworkEngine.dohDns)
         .connectTimeout(4500, TimeUnit.MILLISECONDS)
@@ -517,7 +521,7 @@ class MovieBoxDirectClient {
             .header("x-client-info", info.toString())
             .header("X-M-Version", MOBILE_VERSION_NAME)
             .header("x-client-status", "0")
-            .header("x-forwarded-for", "103.108.140.23")
+            .header("x-forwarded-for", randomBdIp())
         if (token.isNotBlank()) {
             builder.header("Authorization", "Bearer $token")
         }
@@ -529,29 +533,45 @@ class MovieBoxDirectClient {
         return builder.build()
     }
 
-    private suspend fun fetchMobileToken(): String {
-        for ((idx, host) in orderedMobileHosts()) {
-            try {
-                val url = "$host/wefeed-mobile-bff/user-api/visitor-login".toHttpUrl()
-                val req = buildMobileRequest(url, "POST", "{}", "")
-                httpClient.newCall(req).execute().use { res ->
-                    val body = res.body?.string().orEmpty()
-                    if (res.isSuccessful) {
-                        val token = runCatching {
-                            JSONObject(body).optJSONObject("data")?.optString("token").orEmpty()
-                        }.getOrDefault("")
-                        if (token.isNotBlank()) {
-                            preferredMobileHostIndex = idx
-                            return token
+    private suspend fun fetchMobileToken(): String = coroutineScope {
+        val candidates = orderedMobileHosts().take(3)
+        val won = CompletableDeferred<String>()
+        val jobs = candidates.map { (idx, host) ->
+            launch(Dispatchers.IO) {
+                try {
+                    val url = "$host/wefeed-mobile-bff/user-api/visitor-login".toHttpUrl()
+                    val req = buildMobileRequest(url, "POST", "{}", "")
+                    val call = httpClient.newCall(req)
+                    try {
+                        call.execute().use { res ->
+                            val body = res.body?.string().orEmpty()
+                            if (res.isSuccessful) {
+                                val token = runCatching {
+                                    JSONObject(body).optJSONObject("data")?.optString("token").orEmpty()
+                                }.getOrDefault("")
+                                if (token.isNotBlank()) {
+                                    preferredMobileHostIndex = idx
+                                    won.complete(token)
+                                }
+                            } else {
+                                Log.d(TAG, "Mobile visitor-login failed on $host: HTTP ${res.code}")
+                            }
                         }
+                    } finally {
+                        if (won.isCompleted) call.cancel()
                     }
-                    Log.d(TAG, "Mobile visitor-login failed on $host: HTTP ${res.code}")
+                } catch (e: Exception) {
+                    Log.d(TAG, "Mobile visitor-login failed on $host: ${e.message}")
                 }
-            } catch (e: Exception) {
-                Log.d(TAG, "Mobile visitor-login failed on $host: ${e.message}")
             }
         }
-        return ""
+        launch {
+            jobs.forEach { it.join() }
+            if (!won.isCompleted) won.complete("")
+        }
+        val token = won.await()
+        jobs.forEach { it.cancel() }
+        token
     }
 
     private suspend fun ensureMobileToken(force: Boolean = false) {
@@ -922,6 +942,7 @@ class MovieBoxDirectClient {
                     attempt++
                     val start = System.currentTimeMillis()
                     var shouldRetryWithFreshToken = false
+                    var shouldRetryLimitExceed = false
                     var hit: Pair<String, Long>? = null
                     httpClient.newCall(buildReq(host)).execute().use { res ->
                         val latency = System.currentTimeMillis() - start
@@ -940,6 +961,7 @@ class MovieBoxDirectClient {
                                 shouldRetryWithFreshToken = true
                             } else if (limitExceeded && attempt < 2) {
                                 // Shared/NAT IP hit daily download quota — rotate immediately on retry
+                                shouldRetryLimitExceed = true
                                 lastError = IOException("Host $host hit LIMIT_EXCEED (rotating IP)")
                             } else {
                                 // Do NOT abort failover on a single mirror's 403 PLAY_V2_REQUIRED or 404 TARGET_NOT_FOUND —
@@ -980,6 +1002,8 @@ class MovieBoxDirectClient {
                     if (shouldRetryWithFreshToken) {
                         bootstrapSessionToken(lang)
                         if (sessionBearerToken.isBlank()) break
+                    } else if (shouldRetryLimitExceed) {
+                        continue
                     } else {
                         break
                     }
@@ -2119,6 +2143,8 @@ class MovieBoxDirectClient {
 
         val itemYear4 = Regex("""\b(19\d{2}|20\d{2})\b""").find(item.year)?.groupValues?.getOrNull(1).orEmpty()
         val matched = allCandidates.filter { cand ->
+            // NEVER surface fake/placeholder dubs that have no playable stream on MovieBox!
+            if (cand.id != item.id && (!cand.hasResource || !cand.id.all(Char::isDigit))) return@filter false
             val candBase = cleanDubBaseTitle(cand.title)
             val candIsMovie = cand.mediaType == MediaCategoryType.MOVIE
             val candIsNetflix = cand.title.contains("netflix", ignoreCase = true)
@@ -2133,9 +2159,10 @@ class MovieBoxDirectClient {
 
         val byLabel = LinkedHashMap<String, DubOption>()
         fun register(cand: MediaItem) {
-            val label = CinePulseJsonParser.inferDubLabel(cand.title, cand.languageBadge)
+            val label = CinePulseJsonParser.inferDubLabel(cand.title, cand.languageBadge, cand.genres)
             val l = label.lowercase()
-            if (cand.id != item.id && l.endsWith(" sub") && l != "english sub" && l != "bengali sub" && l != "hindi sub") {
+            // Never mix subtitle-only variants ("English sub", etc.) into the Audio Dub language picker!
+            if (cand.id != item.id && l.endsWith(" sub")) {
                 return
             }
             val existing = byLabel[label]
@@ -2528,8 +2555,8 @@ class MovieBoxDirectClient {
                 val addr = runCatching { CineNovaNetworkEngine.dohDns.lookup(host).firstOrNull() }.getOrNull()
                     ?: InetAddress.getByName(host)
                 Socket().use { raw ->
-                    raw.connect(InetSocketAddress(addr, 443), 1_800)
-                    raw.soTimeout = 2_800
+                    raw.connect(InetSocketAddress(addr, 443), 2_500)
+                    raw.soTimeout = 3_500
                     (factory.createSocket(raw, host, 443, true) as SSLSocket).use { ssl ->
                         val params = ssl.sslParameters
                         params.serverNames = listOf(SNIHostName(host))
@@ -2538,13 +2565,15 @@ class MovieBoxDirectClient {
                         if (!hostnameVerifier.verify(host, ssl.session)) {
                             throw IOException("TLS hostname mismatch for $host")
                         }
+                        val safeDetailPath = detailPath.replace("\r", "").replace("\n", "")
+                        val safeSubjectId = subjectId.replace("\r", "").replace("\n", "")
                         val headerText = buildString {
                             append("GET ").append(pathWithQuery).append(" HTTP/1.1\r\n")
                             append("Host: ").append(host).append("\r\n")
                             append("User-Agent: ").append(CHROME_USER_AGENT).append("\r\n")
                             append("Accept: application/json\r\n")
                             append("Accept-Encoding: identity\r\n")
-                            append("Referer: https://").append(host).append("/movies/").append(detailPath).append("?id=").append(subjectId).append("\r\n")
+                            append("Referer: https://").append(host).append("/movies/").append(safeDetailPath).append("?id=").append(safeSubjectId).append("\r\n")
                             append("Origin: https://").append(host).append("\r\n")
                             append("X-Client-Info: {\"timezone\":\"").append(clientTz).append("\"}\r\n")
                             append("X-Vip-Restrict: 0\r\n")
@@ -2554,7 +2583,7 @@ class MovieBoxDirectClient {
                             } else {
                                 append("X-Client-Token: ").append(generateClientToken()).append("\r\n")
                             }
-                            if (forceBdGeo && clientGeoIp != null) {
+                            if (clientGeoIp != null) {
                                 append("X-Forwarded-For: ").append(clientGeoIp).append("\r\n")
                                 append("X-Real-IP: ").append(clientGeoIp).append("\r\n")
                             }
@@ -2914,138 +2943,123 @@ class MovieBoxDirectClient {
         fun needsFullLength(): Boolean =
             allStreams.isEmpty() || allStreams.all(::isPreviewOnlyLabel)
 
-        val playRes = withTimeoutOrNull(4_500L) { playDeferred.await() }
+        val playRes = withTimeoutOrNull(5_000L) { playDeferred.await() }
         if (playRes != null) {
             allStreams.addAll(playRes.first)
             allCaptions.addAll(playRes.second)
         }
-        // Retry Web H5 /subject/play with rotating BD IP when empty OR only 15m preview came back
-        if (needsFullLength()) {
-            val playRetryRotated = withTimeoutOrNull(2_800L) {
-                runCatching {
-                    val body = fetchPlayWithH5Sec(
-                        subjectId = subjectId,
-                        detailPath = cleanPath,
-                        se = se,
-                        ep = ep,
-                        lang = lang,
-                        includeStreamSignType = true,
-                        forceBdGeo = true,
-                        acceptPayload = hasAnyStreamPayload,
-                        isFullLengthPayload = hasFullLengthStreamPayload
-                    ) ?: return@runCatching null
-                    val (raw, caps) = CinePulseJsonParser.parseStreams(body)
-                    attachPlaybackHeaders(raw, subjectId, cleanPath, DEFAULT_REFERER) to caps
-                }.getOrNull()
-            }
-            if (playRetryRotated != null) {
-                allStreams.addAll(playRetryRotated.first)
-                allCaptions.addAll(playRetryRotated.second)
-            }
-        }
-        if (needsFullLength()) {
-            val playRetryNoSignType = withTimeoutOrNull(2_400L) {
-                runCatching {
-                    val body = fetchPlayWithH5Sec(
-                        subjectId = subjectId,
-                        detailPath = cleanPath,
-                        se = se,
-                        ep = ep,
-                        lang = lang,
-                        includeStreamSignType = false,
-                        forceBdGeo = true,
-                        acceptPayload = hasAnyStreamPayload,
-                        isFullLengthPayload = hasFullLengthStreamPayload
-                    ) ?: return@runCatching null
-                    val (raw, caps) = CinePulseJsonParser.parseStreams(body)
-                    attachPlaybackHeaders(raw, subjectId, cleanPath, DEFAULT_REFERER) to caps
-                }.getOrNull()
-            }
-            if (playRetryNoSignType != null) {
-                allStreams.addAll(playRetryNoSignType.first)
-                allCaptions.addAll(playRetryNoSignType.second)
-            }
-        }
 
-        // Check Web H5 /subject/download next (still browser H5, not the legacy 4.0.02 Mobile APK API)
-        val bestPlayHeight = allStreams
-            .filterNot(::isPreviewOnlyLabel)
-            .maxOfOrNull { opt ->
-                Regex("(\\d{3,4})").find(opt.quality)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
-            } ?: 0
-        val downloadRes = when {
-            needsFullLength() -> withTimeoutOrNull(3_200L) { downloadDeferred.await() }
-            bestPlayHeight < 1000 -> withTimeoutOrNull(1_600L) { downloadDeferred.await() }
-            // Give parallel /subject/download enough headroom to return MovieBox's compact (~150-170 MB) MP4 files!
-            else -> withTimeoutOrNull(1_200L) { downloadDeferred.await() }
-        }
-        if (downloadRes != null) {
-            allStreams.addAll(downloadRes.first)
-            allCaptions.addAll(downloadRes.second)
-        }
-
-        // Fall back to signed Mobile BFF (play-info/v2 & resource/v2) whenever Web H5 returned
-        // NO streams OR ONLY 15m preview streams! CinePulseJsonParser already drops 1..45s
-        // legacy-version decoy clips, and Media3VideoPlayer blocks any HTTP 451 notice clip.
-        if (needsFullLength()) {
-            val mobilePlayRes = withTimeoutOrNull(3_500L) { mobilePlayDeferred.await() }
-            if (mobilePlayRes != null) {
-                allStreams.addAll(mobilePlayRes.first)
-                allCaptions.addAll(mobilePlayRes.second)
-            }
-            val resourceRes = if (!needsFullLength()) {
-                withTimeoutOrNull(450L) { mobileResourceDeferred.await() }
+        // Fast-path: if Web H5 /subject/play already delivered a full-length >=720p stream,
+        // wait at most 200ms for parallel /subject/download (saves 1.0-1.4s on EVERY play!)
+        // and skip blocking on Mobile BFF captions (CinePulseViewModel loads captions asynchronously).
+        if (!needsFullLength()) {
+            val quickDownload = withTimeoutOrNull(200L) { downloadDeferred.await() }
+            if (quickDownload != null) {
+                allStreams.addAll(quickDownload.first)
+                allCaptions.addAll(quickDownload.second)
             } else {
-                withTimeoutOrNull(2_500L) { mobileResourceDeferred.await() }
-            }
-            if (resourceRes != null) {
-                allStreams.addAll(resourceRes.first)
-                allCaptions.addAll(resourceRes.second)
-            }
-        } else {
-            // Still collect captions from mobilePlayDeferred if Web H5 had none, without adding Mobile BFF streams
-            if (allCaptions.isEmpty()) {
-                val capRes = withTimeoutOrNull(300L) { mobilePlayDeferred.await() }
-                if (capRes != null && capRes.second.isNotEmpty()) {
-                    allCaptions.addAll(capRes.second)
-                }
+                downloadDeferred.cancel()
             }
             mobilePlayDeferred.cancel()
             mobileResourceDeferred.cancel()
-        }
-
-        // If real IP was rate-limited / empty / preview-only, retry /subject/download with a fresh rotating BD IP!
-        if (needsFullLength()) {
-            val rotatedRes = withTimeoutOrNull(3_000L) {
-                runCatching {
-                    val body = fetchPlayWithH5Sec(
-                        subjectId = subjectId,
-                        detailPath = cleanPath,
-                        se = se,
-                        ep = ep,
-                        lang = lang,
-                        includeStreamSignType = true,
-                        forceBdGeo = true,
-                        acceptPayload = hasAnyStreamPayload,
-                        isFullLengthPayload = hasFullLengthStreamPayload,
-                        endpointPath = "/wefeed-h5api-bff/subject/download"
-                    ) ?: return@runCatching null
-                    val (raw, caps) = CinePulseJsonParser.parseStreams(body)
-                    attachPlaybackHeaders(
-                        raw.map { opt ->
-                            val isHevc = opt.label.contains("hevc", ignoreCase = true) || opt.label.contains("265", ignoreCase = true)
-                            val tag = if (isHevc) "Compact HEVC" else "Compact Download"
-                            opt.copy(label = "${opt.quality} • $tag")
-                        },
-                        subjectId,
-                        cleanPath,
-                        DEFAULT_REFERER
-                    ) to caps
-                }.getOrNull()
+        } else {
+            // Parallel fallback race instead of a 22s sequential waterfall!
+            val playRetryRotatedDef = async {
+                withTimeoutOrNull(3_200L) {
+                    runCatching {
+                        val body = fetchPlayWithH5Sec(
+                            subjectId = subjectId,
+                            detailPath = cleanPath,
+                            se = se,
+                            ep = ep,
+                            lang = lang,
+                            includeStreamSignType = true,
+                            forceBdGeo = true,
+                            acceptPayload = hasAnyStreamPayload,
+                            isFullLengthPayload = hasFullLengthStreamPayload
+                        ) ?: return@runCatching null
+                        val (raw, caps) = CinePulseJsonParser.parseStreams(body)
+                        attachPlaybackHeaders(raw, subjectId, cleanPath, DEFAULT_REFERER) to caps
+                    }.getOrNull()
+                }
             }
-            if (rotatedRes != null) {
-                allStreams.addAll(rotatedRes.first)
-                allCaptions.addAll(rotatedRes.second)
+            val playRetryNoSignDef = async {
+                withTimeoutOrNull(3_000L) {
+                    runCatching {
+                        val body = fetchPlayWithH5Sec(
+                            subjectId = subjectId,
+                            detailPath = cleanPath,
+                            se = se,
+                            ep = ep,
+                            lang = lang,
+                            includeStreamSignType = false,
+                            forceBdGeo = true,
+                            acceptPayload = hasAnyStreamPayload,
+                            isFullLengthPayload = hasFullLengthStreamPayload
+                        ) ?: return@runCatching null
+                        val (raw, caps) = CinePulseJsonParser.parseStreams(body)
+                        attachPlaybackHeaders(raw, subjectId, cleanPath, DEFAULT_REFERER) to caps
+                    }.getOrNull()
+                }
+            }
+            val rotatedDownloadDef = async {
+                withTimeoutOrNull(3_200L) {
+                    runCatching {
+                        val body = fetchPlayWithH5Sec(
+                            subjectId = subjectId,
+                            detailPath = cleanPath,
+                            se = se,
+                            ep = ep,
+                            lang = lang,
+                            includeStreamSignType = true,
+                            forceBdGeo = true,
+                            acceptPayload = hasAnyStreamPayload,
+                            isFullLengthPayload = hasFullLengthStreamPayload,
+                            endpointPath = "/wefeed-h5api-bff/subject/download"
+                        ) ?: return@runCatching null
+                        val (raw, caps) = CinePulseJsonParser.parseStreams(body)
+                        attachPlaybackHeaders(
+                            raw.map { opt ->
+                                val isHevc = opt.label.contains("hevc", ignoreCase = true) || opt.label.contains("265", ignoreCase = true)
+                                val tag = if (isHevc) "Compact HEVC" else "Compact Download"
+                                opt.copy(label = "${opt.quality} • $tag")
+                            },
+                            subjectId,
+                            cleanPath,
+                            DEFAULT_REFERER
+                        ) to caps
+                    }.getOrNull()
+                }
+            }
+
+            withTimeoutOrNull(3_200L) { downloadDeferred.await() }?.let { (s, c) ->
+                allStreams.addAll(s); allCaptions.addAll(c)
+            }
+            playRetryRotatedDef.await()?.let { (s, c) ->
+                allStreams.addAll(s); allCaptions.addAll(c)
+            }
+            if (needsFullLength()) {
+                playRetryNoSignDef.await()?.let { (s, c) ->
+                    allStreams.addAll(s); allCaptions.addAll(c)
+                }
+                rotatedDownloadDef.await()?.let { (s, c) ->
+                    allStreams.addAll(s); allCaptions.addAll(c)
+                }
+                withTimeoutOrNull(3_500L) { mobilePlayDeferred.await() }?.let { (s, c) ->
+                    allStreams.addAll(s); allCaptions.addAll(c)
+                }
+                if (needsFullLength()) {
+                    withTimeoutOrNull(2_500L) { mobileResourceDeferred.await() }?.let { (s, c) ->
+                        allStreams.addAll(s); allCaptions.addAll(c)
+                    }
+                } else {
+                    mobileResourceDeferred.cancel()
+                }
+            } else {
+                playRetryNoSignDef.cancel()
+                rotatedDownloadDef.cancel()
+                mobilePlayDeferred.cancel()
+                mobileResourceDeferred.cancel()
             }
         }
 

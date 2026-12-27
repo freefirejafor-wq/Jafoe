@@ -82,6 +82,13 @@ class VideoDownloadManager(
     // never get blocked 1-by-1 behind a single large episode!
     private val hakunaDownloadSemaphore = Semaphore(permits = 3)
     private val activeEpisodeKeys = ConcurrentHashMap<String, String>()
+    // Tracks public export folder + basename so async subtitle downloads can also drop matching .srt files for MX Player/VLC
+    private data class PublicExportTarget(
+        val baseName: String,
+        val seriesSubFolder: String,
+        val legacyDir: File?
+    )
+    private val publicExportTargets = ConcurrentHashMap<String, PublicExportTarget>()
 
     private fun registerCall(downloadId: String, call: Call) {
         val set = activeCalls.computeIfAbsent(downloadId) {
@@ -213,7 +220,7 @@ class VideoDownloadManager(
                 .setContentTitle(title)
                 .setContentText(
                     when {
-                        succeeded && savedToGallery -> "Saved to Gallery (Movies/CineNova) & Vault"
+                        succeeded && savedToGallery -> "Saved to Phone (Download/CineNova) • Ready for MX Player"
                         succeeded -> "Saved for offline playback in Vault"
                         else -> detail.ifBlank { "Download failed" }
                     }
@@ -298,7 +305,7 @@ class VideoDownloadManager(
             return Result.failure(IllegalStateException("Wi-Fi only downloads enabled. Connect to Wi-Fi or update Settings."))
         }
         val availableBytes = getAvailableDeviceBytes()
-        if (availableBytes in 1L until MIN_FREE_BYTES) {
+        if (availableBytes < MIN_FREE_BYTES) {
             return Result.failure(IllegalStateException("Not enough storage space free (${formatBytesDisplay(availableBytes)} available)."))
         }
 
@@ -513,6 +520,10 @@ class VideoDownloadManager(
                         tmpManifest.copyTo(existingManifestFile, overwrite = true)
                         tmpManifest.delete()
                     }
+                    // If the video was already exported to Download/CineNova, drop matching .srt files right beside it now!
+                    publicExportTargets[downloadId]?.let { target ->
+                        exportSubtitlesToPublicFolder(downloadId, target)
+                    }
                 } else if (subsDir.listFiles().isNullOrEmpty()) {
                     subsDir.delete()
                 }
@@ -636,7 +647,7 @@ class VideoDownloadManager(
             return Result.failure(IllegalStateException("Wi-Fi only downloads enabled. Connect to Wi-Fi or update Settings."))
         }
         val availableBytes = getAvailableDeviceBytes()
-        if (availableBytes in 1L until MIN_FREE_BYTES) {
+        if (availableBytes < MIN_FREE_BYTES) {
             return Result.failure(IllegalStateException("Not enough storage space free (${formatBytesDisplay(availableBytes)} available)."))
         }
         pausedIds.remove(item.id)
@@ -819,7 +830,7 @@ class VideoDownloadManager(
         val canonicalEpKey = "$canonicalTitleKey|s${record.season}|e${record.episode}"
 
         lateinit var job: Job
-        job = scope.launch {
+        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
             prevJob?.let { runCatching { it.join() } }
             val previous = repository.getDownloadById(record.id)
@@ -1159,6 +1170,7 @@ class VideoDownloadManager(
         }
 
         activeJobs[record.id] = job
+        job.start()
         refreshForegroundService(record.title, progressPct = 0, detail = "Queued in background…")
     }
 
@@ -1533,6 +1545,11 @@ class VideoDownloadManager(
         var lastSpeedMs = lastDbEmitMs
 
         try {
+            val freeNow = getAvailableDeviceBytes()
+            if (totalBytes > 0L && freeNow < totalBytes + MIN_FREE_BYTES) {
+                Log.w(TAG, "Insufficient disk space for parallel pre-allocation: need=$totalBytes free=$freeNow")
+                return ParallelResult.FAILED
+            }
             RandomAccessFile(partFile, "rw").use { raf ->
                 if (raf.length() != totalBytes) {
                     raf.setLength(totalBytes)
@@ -1561,9 +1578,14 @@ class VideoDownloadManager(
                                 registerCall(record.id, call)
                                 try {
                                     call.execute().use { res ->
-                                        if (res.code == 403 || res.code == 416 || res.code == 426 || res.code == 429 || res.code != 206) {
+                                        if (res.code == 416 || res.code == 200) {
+                                            // Confirmed Range unsupported by server
                                             rangeRejected.set(true)
                                             throw IllegalStateException("Range HTTP ${res.code}")
+                                        }
+                                        if (res.code != 206) {
+                                            // Transient 429/5xx/403: retry/fail WITHOUT deleting downloaded gigabytes!
+                                            throw IllegalStateException("Transient chunk HTTP ${res.code}")
                                         }
                                         val body = res.body ?: throw IllegalStateException("Empty chunk body")
                                         var writeOffset = reqStart
@@ -1723,6 +1745,7 @@ class VideoDownloadManager(
         var savedToGallery = false
         if (canMoveToGallery) {
             val exported = saveFileToGallery(
+                downloadId = record.id,
                 sourceFile = finalFile,
                 title = record.title,
                 season = record.season,
@@ -1768,6 +1791,7 @@ class VideoDownloadManager(
             return Result.failure(IllegalStateException("Video file not found on device."))
         }
         val exported = saveFileToGallery(
+            downloadId = item.id,
             sourceFile = file,
             title = item.title,
             season = item.season,
@@ -1789,7 +1813,120 @@ class VideoDownloadManager(
         return Result.success(exported.displayLabel)
     }
 
+    /**
+     * Converts WebVTT text to standard SubRip (.srt) so MX Player, VLC, Nova & Gallery players
+     * auto-load matching companion subtitles without needing VTT support.
+     */
+    private fun convertVttToSrt(rawText: String): String {
+        val cleaned = rawText.trimStart('\uFEFF').replace("\r\n", "\n").replace("\r", "\n")
+        if (!cleaned.trimStart().startsWith("WEBVTT", ignoreCase = true)) return cleaned
+        val cues = BanglaSubtitleEngine.parseSubtitleCues(cleaned)
+        if (cues.isNotEmpty()) {
+            return buildString {
+                cues.forEachIndexed { idx, cue ->
+                    append(idx + 1).append('\n')
+                    append(cue.startVtt.replace('.', ',')).append(" --> ").append(cue.endVtt.replace('.', ',')).append('\n')
+                    append(cue.text.trim()).append("\n\n")
+                }
+            }
+        }
+        val lines = cleaned.lines().dropWhile { it.trim().startsWith("WEBVTT", true) || it.isBlank() || it.startsWith("NOTE") }
+        val out = StringBuilder()
+        var idx = 1
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i].trim()
+            if (line.contains("-->")) {
+                out.append(idx++).append('\n')
+                out.append(line.replace('.', ',').substringBefore(" align:").substringBefore(" position:")).append('\n')
+                i++
+                while (i < lines.size && lines[i].isNotBlank()) {
+                    out.append(lines[i]).append('\n')
+                    i++
+                }
+                out.append('\n')
+            } else {
+                i++
+            }
+        }
+        return out.toString().ifBlank { cleaned }
+    }
+
+    /**
+     * Exports saved sidecar subtitles right next to the public video file using standard
+     * external-player naming (`VideoBase.srt` for primary + `VideoBase.en.srt` / `VideoBase.bn.srt`)
+     * so MX Player, VLC, Nova, and built-in Gallery players detect and display them automatically.
+     */
+    private fun exportSubtitlesToPublicFolder(downloadId: String, target: PublicExportTarget) {
+        val subsDir = subtitleDirForId(downloadId)
+        val manifestFile = File(subsDir, "manifest.json")
+        if (!manifestFile.exists()) return
+        val arr = runCatching { JSONArray(manifestFile.readText()) }.getOrNull() ?: return
+        if (arr.length() == 0) return
+
+        val usedSuffixes = HashSet<String>()
+        for (i in 0 until minOf(arr.length(), 3)) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val fName = obj.optString("fileName")
+            val lang = obj.optString("language").lowercase().replace(Regex("[^a-z]"), "").take(3)
+            val srcFile = File(subsDir, fName)
+            if (!srcFile.exists() || srcFile.length() <= 0L) continue
+            val srtText = runCatching {
+                val decoded = BanglaSubtitleEngine.decodeSubtitleBytes(srcFile.readBytes(), fName)
+                convertVttToSrt(decoded)
+            }.getOrDefault("")
+            if (srtText.isBlank()) continue
+            val srtBytes = srtText.toByteArray(Charsets.UTF_8)
+
+            // Primary subtitle uses exact matching basename (`Title.srt`) so MX Player loads it by default!
+            val subDisplayName = if (i == 0) {
+                "${target.baseName}.srt"
+            } else {
+                val suffix = lang.ifBlank { "sub$i" }
+                if (!usedSuffixes.add(suffix)) continue
+                "${target.baseName}.$suffix.srt"
+            }
+
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val resolver = appContext.contentResolver
+                    val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                    val relPath = "${Environment.DIRECTORY_DOWNLOADS}/CineNova${target.seriesSubFolder}"
+                    runCatching {
+                        resolver.delete(
+                            collection,
+                            "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH}=?",
+                            arrayOf(subDisplayName, "$relPath/")
+                        )
+                    }
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, subDisplayName)
+                        put(MediaStore.Downloads.MIME_TYPE, "application/x-subrip")
+                        put(MediaStore.Downloads.RELATIVE_PATH, relPath)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val uri = resolver.insert(collection, values) ?: return@runCatching
+                    try {
+                        resolver.openOutputStream(uri)?.use { out ->
+                            out.write(srtBytes)
+                            out.flush()
+                        }
+                        val publish = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                        resolver.update(uri, publish, null, null)
+                    } catch (_: Throwable) {
+                        runCatching { resolver.delete(uri, null, null) }
+                    }
+                } else if (target.legacyDir != null && target.legacyDir.exists()) {
+                    val destSub = File(target.legacyDir, subDisplayName)
+                    destSub.writeBytes(srtBytes)
+                    MediaScannerConnection.scanFile(appContext, arrayOf(destSub.absolutePath), arrayOf("application/x-subrip"), null)
+                }
+            }
+        }
+    }
+
     private fun saveFileToGallery(
+        downloadId: String,
         sourceFile: File,
         title: String,
         season: Int,
@@ -1807,51 +1944,61 @@ class VideoDownloadManager(
         }
         val qSuffix = quality.trim().takeIf { it.isNotBlank() }?.let { "_${it.replace(NON_ALNUM_REGEX, "")}" }.orEmpty()
         val safeBase = title.replace(SAFE_FILENAME_REGEX, "").trim().replace(WHITESPACE_REGEX, "_").take(50).ifBlank { "CineNova_Video" }
-        val displayName = "${safeBase}${epSuffix}${qSuffix}.$ext"
-        // Keep series episodes grouped inside their own series folder in Phone Gallery / File Manager
+        val baseWithoutExt = "${safeBase}${epSuffix}${qSuffix}"
+        val displayName = "$baseWithoutExt.$ext"
+        // Keep series episodes grouped inside their own series folder in Phone Storage / MX Player
         val seriesSubFolder = if (isSeriesEp) "/${safeBase.take(40)}" else ""
 
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val resolver = appContext.contentResolver
-                val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                val relPath = "${Environment.DIRECTORY_MOVIES}/CineNova$seriesSubFolder"
+                // Use MediaStore.Downloads (Download/CineNova) on Android 10+ so BOTH the video (.mkv/.mp4 Dual Audio)
+                // AND its companion .srt subtitle files live in the EXACT same public folder for MX Player / VLC / Gallery!
+                val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val relPath = "${Environment.DIRECTORY_DOWNLOADS}/CineNova$seriesSubFolder"
 
                 // Avoid duplicate copies if user re-exports the exact same episode/quality
                 runCatching {
                     resolver.delete(
                         collection,
-                        "${MediaStore.Video.Media.DISPLAY_NAME}=? AND ${MediaStore.Video.Media.RELATIVE_PATH}=?",
+                        "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH}=?",
                         arrayOf(displayName, "$relPath/")
                     )
                 }
 
                 val values = ContentValues().apply {
-                    put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
-                    put(MediaStore.Video.Media.MIME_TYPE, mimeType)
-                    put(MediaStore.Video.Media.RELATIVE_PATH, relPath)
-                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                    put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                    put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                    put(MediaStore.Downloads.RELATIVE_PATH, relPath)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
                 }
                 val uri = resolver.insert(collection, values)
-                    ?: throw IllegalStateException("Could not create Gallery entry.")
+                    ?: throw IllegalStateException("Could not create Download/CineNova entry.")
                 try {
                     resolver.openOutputStream(uri)?.use { out ->
                         sourceFile.inputStream().use { input ->
                             input.copyTo(out, bufferSize = 64 * 1024)
                         }
                         out.flush()
-                    } ?: throw IllegalStateException("Could not write video to Gallery.")
+                    } ?: throw IllegalStateException("Could not write video to Download/CineNova.")
                     val publish = ContentValues().apply {
-                        put(MediaStore.Video.Media.IS_PENDING, 0)
+                        put(MediaStore.Downloads.IS_PENDING, 0)
                     }
                     resolver.update(uri, publish, null, null)
                 } catch (t: Throwable) {
                     runCatching { resolver.delete(uri, null, null) }
                     throw t
                 }
+                val exportTarget = PublicExportTarget(
+                    baseName = baseWithoutExt,
+                    seriesSubFolder = seriesSubFolder,
+                    legacyDir = null
+                )
+                publicExportTargets[downloadId] = exportTarget
+                exportSubtitlesToPublicFolder(downloadId, exportTarget)
                 GalleryExportResult(
                     uriOrPath = uri.toString(),
-                    displayLabel = "Movies/CineNova$seriesSubFolder/$displayName"
+                    displayLabel = "Download/CineNova$seriesSubFolder/$displayName"
                 )
             } else {
                 val hasLegacyWritePerm = ContextCompat.checkSelfPermission(
@@ -1871,6 +2018,13 @@ class VideoDownloadManager(
                 val dest = File(moviesDir, displayName)
                 sourceFile.copyTo(dest, overwrite = true)
                 MediaScannerConnection.scanFile(appContext, arrayOf(dest.absolutePath), arrayOf(mimeType), null)
+                val exportTarget = PublicExportTarget(
+                    baseName = baseWithoutExt,
+                    seriesSubFolder = seriesSubFolder,
+                    legacyDir = moviesDir
+                )
+                publicExportTargets[downloadId] = exportTarget
+                exportSubtitlesToPublicFolder(downloadId, exportTarget)
                 GalleryExportResult(
                     uriOrPath = dest.absolutePath,
                     displayLabel = "Movies/CineNova$seriesSubFolder/$displayName"

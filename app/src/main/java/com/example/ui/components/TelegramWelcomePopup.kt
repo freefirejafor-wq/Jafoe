@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -27,8 +28,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -54,8 +58,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.ObsidianBackground
+import com.example.ui.theme.ObsidianCard
+import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SoraFontFamily
+import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 
 private const val POPUP_ENTER_DELAY_MS = 850L
@@ -159,6 +167,10 @@ fun TelegramWelcomePopup(
 
     if (!activeRun && !visible) return
 
+    BackHandler(enabled = visible) {
+        visible = false
+    }
+
     val telegramBlue = Color(0xFF2AABEE)
     val telegramDeep = Color(0xFF1A8CD8)
     val cardShape = RoundedCornerShape(26.dp)
@@ -177,7 +189,7 @@ fun TelegramWelcomePopup(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0x9E040812))
+                    .background(Color(0x9E050507))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
@@ -212,9 +224,9 @@ fun TelegramWelcomePopup(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color(0xFF172748),
-                                Color(0xFF0E172E),
-                                Color(0xFF0A1121)
+                                ObsidianCard,
+                                ObsidianSurface,
+                                ObsidianBackground
                             )
                         )
                     )
@@ -252,7 +264,9 @@ fun TelegramWelcomePopup(
                 )
 
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Column(
@@ -308,7 +322,7 @@ fun TelegramWelcomePopup(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(Color(0xFF0A1224).copy(alpha = 0.72f))
+                                .background(ObsidianBackground.copy(alpha = 0.78f))
                                 .border(0.75.dp, telegramBlue.copy(alpha = 0.44f), RoundedCornerShape(999.dp))
                                 .padding(horizontal = 12.dp, vertical = 4.dp)
                         ) {
@@ -360,6 +374,7 @@ fun TelegramWelcomePopup(
                                 .clip(ctaShape)
                                 .background(Brush.horizontalGradient(listOf(telegramBlue, telegramDeep)))
                                 .border(0.85.dp, Color.White.copy(alpha = 0.42f), ctaShape)
+                                .tvFocusHighlight(ctaShape, PureWhite)
                                 .clickable {
                                     visible = false
                                     openExternalHttpsUrl(context, telegramUrl)
@@ -395,6 +410,7 @@ fun TelegramWelcomePopup(
                                 .fillMaxWidth()
                                 .height(48.dp)
                                 .clip(ctaShape)
+                                .tvFocusHighlight(ctaShape, PureWhite)
                                 .clickable {
                                     val next = !dontShowAgainChecked
                                     dontShowAgainChecked = next
@@ -411,9 +427,10 @@ fun TelegramWelcomePopup(
                                     dontShowAgainChecked = checked
                                     onSetHideForever(checked)
                                 },
+                                modifier = Modifier.focusProperties { canFocus = false },
                                 colors = CheckboxDefaults.colors(
                                     checkedColor = telegramBlue,
-                                    uncheckedColor = Color(0xFF7F93B5),
+                                    uncheckedColor = TextSecondary,
                                     checkmarkColor = PureWhite
                                 )
                             )
@@ -423,7 +440,7 @@ fun TelegramWelcomePopup(
                                     fontWeight = FontWeight.Medium,
                                     fontSize = 13.sp
                                 ),
-                                color = if (dontShowAgainChecked) PureWhite else Color(0xFFB4C3DC)
+                                color = if (dontShowAgainChecked) PureWhite else TextSecondary
                             )
                         }
 
@@ -433,6 +450,7 @@ fun TelegramWelcomePopup(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
+                                .tvFocusHighlight(ctaShape, PureWhite)
                                 .testTag("telegram_welcome_popup_dismiss_button")
                         ) {
                             Text(

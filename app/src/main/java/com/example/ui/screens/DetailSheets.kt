@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -303,6 +304,8 @@ internal fun LanguageDubSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -522,18 +525,21 @@ internal fun DownloadQualitySheet(
             if (key.isNotBlank() && !probedSizes.containsKey(key) && probingUrls[key] != true) {
                 probingUrls[key] = true
                 launch {
-                    val info = probeSemaphore.acquire().let {
-                        try {
-                            withContext(Dispatchers.IO) {
-                                runCatching { StreamSizeProbe.probeStreamSize(opt) }
-                                    .getOrElse { StreamSizeInfo(isUnavailable = true, label = "Size N/A") }
+                    try {
+                        val info = probeSemaphore.acquire().let {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    runCatching { StreamSizeProbe.probeStreamSize(opt) }
+                                        .getOrElse { StreamSizeInfo(isUnavailable = true, label = "Size N/A") }
+                                }
+                            } finally {
+                                probeSemaphore.release()
                             }
-                        } finally {
-                            probeSemaphore.release()
                         }
+                        probedSizes[key] = info
+                    } finally {
+                        probingUrls[key] = false
                     }
-                    probedSizes[key] = info
-                    probingUrls[key] = false
                 }
             }
         }
@@ -542,7 +548,7 @@ internal fun DownloadQualitySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF0A1020),
+        containerColor = ObsidianSurface,
         contentColor = TextPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = {
@@ -579,12 +585,8 @@ internal fun DownloadQualitySheet(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(RoundedCornerShape(13.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF203768), Color(0xFF13203E))
-                                )
-                            )
-                            .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(13.dp))
+                            .background(CinemaRed.copy(alpha = 0.16f))
+                            .border(0.8.dp, CinemaRed.copy(alpha = 0.42f), RoundedCornerShape(13.dp))
                     ) {
                         Icon(
                             imageVector = CinedorIcons.Download,
@@ -660,10 +662,10 @@ internal fun DownloadQualitySheet(
             if (!isTvDevice) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF10192E),
+                    color = ObsidianBackground,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(0.7.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                        .border(0.75.dp, GlassHairline, RoundedCornerShape(14.dp))
                 ) {
                     Row(
                         modifier = Modifier
@@ -735,12 +737,12 @@ internal fun DownloadQualitySheet(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = if (multiSelectMode && !allSelected) Color(0xFF233B6B) else Color(0xFF131D33),
+                            color = if (multiSelectMode && !allSelected) CinemaRed else ObsidianCard,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .border(
-                                    0.7.dp,
-                                    if (multiSelectMode && !allSelected) Color(0xFF5D95FF) else Color.White.copy(alpha = 0.10f),
+                                    0.75.dp,
+                                    if (multiSelectMode && !allSelected) CinemaRed else GlassHairline,
                                     RoundedCornerShape(50)
                                 )
                                 .tvFocusHighlight(RoundedCornerShape(50))
@@ -760,12 +762,12 @@ internal fun DownloadQualitySheet(
                         }
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = if (allSelected) PureWhite else Color(0xFF131D33),
+                            color = if (allSelected) PureWhite else ObsidianCard,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .border(
-                                    0.7.dp,
-                                    if (allSelected) PureWhite else Color.White.copy(alpha = 0.10f),
+                                    0.75.dp,
+                                    if (allSelected) PureWhite else GlassHairline,
                                     RoundedCornerShape(50)
                                 )
                                 .tvFocusHighlight(RoundedCornerShape(50))
@@ -801,12 +803,12 @@ internal fun DownloadQualitySheet(
                         val picked = ep.episode in selectedEpisodes
                         Surface(
                             shape = RoundedCornerShape(9.dp),
-                            color = if (picked) PureWhite else Color(0xFF131D33),
+                            color = if (picked) PureWhite else ObsidianCard,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(9.dp))
                                 .border(
-                                    0.7.dp,
-                                    if (picked) PureWhite else Color.White.copy(alpha = 0.08f),
+                                    0.75.dp,
+                                    if (picked) PureWhite else GlassHairline,
                                     RoundedCornerShape(9.dp)
                                 )
                                 .tvFocusHighlight(RoundedCornerShape(9.dp))
@@ -939,10 +941,10 @@ internal fun DownloadQualitySheet(
                             val desc = baseDesc + sizeHint
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
-                                color = Color(0xFF131D33),
+                                color = ObsidianCard,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .border(0.7.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(16.dp))
+                                    .border(0.75.dp, GlassHairline, RoundedCornerShape(16.dp))
                                     .tvFocusHighlight(RoundedCornerShape(16.dp))
                                     .clickable {
                                         onDismiss()
@@ -1098,23 +1100,23 @@ internal fun DownloadQualitySheet(
                                 (is720 && effectiveBytes >= 900L * 1024L * 1024L)
                             )
 
-                        val badgeBrush = when {
-                            is4k -> Brush.linearGradient(listOf(Color(0xFF3E3012), Color(0xFF281F0C)))
-                            is1080 -> Brush.linearGradient(listOf(Color(0xFF1F4287), Color(0xFF142A57)))
-                            is720 -> Brush.linearGradient(listOf(Color(0xFF103E34), Color(0xFF0B2A23)))
-                            else -> Brush.linearGradient(listOf(Color(0xFF1E2942), Color(0xFF161F34)))
+                        val badgeBg = when {
+                            is4k -> Color(0xFF2B210B)
+                            is1080 -> Color(0xFF2B1216)
+                            is720 -> Color(0xFF0E2920)
+                            else -> ObsidianSurfaceVariant
                         }
                         val badgeRim = when {
-                            is4k -> CinemaGold.copy(alpha = 0.55f)
-                            is1080 -> Color(0xFF5D95FF).copy(alpha = 0.45f)
-                            is720 -> LiveEmerald.copy(alpha = 0.45f)
-                            else -> Color.White.copy(alpha = 0.12f)
+                            is4k -> CinemaGold.copy(alpha = 0.52f)
+                            is1080 -> CinemaRed.copy(alpha = 0.48f)
+                            is720 -> LiveEmerald.copy(alpha = 0.42f)
+                            else -> GlassHairline
                         }
                         val badgeFg = when {
                             is4k -> CinemaGold
-                            is1080 -> Color(0xFFEAF2FF)
+                            is1080 -> Color(0xFFFF7A82)
                             is720 -> LiveEmerald
-                            else -> Color(0xFFD0D9EA)
+                            else -> TextPrimary
                         }
 
                         val display = remember(opt.label, opt.quality, opt.format, opt.audioLanguage) {
@@ -1155,14 +1157,14 @@ internal fun DownloadQualitySheet(
 
                         val cardRim = when {
                             isProtected -> Color(0x44E0626E)
-                            is4k -> CinemaGold.copy(alpha = 0.24f)
-                            is1080 -> Color(0xFF4A78D0).copy(alpha = 0.26f)
-                            else -> Color.White.copy(alpha = 0.08f)
+                            is4k -> CinemaGold.copy(alpha = 0.28f)
+                            is1080 -> CinemaRed.copy(alpha = 0.28f)
+                            else -> GlassHairline
                         }
 
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = Color(0xFF121C31),
+                            color = ObsidianCard,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .border(0.75.dp, cardRim, RoundedCornerShape(16.dp))
@@ -1181,27 +1183,18 @@ internal fun DownloadQualitySheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                if (is1080 || is4k) Color(0xFF1B2B4B).copy(alpha = 0.55f)
-                                                else Color.Transparent,
-                                                Color.Transparent
-                                            )
-                                        )
-                                    )
                                     .padding(horizontal = 12.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                // Refined Metallic Resolution Badge
+                                // Refined Resolution Badge
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .width(56.dp)
                                         .height(36.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(badgeBrush)
+                                        .background(badgeBg)
                                         .border(0.75.dp, badgeRim, RoundedCornerShape(10.dp))
                                 ) {
                                     Text(
@@ -1285,14 +1278,14 @@ internal fun DownloadQualitySheet(
                                         .clip(CircleShape)
                                         .background(
                                             if (isProtected) Color.White.copy(alpha = 0.04f)
-                                            else if (is1080 || is4k) Color(0xFF233B6B)
-                                            else Color.White.copy(alpha = 0.09f)
+                                            else if (is1080 || is4k) CinemaRed
+                                            else ObsidianSurfaceVariant
                                         )
                                         .border(
                                             0.75.dp,
                                             if (isProtected) Color.Transparent
-                                            else if (is1080 || is4k) Color(0xFF5D95FF).copy(alpha = 0.35f)
-                                            else Color.White.copy(alpha = 0.14f),
+                                            else if (is1080 || is4k) CinemaRed
+                                            else GlassHairline,
                                             CircleShape
                                         )
                                 ) {
@@ -1968,8 +1961,9 @@ internal fun MediaInfoSheet(
                     targetWidthPx = 900,
                     targetHeightPx = 1350,
                     modifier = Modifier
+                        .fillMaxHeight(0.84f)
                         .fillMaxWidth(0.86f)
-                        .aspectRatio(0.67f)
+                        .aspectRatio(0.67f, matchHeightConstraintsFirst = true)
                         .clip(RoundedCornerShape(16.dp))
                         .border(1.dp, ObsidianBorder, RoundedCornerShape(16.dp))
                 )

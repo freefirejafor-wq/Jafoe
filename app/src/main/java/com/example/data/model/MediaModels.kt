@@ -625,11 +625,16 @@ private fun MediaItem.dedupePreferenceScore(): Int {
     return score
 }
 
+private val GENERIC_POSTER_NAMES = setOf(
+    "no_poster", "no-poster", "noposter", "placeholder", "default", "missing", "unavailable", "blank", "empty"
+)
+
 private fun normalizedPosterDedupeKey(posterUrl: String): String {
     val clean = posterUrl.substringBefore('?').trim().lowercase(java.util.Locale.US)
     if (clean.length < 16) return ""
     val fileName = clean.substringAfterLast('/')
-    return if (fileName.length >= 12) fileName else clean
+    if (GENERIC_POSTER_NAMES.any { it in fileName }) return ""
+    return if (fileName.length >= 16) fileName else ""
 }
 
 /**

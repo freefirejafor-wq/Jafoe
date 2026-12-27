@@ -140,14 +140,14 @@ object HardwareCodecCapabilities {
         return !isSoftware
     }
 
-    private val HEIGHT_2160_REGEX = Regex("""(?i)(?:\b2160p?\b|\b4k\b|\buhd\b|ultra\s*hd)""")
-    private val HEIGHT_1440_REGEX = Regex("""(?i)(?:\b1440p?\b|\b2k\b)""")
-    private val HEIGHT_1080_REGEX = Regex("""(?i)(?:\b1080p?\b|\bfhd\b|full\s*hd)""")
-    private val HEIGHT_720_REGEX = Regex("""(?i)\b720p?\b""")
-    private val HEIGHT_540_REGEX = Regex("""(?i)\b540p?\b""")
-    private val HEIGHT_480_REGEX = Regex("""(?i)(?:\b480p?\b|\bsd\b)""")
-    private val HEIGHT_360_REGEX = Regex("""(?i)\b360p?\b""")
-    private val HDR_10BIT_REGEX = Regex("""(?i)(?:\b10-?bit\b|\bhdr10\b|\bhdr\b|\bdovi\b|dolby\s*vision|\bds4k\b|\bmain10\b|\bdv\b)""")
+    private val HEIGHT_2160_REGEX = Regex("""(?i)(?:^|[^a-z0-9])(?:2160p?|4k|uhd|ultra\s*hd)(?:[^a-z0-9]|$)""")
+    private val HEIGHT_1440_REGEX = Regex("""(?i)(?:^|[^a-z0-9])(?:1440p?|2k)(?:[^a-z0-9]|$)""")
+    private val HEIGHT_1080_REGEX = Regex("""(?i)(?:^|[^a-z0-9])(?:1080p?|fhd|full\s*hd)(?:[^a-z0-9]|$)""")
+    private val HEIGHT_720_REGEX = Regex("""(?i)(?:^|[^a-z0-9])720p?(?:[^a-z0-9]|$)""")
+    private val HEIGHT_540_REGEX = Regex("""(?i)(?:^|[^a-z0-9])540p?(?:[^a-z0-9]|$)""")
+    private val HEIGHT_480_REGEX = Regex("""(?i)(?:^|[^a-z0-9])(?:480p?|sd)(?:[^a-z0-9]|$)""")
+    private val HEIGHT_360_REGEX = Regex("""(?i)(?:^|[^a-z0-9])360p?(?:[^a-z0-9]|$)""")
+    private val HDR_10BIT_REGEX = Regex("""(?i)(?:^|[^a-z0-9])(?:10-?bit|hdr10|hdr|dovi|dolby\s*vision|ds4k|main10|dv)(?:[^a-z0-9]|$)""")
 
     /** Extracts vertical resolution height (e.g. 2160, 1080, 720, 480) from a stream's metadata. */
     fun extractStreamHeight(opt: StreamOption): Int {
@@ -216,7 +216,7 @@ object HardwareCodecCapabilities {
             pref.contains("480") -> 480
             pref.contains("360") -> 360
             isAuto -> when {
-                p.maxHardwareHeight >= 2160 || (isTvDevice && p.supportsHevcHardware) -> 2160
+                p.maxHardwareHeight >= 2160 -> 2160
                 p.maxHardwareHeight >= 1440 -> 1440
                 p.maxHardwareHeight >= 1080 -> 1080
                 else -> 720

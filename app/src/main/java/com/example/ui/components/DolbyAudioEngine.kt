@@ -51,6 +51,12 @@ internal object DolbyAudioEngine {
             return SessionHandle(null, null, null, null, null)
         }
 
+        // On Android TV / low-RAM boxes, skip legacy Equalizer/DynamicsProcessing entirely to prevent AudioFlinger mutes.
+        // Only allow LoudnessEnhancer when user explicitly boosts volume > 100%.
+        if (isTvOrLowRam && boostLevel == AudioBoostLevel.OFF) {
+            return SessionHandle(null, null, null, null, null)
+        }
+
         val loudness = if (boostLevel != AudioBoostLevel.OFF) {
             runCatching {
                 val le = LoudnessEnhancer(audioSessionId)
@@ -76,8 +82,8 @@ internal object DolbyAudioEngine {
             null
         }
 
-        // Only attach legacy Equalizer when DynamicsProcessing isn't active to prevent OEM effect conflicts
-        val equalizer = if (dynamics == null && profile != DolbyAudioProfile.OFF) {
+        // Only attach legacy Equalizer on non-TV devices when DynamicsProcessing isn't active to prevent OEM TV audio mutes
+        val equalizer = if (!isTvOrLowRam && dynamics == null && profile != DolbyAudioProfile.OFF) {
             runCatching { createFallbackEqualizer(audioSessionId, profile) }.getOrNull()
         } else {
             null

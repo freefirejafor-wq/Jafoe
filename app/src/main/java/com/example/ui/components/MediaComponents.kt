@@ -201,19 +201,28 @@ fun CinedorPosterImage(
     val context = LocalContext.current
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
     val isLowRam = remember(context) { context.isLowRamHardware() }
+    val isBudgetRam = remember(context) { context.isBudgetRamHardware() }
     val isLiteMode = isLowRam || CineNovaPerf.liteModeEnabled
-    val effWidthPx = remember(targetWidthPx, isTvDevice, isLiteMode) {
+    val effWidthPx = remember(targetWidthPx, isTvDevice, isLiteMode, isBudgetRam) {
         if (isTvDevice) {
             if (targetWidthPx <= 600) minOf(targetWidthPx, 190) else minOf(targetWidthPx, 640)
         } else {
-            if (targetWidthPx <= 600) minOf(targetWidthPx, if (isLiteMode) 240 else 320) else minOf(targetWidthPx, if (isLiteMode) 820 else 1080)
+            if (targetWidthPx <= 600) {
+                minOf(targetWidthPx, if (isLiteMode) 190 else if (isBudgetRam) 220 else 280)
+            } else {
+                minOf(targetWidthPx, if (isLiteMode) 720 else if (isBudgetRam) 860 else 1080)
+            }
         }
     }
-    val effHeightPx = remember(targetHeightPx, isTvDevice, isLiteMode) {
+    val effHeightPx = remember(targetHeightPx, isTvDevice, isLiteMode, isBudgetRam) {
         if (isTvDevice) {
             if (targetHeightPx <= 800) minOf(targetHeightPx, 285) else minOf(targetHeightPx, 360)
         } else {
-            if (targetHeightPx <= 800) minOf(targetHeightPx, if (isLiteMode) 360 else 480) else minOf(targetHeightPx, if (isLiteMode) 480 else 640)
+            if (targetHeightPx <= 800) {
+                minOf(targetHeightPx, if (isLiteMode) 285 else if (isBudgetRam) 330 else 420)
+            } else {
+                minOf(targetHeightPx, if (isLiteMode) 420 else if (isBudgetRam) 500 else 640)
+            }
         }
     }
     val candidates = remember(primaryUrl, fallbackUrl) {
@@ -250,22 +259,13 @@ fun CinedorPosterImage(
                 contentScale = contentScale,
                 alignment = alignment,
                 onState = { state ->
-                    if (isTvDevice) {
-                        // Zero-recomposition TV fast path: only update state on terminal error so
-                        // scrolling shelves never recompose every poster 2-3x (Empty -> Loading -> Success).
-                        if (state is AsyncImagePainter.State.Error) {
-                            if (candidateIndex + 1 < candidates.size) {
-                                candidateIndex += 1
-                            } else if (imageState !is AsyncImagePainter.State.Error) {
-                                imageState = state
-                            }
-                        }
-                    } else {
-                        if (imageState::class != state::class) {
-                            imageState = state
-                        }
-                        if (state is AsyncImagePainter.State.Error && candidateIndex + 1 < candidates.size) {
+                    // Zero-recomposition fast path for BOTH Mobile & TV: never trigger 2-3 Compose recompositions
+                    // per poster on Empty -> Loading -> Success during a scroll fling! Only react on Error.
+                    if (state is AsyncImagePainter.State.Error) {
+                        if (candidateIndex + 1 < candidates.size) {
                             candidateIndex += 1
+                        } else if (imageState !is AsyncImagePainter.State.Error) {
+                            imageState = state
                         }
                     }
                 },
@@ -320,32 +320,59 @@ fun CinedorPosterImage(
 }
 
 private val PosterCardShape = RoundedCornerShape(12.dp)
+private val PosterBadgeShape6 = RoundedCornerShape(6.dp)
+private val PosterTitleStyleCompact = androidx.compose.ui.text.TextStyle(
+    fontFamily = SoraFontFamily,
+    fontWeight = FontWeight.Bold,
+    fontSize = 10.6.sp,
+    lineHeight = 12.8.sp,
+    letterSpacing = (-0.18).sp
+)
+private val PosterTitleStyleWide = androidx.compose.ui.text.TextStyle(
+    fontFamily = SoraFontFamily,
+    fontWeight = FontWeight.Bold,
+    fontSize = 12.5.sp,
+    lineHeight = 15.5.sp,
+    letterSpacing = (-0.18).sp
+)
+private val PosterMetaStyleCompact = androidx.compose.ui.text.TextStyle(
+    fontFamily = SoraFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 9.5.sp,
+    letterSpacing = 0.15.sp
+)
+private val PosterMetaStyleWide = androidx.compose.ui.text.TextStyle(
+    fontFamily = SoraFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 11.sp,
+    letterSpacing = 0.15.sp
+)
 private val PosterCardSurfaceBrush = Brush.verticalGradient(
     colors = listOf(
-        Color(0xFF17213B),
-        Color(0xFF0E1426),
-        Color(0xFF0B101E)
+        ObsidianCard,
+        ObsidianSurface,
+        ObsidianBackground
     )
 )
 private val PosterGlassRimBrush = Brush.linearGradient(
     colors = listOf(
-        Color.White.copy(alpha = 0.36f),
-        Color(0x478EB8FF),
-        Color.White.copy(alpha = 0.10f)
+        Color.White.copy(alpha = 0.24f),
+        Color.White.copy(alpha = 0.10f),
+        Color.White.copy(alpha = 0.05f)
     )
 )
 private val PosterGlassSheenBrush = Brush.linearGradient(
     colorStops = arrayOf(
-        0.0f to Color.White.copy(alpha = 0.13f),
-        0.24f to Color.White.copy(alpha = 0.04f),
+        0.0f to Color.White.copy(alpha = 0.10f),
+        0.24f to Color.White.copy(alpha = 0.03f),
         0.52f to Color.Transparent
     )
 )
-private val PosterGlassBadgeBg = Color(0xBD0D162C)
+private val PosterGlassBadgeBg = Color(0xC80C0D12)
 private val PosterGlassBadgeRimBrush = Brush.verticalGradient(
     listOf(
-        Color.White.copy(alpha = 0.34f),
-        Color.White.copy(alpha = 0.10f)
+        Color.White.copy(alpha = 0.28f),
+        Color.White.copy(alpha = 0.08f)
     )
 )
 private val ULTRA_HD_REGEX = Regex("""(?i)\b(4k|2160p|uhd)\b""")
@@ -355,14 +382,14 @@ private val PosterBottomVignetteBrush = Brush.verticalGradient(
 private val PosterBottomFadeBrush = Brush.verticalGradient(
     listOf(
         Color.Transparent,
-        Color(0xFF121A30).copy(alpha = 0.88f)
+        ObsidianSurface.copy(alpha = 0.88f)
     )
 )
 private val SectionSeeAllShape = CircleShape
 
 private val TvFocusCyan = Color(0xFF00E5FF)
-private val TvPosterCardSolidBg = Color(0xFF10172A)
-private val TvPosterCardHairline = Color(0x28FFFFFF)
+private val TvPosterCardSolidBg = ObsidianSurface
+private val TvPosterCardHairline = Color(0x22FFFFFF)
 
 @Composable
 internal fun Modifier.tvFocusableCard(
@@ -442,43 +469,23 @@ fun PosterCard(
             ?: ""
     }
     val isUltraHd = is4kBadge || footerCode == "4K"
-    val isLightweight = isTvDevice || isLowRam || CineNovaPerf.liteModeEnabled
+    val isBudgetRam = remember(context) { context.isBudgetRamHardware() }
+    val isLightweight = isTvDevice || isLowRam || isBudgetRam || CineNovaPerf.liteModeEnabled
     val sizeMod = if (effectiveCardWidth != null) modifier.width(effectiveCardWidth) else modifier
 
     Box(
         modifier = sizeMod
-            .then(
-                if (!isLightweight) {
-                    Modifier.shadow(
-                        elevation = 6.dp,
-                        shape = PosterCardShape,
-                        ambientColor = Color.Black,
-                        spotColor = Color(0xFF0A1636)
-                    )
-                } else {
-                    Modifier
-                }
-            )
             .tvFocusableCard(PosterCardShape, onFocused = onFocused)
-            .cinemaClickable(shape = PosterCardShape, pressedScale = if (isLightweight) 1f else 0.96f, onClick = onClick)
-            .then(
-                if (isTvDevice) {
-                    // Single solid fill + flat hairline on TV avoids per-card gradient shader switches
-                    Modifier
-                        .background(TvPosterCardSolidBg)
-                        .border(0.8.dp, TvPosterCardHairline, PosterCardShape)
-                } else {
-                    Modifier
-                        .background(PosterCardSurfaceBrush)
-                        .border(1.dp, PosterGlassRimBrush, PosterCardShape)
-                }
-            )
+            .cinemaClickable(shape = PosterCardShape, pressedScale = 1f, onClick = onClick)
+            .background(ObsidianCard, PosterCardShape)
+            .border(0.75.dp, GlassHairline, PosterCardShape)
+            .clip(PosterCardShape)
             .testTag("poster_card_${item.id}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Top unobstructed poster artwork area (zero-CPU dynamic ambient hue placeholder from MovieBox avgHueDark)
             val posterPlaceholderColor = remember(item.accentColorHex) {
-                parseHexColorOrNull(item.accentColorHex) ?: Color(0xFF141D33)
+                parseHexColorOrNull(item.accentColorHex) ?: ObsidianCard
             }
             Box(
                 modifier = Modifier
@@ -490,12 +497,12 @@ fun PosterCard(
                     primaryUrl = item.posterUrl,
                     fallbackUrl = item.backdropUrl,
                     title = item.title,
-                    targetWidthPx = if (isTvDevice) (if (isLowRam || CineNovaPerf.liteModeEnabled) 180 else 200) else (if (isLowRam || CineNovaPerf.liteModeEnabled) 200 else 300),
-                    targetHeightPx = if (isTvDevice) (if (isLowRam || CineNovaPerf.liteModeEnabled) 265 else 295) else (if (isLowRam || CineNovaPerf.liteModeEnabled) 300 else 440),
+                    targetWidthPx = if (isTvDevice) (if (isLowRam || CineNovaPerf.liteModeEnabled) 180 else 190) else (if (isLowRam || CineNovaPerf.liteModeEnabled) 190 else if (isBudgetRam) 220 else 280),
+                    targetHeightPx = if (isTvDevice) (if (isLowRam || CineNovaPerf.liteModeEnabled) 265 else 285) else (if (isLowRam || CineNovaPerf.liteModeEnabled) 285 else if (isBudgetRam) 330 else 420),
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Skip extra diagonal sheen overdraw on TV, low-RAM & Lite Mode for higher FPS
+                // Skip extra diagonal sheen overdraw on TV, 1-4GB RAM & Lite Mode for higher FPS
                 if (!isLightweight) {
                     Box(
                         modifier = Modifier
@@ -504,8 +511,8 @@ fun PosterCard(
                     )
                 }
 
-                // Soft blend into dark glass card footer so artwork melts seamlessly (skip extra overdraw on TV)
-                if (!isTvDevice) {
+                // Soft blend into dark card footer (skip extra gradient overdraw on TV & 1-4GB RAM for 60fps scroll)
+                if (!isLightweight) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -583,8 +590,8 @@ fun PosterCard(
                             .align(Alignment.BottomStart)
                             .padding(start = 5.dp, bottom = 5.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xCC0B1324))
-                            .border(0.6.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
+                            .background(Color(0xCC0C0D12))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(6.dp))
                             .padding(horizontal = 5.dp, vertical = 1.5.dp)
                     ) {
                         Text(
@@ -611,12 +618,7 @@ fun PosterCard(
                             fontWeight = FontWeight.Black,
                             fontSize = if (isWideCard) 42.sp else 36.sp,
                             lineHeight = if (isWideCard) 42.sp else 36.sp,
-                            letterSpacing = (-1.8).sp,
-                            shadow = if (isLightweight) null else Shadow(
-                                color = Color.Black.copy(alpha = 0.72f),
-                                offset = Offset(0f, 2f),
-                                blurRadius = 8f
-                            )
+                            letterSpacing = (-1.8).sp
                         ),
                         color = PureWhite.copy(alpha = 0.88f),
                         maxLines = 1,
@@ -625,23 +627,14 @@ fun PosterCard(
                             .padding(end = 5.dp, bottom = 0.dp)
                     )
                 } else if (highlightRating && item.rating.isNotBlank()) {
-                    // Frosted Glass Gold IMDb rating pill bottom-end for Top Rated showcase
+                    // Gold IMDb rating pill bottom-end for Top Rated showcase
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(6.dp)
                             .clip(CircleShape)
-                            .background(Color(0xC80D162C))
-                            .border(
-                                0.65.dp,
-                                Brush.verticalGradient(
-                                    listOf(
-                                        CinemaGold.copy(alpha = 0.78f),
-                                        CinemaGold.copy(alpha = 0.28f)
-                                    )
-                                ),
-                                CircleShape
-                            )
+                            .background(Color(0xC80E0F14))
+                            .border(0.65.dp, CinemaGold.copy(alpha = 0.55f), CircleShape)
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -678,18 +671,7 @@ fun PosterCard(
             ) {
                 Text(
                     text = item.title,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontFamily = SoraFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = if (isWideCard) 12.5.sp else 10.6.sp,
-                        lineHeight = if (isWideCard) 15.5.sp else 12.8.sp,
-                        letterSpacing = (-0.18).sp,
-                        shadow = if (isLightweight) null else Shadow(
-                            color = Color.Black.copy(alpha = 0.45f),
-                            offset = Offset(0f, 1f),
-                            blurRadius = 4f
-                        )
-                    ),
+                    style = if (isWideCard) PosterTitleStyleWide else PosterTitleStyleCompact,
                     color = PureWhite,
                     textAlign = TextAlign.Center,
                     maxLines = 2,
@@ -708,12 +690,7 @@ fun PosterCard(
                         if (hasYear) {
                             Text(
                                 text = displayYear,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = SoraFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = if (isWideCard) 11.sp else 9.5.sp,
-                                    letterSpacing = 0.15.sp
-                                ),
+                                style = if (isWideCard) PosterMetaStyleWide else PosterMetaStyleCompact,
                                 color = com.example.ui.theme.TextSecondary,
                                 maxLines = 1,
                                 softWrap = false
@@ -735,7 +712,7 @@ fun PosterCard(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (isUltraHd) Color(0xFF282010) else Color(0xFF152038))
+                                    .background(if (isUltraHd) Color(0xFF282010) else ObsidianSurfaceVariant)
                                     .border(
                                         width = 0.75.dp,
                                         color = if (isUltraHd) {
@@ -921,6 +898,8 @@ private fun SportsTeamBadge(
     logoUrl: String,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val isLowRam = remember(context) { context.isLowRamHardware() }
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally
@@ -934,8 +913,21 @@ private fun SportsTeamBadge(
             contentAlignment = Alignment.Center
         ) {
             if (logoUrl.isNotBlank()) {
+                val logoRequest = remember(logoUrl, isLowRam) {
+                    ImageRequest.Builder(context)
+                        .data(logoUrl)
+                        .memoryCacheKey("$logoUrl@160x160")
+                        .diskCacheKey(logoUrl)
+                        .size(160, 160)
+                        .precision(Precision.INEXACT)
+                        .allowRgb565(true)
+                        .allowHardware(!isLowRam)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .build()
+                }
                 AsyncImage(
-                    model = logoUrl,
+                    model = logoRequest,
                     contentDescription = name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -972,7 +964,7 @@ fun CategoryBannerChip(
     val gradColors = if (accentColors.size >= 2) {
         accentColors
     } else {
-        listOf(Color(0xFF1A2A4F), Color(0xFF0F1830))
+        listOf(ObsidianCard, ObsidianSurface)
     }
     Box(
         modifier = modifier
@@ -1037,6 +1029,8 @@ fun UpcomingReleaseCard(
     modifier: Modifier = Modifier,
     cardWidth: Dp? = 116.dp
 ) {
+    val context = LocalContext.current
+    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
     val sizeMod = if (cardWidth != null) modifier.width(cardWidth) else modifier
     val dateLabel = remember(item.releaseDate, item.year) {
         item.releaseDate.ifBlank { item.year.ifBlank { "Soon" } }
@@ -1046,7 +1040,11 @@ fun UpcomingReleaseCard(
     Column(
         modifier = sizeMod
             .tvFocusableCard(posterShape)
-            .cinemaClickable(shape = posterShape, pressedScale = 0.96f, onClick = onClick)
+            .cinemaClickable(
+                shape = posterShape,
+                pressedScale = if (isTvDevice) 1f else 0.96f,
+                onClick = onClick
+            )
             .testTag("upcoming_card_${item.id}")
     ) {
         Box(
@@ -1085,15 +1083,24 @@ fun UpcomingReleaseCard(
                 )
             }
 
-            // Top-right compact bell reminder toggle (48dp accessible hit target)
+            // Top-right compact bell reminder toggle (non-focusable badge on TV to prevent double D-pad focus traps)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .minimumInteractiveComponentSize()
+                    .then(if (!isTvDevice) Modifier.minimumInteractiveComponentSize() else Modifier)
                     .padding(4.dp)
                     .size(30.dp)
-                    .tvFocusHighlight(CircleShape, PureWhite)
-                    .cinemaClickable(shape = CircleShape, pressedScale = 0.90f, onClick = onToggleReminder)
+                    .then(
+                        if (!isTvDevice) {
+                            Modifier.cinemaClickable(
+                                shape = CircleShape,
+                                pressedScale = 0.90f,
+                                onClick = onToggleReminder
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
                     .background(
                         color = if (isReminded) PureWhite else Color(0xDC000000),
                         shape = CircleShape
@@ -1233,8 +1240,8 @@ fun SectionHeaderRow(
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color(0xFF28395E),
-                                    Color(0xFF152038)
+                                    ObsidianSurfaceVariant,
+                                    ObsidianCard
                                 )
                             )
                         )

@@ -104,5 +104,34 @@ class ExampleUnitTest {
         assertEquals("দীর্ঘজীবী হোন।", parsed[0])
         assertEquals("তুমি কোথায় যাচ্ছ?", parsed[1])
     }
+
+    @Test
+    fun cleanCrossSourceTitle_stripsLanguageTagsAndYears() {
+        assertEquals("Kesong Puti", com.example.data.remote.CinePulseApiClient.cleanCrossSourceTitle("Kesong Puti 2026 (Tagalog)"))
+        assertEquals("Dark", com.example.data.remote.CinePulseApiClient.cleanCrossSourceTitle("Dark (2020) [Hindi Dubbed]"))
+        assertEquals("Solo Leveling", com.example.data.remote.CinePulseApiClient.cleanCrossSourceTitle("Solo Leveling (Uncut) 2025"))
+    }
+
+    @Test
+    fun hardwareCodecCapabilities_extracts4kAndUnderscoreFilenames() {
+        val fourK = com.example.data.model.StreamOption(
+            id = "s1",
+            label = "4K Ultra HD",
+            quality = "4K",
+            url = "https://cdn.example.com/Movie_2160p_10bit_HDR_x265.mkv",
+            format = "MKV"
+        )
+        assertEquals(2160, com.example.ui.components.HardwareCodecCapabilities.extractStreamHeight(fourK))
+        assertTrue(com.example.ui.components.HardwareCodecCapabilities.is10BitOrHdrStream(fourK))
+
+        val underscore4k = com.example.data.model.StreamOption(
+            id = "s2",
+            label = "Fast Server",
+            quality = "HD",
+            url = "https://cdn.example.com/Dark_S02_2160p_HEVC.mkv",
+            format = "MKV"
+        )
+        assertEquals(2160, com.example.ui.components.HardwareCodecCapabilities.extractStreamHeight(underscore4k))
+    }
 }
 

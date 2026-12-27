@@ -6,6 +6,7 @@
 -keep @androidx.room.Dao interface *
 
 # WebView Chromium fallback JS bridge (Media3VideoPlayer)
+-keepattributes *Annotation*,RuntimeVisibleAnnotations
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
@@ -27,6 +28,7 @@
 -keep class androidx.media3.extractor.ts.** { *; }
 -keep class androidx.media3.extractor.text.** { *; }
 -keep class androidx.media3.decoder.ffmpeg.** { *; }
+-keep class org.jellyfin.media3.decoder.ffmpeg.** { *; }
 -dontwarn androidx.media3.**
 
 # OkHttp & Okio optional TLS/platform backends

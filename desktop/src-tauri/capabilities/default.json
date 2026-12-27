@@ -3,7 +3,7 @@
   "identifier": "default",
   "description": "Default capability for CineNova Desktop main window",
   "windows": ["main"],
-  "platforms": ["windows"],
+  "platforms": ["windows", "macOS"],
   "permissions": [
     "core:default",
     "core:window:allow-set-fullscreen",

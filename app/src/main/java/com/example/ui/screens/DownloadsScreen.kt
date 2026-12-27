@@ -1109,7 +1109,6 @@ private fun DownloadItemCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .then(cardModifier)
             .border(
                 width = 0.9.dp,
                 color = when {
@@ -1120,20 +1119,29 @@ private fun DownloadItemCard(
                 shape = RoundedCornerShape(16.dp)
             )
             .clip(RoundedCornerShape(16.dp))
-            .tvFocusHighlight(RoundedCornerShape(16.dp), PureWhite)
-            .clickable {
-                when {
-                    isReady -> onPlayOffline()
-                    isDownloading -> onPause()
-                    else -> onRetry()
-                }
-            }
             .testTag("download_card_${item.id}")
     ) {
         Row(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .then(cardModifier)
+                    .clip(RoundedCornerShape(12.dp))
+                    .tvFocusHighlight(RoundedCornerShape(12.dp), PureWhite)
+                    .clickable {
+                        when {
+                            isReady -> onPlayOffline()
+                            isDownloading -> onPause()
+                            else -> onRetry()
+                        }
+                    },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             Box(
                 modifier = Modifier
                     .size(width = 108.dp, height = 74.dp)
@@ -1346,6 +1354,7 @@ private fun DownloadItemCard(
                         )
                     }
                 }
+            }
             }
 
             Spacer(modifier = Modifier.width(4.dp))

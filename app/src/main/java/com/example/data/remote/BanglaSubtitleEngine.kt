@@ -557,6 +557,20 @@ object BanglaSubtitleEngine {
         }
 
         val translatedCues = runCatching { translateCuesToLanguage(cues, targetLang.code) }.getOrDefault(cues)
+        val changedCount = cues.indices.count { i ->
+            latinOrForeignLetterRegex.containsMatchIn(cues[i].text) &&
+                translatedCues[i].text.trim() != cues[i].text.trim()
+        }
+        val foreignCount = cues.count { latinOrForeignLetterRegex.containsMatchIn(it.text) }
+        val meaningfulTranslation = foreignCount == 0 || changedCount >= (foreignCount * 0.25f).toInt().coerceAtLeast(1)
+        if (!meaningfulTranslation) {
+            return@withContext BanglaSubtitleResult(
+                captions = emptyList(),
+                banglaTrack = null,
+                translatedSuccess = false,
+                errorMessage = "Translation temporarily rate-limited; try again in a moment"
+            )
+        }
         val vttContent = buildWebVtt(translatedCues)
         if (!writeVttAtomic(cachedVtt, vttContent)) {
             return@withContext BanglaSubtitleResult(
@@ -607,7 +621,7 @@ object BanglaSubtitleEngine {
             (bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte())
         if (isGzip) {
             val inflated = runCatching {
-                GZIPInputStream(bytes.inputStream()).use { it.readBytes() }
+                GZIPInputStream(bytes.inputStream()).use { readCappedBytes(it, MAX_SUBTITLE_BYTES) }
             }.getOrNull()
             if (inflated != null && inflated.isNotEmpty()) {
                 return decodeSubtitleBytes(inflated, hintNameOrUrl.removeSuffix(".gz"), depth + 1)
@@ -630,7 +644,7 @@ object BanglaSubtitleEngine {
                         if (!entry.isDirectory) {
                             val name = entry.name.lowercase()
                             val ext = name.substringAfterLast('.', "")
-                            val data = zis.readBytes()
+                            val data = readCappedBytes(zis, MAX_SUBTITLE_BYTES)
                             if (ext in wantedExt && data.isNotEmpty()) {
                                 return@use data
                             }
@@ -734,23 +748,51 @@ object BanglaSubtitleEngine {
             .getOrElse { String(bytes, Charsets.ISO_8859_1) }
     }
 
-    private fun downloadText(url: String): String {
+    private const val MAX_SUBTITLE_BYTES = 4 * 1024 * 1024
+
+    private fun readCappedBytes(stream: java.io.InputStream, maxBytes: Int = MAX_SUBTITLE_BYTES): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (total < maxBytes) {
+            val n = stream.read(buf, 0, minOf(buf.size, maxBytes - total))
+            if (n <= 0) break
+            out.write(buf, 0, n)
+            total += n
+        }
+        return out.toByteArray()
+    }
+
+    private fun downloadText(url: String, context: android.content.Context? = null): String {
         if (url.startsWith("file://", ignoreCase = true)) {
             val path = Uri.parse(url).path ?: return ""
             val file = File(path)
             if (!file.exists()) return ""
-            return runCatching { decodeSubtitleBytes(file.readBytes(), url) }.getOrDefault("")
+            return runCatching {
+                file.inputStream().use { decodeSubtitleBytes(readCappedBytes(it), url) }
+            }.getOrDefault("")
+        }
+        if (url.startsWith("content://", ignoreCase = true)) {
+            val resolver = context?.contentResolver ?: return ""
+            return runCatching {
+                resolver.openInputStream(Uri.parse(url))?.use { stream: java.io.InputStream ->
+                    decodeSubtitleBytes(readCappedBytes(stream), url)
+                }.orEmpty()
+            }.getOrDefault("")
         }
         val reqBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
-            .header("Referer", MovieBoxDirectClient.DEFAULT_REFERER)
+        val lowerUrl = url.lowercase()
+        if ("hakunaymatata" in lowerUrl || "aoneroom" in lowerUrl || "moviebox" in lowerUrl) {
+            reqBuilder.header("Referer", MovieBoxDirectClient.DEFAULT_REFERER)
+        }
         client.newCall(reqBuilder.build()).execute().use { res ->
             if (!res.isSuccessful) {
                 Log.w(TAG, "Subtitle download failed HTTP ${res.code} for $url")
                 return ""
             }
-            val bytes = res.body?.bytes() ?: return ""
+            val bytes = res.body?.byteStream()?.use { readCappedBytes(it) } ?: return ""
             return decodeSubtitleBytes(bytes, url)
         }
     }
@@ -1284,15 +1326,17 @@ object BanglaSubtitleEngine {
         }
 
         val combined = LinkedHashMap<Int, String>(parsed)
-        if (missing.size == batch.size && batch.size > 3) {
-            // Split into small chunks of 3 cues and retry
-            for (sub in batch.chunked(3)) {
-                val subRes = translateBatchRobust(sub)
-                combined.putAll(subRes)
+        if (missing.size == batch.size && batch.size > 4) {
+            // Split once into 2 halves instead of exploding into 164+ requests per batch on rate-limit
+            val mid = batch.size / 2
+            for (sub in listOf(batch.subList(0, mid), batch.subList(mid, batch.size))) {
+                val joinedSub = sub.joinToString("\n") { "@@${it.index}@@ ${it.value.text.replace('\n', ' ')}" }
+                val subTr = callGoogleTranslateWithRetry(joinedSub)
+                if (subTr.isNotBlank()) combined.putAll(parseMarkedBatch(subTr))
             }
-        } else {
-            // Translate missing cues individually so nothing slips through in English
-            for (item in missing.take(batch.size)) {
+        } else if (missing.size <= 6) {
+            // Only retry a small handful of dropped cues individually to avoid 429 storms
+            for (item in missing) {
                 val single = callGoogleTranslateWithRetry(item.value.text.replace('\n', ' '))
                 if (single.isNotBlank()) {
                     combined[item.index] = single
@@ -1368,12 +1412,16 @@ object BanglaSubtitleEngine {
                     val translated = callGoogleTranslateWithRetry(joined, targetLangCode)
                     val parsed = if (translated.isNotBlank()) parseMarkedBatch(translated) else emptyMap()
                     parsed.forEach { (idx, txt) ->
-                        if (txt.isNotBlank()) resultTexts[idx] = txt
+                        if (idx in resultTexts.indices && txt.isNotBlank()) {
+                            synchronized(resultLock) { resultTexts[idx] = txt }
+                        }
                     }
-                    // Retry any dropped marker lines individually
-                    batch.filter { parsed[it.index].isNullOrBlank() }.forEach { missed ->
+                    // Retry up to 6 dropped marker lines individually
+                    batch.filter { parsed[it.index].isNullOrBlank() }.take(6).forEach { missed ->
                         val single = callGoogleTranslateWithRetry(missed.value.text.replace('\n', ' '), targetLangCode)
-                        if (single.isNotBlank()) resultTexts[missed.index] = single
+                        if (missed.index in resultTexts.indices && single.isNotBlank()) {
+                            synchronized(resultLock) { resultTexts[missed.index] = single }
+                        }
                     }
                 }
             }

@@ -456,7 +456,8 @@ html, body {
 /* Multi-server embed & server switcher bar */
 .embed-player {
   width: 100%;
-  height: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 210px;
   border: 0;
   display: block;
   background: #000;

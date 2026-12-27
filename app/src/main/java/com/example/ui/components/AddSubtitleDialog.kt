@@ -149,6 +149,7 @@ fun AddSubtitleDialog(
                         onClick = onDismiss,
                         modifier = Modifier
                             .size(36.dp)
+                            .tvFocusHighlight(CircleShape, PureWhite)
                             .testTag("add_subtitle_close_button")
                     ) {
                         Icon(
@@ -187,7 +188,9 @@ fun AddSubtitleDialog(
                     Switch(
                         checked = translateToBangla,
                         onCheckedChange = { translateToBangla = it },
-                        modifier = Modifier.testTag("add_subtitle_auto_bangla_switch"),
+                        modifier = Modifier
+                            .tvFocusHighlight(CircleShape, PureWhite)
+                            .testTag("add_subtitle_auto_bangla_switch"),
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = PureWhite,
                             checkedTrackColor = CinemaRed,
@@ -215,6 +218,7 @@ fun AddSubtitleDialog(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (active) PureWhite else ObsidianCard)
+                                .tvFocusHighlight(RoundedCornerShape(8.dp), PureWhite)
                                 .clickable {
                                     selectedTab = idx
                                     inputError = null
@@ -243,14 +247,27 @@ fun AddSubtitleDialog(
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
+                        inputError?.let { errText ->
+                            Text(
+                                text = errText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ErrorRed
+                            )
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(46.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(PureWhite)
+                                .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
                                 .clickable {
-                                    filePickerLauncher.launch(arrayOf("*/*"))
+                                    inputError = null
+                                    runCatching {
+                                        filePickerLauncher.launch(arrayOf("*/*"))
+                                    }.onFailure {
+                                        inputError = "No file manager app found on this device. Paste a subtitle URL or text instead."
+                                    }
                                 }
                                 .testTag("add_subtitle_pick_file_button"),
                             contentAlignment = Alignment.Center
@@ -344,6 +361,7 @@ fun AddSubtitleDialog(
                                 .height(46.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(PureWhite)
+                                .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
                                 .clickable {
                                     val clean = subtitleUrl.trim()
                                     if (!clean.startsWith("http://", true) && !clean.startsWith("https://", true)) {
@@ -444,6 +462,7 @@ fun AddSubtitleDialog(
                                 .height(46.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(PureWhite)
+                                .tvFocusHighlight(RoundedCornerShape(10.dp), CinemaRed)
                                 .clickable {
                                     val cleanText = subtitleText.trim()
                                     if (cleanText.isBlank()) {

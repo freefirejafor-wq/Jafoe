@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -241,12 +244,16 @@ fun ExploreScreen(
         }
     }
 
-    LaunchedEffect(chartRowState.isScrollInProgress, chartRowState.firstVisibleItemIndex) {
-        if (!chartRowState.isScrollInProgress) {
-            programmaticChartScroll = false
-            val visibleIdx = chartRowState.firstVisibleItemIndex
-            if (visibleIdx in RankedChartTabs.indices && selectedChartIndex != visibleIdx) {
-                selectedChartIndex = visibleIdx
+    LaunchedEffect(chartRowState) {
+        androidx.compose.runtime.snapshotFlow {
+            chartRowState.isScrollInProgress to chartRowState.firstVisibleItemIndex
+        }.collect { (scrolling, visibleIdx) ->
+            if (!scrolling) {
+                if (programmaticChartScroll) {
+                    programmaticChartScroll = false
+                } else if (visibleIdx in RankedChartTabs.indices && selectedChartIndex != visibleIdx) {
+                    selectedChartIndex = visibleIdx
+                }
             }
         }
     }
@@ -532,10 +539,11 @@ fun ExploreScreen(
                 }
             }
         }
+        val exploreNavBottomInset = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         LazyColumn(
             state = bodyListState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 108.dp)
+            contentPadding = PaddingValues(bottom = 104.dp + exploreNavBottomInset)
         ) {
             val showLiveSuggestions = state.query.isNotBlank() && !state.hasSubmittedSearch &&
                 (state.suggestedMovies.isNotEmpty() || state.suggestions.isNotEmpty() || state.isSuggestLoading)

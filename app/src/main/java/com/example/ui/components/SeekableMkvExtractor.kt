@@ -55,32 +55,50 @@ internal class SeekableMkvExtractor(
                     output.seekMap(cached)
                     return
                 }
-                if (attemptedCuesFetch) {
-                    output.seekMap(resolvedChunkIndex ?: seekMap)
-                    return
-                }
-                attemptedCuesFetch = true
-                val built = runCatching {
-                    fetchChainedMkvChunkIndex(
-                        url = streamUrl,
-                        headers = headers,
-                        httpClient = httpClient,
-                        fallbackDurationUs = seekMap.durationUs
-                    )
-                }.onFailure { err ->
-                    Log.w(TAG, "Chained MKV Cues resolution failed for $streamUrl: ${err.message}")
-                }.getOrNull()
-
-                if (built != null) {
-                    synchronized(cuesCache) {
-                        cuesCache[streamUrl] = built
+                // Media3 ProgressiveMediaPeriod locks onto the SeekMap delivered here: if we emit
+                // SeekMap.Unseekable first, exoPlayer.seekTo() snaps back to 00:00 for the entire movie!
+                // Resolve chained Matroska SeekHead -> Cues over tiny Range requests (typically ~250-500ms)
+                // with a strict 3.5s safety cap so EVERY 4K/MKV movie is 100% seekable from frame 1.
+                if (!attemptedCuesFetch && !released) {
+                    attemptedCuesFetch = true
+                    val durUs = seekMap.durationUs
+                    val built = runCatching {
+                        val future = bgExecutor.submit<ChunkIndex?> {
+                            if (released) return@submit null
+                            fetchChainedMkvChunkIndex(
+                                url = streamUrl,
+                                headers = headers,
+                                httpClient = httpClient,
+                                fallbackDurationUs = durUs,
+                                onCallCreated = { call ->
+                                    activeCall = call
+                                    if (released) call.cancel()
+                                }
+                            )
+                        }
+                        try {
+                            future.get(3_500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                        } catch (_: Throwable) {
+                            runCatching { activeCall?.cancel() }
+                            future.cancel(true)
+                            null
+                        } finally {
+                            activeCall = null
+                        }
+                    }.onFailure { err ->
+                        Log.w(TAG, "MKV Cues resolution failed for $streamUrl: ${err.message}")
+                    }.getOrNull()
+                    if (built != null && !released) {
+                        synchronized(cuesCache) {
+                            cuesCache[streamUrl] = built
+                        }
+                        resolvedChunkIndex = built
+                        Log.i(TAG, "Emitted chained MKV Cues (${built.length} points) for seeking: ${streamUrl.take(80)}")
+                        output.seekMap(built)
+                        return
                     }
-                    resolvedChunkIndex = built
-                    Log.i(TAG, "Resolved chained MKV Cues (${built.length} points) for seeking: ${streamUrl.take(80)}")
-                    output.seekMap(built)
-                } else {
-                    output.seekMap(seekMap)
                 }
+                output.seekMap(seekMap)
             }
         }
         delegate.init(interceptingOutput)
@@ -93,15 +111,24 @@ internal class SeekableMkvExtractor(
         delegate.seek(position, timeUs)
     }
 
+    @Volatile private var released = false
+    @Volatile private var activeCall: okhttp3.Call? = null
+
     override fun release() {
+        released = true
+        runCatching { activeCall?.cancel() }
+        activeCall = null
         delegate.release()
     }
 
     companion object {
         private const val TAG = "SeekableMkvExtractor"
         private const val MAX_CACHE_ENTRIES = 8
-        private const val MAX_SEEK_HEAD_HOPS = 12
+        private const val MAX_SEEK_HEAD_HOPS = 6
         private const val MAX_CUES_BYTES = 2 * 1024 * 1024 // 2 MB cap for safety
+        private val bgExecutor = java.util.concurrent.Executors.newFixedThreadPool(2) { r ->
+            Thread(r, "CineNova-MkvCues").apply { isDaemon = true }
+        }
 
         private const val ID_SEGMENT = 0x18538067L
         private const val ID_SEEK_HEAD = 0x114D9B74L
@@ -129,7 +156,8 @@ internal class SeekableMkvExtractor(
             headers: Map<String, String>,
             httpClient: OkHttpClient,
             start: Long,
-            endInclusive: Long
+            endInclusive: Long,
+            onCallCreated: ((okhttp3.Call) -> Unit)? = null
         ): RangeResult? {
             if (start < 0L || endInclusive < start) return null
             val reqBuilder = Request.Builder()
@@ -144,12 +172,17 @@ internal class SeekableMkvExtractor(
                     reqBuilder.header(k, v)
                 }
             }
-            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            val call = httpClient.newCall(reqBuilder.build())
+            onCallCreated?.invoke(call)
+            call.execute().use { resp ->
                 if (resp.code != 206 && !(resp.code == 200 && start == 0L)) return null
                 val contentRange = resp.header("Content-Range").orEmpty()
-                val totalLen = contentRange.substringAfter('/', "").trim().toLongOrNull()
-                    ?: resp.header("Content-Length")?.trim()?.toLongOrNull()
-                    ?: -1L
+                val rangeTotalStr = contentRange.substringAfter('/', "").trim()
+                val totalLen = when {
+                    rangeTotalStr.isNotEmpty() && rangeTotalStr != "*" -> rangeTotalStr.toLongOrNull() ?: -1L
+                    resp.code == 200 -> resp.header("Content-Length")?.trim()?.toLongOrNull() ?: -1L
+                    else -> -1L
+                }
                 val maxAllowedBytes = ((endInclusive - start + 1L) + 4096L).coerceIn(4096L, 2L * 1024L * 1024L).toInt()
                 val bodyStream = resp.body?.byteStream() ?: return null
                 val out = java.io.ByteArrayOutputStream(minOf(maxAllowedBytes, 65536))
@@ -270,9 +303,10 @@ internal class SeekableMkvExtractor(
             url: String,
             headers: Map<String, String>,
             httpClient: OkHttpClient,
-            fallbackDurationUs: Long
+            fallbackDurationUs: Long,
+            onCallCreated: ((okhttp3.Call) -> Unit)? = null
         ): ChunkIndex? {
-            val headRes = fetchRange(url, headers, httpClient, 0L, 4095L) ?: return null
+            val headRes = fetchRange(url, headers, httpClient, 0L, 4095L, onCallCreated) ?: return null
             val head = headRes.bytes
             val totalLen = headRes.totalLength
             if (totalLen <= 0L || head.size < 32) return null

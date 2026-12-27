@@ -14,6 +14,8 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== self.location.origin) return;
+  // Never intercept or cache /api/stream or /api/ routes (breaks iOS Safari Range streaming & leaks storage)
+  if (url.pathname.startsWith("/api/")) return;
   e.respondWith(
     fetch(e.request).then((res) => {
       if (res && res.status === 200 && e.request.method === "GET") {

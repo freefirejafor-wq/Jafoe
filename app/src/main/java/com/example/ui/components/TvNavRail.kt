@@ -65,7 +65,7 @@ fun TvNavRail(
 ) {
     val railShape = RoundedCornerShape(20.dp)
     val railBg = Brush.verticalGradient(
-        colors = listOf(Color(0xFF131B2E), Color(0xFF0C1222), Color(0xFF090E1A))
+        colors = listOf(Color(0xFF131419), Color(0xFF0C0D11), Color(0xFF08090C))
     )
     Box(
         modifier = modifier
@@ -110,16 +110,16 @@ private fun TvRailRow(
     val shape = RoundedCornerShape(16.dp)
     var focused by remember { mutableStateOf(false) }
     val activeBrush = Brush.verticalGradient(
-        colors = listOf(Color(0xFF283552), Color(0xFF1A243C))
+        colors = listOf(Color(0xFF232630), Color(0xFF191B23))
     )
     val bgModifier = when {
         item.selected -> Modifier.background(activeBrush, shape)
-        focused -> Modifier.background(Color.White.copy(alpha = 0.12f), shape)
+        focused -> Modifier.background(Color.White.copy(alpha = 0.14f), shape)
         else -> Modifier
     }
     val borderColor = when {
-        focused -> Color(0xFF00E5FF)
-        item.selected -> Color.White.copy(alpha = 0.18f)
+        focused -> PureWhite
+        item.selected -> Color.White.copy(alpha = 0.16f)
         else -> Color.Transparent
     }
     val borderWidth = if (focused) 2.2.dp else if (item.selected) 0.9.dp else 0.dp
@@ -148,11 +148,7 @@ private fun TvRailRow(
                     .width(3.dp)
                     .height(22.dp)
                     .clip(CircleShape)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xFFB3D1FF), Color(0xFFFFFFFF), Color(0xFF8AB4FF))
-                        )
-                    )
+                    .background(com.example.ui.theme.CinemaRed)
             )
         }
         Column(
@@ -209,7 +205,7 @@ fun TvCategoryTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFF070B16))
+            .background(com.example.ui.theme.ObsidianBackground)
             .padding(start = 12.dp, end = 20.dp, top = 12.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -251,17 +247,17 @@ private fun TvCategoryPill(
     var focused by remember { mutableStateOf(false) }
     val bgColor = when {
         spec.selected -> PureWhite
-        focused -> Color(0xFF243454)
-        else -> Color(0xFF162035)
+        focused -> Color(0xFF282B36)
+        else -> Color(0xFF171920)
     }
     val textColor = when {
-        spec.selected -> Color(0xFF0A1020)
+        spec.selected -> Color(0xFF0A0A0D)
         else -> PureWhite
     }
     val borderColor = when {
-        focused -> Color(0xFF00E5FF)
+        focused -> PureWhite
         spec.selected -> PureWhite
-        else -> Color.White.copy(alpha = 0.16f)
+        else -> Color.White.copy(alpha = 0.14f)
     }
     val borderWidth = if (focused) 2.2.dp else 1.dp
 
@@ -287,7 +283,7 @@ private fun TvCategoryPill(
                 modifier = Modifier
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(if (spec.selected) Color(0xFF2563EB) else Color(0xFF3B82F6))
+                    .background(com.example.ui.theme.CinemaRed)
             )
         }
         Text(
@@ -311,8 +307,8 @@ private fun TvTopBarServerPill(
     downFocusRequester: FocusRequester? = null
 ) {
     var focused by remember { mutableStateOf(false) }
-    val bg = if (focused) Color(0xFF243454) else Color(0xFF162035)
-    val border = if (focused) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.20f)
+    val bg = if (focused) Color(0xFF282B36) else Color(0xFF171920)
+    val border = if (focused) PureWhite else Color.White.copy(alpha = 0.16f)
     Box(
         modifier = Modifier
             .height(34.dp)

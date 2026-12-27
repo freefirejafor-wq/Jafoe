@@ -443,24 +443,30 @@ async fn open_external_url(url: String) -> Result<(), String> {
     if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
         return Err("Only http/https URLs are supported".to_string());
     }
+    // Reject control chars & Windows cmd metacharacters to prevent command injection
+    if trimmed.chars().any(|c| c.is_control() || matches!(c, '"' | '\'' | '|' | '<' | '>' | '^' | '`' | ';')) {
+        return Err("URL contains unsupported characters".to_string());
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "Invalid URL format".to_string())?;
+    let safe_url = parsed.as_str();
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", trimmed])
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", safe_url])
             .spawn()
             .map_err(|e| format!("Failed opening browser: {}", e))?;
     }
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
-            .arg(trimmed)
+            .arg(safe_url)
             .spawn()
             .map_err(|e| format!("Failed opening browser: {}", e))?;
     }
     #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
     {
         std::process::Command::new("xdg-open")
-            .arg(trimmed)
+            .arg(safe_url)
             .spawn()
             .map_err(|e| format!("Failed opening browser: {}", e))?;
     }
@@ -473,8 +479,18 @@ async fn install_desktop_update(
     state: tauri::State<'_, AppState>,
 ) -> Result<String, String> {
     let trimmed = url.trim();
-    if !trimmed.starts_with("https://") {
-        return Err("Invalid update URL".to_string());
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| "Invalid update URL".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("Only HTTPS update URLs are allowed".to_string());
+    }
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    let path = parsed.path();
+    let allowed = (host == "github.com" && path.starts_with("/adriyanmimu-tech/CineNova-Releases/"))
+        || host == "objects.githubusercontent.com"
+        || host == "release-assets.githubusercontent.com"
+        || (host == "cinenova-app.pages.dev" && path.starts_with("/dl/"));
+    if !allowed {
+        return Err("Untrusted update host blocked".to_string());
     }
     let base_dir = dirs::download_dir()
         .or_else(dirs::home_dir)
@@ -489,6 +505,7 @@ async fn install_desktop_update(
     #[cfg(not(target_os = "macos"))]
     let file_name = "CineNova-Windows-Update.msi";
 
+    let tmp_path = target_dir.join(format!("{}.tmp", file_name));
     let dest_path = target_dir.join(file_name);
     let mut resp = state
         .stream_client
@@ -500,14 +517,21 @@ async fn install_desktop_update(
     if !resp.status().is_success() {
         return Err(format!("Update server returned HTTP {}", resp.status()));
     }
-    let mut file = tokio::fs::File::create(&dest_path)
+    let mut file = tokio::fs::File::create(&tmp_path)
         .await
         .map_err(|e| format!("Could not write installer: {}", e))?;
+    let mut total_bytes: u64 = 0;
+    let mut header_probe = Vec::with_capacity(8);
     while let Some(chunk) = resp
         .chunk()
         .await
         .map_err(|e| format!("Download interrupted: {}", e))?
     {
+        if header_probe.len() < 8 {
+            let take = (8 - header_probe.len()).min(chunk.len());
+            header_probe.extend_from_slice(&chunk[..take]);
+        }
+        total_bytes += chunk.len() as u64;
         file.write_all(&chunk)
             .await
             .map_err(|e| format!("Write error: {}", e))?;
@@ -516,6 +540,20 @@ async fn install_desktop_update(
         .await
         .map_err(|e| format!("Flush error: {}", e))?;
     drop(file);
+
+    if total_bytes < 2_000_000 {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err("Downloaded installer is too small or corrupted".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    if header_probe.len() < 4 || header_probe[0..4] != [0xD0, 0xCF, 0x11, 0xE0] {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err("Downloaded file is not a valid Windows MSI installer".to_string());
+    }
+    let _ = tokio::fs::remove_file(&dest_path).await;
+    tokio::fs::rename(&tmp_path, &dest_path)
+        .await
+        .map_err(|e| format!("Failed finalizing installer: {}", e))?;
 
     let path_str = dest_path.to_string_lossy().to_string();
     #[cfg(target_os = "windows")]

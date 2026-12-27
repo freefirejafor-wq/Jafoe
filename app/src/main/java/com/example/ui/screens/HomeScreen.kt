@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -116,6 +119,7 @@ import com.example.ui.components.UpcomingReleaseCard
 import com.example.ui.components.cinemaClickable
 import com.example.ui.components.formatPlayerTime
 import com.example.ui.components.isAndroidTvDevice
+import com.example.ui.components.isBudgetRamHardware
 import com.example.ui.components.isLowRamHardware
 import com.example.ui.components.openExternalHttpsUrl
 import com.example.ui.components.rememberPosterGridColumns
@@ -322,6 +326,13 @@ fun HomeScreen(
     val firstContentFocusRequester = remember { FocusRequester() }
     var showAllContinueSheet by remember { mutableStateOf(false) }
     var showAdultPinUnlockDialog by remember { mutableStateOf(false) }
+    // Enforce 18+ PIN lock even if user already had 18+ tab active and set a new PIN in Settings!
+    LaunchedEffect(homeState.selectedTab) {
+        if (homeState.selectedTab == "18+" && AdultPinLock.isPinSet(context) && !AdultPinLock.isUnlockedThisSession()) {
+            showAdultPinUnlockDialog = true
+            onSelectTab("All")
+        }
+    }
     val handleSelectTab: (String) -> Unit = { tab ->
         if (tab == "18+" && AdultPinLock.isPinSet(context) && !AdultPinLock.isUnlockedThisSession()) {
             showAdultPinUnlockDialog = true
@@ -496,23 +507,26 @@ fun HomeScreen(
             .filterNot { it in hidden || it == "sports" || it == "new2026" }
     }
     var ambientBackdropUrl by remember { mutableStateOf("") }
-    val openMediaWithBackdrop: (MediaItem) -> Unit = remember(onOpenMedia) {
-        { item ->
-            val bg = item.backdropUrl.ifBlank { item.posterUrl }.trim()
-            if (bg.isNotBlank()) ambientBackdropUrl = bg
-            onOpenMedia(item)
-        }
-    }
     val isFullHomeWithHero = homeState.selectedTab == "All" &&
         (homeState.feedState is UiState.Loading || heroBanners.isNotEmpty())
     val isLowRamHome = remember(context) { context.isLowRamHardware() }
+    val isBudgetRamHome = remember(context) { context.isBudgetRamHardware() }
     val isLiteHome = isLowRamHome || com.example.ui.components.CineNovaPerf.liteModeEnabled
-    LaunchedEffect(successFeed, heroBanners, isLiteHome) {
+    val openMediaWithBackdrop: (MediaItem) -> Unit = remember(onOpenMedia, isLiteHome, isBudgetRamHome) {
+        { item ->
+            if (!isLiteHome && !isBudgetRamHome) {
+                val bg = item.backdropUrl.ifBlank { item.posterUrl }.trim()
+                if (bg.isNotBlank()) ambientBackdropUrl = bg
+            }
+            onOpenMedia(item)
+        }
+    }
+    LaunchedEffect(successFeed, heroBanners, isLiteHome, isBudgetRamHome) {
         val feed = successFeed ?: return@LaunchedEffect
         kotlinx.coroutines.delay(250L)
         val loader = Coil.imageLoader(context)
-        val hw = if (isLiteHome) 820 else 1080
-        val hh = if (isLiteHome) 360 else 480
+        val hw = if (isLiteHome) 720 else if (isBudgetRamHome) 860 else 1080
+        val hh = if (isLiteHome) 420 else if (isBudgetRamHome) 500 else 640
         heroBanners.take(1).forEach { banner ->
             val heroUrl = banner.backdropUrl.ifBlank { banner.posterUrl }.trim()
             if (heroUrl.isNotBlank()) {
@@ -531,11 +545,13 @@ fun HomeScreen(
                 )
             }
         }
-        val pw = if (isLiteHome) 240 else 300
-        val ph = if (isLiteHome) 360 else 440
+        // Match exact PosterCard decode dimensions so prefetched bitmaps hit memoryCacheKey 100%
+        val pw = if (isLiteHome) 190 else if (isBudgetRamHome) 220 else 280
+        val ph = if (isLiteHome) 285 else if (isBudgetRamHome) 330 else 420
+        val prefetchCount = if (isLiteHome) 3 else if (isBudgetRamHome) 4 else 6
         val firstVisiblePosters = (feed.trendingItems + feed.sections.flatMap { it.items })
             .distinctBy { it.posterUrl }
-            .take(6)
+            .take(prefetchCount)
         firstVisiblePosters.forEach { posterItem ->
             val url = posterItem.posterUrl.ifBlank { posterItem.backdropUrl }.trim()
             if (url.isNotBlank()) {
@@ -840,9 +856,6 @@ fun HomeScreen(
             pureItems
         }
     }
-    val isAtTopOfList by remember {
-        derivedStateOf { listState.firstVisibleItemIndex == 0 }
-    }
     val visibleTopTabs = remember(
         preferences.safeMode,
         remoteConfig?.adultTabEnabled,
@@ -856,12 +869,21 @@ fun HomeScreen(
             onSelectTab("All")
         }
     }
-    val canJumpDownToContent = isTvDevice && successFeed != null && isAtTopOfList && when (homeState.selectedTab) {
-        "Live Sports" -> leagueTabs.size > 1 || filteredMatches.isNotEmpty()
-        "Upcoming" -> successFeed.upcomingItems.isNotEmpty()
-        "Bangla", "Movies", "4K", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
-            !homeState.isCategoryLoading && sortedFilteredTabItems.isNotEmpty()
-        else -> heroBanners.isNotEmpty()
+    // Only observe listState.firstVisibleItemIndex on Android TV; reading it on Mobile
+    // forced the entire HomeScreen to recompose every time the user scrolled past item 0!
+    val canJumpDownToContent = if (isTvDevice) {
+        val isAtTopOfList by remember {
+            derivedStateOf { listState.firstVisibleItemIndex == 0 }
+        }
+        successFeed != null && isAtTopOfList && when (homeState.selectedTab) {
+            "Live Sports" -> leagueTabs.size > 1 || filteredMatches.isNotEmpty()
+            "Upcoming" -> successFeed.upcomingItems.isNotEmpty()
+            "Bangla", "Movies", "4K", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
+                !homeState.isCategoryLoading && sortedFilteredTabItems.isNotEmpty()
+            else -> heroBanners.isNotEmpty()
+        }
+    } else {
+        false
     }
 
     val seeAllText = stringResource(R.string.see_all)
@@ -901,6 +923,72 @@ fun HomeScreen(
         }
     }
 
+    // Hoist all LazyColumn shelf derivations out of LazyListScope so scrolling NEVER filters/sorts/deduplicates on the main thread
+    val displayMbSections = remember(movieBoxHomeSections, selectedMovieSubTab, selectedSeriesSubTab) {
+        val mbSectionOrder = listOf(
+            "hot short tv",
+            "trending now",
+            "cinema",
+            "bollywood",
+            "south indian",
+            "hollywood",
+            "top anime series",
+            "original k-drama",
+            "original c-drama",
+            "indian dramas",
+            "original western tv"
+        )
+        movieBoxHomeSections
+            .filterNot { sec ->
+                val t = sec.title.lowercase().trim()
+                (selectedMovieSubTab == "Cinema" && t == "trending movies") ||
+                    (selectedSeriesSubTab == "Top Series" && t == "top series")
+            }
+            .sortedBy { sec ->
+                val idx = mbSectionOrder.indexOf(sec.title.lowercase().trim())
+                if (idx >= 0) idx else mbSectionOrder.size
+            }
+    }
+    val combinedHomeSections = remember(homeState.curatedShelves, movieBoxHomeSections) {
+        val mbLowerTitles = movieBoxHomeSections.map { it.title.lowercase().trim() }.toSet()
+        homeState.curatedShelves
+            .filterNot {
+                it.id == "curated_new_2026" || it.id == "curated_anime" ||
+                    it.id == "curated_kdrama" || it.id == "curated_4k_uhd" ||
+                    it.id == "curated_music" || it.id == "yt_music_songs" ||
+                    it.id == "yt_bangla_natok" || it.isUpcoming ||
+                    it.title.lowercase().trim() in mbLowerTitles ||
+                    (mbLowerTitles.any { t -> t.contains("bollywood") } && it.id == "curated_bollywood")
+            }
+            .filter { it.items.size >= 3 }
+            .distinctBy { it.title.lowercase().trim() }
+            .distinctBy { it.id }
+            .take(5)
+    }
+    val cleanUpcomingItems = remember(successFeed?.upcomingItems) {
+        successFeed?.upcomingItems.orEmpty()
+            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
+    }
+    val upcomingGridRows = remember(cleanUpcomingItems, gridColumns) {
+        cleanUpcomingItems
+            .sortedByDescending { it.releaseYearRank() }
+            .chunked(gridColumns)
+    }
+    val popularShelfItems = remember(unseenPopularPool) {
+        unseenPopularPool
+            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
+            .deduplicateByCanonicalTitle()
+            .take(24)
+    }
+    val extraDiscoverGrid = remember(homeState.discoverMoreItems) {
+        homeState.discoverMoreItems
+            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
+            .deduplicateByCanonicalTitle()
+    }
+    val discoverGridRows = remember(extraDiscoverGrid, gridColumns) {
+        extraDiscoverGrid.chunked(gridColumns)
+    }
+
     val homeBgBrush = remember {
         Brush.verticalGradient(
             0.0f to MidnightGlowTop,
@@ -928,41 +1016,42 @@ fun HomeScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(homeBgBrush)
+            .background(if (isLiteHome || isBudgetRamHome) ObsidianBackground else ObsidianBackground)
+            .then(if (isLiteHome || isBudgetRamHome) Modifier else Modifier.background(homeBgBrush))
     ) {
-        // Subtle atmospheric cinema glow behind the whole Home screen
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(homeAmbientGlowBrush)
-        )
-
-        // Dynamic selected/active movie backdrop behind Home canvas (disabled in Lite/Low-RAM mode to save RAM & GPU overdraw)
-        val effectiveAmbientUrl = ambientBackdropUrl.ifBlank {
-            heroBanners.firstOrNull()?.let { it.backdropUrl.ifBlank { it.posterUrl } }.orEmpty()
-        }
-        if (effectiveAmbientUrl.isNotBlank() && !isLiteHome) {
+        // Subtle atmospheric cinema glow + dynamic backdrop (disabled on 1-4GB RAM & Lite Mode for zero GPU overdraw and buttery 60fps scroll)
+        if (!isLiteHome && !isBudgetRamHome) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(440.dp)
-                    .align(Alignment.TopCenter)
-            ) {
-                CinedorPosterImage(
-                    primaryUrl = effectiveAmbientUrl,
-                    title = "",
-                    showTitleOnError = false,
-                    targetWidthPx = 720,
-                    targetHeightPx = 420,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = 0.30f }
-                )
+                    .fillMaxSize()
+                    .background(homeAmbientGlowBrush)
+            )
+            val effectiveAmbientUrl = ambientBackdropUrl.ifBlank {
+                heroBanners.firstOrNull()?.let { it.backdropUrl.ifBlank { it.posterUrl } }.orEmpty()
+            }
+            if (effectiveAmbientUrl.isNotBlank()) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(homeBackdropScrimBrush)
-                )
+                        .fillMaxWidth()
+                        .height(440.dp)
+                        .align(Alignment.TopCenter)
+                ) {
+                    CinedorPosterImage(
+                        primaryUrl = effectiveAmbientUrl,
+                        title = "",
+                        showTitleOnError = false,
+                        targetWidthPx = 720,
+                        targetHeightPx = 420,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = 0.30f }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(homeBackdropScrimBrush)
+                    )
+                }
             }
         }
 
@@ -974,6 +1063,7 @@ fun HomeScreen(
             },
             modifier = Modifier.fillMaxSize()
         ) {
+        val navBottomInset = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -981,7 +1071,7 @@ fun HomeScreen(
                 .statusBarsPadding(),
             contentPadding = PaddingValues(
                 top = 80.dp,
-                bottom = 82.dp
+                bottom = 86.dp + navBottomInset
             )
         ) {
             when (val feedState = homeState.feedState) {
@@ -1071,13 +1161,10 @@ fun HomeScreen(
                                     )
                                 }
                             } else {
-                                val rows = feed.upcomingItems
-                                    .filterNot { CategoryPurityFilter.isAdultLeak(it) }
-                                    .sortedByDescending { it.releaseYearRank() }
-                                    .chunked(gridColumns)
                                 itemsIndexed(
-                                    rows,
-                                    key = { idx, row -> "up_row_${idx}_${row.firstOrNull()?.id.orEmpty()}" }
+                                    upcomingGridRows,
+                                    key = { idx, row -> "up_row_${idx}_${row.firstOrNull()?.id.orEmpty()}" },
+                                    contentType = { _, _ -> "upcoming_grid_row" }
                                 ) { rowIdx, rowItems ->
                                     Row(
                                         modifier = Modifier
@@ -1139,7 +1226,7 @@ fun HomeScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .clip(subShape)
-                                                    .background(if (isSubActive) PureWhite else Color(0xFF1A2540))
+                                                    .background(if (isSubActive) PureWhite else ObsidianCard)
                                                     .border(0.8.dp, if (isSubActive) PureWhite else GlassSoftRim, subShape)
                                                     .clickable { onSelectTab(key) }
                                                     .padding(horizontal = 14.dp, vertical = 7.dp)
@@ -1149,7 +1236,7 @@ fun HomeScreen(
                                                     style = MaterialTheme.typography.labelMedium.copy(
                                                         fontWeight = if (isSubActive) FontWeight.Bold else FontWeight.Medium
                                                     ),
-                                                    color = if (isSubActive) Color(0xFF0A1122) else TextPrimary,
+                                                    color = if (isSubActive) OnPureWhite else TextPrimary,
                                                     maxLines = 1
                                                 )
                                             }
@@ -1461,30 +1548,7 @@ fun HomeScreen(
                                 }
                             }
 
-                            // MovieBox Home live categories in exact reference video order (existing CineNova card design unchanged!)
-                            val mbSectionOrder = listOf(
-                                "hot short tv",
-                                "trending now",
-                                "cinema",
-                                "bollywood",
-                                "south indian",
-                                "hollywood",
-                                "top anime series",
-                                "original k-drama",
-                                "original c-drama",
-                                "indian dramas",
-                                "original western tv"
-                            )
-                            val displayMbSections = movieBoxHomeSections
-                                .filterNot { sec ->
-                                    val t = sec.title.lowercase().trim()
-                                    (selectedMovieSubTab == "Cinema" && t == "trending movies") ||
-                                        (selectedSeriesSubTab == "Top Series" && t == "top series")
-                                }
-                                .sortedBy { sec ->
-                                    val idx = mbSectionOrder.indexOf(sec.title.lowercase().trim())
-                                    if (idx >= 0) idx else mbSectionOrder.size
-                                }
+                            // MovieBox Home live categories (memoized above LazyColumn for zero-jank scrolling)
                             if (displayMbSections.isNotEmpty()) {
                                 itemsIndexed(
                                     displayMbSections,
@@ -1520,8 +1584,8 @@ fun HomeScreen(
                                 }
 
                                 // Coming Soon right after MovieBox Home rows (matching MovieBox Appointment List)
-                                if (feed.upcomingItems.isNotEmpty()) {
-                                    item(key = "mb_coming_soon_shelf") {
+                                if (cleanUpcomingItems.isNotEmpty()) {
+                                    item(key = "mb_coming_soon_shelf", contentType = "upcoming_shelf") {
                                         SectionHeaderRow(
                                             title = stringResource(R.string.coming_soon),
                                             actionLabel = seeAllText,
@@ -1533,8 +1597,9 @@ fun HomeScreen(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             itemsIndexed(
-                                                feed.upcomingItems.take(12),
-                                                key = { idx, item -> "mb_up_${item.id}_$idx" }
+                                                cleanUpcomingItems.take(12),
+                                                key = { idx, item -> "mb_up_${item.id}_$idx" },
+                                                contentType = { _, _ -> "upcoming_card" }
                                             ) { _, item ->
                                                 val docId = sanitizeLocalDocId(item.id, item.title)
                                                 UpcomingReleaseCard(
@@ -2088,7 +2153,7 @@ fun HomeScreen(
                                                 CategoryBannerChip(
                                                     label = "Explore All",
                                                     previewImageUrl = null,
-                                                    accentColors = listOf(Color(0xFF2A6DF4), Color(0xFF12306E)),
+                                                    accentColors = listOf(Color(0xFFC6242E), Color(0xFF1F1116)),
                                                     onClick = onOpenSearch
                                                 )
                                             }
@@ -2104,22 +2169,6 @@ fun HomeScreen(
                                     }
 
                                     "curated" -> {
-                                        // Keep Home focused: only curated cinema shelves (never raw server dumps or YouTube Natok/Songs rows).
-                                        val mbLowerTitles = movieBoxHomeSections.map { it.title.lowercase().trim() }.toSet()
-                                        val combinedHomeSections = homeState.curatedShelves
-                                            .filterNot {
-                                                it.id == "curated_new_2026" || it.id == "curated_anime" ||
-                                                    it.id == "curated_kdrama" || it.id == "curated_4k_uhd" ||
-                                                    it.id == "curated_music" || it.id == "yt_music_songs" ||
-                                                    it.id == "yt_bangla_natok" || it.isUpcoming ||
-                                                    it.title.lowercase().trim() in mbLowerTitles ||
-                                                    (mbLowerTitles.any { t -> t.contains("bollywood") } && it.id == "curated_bollywood")
-                                            }
-                                            .filter { it.items.size >= 3 }
-                                            .distinctBy { it.title.lowercase().trim() }
-                                            .distinctBy { it.id }
-                                            .take(5)
-
                                         itemsIndexed(
                                             combinedHomeSections,
                                             key = { idx, section -> "sec_${section.id}_$idx" },
@@ -2170,8 +2219,8 @@ fun HomeScreen(
                                         }
                                     }
 
-                                    "upcoming" -> if (feed.upcomingItems.isNotEmpty()) {
-                                        item(key = "coming_soon_shelf") {
+                                    "upcoming" -> if (cleanUpcomingItems.isNotEmpty()) {
+                                        item(key = "coming_soon_shelf", contentType = "upcoming_shelf") {
                                             SectionHeaderRow(
                                                 title = stringResource(R.string.coming_soon),
                                                 actionLabel = seeAllText,
@@ -2183,8 +2232,9 @@ fun HomeScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 itemsIndexed(
-                                                    feed.upcomingItems.take(12),
-                                                    key = { idx, item -> "up_${item.id}_$idx" }
+                                                    cleanUpcomingItems.take(12),
+                                                    key = { idx, item -> "up_${item.id}_$idx" },
+                                                    contentType = { _, _ -> "upcoming_card" }
                                                 ) { _, item ->
                                                     val docId = sanitizeLocalDocId(item.id, item.title)
                                                     UpcomingReleaseCard(
@@ -2200,11 +2250,6 @@ fun HomeScreen(
                                     }
 
                                     "popular" -> {
-                                        val popularShelfItems = unseenPopularPool
-                                            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
-                                            .deduplicateByCanonicalTitle()
-                                            .take(24)
-
                                         if (popularShelfItems.size >= 3) {
                                             item(key = "most_trending_header", contentType = "poster_shelf") {
                                                 val popularTitle = stringResource(R.string.most_popular)
@@ -2236,21 +2281,18 @@ fun HomeScreen(
                                             }
                                         }
 
-                                        val extraDiscoverGrid = homeState.discoverMoreItems
-                                            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
-                                            .deduplicateByCanonicalTitle()
                                         if (extraDiscoverGrid.isNotEmpty()) {
-                                            item(key = "more_discover_header") {
+                                            item(key = "more_discover_header", contentType = "section_header") {
                                                 SectionHeaderRow(
                                                     title = "More Movies & Shows",
                                                     subtitle = "${extraDiscoverGrid.size} fresh picks loaded"
                                                 )
                                                 Spacer(modifier = Modifier.height(8.dp))
                                             }
-                                            val discoverRows = extraDiscoverGrid.chunked(gridColumns)
                                             itemsIndexed(
-                                                discoverRows,
-                                                key = { idx, row -> "pop_more_${idx}_${row.firstOrNull()?.id.orEmpty()}" }
+                                                discoverGridRows,
+                                                key = { idx, row -> "pop_more_${idx}_${row.firstOrNull()?.id.orEmpty()}" },
+                                                contentType = { _, _ -> "poster_grid_row" }
                                             ) { _, rowItems ->
                                                 Row(
                                                     modifier = Modifier

@@ -139,6 +139,7 @@ import com.example.ui.components.TvCategoryTopBar
 import com.example.ui.components.TvNavRail
 import com.example.ui.components.TvRailItem
 import com.example.ui.components.isAndroidTvDevice
+import com.example.ui.components.isBudgetRamHardware
 import com.example.ui.components.isLowRamHardware
 import com.example.ui.components.tvFocusHighlight
 import com.example.ui.screens.DetailPlayerScreen
@@ -250,11 +251,20 @@ class MainActivity : ComponentActivity() {
                 val appCtx = context.applicationContext
                 val isTv = appCtx.isAndroidTvDevice()
                 val isLowRam = appCtx.isLowRamHardware()
+                val isBudgetRam = appCtx.isBudgetRamHardware()
                 val imageOkHttp = OkHttpClient.Builder()
                     .dispatcher(
                         Dispatcher().apply {
-                            maxRequests = if (isLowRam) 6 else 16
-                            maxRequestsPerHost = if (isLowRam) 3 else 8
+                            maxRequests = when {
+                                isLowRam -> 6
+                                isBudgetRam -> 10
+                                else -> 16
+                            }
+                            maxRequestsPerHost = when {
+                                isLowRam -> 3
+                                isBudgetRam -> 5
+                                else -> 8
+                            }
                         }
                     )
                     .connectionPool(com.example.data.remote.CineNovaNetworkEngine.sharedConnectionPool)
@@ -290,13 +300,26 @@ class MainActivity : ComponentActivity() {
                     .allowHardware(!isLowRam)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
-                            .maxSizePercent(if (isLowRam) 0.10 else if (isTv) 0.18 else 0.14)
+                            .maxSizePercent(
+                                when {
+                                    isLowRam -> 0.09
+                                    isBudgetRam -> 0.12
+                                    isTv -> 0.16
+                                    else -> 0.15
+                                }
+                            )
                             .build()
                     }
                     .diskCache {
                         DiskCache.Builder()
                             .directory(appCtx.cacheDir.resolve("cinedor_image_cache"))
-                            .maxSizeBytes(if (isLowRam) 48L * 1024L * 1024L else 96L * 1024L * 1024L)
+                            .maxSizeBytes(
+                                when {
+                                    isLowRam -> 40L * 1024L * 1024L
+                                    isBudgetRam -> 64L * 1024L * 1024L
+                                    else -> 96L * 1024L * 1024L
+                                }
+                            )
                             .build()
                     }
                     .respectCacheHeaders(false)
@@ -410,10 +433,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (canAutoEnterPip && supportsPip() && !isInPipModeState) {
+        // On Android 12+ (API 31+), setAutoEnterEnabled handles Home/gesture PiP seamlessly without
+        // firing on Activity launches like file picker / browser / APK installer.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+            canAutoEnterPip && supportsPip() && !isInPipModeState
+        ) {
             tryEnterPipMode()
         }
     }
+
+    private var pipStateCallbackRef: ((Boolean) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installCrashLogRecorder(applicationContext)
@@ -430,7 +459,7 @@ class MainActivity : ComponentActivity() {
                 pipReceiverRegistered = true
             }
         }
-        PipPlaybackBridge.onPlaybackStateChanged = { playing ->
+        val stateCb: (Boolean) -> Unit = { playing ->
             if (com.example.data.local.BackgroundPlaybackService.isServiceRunning) {
                 com.example.data.local.BackgroundPlaybackService.syncPlaybackState(playing)
             }
@@ -441,13 +470,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        pipStateCallbackRef = stateCb
+        PipPlaybackBridge.onPlaybackStateChanged = stateCb
 
         val loader = getOrCreateImageLoader(applicationContext)
         Coil.setImageLoader(loader)
 
-        // Keep SharedPrefs JSON parsing, Firebase init, FCM topic subscribe, and JobScheduler off the
-        // main thread and slightly deferred so cold start enters Home immediately with zero jank.
+        // Pre-warm codec capabilities + SharedPrefs + caches off the Main Thread so first video tap has zero jank!
         lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { com.example.ui.components.HardwareCodecCapabilities.profile }
             runCatching { com.example.data.local.InAppApkUpdater.clearStaleUpdateApks(applicationContext) }
             runCatching { com.example.data.remote.ServerHealthScorer.init(applicationContext) }
             runCatching { com.example.data.remote.FastLoadCache.init(applicationContext) }
@@ -458,7 +489,9 @@ class MainActivity : ComponentActivity() {
             runCatching { ContentAlertScheduler.catchUpIfDue(applicationContext) }
         }
 
-        pendingTvDeepLink = TvHomeChannelManager.parseWatchDeepLink(intent)
+        if (savedInstanceState == null) {
+            pendingTvDeepLink = TvHomeChannelManager.parseWatchDeepLink(intent)
+        }
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -467,11 +500,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             CinePulseTheme {
                 CinedorMainShell(
-                    onSplashFinished = { requestNotificationPermissionIfNeeded() },
+                    onSplashFinished = {
+                        if (!applicationContext.isAndroidTvDevice() && pendingTvDeepLink == null) {
+                            requestNotificationPermissionIfNeeded()
+                        }
+                    },
                     isInPipMode = isInPipModeState,
                     isPipMediaPlaying = isPipMediaPlaying,
                     onCanAutoPipChanged = { updateAutoPipConfig(it) },
-                    onEnterPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    onEnterPip = if (supportsPip()) {
                         { tryEnterPipMode() }
                     } else null,
                     pendingTvDeepLink = pendingTvDeepLink,
@@ -484,6 +521,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.data?.scheme.equals("cinenova", ignoreCase = true) &&
+            intent.data?.host.equals("home", ignoreCase = true)
+        ) {
+            pendingTvDeepLink = null
+            return
+        }
         TvHomeChannelManager.parseWatchDeepLink(intent)?.let { target ->
             pendingTvDeepLink = target
         }
@@ -505,7 +548,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        PipPlaybackBridge.onPlaybackStateChanged = null
+        if (PipPlaybackBridge.onPlaybackStateChanged === pipStateCallbackRef) {
+            PipPlaybackBridge.onPlaybackStateChanged = null
+        }
+        pipStateCallbackRef = null
         if (pipReceiverRegistered) {
             runCatching { unregisterReceiver(pipControlReceiver) }
             pipReceiverRegistered = false
@@ -599,7 +645,7 @@ fun CinedorMainShell(
         }
     }
     var homeScrollToTopTick by remember { mutableIntStateOf(0) }
-    var isDetailMinimized by remember { mutableStateOf(false) }
+    var isDetailMinimized by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(currentTab) {
         CineNovaAnalytics.logTabView(currentTab.name)
         if (currentTab == CinedorTab.EXPLORE) {
@@ -611,7 +657,7 @@ fun CinedorMainShell(
     var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
     var showSecretControl by remember { mutableStateOf(false) }
     var showTvAdultPinUnlock by remember { mutableStateOf(false) }
-    var bypassMaintenanceForOffline by remember { mutableStateOf(false) }
+    var bypassMaintenanceForOffline by rememberSaveable { mutableStateOf(false) }
     var availableStorageBytes by remember { mutableLongStateOf(0L) }
     val storageTick = remember(downloads) {
         downloads.size * 31L + downloads.sumOf { it.downloadedBytes / (10L * 1024L * 1024L) }
@@ -633,6 +679,7 @@ fun CinedorMainShell(
     // Open movie/series directly when launched from Android TV Home Channel or Auto Notification
     LaunchedEffect(pendingTvDeepLink) {
         val target = pendingTvDeepLink ?: return@LaunchedEffect
+        showLaunchSplash = false
         isDetailMinimized = false
         viewModel.openMediaDetail(
             item = target.item,
@@ -644,9 +691,9 @@ fun CinedorMainShell(
         onConsumeTvDeepLink()
     }
 
-    // Sync CineNova's Android TV Home Screen Recommendation Channel (debounced so startup never thrashes SQLite)
+    // Sync CineNova's Android TV Home Screen Recommendation Channel (debounced + adult-filtered)
     val successHomeFeed = (homeState.feedState as? UiState.Success)?.data
-    LaunchedEffect(isTvDevice, successHomeFeed) {
+    LaunchedEffect(isTvDevice, successHomeFeed, preferences.safeMode) {
         if (isTvDevice && successHomeFeed != null) {
             delay(3_500L)
             withContext(Dispatchers.IO) {
@@ -783,8 +830,15 @@ fun CinedorMainShell(
         // Automatically expand whenever a different movie/series is opened or detail is closed
         isDetailMinimized = false
     }
-    LaunchedEffect(selectedDetail, detailState.selectedStream) {
-        onCanAutoPipChanged(selectedDetail != null && detailState.selectedStream != null)
+    LaunchedEffect(selectedDetail, detailState.selectedStream, isPipMediaPlaying, isDetailMinimized, remoteConfigState.config.maintenanceMode, bypassMaintenanceForOffline) {
+        val inMaintenance = remoteConfigState.config.maintenanceMode && !bypassMaintenanceForOffline
+        onCanAutoPipChanged(
+            !inMaintenance &&
+                selectedDetail != null &&
+                detailState.selectedStream != null &&
+                isPipMediaPlaying &&
+                !isDetailMinimized
+        )
     }
 
     // Return cleanly to Home tab on system Back when on Explore/Vault/Me or a TV category
@@ -1402,6 +1456,17 @@ fun CinedorMainShell(
                 }
             )
         }
+
+        // Keep SnackbarHost mounted on TV even while DetailPlayerScreen unmounts the background Scaffold
+        // so viewModel.toastEvents never deadlocks during playback!
+        if (isTvDevice && selectedDetail != null && !isDetailMinimized) {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp)
+            )
+        }
     }
 
     if (showTvAdultPinUnlock) {
@@ -1414,7 +1479,7 @@ fun CinedorMainShell(
         )
     }
 
-    if (remoteConfig.hasUpdateAvailable && (remoteConfig.forceUpdate || !remoteConfigState.updateDismissed)) {
+    if (!showLaunchSplash && remoteConfig.hasUpdateAvailable && (remoteConfig.forceUpdate || !remoteConfigState.updateDismissed)) {
         RemoteUpdateDialog(
             config = remoteConfig,
             onDismiss = { viewModel.dismissUpdateDialog() }

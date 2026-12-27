@@ -405,7 +405,7 @@ internal fun DetailHeaderMetaSection(
                 )
             }
         } else {
-            // Mobile: Fit all 4 action pills evenly on one row with zero horizontal clipping
+            // Mobile: Studio-grade Netflix / Apple TV+ vertical Icon-above-Label action bar — zero text truncation!
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -413,7 +413,7 @@ internal fun DetailHeaderMetaSection(
             ) {
                 PremiumActionPill(
                     icon = if (isInWatchlist) CinedorIcons.Bookmark else CinedorIcons.BookmarkBorder,
-                    label = if (isInWatchlist) "Saved" else "Wishlist",
+                    label = if (isInWatchlist) "Saved" else "My List",
                     active = isInWatchlist,
                     compact = true,
                     onClick = {
@@ -1647,9 +1647,8 @@ private fun ResourceSelectorChip(
                 color = PureWhite,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
+                modifier = Modifier.weight(1f)
             )
-            Spacer(modifier = Modifier.weight(1f, fill = true))
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
@@ -1670,59 +1669,78 @@ private fun PremiumActionPill(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
-    val pillRadius = if (compact) RoundedCornerShape(13.dp) else RoundedCornerShape(15.dp)
-    val pillHeight = if (compact) 40.dp else 46.dp
-    val bgBrush = if (active) {
-        Brush.verticalGradient(listOf(PureWhite, Color(0xFFE7EEFF)))
-    } else {
-        Brush.verticalGradient(listOf(Color(0xFF1C2947), Color(0xFF111A30)))
-    }
-    val rimBrush = if (active) {
-        Brush.verticalGradient(listOf(PureWhite, PureWhite.copy(alpha = 0.85f)))
-    } else {
-        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.06f)))
-    }
+    val pillRadius = RoundedCornerShape(12.dp)
+    val bgColor = if (active) PureWhite else ObsidianCard
+    val borderColor = if (active) PureWhite else GlassHairline
 
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .height(pillHeight)
+            .height(if (compact) 54.dp else 46.dp)
             .clip(pillRadius)
-            .background(bgBrush)
+            .background(bgColor)
             .border(
-                width = if (active) 1.dp else 0.85.dp,
-                brush = rimBrush,
+                width = if (active) 1.dp else 0.75.dp,
+                color = borderColor,
                 shape = pillRadius
             )
             .tvFocusHighlight(pillRadius, PureWhite)
-            .cinemaClickable(shape = pillRadius, pressedScale = 0.95f, onClick = onClick)
+            .cinemaClickable(shape = pillRadius, pressedScale = if (compact) 0.96f else 1f, onClick = onClick)
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = if (compact) 5.dp else 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (active) OnPureWhite else PureWhite,
-                modifier = Modifier.size(if (compact) 14.dp else 17.dp)
-            )
-            Spacer(modifier = Modifier.width(if (compact) 3.5.dp else 6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
-                    fontSize = if (compact) 10.8.sp else 12.8.sp,
-                    letterSpacing = 0.05.sp
-                ),
-                color = if (active) OnPureWhite else PureWhite,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
+        if (compact) {
+            Column(
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (active) OnPureWhite else PureWhite,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.1.sp
+                    ),
+                    color = if (active) OnPureWhite else TextPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (active) OnPureWhite else PureWhite,
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                        fontSize = 12.8.sp,
+                        letterSpacing = 0.05.sp
+                    ),
+                    color = if (active) OnPureWhite else PureWhite,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -1737,29 +1755,21 @@ private fun CompactUtilityPill(
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(12.dp)
-    val bgBrush = if (active) {
-        Brush.verticalGradient(listOf(PureWhite, Color(0xFFE7EEFF)))
-    } else {
-        Brush.verticalGradient(listOf(Color(0xFF192440), Color(0xFF10182C)))
-    }
-    val rimBrush = if (active) {
-        Brush.verticalGradient(listOf(PureWhite, PureWhite.copy(alpha = 0.85f)))
-    } else {
-        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.20f), Color.White.copy(alpha = 0.05f)))
-    }
+    val bgColor = if (active) PureWhite else ObsidianSurface
+    val borderColor = if (active) PureWhite else GlassHairline
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .height(38.dp)
             .clip(shape)
-            .background(bgBrush)
+            .background(bgColor)
             .border(
-                width = if (active) 1.dp else 0.8.dp,
-                brush = rimBrush,
+                width = if (active) 1.dp else 0.75.dp,
+                color = borderColor,
                 shape = shape
             )
             .tvFocusHighlight(shape, PureWhite)
-            .cinemaClickable(shape = shape, pressedScale = 0.95f, onClick = onClick)
+            .cinemaClickable(shape = shape, pressedScale = 1f, onClick = onClick)
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {

@@ -203,7 +203,17 @@ class CinePulseViewModel(
                     refreshRemoteConfig(showToast = false, prefsOverride = prefs)
                     loadHome(forceRefresh = false, prefsOverride = prefs)
                     if (prefs.cloudSyncCode.isNotBlank()) {
-                        syncCloudNow(silent = true, codeOverride = prefs.cloudSyncCode)
+                        // Wait until Room history & watchlist finish loading before merging/pushing so we never wipe cloud data!
+                        viewModelScope.launch {
+                            var waited = 0
+                            while (waited < 40 && (historyState.value !is UiState.Success || watchlistState.value !is UiState.Success)) {
+                                delay(100L)
+                                waited++
+                            }
+                            if (historyState.value is UiState.Success && watchlistState.value is UiState.Success) {
+                                syncCloudNow(silent = true, codeOverride = prefs.cloudSyncCode)
+                            }
+                        }
                     }
                     // Explore metadata/charts are loaded lazily on first Explore open so they
                     // never compete with the Home hero & poster requests during startup.
@@ -228,8 +238,10 @@ class CinePulseViewModel(
             _remoteConfigState.update { it.copy(isLoading = true) }
             val result = remoteConfigRepository.fetchConfig(prefs.remoteConfigUrl, isTvDevice = isTvDevice)
             _remoteConfigState.update { prev ->
-                val noticeChanged = prev.config.noticeMessage != result.config.noticeMessage ||
-                    prev.config.noticeTitle != result.config.noticeTitle
+                val noticeChanged = result.isLiveSuccess && (
+                    prev.config.noticeMessage != result.config.noticeMessage ||
+                        prev.config.noticeTitle != result.config.noticeTitle
+                    )
                 prev.copy(
                     config = if (result.isLiveSuccess) result.config else prev.config,
                     isLoading = false,
@@ -2164,13 +2176,9 @@ class CinePulseViewModel(
         val startPos = if (resumeMs <= 0L && isNearEndCredits) 0L else rawSavedPos.coerceAtLeast(0L)
         lastSavedProgressMs = startPos
 
-        val effectiveDirectStreamUrl = directStreamUrl.ifBlank {
-            if (item.source.equals("direct", ignoreCase = true) && item.detailPath.startsWith("http", ignoreCase = true)) {
-                item.detailPath
-            } else {
-                ""
-            }
-        }
+        // Security: only trust explicit internal directStreamUrl (e.g. sports/offline), never an external
+        // cinenova://watch deep-link supplying source="direct" with an arbitrary untrusted URL!
+        val effectiveDirectStreamUrl = directStreamUrl.trim()
         if (effectiveDirectStreamUrl.startsWith("http")) {
             val lower = effectiveDirectStreamUrl.lowercase()
             val detectedFormat = when {
@@ -2320,11 +2328,13 @@ class CinePulseViewModel(
                 }
 
                 val currentStreams = _detailState.value.streams
+                val missingInitialPath = item.detailPath.isBlank() || item.detailPath.equals("movie", ignoreCase = true)
+                val resolvedRealPath = detail.item.detailPath.isNotBlank() && !detail.item.detailPath.equals("movie", ignoreCase = true)
                 val paramsMismatch = speculativeStarted && (
                     resolvedIsMovie != initialIsMovie ||
                         effectiveSeason != speculativeSe ||
                         effectiveEpisode != speculativeEp ||
-                        (currentStreams.isEmpty() && !_detailState.value.isStreamLoading && item.detailPath.isBlank() && detail.item.detailPath.isNotBlank())
+                        (currentStreams.isEmpty() && missingInitialPath && resolvedRealPath)
                     )
 
                 val canUseEmbeddedStreams = detail.streams.isNotEmpty() &&
@@ -2608,22 +2618,29 @@ class CinePulseViewModel(
                         freshRemembered
                     }
                     else -> {
-                        // FastLoad: probe top distinct-host full-length candidates in parallel so a fast 15m preview can never beat a full stream
-                        val distinctHostTop = probePool
-                            .distinctBy { CineNovaNetworkEngine.extractHost(it.url).ifBlank { it.url } }
-                            .take(5)
-                        val probeCandidates = if (distinctHostTop.size >= 2) distinctHostTop else probePool.take(2)
-                        if (probeCandidates.size >= 2) {
-                            ServerHealthScorer.probeBestStream(
-                                candidates = probeCandidates,
-                                preferredUrl = rememberedEntry?.streamUrl?.takeIf { probePool.firstOrNull()?.url == it },
-                                maxProbes = 4,
-                                timeoutMs = 2_400L,
-                                qualityHoldMs = 1_100L
-                            ) ?: probePool.firstOrNull()
+                        // Instant-Start: if rank #0 stream has a healthy score (>= 65), hand it directly to ExoPlayer
+                        // with 0ms blocking probe wait! Only run a fast parallel probe when top host is degraded.
+                        val topCandidate = probePool.first()
+                        val topScore = ServerHealthScorer.getScore(topCandidate.url)
+                        if (topScore >= 65) {
+                            withContext(Dispatchers.IO) { CineNovaNetworkEngine.prewarmHost(topCandidate.url) }
+                            topCandidate
                         } else {
-                            probeCandidates.firstOrNull()?.also { top ->
-                                withContext(Dispatchers.IO) { CineNovaNetworkEngine.prewarmHost(top.url) }
+                            val distinctHostTop = probePool
+                                .distinctBy { CineNovaNetworkEngine.extractHost(it.url).ifBlank { it.url } }
+                                .take(4)
+                            val probeCandidates = if (distinctHostTop.size >= 2) distinctHostTop else probePool.take(2)
+                            if (probeCandidates.size >= 2) {
+                                ServerHealthScorer.probeBestStream(
+                                    candidates = probeCandidates,
+                                    preferredUrl = rememberedEntry?.streamUrl?.takeIf { probePool.firstOrNull()?.url == it },
+                                    maxProbes = 3,
+                                    timeoutMs = 1_200L,
+                                    qualityHoldMs = 350L
+                                ) ?: topCandidate
+                            } else {
+                                withContext(Dispatchers.IO) { CineNovaNetworkEngine.prewarmHost(topCandidate.url) }
+                                topCandidate
                             }
                         }
                     }
@@ -2684,6 +2701,7 @@ class CinePulseViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (activeDetailSeq != reqSeq) return@launch
                 _detailState.update {
                     it.copy(
                         isStreamLoading = false,
@@ -2825,13 +2843,14 @@ class CinePulseViewModel(
             }
             emitToast(switchMsg)
             true
-        } else if ((httpCode == 451 || httpCode == 402) && current.selectedItem != null) {
+        } else if (current.selectedItem != null) {
             val item = current.selectedItem
             val isPreviewOnlyFail = httpCode == 402
-            val attemptKey = "${if (isPreviewOnlyFail) "p" else "d"}:${item.id}:${current.selectedSeason}:${current.selectedEpisode}:${current.isMovie}"
+            val isDecoyNotice = httpCode == 451
+            val attemptKey = "fb:${item.id}:${current.selectedSeason}:${current.selectedEpisode}:${current.isMovie}"
             if (decoyFallbackTriedKeys.add(attemptKey)) {
                 val reqSeq = activeDetailSeq
-                val blockedMovieBoxUrls = if (isPreviewOnlyFail) {
+                val blockedMovieBoxUrls = if (!isDecoyNotice) {
                     emptySet()
                 } else {
                     current.streams
@@ -2849,22 +2868,26 @@ class CinePulseViewModel(
                     )
                 }
                 emitToast(
-                    if (isPreviewOnlyFail) {
-                        "15 min preview detected — searching full-length backup servers…"
-                    } else {
-                        "MovieBox notice clip blocked — searching backup servers…"
+                    when {
+                        isPreviewOnlyFail -> "15 min preview detected — searching full-length backup servers…"
+                        isDecoyNotice -> "MovieBox notice clip blocked — searching backup servers…"
+                        else -> "Server unavailable — searching backup servers…"
                     }
                 )
                 streamJob?.cancel()
                 streamJob = viewModelScope.launch {
-                    val (backupStreams, backupCaptions) = runCatching {
+                    val (backupStreams, backupCaptions) = try {
                         apiClient.getCrossSourceFallbackStreams(
                             item = item,
                             isMovie = current.isMovie,
                             season = current.selectedSeason,
                             episode = current.selectedEpisode
                         )
-                    }.getOrDefault(emptyList<StreamOption>() to emptyList())
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList<StreamOption>() to emptyList()
+                    }
                     if (activeDetailSeq != reqSeq) return@launch
                     val filteredBackups = backupStreams.filter { it.url !in failedAllMb }
                     val rankedBackups = rankCandidateStreams(filteredBackups, item)
@@ -2889,18 +2912,18 @@ class CinePulseViewModel(
                         _detailState.update {
                             it.copy(
                                 isStreamLoading = false,
-                                streamError = if (isPreviewOnlyFail) {
-                                    "This episode is VIP-locked on MovieBox (15 min preview only) and no backup server has the full episode yet."
-                                } else {
-                                    "Upstream returned a discontinued-version notice video and no backup server has this title yet."
+                                streamError = when {
+                                    isPreviewOnlyFail -> "This episode is VIP-locked on MovieBox (15 min preview only) and no backup server has the full episode yet."
+                                    isDecoyNotice -> "Upstream returned a discontinued-version notice video and no backup server has this title yet."
+                                    else -> "All servers failed for this title. Tap Server or Retry to try again."
                                 }
                             )
                         }
                         emitToast(
-                            if (isPreviewOnlyFail) {
-                                "No full-length backup server found yet (15 min preview only)."
-                            } else {
-                                "Notice clip blocked. No backup server available right now."
+                            when {
+                                isPreviewOnlyFail -> "No full-length backup server found yet (15 min preview only)."
+                                isDecoyNotice -> "Notice clip blocked. No backup server available right now."
+                                else -> "No backup server available right now."
                             }
                         )
                     }
@@ -2910,18 +2933,18 @@ class CinePulseViewModel(
                 _detailState.update {
                     it.copy(
                         failedStreamUrls = updatedFailed,
-                        streamError = if (isPreviewOnlyFail) {
-                            "This server only has a 15 min preview right now. Tap Retry or try another server."
-                        } else {
-                            "Upstream returned a discontinued-version notice clip. Tap Retry or try another server."
+                        streamError = when {
+                            isPreviewOnlyFail -> "This server only has a 15 min preview right now. Tap Retry or try another server."
+                            isDecoyNotice -> "Upstream returned a discontinued-version notice clip. Tap Retry or try another server."
+                            else -> "Playback failed across available mirrors. Tap Retry or switch Server."
                         }
                     )
                 }
                 emitToast(
-                    if (isPreviewOnlyFail) {
-                        "This server only has a 15 min preview right now. Tap Server to try another source."
-                    } else {
-                        "Upstream returned a notice clip. Tap Server to switch source."
+                    when {
+                        isPreviewOnlyFail -> "This server only has a 15 min preview right now. Tap Server to try another source."
+                        isDecoyNotice -> "Upstream returned a notice clip. Tap Server to switch source."
+                        else -> "No backup server available right now. Tap Retry."
                     }
                 )
                 false
@@ -3590,8 +3613,12 @@ class CinePulseViewModel(
         cloudPushJob?.cancel()
         cloudPushJob = viewModelScope.launch(Dispatchers.IO) {
             if (!immediate) delay(9_000L) else delay(450L)
-            val hist = (historyState.value as? UiState.Success)?.data.orEmpty()
-            val wl = (watchlistState.value as? UiState.Success)?.data.orEmpty()
+            val histState = historyState.value
+            val wlState = watchlistState.value
+            // Never overwrite cloud data if local Room state is still Loading or Error!
+            if (histState !is UiState.Success || wlState !is UiState.Success) return@launch
+            val hist = histState.data
+            val wl = wlState.data
             val eps = _episodeProgress.value
             val pushed = CloudSyncManager.pushSync(code, hist, wl, eps)
             if (pushed.isSuccess) {

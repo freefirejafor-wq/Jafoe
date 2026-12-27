@@ -101,6 +101,14 @@ jobs:
             echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/my-upload-key.jks" >> "$GITHUB_ENV"
             echo "Using production release keystore from GitHub Secrets."
           else
+            IS_PROD_RELEASE="false"
+            if [[ "${{ github.event.head_commit.message }}" == *"[release]"* ]] || [[ "$GITHUB_REF" == refs/tags/v* ]] || [ "${{ inputs.publish_release }}" = "true" ]; then
+              IS_PROD_RELEASE="true"
+            fi
+            if [ "$IS_PROD_RELEASE" = "true" ]; then
+              echo "::error::Missing KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD secrets for production release! Refusing to sign with debug.keystore."
+              exit 1
+            fi
             rm -f "$GITHUB_WORKSPACE/my-upload-key.jks"
             keytool -importkeystore \
               -srckeystore debug.keystore -srcstorepass android -srcalias androiddebugkey -srckeypass android \
@@ -108,7 +116,7 @@ jobs:
             echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/my-upload-key.jks" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
-            echo "Using deterministic fallback signing key for Release APK."
+            echo "Using deterministic fallback signing key for non-release CI verification APK."
           fi
 
       - name: Configure .env from GitHub Secrets
@@ -253,7 +261,7 @@ jobs:
         # - Only publish live user updates when commit message contains [release], a v* tag is pushed,
         #   or manual workflow_dispatch runs with publish_release=true.
         # - Regular pushes still compile & upload Artifacts for testing without spamming users with update popups!
-        if: ${{ (contains(github.event.head_commit.message, '[release]') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)) && (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') }}
+        if: ${{ ((github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release]')) || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)) && (github.event_name != 'workflow_dispatch' || inputs.build_type == 'release') }}
         env:
           GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || github.token }}
           RELEASE_REPO: adriyanmimu-tech/CineNova-Releases

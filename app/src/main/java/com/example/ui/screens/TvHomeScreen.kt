@@ -838,6 +838,65 @@ fun TvHomeScreen(
         }
     }
 
+    val tvIsMovieSubActive = homeState.selectedTab == "Movies" && homeState.selectedMovieSubTab != "Cinema"
+    val tvIsSeriesSubActive = homeState.selectedTab == "Series" && homeState.selectedSeriesSubTab != "Top Series"
+    val tvCachedActiveTabItems = remember(
+        tvIsMovieSubActive,
+        tvIsSeriesSubActive,
+        homeState.selectedTab,
+        homeState.selectedMovieSubTab,
+        homeState.subTabMovies,
+        homeState.subTabSeries,
+        homeState.filteredItems,
+        filteredTabItems,
+        ultraHd4kItems
+    ) {
+        when {
+            tvIsMovieSubActive -> {
+                val fetched = homeState.subTabMovies.deduplicateByCanonicalTitle()
+                if (fetched.isNotEmpty()) {
+                    fetched
+                } else {
+                    when (homeState.selectedMovieSubTab) {
+                        "New Bengali" -> filteredTabItems.filter {
+                            val hay = "${it.title} ${it.country} ${it.languageBadge} ${it.genres.joinToString(" ")}".lowercase()
+                            hay.contains("bengali") || hay.contains("bangla") || hay.contains("bangladesh") ||
+                                hay.contains("kolkata") || it.source.equals("movielinkbd", ignoreCase = true)
+                        }
+                        "Bollywood" -> filteredTabItems.filter {
+                            val hay = "${it.title} ${it.country} ${it.languageBadge} ${it.genres.joinToString(" ")}".lowercase()
+                            hay.contains("hindi") || hay.contains("bollywood") || hay.contains("india")
+                        }
+                        "Hollywood" -> filteredTabItems.filter {
+                            val hay = "${it.country} ${it.languageBadge}".lowercase()
+                            hay.contains("usa") || hay.contains("united states") || hay.contains("uk") ||
+                                hay.contains("united kingdom") || hay.contains("english")
+                        }
+                        "South Indian" -> filteredTabItems.filter {
+                            val hay = "${it.title} ${it.languageBadge} ${it.genres.joinToString(" ")}".lowercase()
+                            hay.contains("tamil") || hay.contains("telugu") || hay.contains("malayalam") ||
+                                hay.contains("kannada") || hay.contains("south")
+                        }
+                        "TOP Movies" -> filteredTabItems.sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
+                        else -> filteredTabItems
+                    }
+                }
+            }
+            tvIsSeriesSubActive -> {
+                val fetched = homeState.subTabSeries.deduplicateByCanonicalTitle()
+                fetched.ifEmpty { filteredTabItems }
+            }
+            homeState.selectedTab == "4K" -> {
+                val fetched4k = homeState.filteredItems.deduplicateByCanonicalTitle()
+                fetched4k.ifEmpty { ultraHd4kItems }
+            }
+            else -> filteredTabItems
+        }
+    }
+    val tvCachedActiveTabRows = remember(tvCachedActiveTabItems) {
+        tvCachedActiveTabItems.chunked(TvGridColumns)
+    }
+
     val onFocusMedia: (MediaItem) -> Unit = remember {
         { item ->
             // Skip spotlight state writes when Hero is scrolled off-screen so rapid D-pad browsing never recomposes TvHomeScreen
@@ -1073,47 +1132,7 @@ fun TvHomeScreen(
                                 isSeriesSubActive -> homeState.isSubTabSeriesLoading
                                 else -> homeState.isCategoryLoading
                             }
-                            val activeTabItems = when {
-                                isMovieSubActive -> {
-                                    val fetched = homeState.subTabMovies.deduplicateByCanonicalTitle()
-                                    if (fetched.isNotEmpty()) {
-                                        fetched
-                                    } else {
-                                        when (homeState.selectedMovieSubTab) {
-                                            "New Bengali" -> filteredTabItems.filter {
-                                                val hay = "${it.title} ${it.country} ${it.languageBadge} ${it.genres.joinToString(" ")}".lowercase()
-                                                hay.contains("bengali") || hay.contains("bangla") || hay.contains("bangladesh") ||
-                                                    hay.contains("kolkata") || it.source.equals("movielinkbd", ignoreCase = true)
-                                            }
-                                            "Bollywood" -> filteredTabItems.filter {
-                                                val hay = "${it.title} ${it.country} ${it.languageBadge} ${it.genres.joinToString(" ")}".lowercase()
-                                                hay.contains("hindi") || hay.contains("bollywood") || hay.contains("india")
-                                            }
-                                            "Hollywood" -> filteredTabItems.filter {
-                                                val hay = "${it.country} ${it.languageBadge}".lowercase()
-                                                hay.contains("usa") || hay.contains("united states") || hay.contains("uk") ||
-                                                    hay.contains("united kingdom") || hay.contains("english")
-                                            }
-                                            "South Indian" -> filteredTabItems.filter {
-                                                val hay = "${it.title} ${it.languageBadge} ${it.genres.joinToString(" ")}".lowercase()
-                                                hay.contains("tamil") || hay.contains("telugu") || hay.contains("malayalam") ||
-                                                    hay.contains("kannada") || hay.contains("south")
-                                            }
-                                            "TOP Movies" -> filteredTabItems.sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
-                                            else -> filteredTabItems
-                                        }
-                                    }
-                                }
-                                isSeriesSubActive -> {
-                                    val fetched = homeState.subTabSeries.deduplicateByCanonicalTitle()
-                                    fetched.ifEmpty { filteredTabItems }
-                                }
-                                homeState.selectedTab == "4K" -> {
-                                    val fetched4k = homeState.filteredItems.deduplicateByCanonicalTitle()
-                                    fetched4k.ifEmpty { ultraHd4kItems }
-                                }
-                                else -> filteredTabItems
-                            }
+                            val activeTabItems = tvCachedActiveTabItems
                             val hasCatSubTabs = homeState.selectedTab == "Movies" ||
                                 homeState.selectedTab == "Series" ||
                                 homeState.selectedTab in TvBanglaSubTabs
@@ -1209,7 +1228,7 @@ fun TvHomeScreen(
                                 }
 
                                 else -> {
-                                    val rows = activeTabItems.chunked(TvGridColumns)
+                                    val rows = tvCachedActiveTabRows
                                     itemsIndexed(
                                         rows,
                                         key = { idx, row -> "tv_cat_${homeState.selectedTab}_${activeSubTabName}_${idx}_${row.firstOrNull()?.id.orEmpty()}" },
@@ -1236,7 +1255,7 @@ fun TvHomeScreen(
                                             firstItemModifier = firstCardMod
                                         )
                                     }
-                                    if (homeState.canLoadMoreHomeTab) {
+                                    if (homeState.canLoadMoreHomeTab && !isMovieSubActive && !isSeriesSubActive) {
                                         item(key = "tv_cat_load_more") {
                                             TvLoadMoreButton(
                                                 isLoading = homeState.isLoadingMoreHomeTab,
@@ -1888,7 +1907,7 @@ private fun TvHero(
                 )
                 .onFocusChanged { heroCardFocused = it.isFocused || it.hasFocus }
                 .clip(heroCardShape)
-                .background(Color(0xFF10182C), heroCardShape)
+                .background(Color(0xFF181A21), heroCardShape)
                 .border(
                     width = 2.4.dp,
                     color = if (heroCardFocused) TvFocusCyan else Color.White.copy(alpha = 0.14f),
@@ -2120,7 +2139,7 @@ private fun TvHeroMiniPoster(
                 onFocusChanged(nowFocused)
             }
             .clip(shape)
-            .background(Color(0xFF10182C), shape)
+            .background(Color(0xFF181A21), shape)
             .border(borderWidth, borderColor, shape)
             .clickable(onClick = onClick)
     ) {
@@ -2186,7 +2205,7 @@ private fun TvContinueWatchingRow(
                     .then(firstCardModifier)
                     .onFocusChanged { introFocused = it.isFocused || it.hasFocus }
                     .clip(shape)
-                    .background(Color(0xFF10182C), shape)
+                    .background(Color(0xFF181A21), shape)
                     .border(
                         width = if (introFocused) 2.2.dp else 0.8.dp,
                         color = if (introFocused) TvFocusCyan else Color.White.copy(alpha = 0.12f),
@@ -2266,7 +2285,7 @@ private fun TvContinueWatchingRow(
                     .safeDirectionalFocus(up = upFocusRequester)
                     .onFocusChanged { clearFocused = it.isFocused || it.hasFocus }
                     .clip(shape)
-                    .background(if (clearFocused) CinemaRed.copy(alpha = 0.28f) else Color(0xFF10182C), shape)
+                    .background(if (clearFocused) CinemaRed.copy(alpha = 0.28f) else Color(0xFF181A21), shape)
                     .border(
                         width = if (clearFocused) 2.dp else 0.8.dp,
                         color = if (clearFocused) TvFocusCyan else Color.White.copy(alpha = 0.12f),
@@ -2332,7 +2351,7 @@ private fun TvContinueWatchingCard(
                 isFocused = now
             }
             .clip(cardShape)
-            .background(Color(0xFF10182C), cardShape)
+            .background(Color(0xFF181A21), cardShape)
             .border(
                 width = if (isFocused) 2.2.dp else 0.8.dp,
                 color = if (isFocused) TvFocusCyan else Color.White.copy(alpha = 0.12f),

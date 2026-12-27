@@ -3,6 +3,28 @@
 
   const API_ORIGIN = "https://cinenova-stream.vercel.app";
 
+  function escHtml(v) {
+    return String(v == null ? "" : v)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function safeReadStorage(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function safeWriteStorage(key, val) {
+    try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
+  }
+
   const state = {
     activeTab: "home",
     activeCategory: "trending",
@@ -12,9 +34,9 @@
     activeOtt: "Netflix",
     activeOttMonth: "",
     vaultFilter: "all",
-    watchlist: JSON.parse(localStorage.getItem("cn_watchlist") || "[]"),
-    history: JSON.parse(localStorage.getItem("cn_history") || "[]"),
-    recentSearches: JSON.parse(localStorage.getItem("cn_recent_searches") || "[]"),
+    watchlist: safeReadStorage("cn_watchlist", []),
+    history: safeReadStorage("cn_history", []),
+    recentSearches: safeReadStorage("cn_recent_searches", []),
     allPool: [],
     rankings: {},
     hotKeywords: [],
@@ -615,19 +637,19 @@
     const q = keyword.trim();
     if (!q) return;
     state.recentSearches = [q, ...state.recentSearches.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 10);
-    localStorage.setItem("cn_recent_searches", JSON.stringify(state.recentSearches));
+    safeWriteStorage("cn_recent_searches", state.recentSearches);
     switchTab("explore");
     $("exploreDefaultBox").classList.add("hidden");
     $("searchResultsBox").classList.remove("hidden");
-    $("searchResultsTitle").innerHTML = `<span class="section-bar"></span>Results for "${q}"`;
+    $("searchResultsTitle").innerHTML = `<span class="section-bar"></span>Results for "${escHtml(q)}"`;
     const grid = $("searchResultsGrid");
-    grid.innerHTML = `<div class="empty-note">Searching "${q}"…</div>`;
+    grid.innerHTML = `<div class="empty-note">Searching "${escHtml(q)}"…</div>`;
     try {
       const res = await backendGet("/api/search", { q, perPage: 30 });
       const items = extractItems(res);
       grid.innerHTML = "";
       if (!items.length) {
-        grid.innerHTML = `<div class="empty-note">No titles found for "${q}". Try shorter spelling.</div>`;
+        grid.innerHTML = `<div class="empty-note">No titles found for "${escHtml(q)}". Try shorter spelling.</div>`;
         return;
       }
       items.forEach((it) => grid.appendChild(createPosterCard(it)));
@@ -1155,7 +1177,12 @@
   // Detail events
   $("detailBackBtn").addEventListener("click", () => {
     stopEmbedPlayer();
+    if (state.hlsInstance) {
+      try { state.hlsInstance.destroy(); } catch {}
+      state.hlsInstance = null;
+    }
     const v = $("videoPlayer");
+    v.onerror = null;
     v.pause();
     v.removeAttribute("src");
     v.load();
@@ -1176,6 +1203,7 @@
     try { await navigator.clipboard.writeText(text); showToast("Share link copied!"); } catch {}
   });
   $("detailServerBtn").addEventListener("click", () => {
+    if (!state.currentItem) return;
     const total = state.streams.length + state.embeds.length;
     if (!total) {
       loadPlayStreams(state.currentItem, state.currentItem.isSeries ? state.currentSeason : 0, state.currentItem.isSeries ? state.currentEpisode : 0);

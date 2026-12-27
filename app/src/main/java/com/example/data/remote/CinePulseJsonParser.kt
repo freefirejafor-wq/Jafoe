@@ -93,12 +93,14 @@ object CinePulseJsonParser {
     private fun unwrapRoot(jsonString: String): Any? {
         val trimmed = jsonString.trim()
         if (trimmed.isEmpty()) return null
-        return if (trimmed.startsWith("[")) {
-            JSONArray(trimmed)
-        } else {
-            val obj = JSONObject(trimmed)
-            obj.opt("data") ?: obj.opt("result") ?: obj.opt("results") ?: obj
-        }
+        return runCatching {
+            if (trimmed.startsWith("[")) {
+                JSONArray(trimmed)
+            } else {
+                val obj = JSONObject(trimmed)
+                obj.opt("data") ?: obj.opt("result") ?: obj.opt("results") ?: obj
+            }
+        }.getOrNull()
     }
 
     fun parseMediaItem(obj: JSONObject, defaultSource: String = "moviebox"): MediaItem? {
@@ -130,10 +132,15 @@ object CinePulseJsonParser {
             lowerPath.startsWith("/ott/") ||
             lowerPath.contains("/series/mks_") ||
             lowerPath.contains("/movie/mks_")
-        val looksLikeMlbdId = id.startsWith("mlbd", ignoreCase = true) ||
-            id.startsWith("mKs_", ignoreCase = true) ||
-            (id.contains("/") && !id.all(Char::isDigit)) ||
-            (!id.all(Char::isDigit) && id.contains("_") && !id.contains(" "))
+        val isKnownOtherPrefix = id.startsWith("hd4u_", ignoreCase = true) ||
+            id.startsWith("mfbd_", ignoreCase = true) ||
+            id.startsWith("yt_", ignoreCase = true)
+        val looksLikeMlbdId = !isKnownOtherPrefix && (
+            id.startsWith("mlbd", ignoreCase = true) ||
+                id.startsWith("mKs_", ignoreCase = true) ||
+                (id.contains("/") && !id.all(Char::isDigit)) ||
+                (!id.all(Char::isDigit) && id.contains("_") && !id.contains(" "))
+            )
         val source = when {
             rawSource.contains("movielink", ignoreCase = true) ||
                 rawSource.equals("mlbd", ignoreCase = true) -> "movielinkbd"
@@ -1473,16 +1480,10 @@ object CinePulseJsonParser {
                 val elem = dubsArr.opt(i)
                 when (elem) {
                     is String -> {
+                        // Plain string dubs have no switchable subjectId; ignore unless nothing else exists
                         val lbl = elem.trim()
                         if (lbl.isNotBlank()) {
                             audioLangs.add(lbl)
-                            parsedDubs.add(
-                                DubOption(
-                                    subjectId = "",
-                                    label = lbl,
-                                    isCurrent = false
-                                )
-                            )
                         }
                     }
                     is JSONObject -> {
@@ -1490,7 +1491,10 @@ object CinePulseJsonParser {
                         val dubId = elem.firstNonBlank("subjectId", "id")
                         val dubCode = elem.firstNonBlank("lanCode", "code", "lang")
                         val dubPath = elem.firstNonBlank("detailPath", "url", "slug")
-                        if (lbl.isNotBlank()) {
+                        val isCurrentDub = dubId.isNotBlank() && dubId == parsedItem.id
+                        // Drop placeholder/empty dub entries that have NO playable resource on the server!
+                        val hasRes = if (elem.has("hasResource")) elem.optBoolean("hasResource", true) else true
+                        if (lbl.isNotBlank() && dubId.isNotBlank() && (hasRes || isCurrentDub)) {
                             audioLangs.add(lbl)
                             parsedDubs.add(
                                 DubOption(
@@ -1498,7 +1502,7 @@ object CinePulseJsonParser {
                                     label = lbl,
                                     languageCode = dubCode,
                                     detailPath = dubPath,
-                                    isCurrent = dubId.isNotBlank() && dubId == parsedItem.id
+                                    isCurrent = isCurrentDub
                                 )
                             )
                         }
@@ -1512,15 +1516,10 @@ object CinePulseJsonParser {
             val sanitized = parsedDubs.map { opt ->
                 opt.copy(label = sanitizeDubLabel(opt.label))
             }.filter { opt ->
-                // Match Official MovieBox: keep all real dubs + Original audio + English/Bengali/Hindi sub,
-                // drop unrelated foreign subtitle-only entries (e.g. Arabic sub, French sub, Indonesian sub, Portuguese sub)
-                // unless it is the currently open subject.
+                // Audio Dub selector must show ONLY real audio dubs (plus Original audio) — NEVER fake subtitle-only
+                // entries like "English sub" / "Arabic sub" (subtitles live in the CC picker!).
                 val l = opt.label.lowercase()
-                opt.isCurrent ||
-                    !l.endsWith(" sub") ||
-                    l == "english sub" ||
-                    l == "bengali sub" ||
-                    l == "hindi sub"
+                opt.isCurrent || !l.endsWith(" sub")
             }
             // Deduplicate by subjectId first, then collapse any duplicate labels (keeping isCurrent first)
             val byId = sanitized.distinctBy {
@@ -1770,7 +1769,7 @@ object CinePulseJsonParser {
         return if (lower.endsWith("dub") || lower.endsWith("sub") || lower.endsWith("audio")) trimmed else "$trimmed dub"
     }
 
-    fun inferDubLabel(title: String, languageBadge: String): String {
+    fun inferDubLabel(title: String, languageBadge: String, genres: List<String> = emptyList()): String {
         val bracketMatches = Regex("""\[([^\]]+)]|\(([^)]+)\)""").findAll(title)
             .flatMap { listOf(it.groupValues[1], it.groupValues[2]) }
             .map { it.trim() }
@@ -1785,6 +1784,10 @@ object CinePulseJsonParser {
             matchKnownDubLanguage(inlineMatch)?.let { return it }
         }
         matchKnownDubLanguage(languageBadge)?.let { return it }
+        val genresJoined = genres.joinToString(" ").lowercase()
+        if (genresJoined.contains("dual audio") || genresJoined.contains("dual-audio")) return "Dual audio"
+        if (genresJoined.contains("hindidub") || genresJoined.contains("hindi dub")) return "Hindi dub"
+        if (genresJoined.contains("bengali dub") || genresJoined.contains("bangla dub")) return "Bengali dub"
         return "Original audio"
     }
 
@@ -2067,10 +2070,14 @@ object CinePulseJsonParser {
                     ?: data.optLong("durationSeconds", 0L).takeIf { it > 0L }
                     ?: 0L
                 val durSec = if (rawDur > 100_000L) rawDur / 1000L else rawDur
-                val itemLimitedCode = obj.firstNonBlank("limitedCode", "limitCode", "freeType")
-                    .ifBlank { data.firstNonBlank("limitedCode", "limitCode", "freeType") }
+                val itemLimitedCode = obj.firstNonBlank("limitedCode", "limitCode")
+                    .ifBlank { data.firstNonBlank("limitedCode", "limitCode") }
                     .lowercase()
-                val codeSuggestsLimited = itemLimitedCode in setOf("1", "limited", "preview", "trial", "vip", "paid", "locked")
+                val itemFreeType = obj.firstNonBlank("freeType")
+                    .ifBlank { data.firstNonBlank("freeType") }
+                    .lowercase()
+                val codeSuggestsLimited = itemLimitedCode in setOf("1", "limited", "preview", "trial", "vip", "paid", "locked") ||
+                    itemFreeType in setOf("limited", "preview", "trial", "vip", "paid", "locked")
                 val itemLimited = obj.optBoolean("limited", false) ||
                     obj.optBoolean("hasLimited", false) ||
                     obj.optBoolean("preview", false) ||

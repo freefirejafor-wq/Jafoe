@@ -33,6 +33,7 @@ class CineNovaMessagingService : FirebaseMessagingService() {
         super.onMessageReceived(message)
         val appCtx = applicationContext
         ContentAlertScheduler.ensureNotificationChannel(appCtx)
+        if (!ContentAlertScheduler.isAlertsEnabled(appCtx)) return
         if (!ContentAlertScheduler.canPostNotifications(appCtx)) return
 
         val title = message.notification?.title?.takeIf { it.isNotBlank() }
@@ -76,7 +77,7 @@ class CineNovaMessagingService : FirebaseMessagingService() {
         }
 
         val bitmap = if (imageUrl.isNotBlank()) ContentAlertScheduler.loadNotificationBitmap(imageUrl) else null
-        val notifId = ((System.currentTimeMillis() / 1000L) and 0x7FFFFFFFL).toInt().coerceAtLeast(60000)
+        val notifId = nextNotifId.incrementAndGet()
         val pendingIntent = PendingIntent.getActivity(
             appCtx,
             notifId,
@@ -114,5 +115,6 @@ class CineNovaMessagingService : FirebaseMessagingService() {
 
     companion object {
         private const val TAG = "CineNovaFCM"
+        private val nextNotifId = java.util.concurrent.atomic.AtomicInteger(60000)
     }
 }

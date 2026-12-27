@@ -85,7 +85,7 @@ jobs:
           path: CineNova-macOS.dmg
 
       - name: Publish CineNova-macOS.dmg to CineNova-Releases
-        if: ${{ contains(github.event.head_commit.message, '[release]') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) }}
+        if: ${{ (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release]')) || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true) }}
         env:
           GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN || github.token }}
           RELEASE_REPO: adriyanmimu-tech/CineNova-Releases
@@ -121,7 +121,8 @@ jobs:
               with urllib.request.urlopen(req, timeout=15) as r:
                   meta = json.loads(r.read().decode("utf-8"))
               cfg = json.loads(base64.b64decode(meta["content"]).decode("utf-8"))
-              cfg["macLatestVersionName"] = tag.lstrip("v") or "1.191"
+              desktop_ver = json.load(open("desktop/src-tauri/tauri.conf.json", encoding="utf-8")).get("version", "1.215.0")
+              cfg["macLatestVersionName"] = desktop_ver
               cfg["macUpdateUrl"] = f"https://github.com/{repo}/releases/download/{tag}/CineNova-macOS.dmg"
               updated = json.dumps(cfg, indent=2) + "\n"
               payload = json.dumps({

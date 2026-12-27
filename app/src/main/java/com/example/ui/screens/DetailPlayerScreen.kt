@@ -827,9 +827,10 @@ fun DetailPlayerScreen(
                 }
 
                 if (activeStream != null) {
+                    // Keep playerSubtitle independent of activeStream.quality so switching quality
+                    // never resets Media3VideoPlayer's preserved playback position or manual audio track!
                     val playerSubtitle = listOfNotNull(
                         (detailForTitle?.item ?: item).country.takeIf { it.isNotBlank() },
-                        activeStream.quality.takeIf { it.isNotBlank() },
                         "CineNova"
                     ).distinct().joinToString(" • ")
                     val playerArtwork = (detailForTitle?.item ?: item).posterUrl
@@ -1154,7 +1155,10 @@ fun DetailPlayerScreen(
         StreamQualitySheet(
             streams = state.streams,
             selectedStream = state.selectedStream,
-            onSelectStream = onSelectStream,
+            onSelectStream = { opt ->
+                isPlayingTrailer = false
+                onSelectStream(opt)
+            },
             onDismiss = { qualitySheetVisible = false }
         )
     }
@@ -1169,7 +1173,7 @@ fun DetailPlayerScreen(
                 listOf(
                     DubOption(
                         subjectId = item.id,
-                        label = CinePulseJsonParser.inferDubLabel(item.title, item.languageBadge),
+                        label = CinePulseJsonParser.inferDubLabel(item.title, item.languageBadge, item.genres),
                         detailPath = item.detailPath,
                         isCurrent = true
                     )
@@ -1178,7 +1182,10 @@ fun DetailPlayerScreen(
         }
         LanguageDubSheet(
             dubs = sheetDubs,
-            onSelectDub = onSelectDub,
+            onSelectDub = { dub ->
+                isPlayingTrailer = false
+                onSelectDub(dub)
+            },
             onDismiss = { languageSheetVisible = false }
         )
     }
@@ -1191,6 +1198,7 @@ fun DetailPlayerScreen(
                 seasons = sheetSeasons,
                 selectedSeason = state.selectedSeason,
                 onSelectSeason = { se ->
+                    isPlayingTrailer = false
                     val firstEp = se.episodes.firstOrNull()?.episode ?: 1
                     onSelectEpisode(se.seasonNumber, firstEp)
                 },

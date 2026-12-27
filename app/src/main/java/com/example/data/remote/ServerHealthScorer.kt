@@ -38,6 +38,7 @@ object ServerHealthScorer {
     private const val PREFS_NAME = "cinedor_server_health_v1"
     private const val KEY_METRICS_JSON = "host_metrics_json"
     private const val MAX_TRACKED_HOSTS = 80
+    private const val MAX_RAM_HOSTS = 250
     private const val BASE_SCORE = 72.0
 
     data class HostHealthMetric(
@@ -75,6 +76,7 @@ object ServerHealthScorer {
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectTimeout(1200, TimeUnit.MILLISECONDS)
             .readTimeout(1500, TimeUnit.MILLISECONDS)
+            .callTimeout(2_000, TimeUnit.MILLISECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(false)
@@ -83,9 +85,12 @@ object ServerHealthScorer {
 
     fun init(context: Context) {
         if (prefs != null) return
-        val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs = sp
-        loadFromPrefs(sp)
+        synchronized(this) {
+            if (prefs != null) return
+            val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            loadFromPrefs(sp)
+            prefs = sp
+        }
     }
 
     private fun loadFromPrefs(sp: SharedPreferences) {
@@ -109,11 +114,13 @@ object ServerHealthScorer {
         }
     }
 
+    @Synchronized
     private fun persistIfDue(force: Boolean = false) {
         val sp = prefs ?: return
         val now = System.currentTimeMillis()
         if (!force && now - lastPersistMs < 2_500L) return
         lastPersistMs = now
+        trimRamCacheIfNeeded()
         runCatching {
             val root = JSONObject()
             val trimmed = metrics.values
@@ -134,6 +141,16 @@ object ServerHealthScorer {
             }
             sp.edit().putString(KEY_METRICS_JSON, root.toString()).apply()
         }
+    }
+
+    private fun trimRamCacheIfNeeded() {
+        if (metrics.size <= MAX_RAM_HOSTS) return
+        val dropCount = metrics.size - MAX_RAM_HOSTS
+        val oldestKeys = metrics.entries
+            .sortedBy { maxOf(it.value.lastSuccessMs, it.value.lastFailMs) }
+            .take(dropCount)
+            .map { it.key }
+        oldestKeys.forEach { metrics.remove(it) }
     }
 
     fun recordSuccess(urlOrHost: String, latencyMs: Long = 280L) {
@@ -161,6 +178,7 @@ object ServerHealthScorer {
                 )
             }
         }
+        trimRamCacheIfNeeded()
         persistIfDue()
     }
 
@@ -193,6 +211,7 @@ object ServerHealthScorer {
                 )
             }
         }
+        trimRamCacheIfNeeded()
         persistIfDue(force = httpCode == 429 || httpCode == 403)
     }
 

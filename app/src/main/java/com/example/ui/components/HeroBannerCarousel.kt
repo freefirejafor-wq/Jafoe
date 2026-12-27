@@ -34,11 +34,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -75,16 +77,18 @@ import com.example.ui.theme.OnPureWhite
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 private val HeroMiniCardShape = RoundedCornerShape(15.dp)
 private val HeroMiniPosterShape = RoundedCornerShape(9.dp)
 private val HeroShowcaseShape = RoundedCornerShape(22.dp)
-private val HeroMiniCardBg = Color(0xD9121B30)
-private val HeroMiniCardInactiveBg = Color(0xB80E1526)
+private val HeroMiniCardBg = Color(0xD9121318)
+private val HeroMiniCardInactiveBg = Color(0xB80C0D12)
 private val HeroMiniCardBorderBrush = Brush.verticalGradient(
     listOf(
-        Color.White.copy(alpha = 0.26f),
-        Color.White.copy(alpha = 0.06f)
+        Color.White.copy(alpha = 0.20f),
+        Color.White.copy(alpha = 0.05f)
     )
 )
 private val HeroTopHeaderScrim = Brush.verticalGradient(
@@ -97,15 +101,15 @@ private val HeroTopHeaderScrim = Brush.verticalGradient(
 private val HeroShowcasePosterShape = RoundedCornerShape(14.dp)
 private val HeroShowcaseBorderBrush = Brush.verticalGradient(
     listOf(
-        Color.White.copy(alpha = 0.30f),
-        Color.White.copy(alpha = 0.08f)
+        Color.White.copy(alpha = 0.22f),
+        Color.White.copy(alpha = 0.06f)
     )
 )
 private val HeroCardAmbientScrim = Brush.horizontalGradient(
     colorStops = arrayOf(
-        0.0f to Color(0xCC0A101E),
-        0.42f to Color(0xDE0E162B),
-        1.0f to Color(0xF0111B36)
+        0.0f to Color(0xCC0A0A0D),
+        0.42f to Color(0xDE101116),
+        1.0f to Color(0xF014151C)
     )
 )
 private val HeroBottomMeltScrim = Brush.verticalGradient(
@@ -139,49 +143,66 @@ fun HeroBannerCarousel(
     if (banners.isEmpty()) return
 
     val context = LocalContext.current
+    val isTvDevice = remember(context) { context.isAndroidTvDevice() }
+    val isLowRam = remember(context) { context.isLowRamHardware() }
+    val isLiteMode = isLowRam || CineNovaPerf.liteModeEnabled
     val pagerState = rememberPagerState(pageCount = { banners.size })
 
-    LaunchedEffect(banners.size, pagerState.isScrollInProgress) {
-        if (banners.size > 1 && !pagerState.isScrollInProgress) {
-            while (true) {
-                delay(6200)
-                if (!pagerState.isScrollInProgress) {
-                    val next = (pagerState.currentPage + 1) % banners.size
-                    pagerState.animateScrollToPage(next)
+    LaunchedEffect(banners.size) {
+        if (banners.size <= 1) return@LaunchedEffect
+        snapshotFlow { pagerState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collectLatest { scrolling ->
+                if (!scrolling) {
+                    while (true) {
+                        delay(6200)
+                        if (!pagerState.isScrollInProgress) {
+                            val next = (pagerState.currentPage + 1) % banners.size
+                            pagerState.animateScrollToPage(next)
+                        }
+                    }
                 }
             }
-        }
     }
 
-    LaunchedEffect(pagerState.currentPage, banners, pagerState.isScrollInProgress) {
-        if (!pagerState.isScrollInProgress) {
-            delay(700L)
-            banners.getOrNull(pagerState.currentPage)?.let(onActiveBannerSettled)
-        }
-    }
-
-    // Pre-warm next slide backdrop for zero-flicker swiping
-    LaunchedEffect(pagerState.currentPage, banners) {
-        if (banners.size > 1) {
-            val loader = Coil.imageLoader(context)
-            val nextBanner = banners[(pagerState.currentPage + 1) % banners.size]
-            val nextUrl = nextBanner.backdropUrl.ifBlank { nextBanner.posterUrl }.trim()
-            if (nextUrl.isNotBlank()) {
-                loader.enqueue(
-                    ImageRequest.Builder(context)
-                        .data(nextUrl)
-                        .memoryCacheKey(nextUrl)
-                        .diskCacheKey(nextUrl)
-                        .size(1080, 720)
-                        .precision(Precision.AUTOMATIC)
-                        .allowRgb565(true)
-                        .allowHardware(true)
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .build()
-                )
+    LaunchedEffect(banners) {
+        snapshotFlow { pagerState.currentPage to pagerState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collectLatest { (page, scrolling) ->
+                if (!scrolling) {
+                    delay(700L)
+                    banners.getOrNull(page)?.let(onActiveBannerSettled)
+                }
             }
-        }
+    }
+
+    // Pre-warm next slide backdrop matching CinedorPosterImage's exact clamped size & memoryCacheKey
+    LaunchedEffect(banners, isTvDevice, isLowRam, isLiteMode) {
+        if (banners.size <= 1) return@LaunchedEffect
+        val effW = if (isTvDevice) 640 else if (isLiteMode) 820 else 1080
+        val effH = if (isTvDevice) 285 else if (isLiteMode) 360 else 480
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .collectLatest { currentPage ->
+                val loader = Coil.imageLoader(context)
+                val nextBanner = banners[(currentPage + 1) % banners.size]
+                val nextUrl = nextBanner.backdropUrl.ifBlank { nextBanner.posterUrl }.trim()
+                if (nextUrl.isNotBlank()) {
+                    loader.enqueue(
+                        ImageRequest.Builder(context)
+                            .data(nextUrl)
+                            .memoryCacheKey("$nextUrl@${effW}x${effH}")
+                            .diskCacheKey(nextUrl)
+                            .size(effW, effH)
+                            .precision(Precision.INEXACT)
+                            .allowRgb565(isLowRam)
+                            .allowHardware(!isLowRam)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.ENABLED)
+                            .build()
+                    )
+                }
+            }
     }
 
     val rawSeasonRegex = remember { Regex("""(?i)\b(S0?\d{1,2})\b|Season\s*(\d{1,2})""") }
@@ -194,11 +215,11 @@ fun HeroBannerCarousel(
     val heroFullScrim = remember {
         Brush.verticalGradient(
             colorStops = arrayOf(
-                0.0f to Color(0x33070B16),
+                0.0f to Color(0x33070709),
                 0.28f to Color.Transparent,
-                0.56f to Color(0x70090F1E),
-                0.78f to Color(0xD4080D1B),
-                1.0f to Color(0xF5070B17)
+                0.56f to Color(0x7008080B),
+                0.78f to Color(0xD408080B),
+                1.0f to Color(0xF5070709)
             )
         )
     }
@@ -255,16 +276,10 @@ fun HeroBannerCarousel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(228.dp)
-                    .shadow(
-                        elevation = 10.dp,
-                        shape = heroFullCardShape,
-                        ambientColor = heroAmbientColor,
-                        spotColor = heroAmbientColor
-                    )
                     .clip(heroFullCardShape)
                     .background(heroAmbientColor)
                     .border(0.9.dp, HeroShowcaseBorderBrush, heroFullCardShape)
-                    .cinemaClickable(shape = heroFullCardShape, pressedScale = 0.985f) {
+                    .cinemaClickable(shape = heroFullCardShape, pressedScale = 1f) {
                         onPlayClick(item)
                     }
                     .testTag("hero_play_button")
@@ -295,7 +310,7 @@ fun HeroBannerCarousel(
                         .align(Alignment.TopStart)
                         .padding(start = 14.dp, top = 14.dp)
                         .clip(CircleShape)
-                        .background(Color(0x9E0A1124))
+                        .background(Color(0x9E0A0A0D))
                         .border(
                             0.75.dp,
                             CinemaGold.copy(alpha = 0.55f),
@@ -360,7 +375,7 @@ fun HeroBannerCarousel(
                                     horizontalArrangement = Arrangement.spacedBy(2.5.dp),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0x9911192E))
+                                        .background(Color(0x99121318))
                                         .border(
                                             0.6.dp,
                                             CinemaGold.copy(alpha = 0.50f),
@@ -414,7 +429,7 @@ fun HeroBannerCarousel(
                                     Brush.verticalGradient(
                                         listOf(
                                             Color(0xFFFFFFFF),
-                                            Color(0xFFE5ECFA)
+                                            Color(0xFFE6E8EE)
                                         )
                                     )
                                 )
@@ -449,10 +464,10 @@ fun HeroBannerCarousel(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xB818233C))
+                                .background(Color(0xB8181A21))
                                 .border(
                                     0.85.dp,
-                                    Color.White.copy(alpha = 0.28f),
+                                    Color.White.copy(alpha = 0.24f),
                                     CircleShape
                                 )
                                 .cinemaClickable(shape = CircleShape, pressedScale = 0.90f) {
@@ -475,34 +490,45 @@ fun HeroBannerCarousel(
 
         if (banners.size > 1) {
             Spacer(modifier = Modifier.height(7.dp))
-            Row(
+            HeroPagerIndicatorDots(
+                totalCount = banners.size,
+                currentPageProvider = { pagerState.currentPage }
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeroPagerIndicatorDots(
+    totalCount: Int,
+    currentPageProvider: () -> Int
+) {
+    val dotCount = minOf(totalCount, 8)
+    val activeDot by remember(dotCount) { derivedStateOf { currentPageProvider() % dotCount } }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        repeat(dotCount) { idx ->
+            val active = idx == activeDot
+            val dotWidth by animateDpAsState(
+                targetValue = if (active) 22.dp else 6.dp,
+                animationSpec = spring(dampingRatio = 0.8f, stiffness = 500f),
+                label = "hero_dot_$idx"
+            )
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val dotCount = minOf(banners.size, 8)
-                val activeDot = pagerState.currentPage % dotCount
-                repeat(dotCount) { idx ->
-                    val active = idx == activeDot
-                    val dotWidth by animateDpAsState(
-                        targetValue = if (active) 22.dp else 6.dp,
-                        animationSpec = spring(dampingRatio = 0.8f, stiffness = 500f),
-                        label = "hero_dot_$idx"
+                    .padding(horizontal = 3.dp)
+                    .width(dotWidth)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (active) PureWhite else PureWhite.copy(alpha = 0.24f)
                     )
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 3.dp)
-                            .width(dotWidth)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (active) PureWhite else PureWhite.copy(alpha = 0.24f)
-                            )
-                    )
-                }
-            }
+            )
         }
     }
 }

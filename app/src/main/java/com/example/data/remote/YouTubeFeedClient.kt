@@ -130,6 +130,8 @@ class YouTubeFeedClient {
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
+            .dns(CineNovaNetworkEngine.dohDns)
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .followRedirects(true)
@@ -367,7 +369,7 @@ class YouTubeFeedClient {
         val clean = query.trim()
         if (clean.length < 2) return@withContext emptyList()
 
-        val safePage = page.coerceAtLeast(1)
+        val safePage = page.coerceIn(1, 10)
         val baseKey = "${clean.lowercase()}|${if (sortByLatest) "new" else "rel"}"
         val cacheKey = "$baseKey|p$safePage"
         val cached = searchCache[cacheKey]

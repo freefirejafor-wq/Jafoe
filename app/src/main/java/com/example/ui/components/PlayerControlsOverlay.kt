@@ -353,14 +353,17 @@ internal fun CinedorPlayerControlsOverlay(
         onBrightnessLevelChanged(clamped)
     }
 
+    val latestAudioBoostLevelForApply by rememberUpdatedState(audioBoostLevel)
+    val latestOnSelectAudioBoostForApply by rememberUpdatedState(onSelectAudioBoost)
+
     fun applyCombinedVolume(next: Float) {
         val clamped = next.coerceIn(0f, 2f)
         volumeLevel = clamped
         if (clamped > 0.02f) lastNonZeroVolume = clamped
         applyNormalizedVolume(audioManager, clamped.coerceIn(0f, 1f))
         val targetBoost = boostLevelFromCombinedVolume(clamped)
-        if (targetBoost != audioBoostLevel) {
-            onSelectAudioBoost(targetBoost)
+        if (targetBoost != latestAudioBoostLevelForApply) {
+            latestOnSelectAudioBoostForApply(targetBoost)
         }
     }
     var activeHudType by remember { mutableStateOf<GestureHudType?>(null) }
@@ -396,6 +399,7 @@ internal fun CinedorPlayerControlsOverlay(
     var containerWidthPx by remember { mutableIntStateOf(1) }
     var containerHeightPx by remember { mutableIntStateOf(1) }
 
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
     val latestPositionMs by rememberUpdatedState(currentPositionMs)
     val latestDurationMs by rememberUpdatedState(durationMs)
     val latestIsLocked by rememberUpdatedState(isLocked)
@@ -594,8 +598,17 @@ internal fun CinedorPlayerControlsOverlay(
         interactionTick++
     }
 
+    // Guard Back press while Screen Lock is active so user must unlock first
+    androidx.activity.compose.BackHandler(enabled = isLocked) {
+        controlsVisible = true
+        interactionTick++
+        statusToastText = "Screen locked — unlock first"
+        statusToastTick++
+    }
+
     // Only transition initial TV focus when overlay visibility / lock / drawer state changes — NEVER steal focus on buffering/seek or when browsing below inline player!
-    LaunchedEffect(isTvDevice, effectiveControlsVisible, settingsDrawerOpen, isLocked, isFullscreen) {
+    // Include controlsVisible so waking the Unlock pill while locked ALWAYS re-focuses unlockFocusRequester!
+    LaunchedEffect(isTvDevice, effectiveControlsVisible, controlsVisible, settingsDrawerOpen, isLocked, isFullscreen) {
         if (!isTvDevice || settingsDrawerOpen) return@LaunchedEffect
         when {
             isLocked && controlsVisible -> {
@@ -749,8 +762,6 @@ internal fun CinedorPlayerControlsOverlay(
                         }
                     }
                     keyEvent.key == Key.MediaPlayPause ||
-                        keyEvent.key == Key.MediaPlay ||
-                        keyEvent.key == Key.MediaPause ||
                         keyEvent.key == Key.Spacebar -> {
                         if (!latestIsLocked && !latestSettingsOpen) {
                             if (tvScrubActive) {
@@ -764,6 +775,24 @@ internal fun CinedorPlayerControlsOverlay(
                         } else {
                             false
                         }
+                    }
+                    keyEvent.key == Key.MediaPlay -> {
+                        if (!latestIsLocked && !latestSettingsOpen) {
+                            if (tvScrubActive) commitTvScrubNow()
+                            else if (!latestIsPlaying) latestOnTogglePlayPause()
+                            controlsVisible = true
+                            interactionTick++
+                            true
+                        } else false
+                    }
+                    keyEvent.key == Key.MediaPause -> {
+                        if (!latestIsLocked && !latestSettingsOpen) {
+                            if (tvScrubActive) commitTvScrubNow()
+                            else if (latestIsPlaying) latestOnTogglePlayPause()
+                            controlsVisible = true
+                            interactionTick++
+                            true
+                        } else false
                     }
                     keyEvent.key == Key.MediaFastForward ||
                         nativeCode == AndroidKeyEvent.KEYCODE_MEDIA_SKIP_FORWARD ||
@@ -796,6 +825,16 @@ internal fun CinedorPlayerControlsOverlay(
                         keyEvent.key == Key.Enter ||
                         keyEvent.key == Key.NumPadEnter -> {
                         when {
+                            latestIsLocked && !latestSettingsOpen -> {
+                                controlsVisible = true
+                                interactionTick++
+                                if (rootDirectlyFocused) {
+                                    runCatching { unlockFocusRequester.requestFocus() }
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
                             tvScrubActive -> {
                                 commitTvScrubNow()
                                 true
@@ -822,33 +861,47 @@ internal fun CinedorPlayerControlsOverlay(
                         }
                     }
                     keyEvent.key == Key.DirectionDown -> {
-                        if (tvScrubActive) {
-                            commitTvScrubNow()
-                        }
-                        if (isTvDevice && !latestIsFullscreen && !latestSettingsOpen) {
-                            // Never swallow Down in TV inline preview so remote smoothly reaches Fullscreen & Episodes below!
-                            false
-                        } else if (!effectiveControlsVisible && !latestSettingsOpen) {
-                            requestSeekBarFocusOnOpen = true
+                        if (latestIsLocked) {
                             controlsVisible = true
                             interactionTick++
+                            runCatching { unlockFocusRequester.requestFocus() }
                             true
                         } else {
-                            interactionTick++
-                            false
+                            if (tvScrubActive) {
+                                commitTvScrubNow()
+                            }
+                            if (isTvDevice && !latestIsFullscreen && !latestSettingsOpen) {
+                                // Never swallow Down in TV inline preview so remote smoothly reaches Fullscreen & Episodes below!
+                                false
+                            } else if (!effectiveControlsVisible && !latestSettingsOpen) {
+                                requestSeekBarFocusOnOpen = true
+                                controlsVisible = true
+                                interactionTick++
+                                true
+                            } else {
+                                interactionTick++
+                                false
+                            }
                         }
                     }
                     keyEvent.key == Key.DirectionUp -> {
-                        if (tvScrubActive) {
-                            commitTvScrubNow()
-                        }
-                        if (!effectiveControlsVisible && !latestSettingsOpen && latestIsFullscreen) {
+                        if (latestIsLocked) {
                             controlsVisible = true
                             interactionTick++
+                            runCatching { unlockFocusRequester.requestFocus() }
                             true
                         } else {
-                            interactionTick++
-                            false
+                            if (tvScrubActive) {
+                                commitTvScrubNow()
+                            }
+                            if (!effectiveControlsVisible && !latestSettingsOpen && latestIsFullscreen) {
+                                controlsVisible = true
+                                interactionTick++
+                                true
+                            } else {
+                                interactionTick++
+                                false
+                            }
                         }
                     }
                     keyEvent.key == Key.DirectionLeft -> {
@@ -940,7 +993,7 @@ internal fun CinedorPlayerControlsOverlay(
                                                 isDraggingVerticalHud = true
                                                 val isLeftHalf = startPos.x < containerWidthPx * 0.5f
                                                 if (isLeftHalf) {
-                                                    baseBrightness = readInitialBrightness(context, activity)
+                                                    baseBrightness = if (isTvDevice) brightnessLevel else readInitialBrightness(context, activity)
                                                     brightnessLevel = baseBrightness
                                                     activeHudType = GestureHudType.BRIGHTNESS
                                                     dragMode = ActiveDragMode.BRIGHTNESS
@@ -1006,11 +1059,20 @@ internal fun CinedorPlayerControlsOverlay(
                             }
                         } finally {
                             boostJob.cancel()
+                            if (wasBoosted) {
+                                isSpeedBoostHolding = false
+                                latestOnTempSpeedBoost(false)
+                            }
+                            if (isDraggingVerticalHud) {
+                                isDraggingVerticalHud = false
+                                hudHideTick++
+                            }
+                            if (gestureSeekActive && dragMode != ActiveDragMode.HORIZONTAL_SEEK) {
+                                gestureSeekActive = false
+                            }
                         }
 
                         if (wasBoosted) {
-                            isSpeedBoostHolding = false
-                            latestOnTempSpeedBoost(false)
                             return@awaitEachGesture
                         }
 
@@ -1031,7 +1093,7 @@ internal fun CinedorPlayerControlsOverlay(
                                     return@awaitEachGesture
                                 }
                                 val now = System.currentTimeMillis()
-                                val isDoubleTap = (now - lastTapTimeMs) <= 265L &&
+                                val isDoubleTap = (now - lastTapTimeMs) <= 250L &&
                                     abs(startPos.x - lastTapX) < containerWidthPx * 0.35f
                                 if (isDoubleTap) {
                                     pendingSingleTapJob?.cancel()
@@ -1086,7 +1148,7 @@ internal fun CinedorPlayerControlsOverlay(
                                     lastTapX = startPos.x
                                     pendingSingleTapJob?.cancel()
                                     pendingSingleTapJob = launch {
-                                        delay(230L)
+                                        delay(275L)
                                         controlsVisible = !controlsVisible
                                         interactionTick++
                                     }
@@ -2729,29 +2791,34 @@ private fun boostLevelFromCombinedVolume(combined: Float): AudioBoostLevel = whe
 private var cachedIsAndroidTvDevice: Boolean? = null
 
 internal fun Context.isAndroidTvDevice(): Boolean {
-    cachedIsAndroidTvDevice?.let { return it }
-    // TV build always forces TV UX; Mobile/Universal builds still detect real Android TV / TV Box hardware
-    // so installing the Mobile APK on a TV still gets auto-fullscreen and full D-Pad navigation.
-    val detected = if (com.example.BuildConfig.APP_PLATFORM == "TV") {
-        true
-    } else {
-        val uiModeMgr = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-        val isTvMode = uiModeMgr?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
-        val pm = packageManager
-        val hasLeanback = pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-        val noTouch = !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
-        isTvMode || hasLeanback || noTouch
+    return when (com.example.BuildConfig.APP_PLATFORM) {
+        "TV" -> true
+        "MOBILE" -> false
+        else -> {
+            cachedIsAndroidTvDevice?.let { return it }
+            val detected = runCatching {
+                val uiModeMgr = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+                val isTvMode = uiModeMgr?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+                    (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+                val pm = packageManager
+                val hasLeanback = pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+                val noTouch = !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+                isTvMode || hasLeanback || noTouch
+            }.getOrDefault(false)
+            cachedIsAndroidTvDevice = detected
+            detected
+        }
     }
-    cachedIsAndroidTvDevice = detected
-    return detected
 }
 
 @Volatile
 private var cachedIsLowRamHardware: Boolean? = null
 
+@Volatile
+private var cachedIsBudgetRamHardware: Boolean? = null
+
 /**
- * Cached low-RAM detector: catches both official Android Go / low-RAM flags AND budget TV boxes
- * (e.g. 2GB RAM Android TV boxes) that omit ro.config.low_ram=true.
+ * Cached low-RAM detector: catches Android Go / 1GB-2GB phones & budget TV boxes.
  */
 internal fun Context.isLowRamHardware(): Boolean {
     cachedIsLowRamHardware?.let { return it }
@@ -2761,9 +2828,26 @@ internal fun Context.isLowRamHardware(): Boolean {
         if (am.isLowRamDevice) return@runCatching true
         val memInfo = android.app.ActivityManager.MemoryInfo()
         am.getMemoryInfo(memInfo)
-        memInfo.totalMem in 1L..(2_300L * 1024L * 1024L)
+        memInfo.totalMem in 1L..(2_400L * 1024L * 1024L)
     }.getOrDefault(false)
     cachedIsLowRamHardware = detected
+    return detected
+}
+
+/**
+ * Cached 1GB / 2GB / 3GB / 4GB RAM detector for smooth GPU/memory tuning without visual compromises.
+ */
+internal fun Context.isBudgetRamHardware(): Boolean {
+    cachedIsBudgetRamHardware?.let { return it }
+    val detected = runCatching {
+        if (isLowRamHardware()) return@runCatching true
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            ?: return@runCatching false
+        val memInfo = android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(memInfo)
+        memInfo.totalMem in 1L..(4_350L * 1024L * 1024L)
+    }.getOrDefault(false)
+    cachedIsBudgetRamHardware = detected
     return detected
 }
 

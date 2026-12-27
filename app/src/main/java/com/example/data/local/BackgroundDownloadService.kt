@@ -33,10 +33,24 @@ class BackgroundDownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val activeCount = intent?.getIntExtra(EXTRA_ACTIVE_COUNT, 1)?.coerceAtLeast(1) ?: 1
-        val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Downloading video…" }
-        val progressPct = intent?.getIntExtra(EXTRA_PROGRESS_PCT, -1) ?: -1
-        val detail = intent?.getStringExtra(EXTRA_DETAIL).orEmpty()
+        if (intent == null || intent.action == ACTION_STOP || !shouldBeRunning.get()) {
+            val notif = buildNotification("Downloads paused", 1, -1, "")
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else {
+                    startForeground(NOTIFICATION_ID, notif)
+                }
+            }
+            stopForegroundSafely()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        acquireWakeLock()
+        val activeCount = intent.getIntExtra(EXTRA_ACTIVE_COUNT, 1).coerceAtLeast(1)
+        val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Downloading video…" }
+        val progressPct = intent.getIntExtra(EXTRA_PROGRESS_PCT, -1)
+        val detail = intent.getStringExtra(EXTRA_DETAIL).orEmpty()
         val notif = buildNotification(title, activeCount, progressPct, detail)
         val startedFg = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -53,10 +67,9 @@ class BackgroundDownloadService : Service() {
             Log.w(TAG, "startForeground failed: ${err.message}")
             false
         }
-        if (!startedFg || intent == null || intent.action == ACTION_STOP) {
+        if (!startedFg) {
             stopForegroundSafely()
             stopSelf()
-            return START_NOT_STICKY
         }
         return START_NOT_STICKY
     }
@@ -83,12 +96,13 @@ class BackgroundDownloadService : Service() {
     private fun acquireWakeLock() {
         runCatching {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-            if (wakeLock?.isHeld != true) {
+            if (wakeLock == null) {
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CineNova:DownloadWakeLock").apply {
                     setReferenceCounted(false)
-                    acquire(60L * 60L * 1000L) // up to 60 min per active queue session
                 }
             }
+            // Renew 60-minute lease on every active update so long 4K / batch queues never stall!
+            wakeLock?.acquire(60L * 60L * 1000L)
         }
     }
 
@@ -232,6 +246,7 @@ class BackgroundDownloadService : Service() {
                         return
                     }
                 }
+                shouldBeRunning.set(true)
                 val intent = Intent(context, BackgroundDownloadService::class.java).apply {
                     action = ACTION_UPDATE
                     putExtra(EXTRA_TITLE, title)
@@ -247,7 +262,10 @@ class BackgroundDownloadService : Service() {
             }
         }
 
+        private val shouldBeRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+
         fun stop(context: Context) {
+            shouldBeRunning.set(false)
             isServiceRunning = false
             runCatching {
                 val intent = Intent(context, BackgroundDownloadService::class.java).apply {

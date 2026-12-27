@@ -6,7 +6,7 @@
     android:viewportWidth="320"
     android:viewportHeight="180">
 
-    <!-- Midnight Sapphire Cinema Backdrop -->
+    <!-- Obsidian Cinema Backdrop with Subtle Sapphire-to-Crimson Edge Depth -->
     <path android:pathData="M0,0 H320 V180 H0 Z">
         <aapt:attr name="android:fillColor">
             <gradient
@@ -15,14 +15,14 @@
                 android:endX="320"
                 android:endY="180"
                 android:type="linear">
-                <item android:color="#FF090F1E" android:offset="0.0" />
-                <item android:color="#FF152242" android:offset="0.55" />
-                <item android:color="#FF1D3161" android:offset="1.0" />
+                <item android:color="#FF0E172E" android:offset="0.0" />
+                <item android:color="#FF0B0C11" android:offset="0.52" />
+                <item android:color="#FF220E14" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Subtle Electric Sapphire Top Accent Hairline -->
+    <!-- Signature Sapphire-to-Scarlet Top Accent Hairline -->
     <path android:pathData="M0,0 H320 V4 H0 Z">
         <aapt:attr name="android:fillColor">
             <gradient
@@ -31,18 +31,19 @@
                 android:endX="320"
                 android:endY="0"
                 android:type="linear">
-                <item android:color="#FF82B6FF" android:offset="0.0" />
-                <item android:color="#FF4F8EFF" android:offset="0.5" />
-                <item android:color="#FF2B5FD1" android:offset="1.0" />
+                <item android:color="#FF54A8FF" android:offset="0.0" />
+                <item android:color="#FF4C6FFF" android:offset="0.35" />
+                <item android:color="#FFB6336F" android:offset="0.68" />
+                <item android:color="#FFE52D38" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Centered Circular Frosted Glass Emblem Plate -->
+    <!-- Centered Circular Frosted Obsidian Emblem Plate -->
     <path
         android:pathData="M160,34 A56,56 0 1,1 159.99,34 Z"
         android:strokeWidth="2"
-        android:strokeColor="#4AFFFFFF">
+        android:strokeColor="#40FFFFFF">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:startX="104"
@@ -50,13 +51,14 @@
                 android:endX="216"
                 android:endY="146"
                 android:type="linear">
-                <item android:color="#FF1F2F57" android:offset="0.0" />
-                <item android:color="#FF0D1426" android:offset="1.0" />
+                <item android:color="#FF161F38" android:offset="0.0" />
+                <item android:color="#FF0D0E14" android:offset="0.52" />
+                <item android:color="#FF221318" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Architectural Cinema 'N' Mark (scaled for 320x180 TV Banner) -->
+    <!-- Architectural Cinema 'N' Mark (Left Sapphire Blue Pillar) -->
     <path android:pathData="M133,122 C133,124.5 135,126.5 137.5,126.5 L145.5,126.5 C148,126.5 150,124.5 150,122 L150,82 L133,59 Z">
         <aapt:attr name="android:fillColor">
             <gradient
@@ -65,12 +67,13 @@
                 android:endX="150"
                 android:endY="126.5"
                 android:type="linear">
-                <item android:color="#FF2B5FD1" android:offset="0.0" />
-                <item android:color="#FF153278" android:offset="1.0" />
+                <item android:color="#FF2F6BFF" android:offset="0.0" />
+                <item android:color="#FF163582" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
+    <!-- Right Crimson Scarlet Pillar -->
     <path android:pathData="M170,59 C170,56.5 172,54.5 174.5,54.5 L182.5,54.5 C185,54.5 187,56.5 187,59 L187,122 L170,99 Z">
         <aapt:attr name="android:fillColor">
             <gradient
@@ -79,12 +82,13 @@
                 android:endX="187"
                 android:endY="123"
                 android:type="linear">
-                <item android:color="#FF2B5FD1" android:offset="0.0" />
-                <item android:color="#FF153278" android:offset="1.0" />
+                <item android:color="#FFD62834" android:offset="0.0" />
+                <item android:color="#FF780E16" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
+    <!-- Elevated Diagonal Ribbon (Blue -> Scarlet CineNova Signature) -->
     <path android:pathData="M133,59 C133,56.5 135,54.5 137.5,54.5 L146.5,54.5 C148.5,54.5 150.5,55.5 151.5,57.2 L187,122 C187,124.5 185,126.5 182.5,126.5 L173.5,126.5 C171.5,126.5 169.5,125.5 168.5,123.8 Z">
         <aapt:attr name="android:fillColor">
             <gradient
@@ -93,16 +97,17 @@
                 android:endX="186"
                 android:endY="126.5"
                 android:type="linear">
-                <item android:color="#FF82B6FF" android:offset="0.0" />
-                <item android:color="#FF4F8EFF" android:offset="0.52" />
-                <item android:color="#FF2B5FD1" android:offset="1.0" />
+                <item android:color="#FF54A8FF" android:offset="0.0" />
+                <item android:color="#FF4C6FFF" android:offset="0.28" />
+                <item android:color="#FFB6336F" android:offset="0.62" />
+                <item android:color="#FFE52D38" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
     <!-- Pure White Center Play Micro-Triangle -->
     <path
-        android:fillColor="#FFF6F8FF"
+        android:fillColor="#FFFFF9FA"
         android:fillAlpha="0.98"
         android:pathData="M158.2,86 L166.5,90.5 L158.2,95 Z" />
 </vector>

@@ -13,9 +13,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Icon
@@ -38,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -46,10 +50,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.data.local.AdultPinLock
 import com.example.ui.theme.CinemaRed
-import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.CinemaRedDark
 import com.example.ui.theme.ErrorRed
+import com.example.ui.theme.GlassHairline
+import com.example.ui.theme.ObsidianBackground
+import com.example.ui.theme.ObsidianCard
+import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.SoraFontFamily
+import com.example.ui.theme.TextSecondary
 
 @Composable
 fun AdultPinUnlockDialog(
@@ -63,37 +72,47 @@ fun AdultPinUnlockDialog(
     val cardShape = RoundedCornerShape(24.dp)
     val ctaShape = RoundedCornerShape(14.dp)
 
+    fun attemptUnlock() {
+        when {
+            pinInput.length < 4 -> errorText = "Enter a 4-digit PIN."
+            AdultPinLock.verifyPin(context, pinInput) -> {
+                AdultPinLock.markUnlockedThisSession()
+                onUnlocked()
+            }
+            else -> {
+                errorText = "Wrong PIN. Please try again."
+                pinInput = ""
+            }
+        }
+    }
+
     Dialog(onDismissRequest = onDismiss) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(20.dp, cardShape, spotColor = CinemaRed.copy(alpha = 0.5f))
+                .shadow(16.dp, cardShape, spotColor = Color.Black)
                 .clip(cardShape)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xFF18284B), Color(0xFF0E172E), Color(0xFF0A1121))
+                        listOf(ObsidianCard, ObsidianSurface, ObsidianBackground)
                     )
                 )
-                .border(
-                    1.dp,
-                    Brush.linearGradient(
-                        listOf(ElectricCyan.copy(alpha = 0.55f), Color.White.copy(alpha = 0.16f), CinemaRed.copy(alpha = 0.45f))
-                    ),
-                    cardShape
-                )
+                .border(1.dp, GlassHairline, cardShape)
                 .padding(22.dp)
                 .testTag("adult_pin_unlock_dialog")
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
                         .size(56.dp)
                         .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(CinemaRed, ElectricCyan)))
-                        .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+                        .background(Brush.linearGradient(listOf(CinemaRed, CinemaRedDark)))
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -119,7 +138,7 @@ fun AdultPinUnlockDialog(
                 Text(
                     text = "Enter your 4-digit PIN to open the 18+ category.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFB4C2DA),
+                    color = TextSecondary,
                     textAlign = TextAlign.Center
                 )
 
@@ -139,7 +158,11 @@ fun AdultPinUnlockDialog(
                     singleLine = true,
                     placeholder = { Text("••••", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.NumberPassword,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { attemptUnlock() }),
                     textStyle = MaterialTheme.typography.titleLarge.copy(
                         fontFamily = SoraFontFamily,
                         textAlign = TextAlign.Center,
@@ -147,11 +170,11 @@ fun AdultPinUnlockDialog(
                         color = PureWhite
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ElectricCyan,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
-                        focusedContainerColor = Color(0xFF0A1224),
-                        unfocusedContainerColor = Color(0xFF0A1224),
-                        cursorColor = ElectricCyan
+                        focusedBorderColor = CinemaRed,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.20f),
+                        focusedContainerColor = ObsidianBackground,
+                        unfocusedContainerColor = ObsidianBackground,
+                        cursorColor = CinemaRed
                     ),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -175,20 +198,9 @@ fun AdultPinUnlockDialog(
                         .fillMaxWidth()
                         .height(48.dp)
                         .clip(ctaShape)
-                        .background(Brush.horizontalGradient(listOf(CinemaRed, ElectricCyan)))
-                        .clickable {
-                            when {
-                                pinInput.length < 4 -> errorText = "Enter a 4-digit PIN."
-                                AdultPinLock.verifyPin(context, pinInput) -> {
-                                    AdultPinLock.markUnlockedThisSession()
-                                    onUnlocked()
-                                }
-                                else -> {
-                                    errorText = "Wrong PIN. Please try again."
-                                    pinInput = ""
-                                }
-                            }
-                        }
+                        .background(Brush.horizontalGradient(listOf(CinemaRed, CinemaRedDark)))
+                        .tvFocusHighlight(ctaShape, PureWhite)
+                        .clickable { attemptUnlock() }
                         .testTag("adult_pin_unlock_submit"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -206,11 +218,13 @@ fun AdultPinUnlockDialog(
                 Spacer(modifier = Modifier.height(4.dp))
                 TextButton(
                     onClick = onDismiss,
+                    shape = ctaShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
+                        .tvFocusHighlight(ctaShape, PureWhite)
                 ) {
-                    Text("Cancel", color = Color(0xFFAAB8D0), fontWeight = FontWeight.SemiBold)
+                    Text("Cancel", color = TextSecondary, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -225,42 +239,61 @@ fun AdultPinManageDialog(
     val hasExistingPin = remember { AdultPinLock.isPinSet(context) }
     var currentPin by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
 
     val cardShape = RoundedCornerShape(24.dp)
     val ctaShape = RoundedCornerShape(14.dp)
 
+    fun attemptSave() {
+        if (hasExistingPin && !AdultPinLock.verifyPin(context, currentPin)) {
+            errorText = "Current PIN is incorrect."
+            return
+        }
+        if (newPin.length != 4) {
+            errorText = "Enter a 4-digit PIN."
+            return
+        }
+        if (confirmPin.length != 4) {
+            errorText = "Confirm your 4-digit PIN."
+            return
+        }
+        if (newPin != confirmPin) {
+            errorText = "PINs do not match. Please re-enter."
+            confirmPin = ""
+            return
+        }
+        AdultPinLock.setPin(context, newPin)
+        onDismiss()
+    }
+
     Dialog(onDismissRequest = onDismiss) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(20.dp, cardShape, spotColor = CinemaRed.copy(alpha = 0.5f))
+                .shadow(16.dp, cardShape, spotColor = Color.Black)
                 .clip(cardShape)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xFF18284B), Color(0xFF0E172E), Color(0xFF0A1121))
+                        listOf(ObsidianCard, ObsidianSurface, ObsidianBackground)
                     )
                 )
-                .border(
-                    1.dp,
-                    Brush.linearGradient(
-                        listOf(ElectricCyan.copy(alpha = 0.55f), Color.White.copy(alpha = 0.16f), CinemaRed.copy(alpha = 0.45f))
-                    ),
-                    cardShape
-                )
+                .border(1.dp, GlassHairline, cardShape)
                 .padding(22.dp)
                 .testTag("adult_pin_manage_dialog")
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
                         .size(54.dp)
                         .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(CinemaRed, ElectricCyan)))
-                        .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+                        .background(Brush.linearGradient(listOf(CinemaRed, CinemaRedDark)))
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -290,11 +323,23 @@ fun AdultPinManageDialog(
                         "Set a 4-digit PIN to lock the 18+ tab."
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFB4C2DA),
+                    color = TextSecondary,
                     textAlign = TextAlign.Center
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
+
+                val fieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = CinemaRed,
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.20f),
+                    focusedTextColor = PureWhite,
+                    unfocusedTextColor = PureWhite,
+                    focusedLabelColor = PureWhite,
+                    unfocusedLabelColor = TextSecondary,
+                    focusedContainerColor = ObsidianBackground,
+                    unfocusedContainerColor = ObsidianBackground,
+                    cursorColor = CinemaRed
+                )
 
                 if (hasExistingPin) {
                     OutlinedTextField(
@@ -306,17 +351,11 @@ fun AdultPinManageDialog(
                         singleLine = true,
                         label = { Text("Current 4-digit PIN") },
                         visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ElectricCyan,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
-                            focusedTextColor = PureWhite,
-                            unfocusedTextColor = PureWhite,
-                            focusedLabelColor = ElectricCyan,
-                            unfocusedLabelColor = Color(0xFF9EB0CC),
-                            focusedContainerColor = Color(0xFF0A1224),
-                            unfocusedContainerColor = Color(0xFF0A1224)
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.NumberPassword,
+                            imeAction = ImeAction.Next
                         ),
+                        colors = fieldColors,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -330,21 +369,38 @@ fun AdultPinManageDialog(
                         errorText = null
                     },
                     singleLine = true,
-                    label = { Text(if (hasExistingPin) "New 4-digit PIN (optional)" else "4-digit PIN") },
+                    label = { Text(if (hasExistingPin) "New 4-digit PIN" else "4-digit PIN") },
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = ElectricCyan,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
-                        focusedTextColor = PureWhite,
-                        unfocusedTextColor = PureWhite,
-                        focusedLabelColor = ElectricCyan,
-                        unfocusedLabelColor = Color(0xFF9EB0CC),
-                        focusedContainerColor = Color(0xFF0A1224),
-                        unfocusedContainerColor = Color(0xFF0A1224)
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.NumberPassword,
+                        imeAction = ImeAction.Next
                     ),
+                    colors = fieldColors,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = confirmPin,
+                    onValueChange = {
+                        confirmPin = it.filter { c -> c.isDigit() }.take(4)
+                        errorText = null
+                    },
+                    singleLine = true,
+                    label = { Text(if (hasExistingPin) "Confirm new 4-digit PIN" else "Confirm 4-digit PIN") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.NumberPassword,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { attemptSave() }),
+                    colors = fieldColors,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("adult_pin_confirm_input")
                 )
 
                 if (!errorText.isNullOrBlank()) {
@@ -363,19 +419,9 @@ fun AdultPinManageDialog(
                         .fillMaxWidth()
                         .height(48.dp)
                         .clip(ctaShape)
-                        .background(Brush.horizontalGradient(listOf(CinemaRed, ElectricCyan)))
-                        .clickable {
-                            if (hasExistingPin && !AdultPinLock.verifyPin(context, currentPin)) {
-                                errorText = "Current PIN is incorrect."
-                                return@clickable
-                            }
-                            if (newPin.length != 4) {
-                                errorText = "Enter a 4-digit PIN."
-                                return@clickable
-                            }
-                            AdultPinLock.setPin(context, newPin)
-                            onDismiss()
-                        }
+                        .background(Brush.horizontalGradient(listOf(CinemaRed, CinemaRedDark)))
+                        .tvFocusHighlight(ctaShape, PureWhite)
+                        .clickable { attemptSave() }
                         .testTag("adult_pin_save_button"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -401,30 +447,36 @@ fun AdultPinManageDialog(
                                     onDismiss()
                                 }
                             },
+                            shape = ctaShape,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
+                                .tvFocusHighlight(ctaShape, PureWhite)
                         ) {
                             Text("Remove PIN", color = ErrorRed, fontWeight = FontWeight.SemiBold)
                         }
                         TextButton(
                             onClick = onDismiss,
+                            shape = ctaShape,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
+                                .tvFocusHighlight(ctaShape, PureWhite)
                         ) {
-                            Text("Cancel", color = Color(0xFFAAB8D0), fontWeight = FontWeight.SemiBold)
+                            Text("Cancel", color = TextSecondary, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 } else {
                     Spacer(modifier = Modifier.height(4.dp))
                     TextButton(
                         onClick = onDismiss,
+                        shape = ctaShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
+                            .tvFocusHighlight(ctaShape, PureWhite)
                     ) {
-                        Text("Cancel", color = Color(0xFFAAB8D0), fontWeight = FontWeight.SemiBold)
+                        Text("Cancel", color = TextSecondary, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

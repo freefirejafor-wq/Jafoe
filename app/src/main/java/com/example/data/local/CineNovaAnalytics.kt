@@ -70,11 +70,16 @@ object CineNovaAnalytics {
 
     fun logSearch(query: String) {
         val fa = analytics ?: return
-        val clean = query.trim().take(80)
+        val clean = query.trim()
         if (clean.isBlank()) return
         runCatching {
+            val bucket = when {
+                clean.length <= 4 -> "short"
+                clean.length <= 12 -> "medium"
+                else -> "long"
+            }
             fa.logEvent(FirebaseAnalytics.Event.SEARCH, Bundle().apply {
-                putString(FirebaseAnalytics.Param.SEARCH_TERM, clean)
+                putString("query_bucket", bucket)
             })
         }
     }

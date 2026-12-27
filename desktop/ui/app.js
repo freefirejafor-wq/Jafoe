@@ -1,6 +1,6 @@
 const invoke = (cmd, args = {}) => window.__TAURI__.core.invoke(cmd, args);
 
-const CURRENT_VERSION = "1.196.0";
+const CURRENT_VERSION = "1.215.0";
 const RELEASES_API = "https://api.github.com/repos/adriyanmimu-tech/CineNova-Releases/releases/latest";
 const IS_MACOS_CLIENT = /Mac|Macintosh/i.test(navigator.platform || navigator.userAgent || "");
 const DEFAULT_INSTALLER_URL = IS_MACOS_CLIENT
@@ -477,9 +477,22 @@ async function checkForUpdates(silent = false) {
     const assetMatch = IS_MACOS_CLIENT
       ? (rel.assets || []).find((a) => /\.dmg$/i.test(a.name))
       : (rel.assets || []).find((a) => /cinenova-windows-setup\.msi$/i.test(a.name) || /\.msi$/i.test(a.name));
-    if (remoteTag && compareVersions(remoteTag, CURRENT_VERSION) > 0 && assetMatch?.browser_download_url) {
+    // Avoid infinite reinstall loop when CI copies an unchanged older MSI/DMG onto a newer Android release tag:
+    // require the asset to be newer/different than the last installed asset signature AND tag > CURRENT_VERSION.
+    const assetSig = assetMatch ? `${assetMatch.name}:${assetMatch.size}:${assetMatch.updated_at || ""}` : "";
+    const lastSeenAssetSig = localStorage.getItem("cn_desktop_installed_asset_sig") || "";
+    const bodyText = String(rel.body || "");
+    const desktopExplicitVer = (bodyText.match(/(?:desktopVersion|winVersion|macVersion)\s*=\s*([0-9.]+)/i) || [])[1] || "";
+    const effectiveDesktopVer = desktopExplicitVer || (remoteTag.includes("-pc") || remoteTag.includes("desktop") ? remoteTag : "");
+    const isGenuineDesktopUpdate = Boolean(
+      assetMatch?.browser_download_url &&
+      effectiveDesktopVer &&
+      compareVersions(effectiveDesktopVer, CURRENT_VERSION) > 0 &&
+      assetSig !== lastSeenAssetSig
+    );
+    if (isGenuineDesktopUpdate) {
       pendingUpdateUrl = assetMatch.browser_download_url;
-      el("updateVerPill").textContent = `v${CURRENT_VERSION} → ${remoteTag}`;
+      el("updateVerPill").textContent = `v${CURRENT_VERSION} → v${effectiveDesktopVer.replace(/^v/i, "")}`;
       el("updateDesc").textContent = IS_MACOS_CLIENT
         ? "A newer CineNova macOS (.dmg) update is ready."
         : "A newer CineNova Windows (.msi) update is ready.";

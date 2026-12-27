@@ -663,26 +663,28 @@ fun RemoteUpdateDialog(
                 }
                 Spacer(modifier = Modifier.height(14.dp))
 
-                val readyApk = downloadedFile?.takeIf {
-                    it.exists() && it.length() > 500_000L && InAppApkUpdater.isApkNewerThanInstalled(context, it)
+                val readyApk by androidx.compose.runtime.produceState<java.io.File?>(initialValue = null, downloadedFile) {
+                    val f = downloadedFile
+                    value = if (f == null) {
+                        null
+                    } else {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            f.takeIf { it.exists() && it.length() > 500_000L && InAppApkUpdater.isApkNewerThanInstalled(context, it) }
+                        }
+                    }
                 }
                 val primaryEnabled = !isDownloading
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
-                        .shadow(
-                            elevation = if (primaryEnabled) 10.dp else 0.dp,
-                            shape = ctaShape,
-                            spotColor = ElectricCyan.copy(alpha = 0.7f)
-                        )
                         .clip(ctaShape)
                         .background(
                             if (primaryEnabled) {
-                                Brush.horizontalGradient(listOf(CinemaRed, ElectricCyan))
+                                Brush.horizontalGradient(listOf(CinemaRed, com.example.ui.theme.CinemaRedDark))
                             } else {
                                 Brush.horizontalGradient(
-                                    listOf(Color(0xFF283A5E), Color(0xFF283A5E))
+                                    listOf(ObsidianSurfaceVariant, ObsidianSurfaceVariant)
                                 )
                             }
                         )
@@ -694,8 +696,9 @@ fun RemoteUpdateDialog(
                         .focusRequester(primaryActionFocus)
                         .tvFocusHighlight(ctaShape, PureWhite)
                         .clickable(enabled = primaryEnabled) {
-                            if (readyApk != null) {
-                                triggerInstall(readyApk)
+                            val verifiedApk = readyApk
+                            if (verifiedApk != null) {
+                                triggerInstall(verifiedApk)
                                 return@clickable
                             }
                             if (!InAppApkUpdater.isDirectApkUrl(config.updateUrl)) {

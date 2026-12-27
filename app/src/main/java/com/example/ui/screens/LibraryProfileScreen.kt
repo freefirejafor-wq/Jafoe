@@ -1462,32 +1462,40 @@ fun LibraryProfileScreen(
                                     color = PureWhite
                                 )
                             }
-                            Slider(
-                                value = sliderSubScale,
-                                onValueChange = { sliderSubScale = it.coerceIn(0.50f, 3.00f) },
-                                onValueChangeFinished = { onUpdateSubtitleScale(sliderSubScale.coerceIn(0.50f, 3.00f)) },
-                                valueRange = 0.50f..3.00f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = PureWhite,
-                                    activeTrackColor = CinemaRed,
-                                    inactiveTrackColor = ObsidianSurfaceVariant
+                            val isTvSettings = LocalContext.current.isAndroidTvDevice()
+                            if (!isTvSettings) {
+                                Slider(
+                                    value = sliderSubScale,
+                                    onValueChange = { sliderSubScale = it.coerceIn(0.50f, 3.00f) },
+                                    onValueChangeFinished = { onUpdateSubtitleScale(sliderSubScale.coerceIn(0.50f, 3.00f)) },
+                                    valueRange = 0.50f..3.00f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = PureWhite,
+                                        activeTrackColor = CinemaRed,
+                                        inactiveTrackColor = ObsidianSurfaceVariant
+                                    )
                                 )
-                            )
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 listOf(
-                                    "−15%" to (clampedSubScale - 0.15f).coerceIn(0.50f, 3.00f),
+                                    "−15%" to (sliderSubScale - 0.15f).coerceIn(0.50f, 3.00f),
                                     "100%" to 1.0f,
-                                    "+15%" to (clampedSubScale + 0.15f).coerceIn(0.50f, 3.00f)
+                                    "+15%" to (sliderSubScale + 0.15f).coerceIn(0.50f, 3.00f)
                                 ).forEach { (label, target) ->
-                                    val isResetActive = label == "100%" && kotlin.math.abs(clampedSubScale - 1.0f) < 0.03f
+                                    val isResetActive = label == "100%" && kotlin.math.abs(sliderSubScale - 1.0f) < 0.03f
                                     Surface(
-                                        onClick = { onUpdateSubtitleScale(target) },
+                                        onClick = {
+                                            sliderSubScale = target
+                                            onUpdateSubtitleScale(target)
+                                        },
                                         shape = RoundedCornerShape(10.dp),
                                         color = if (isResetActive) CinemaRed.copy(alpha = 0.22f) else ObsidianSurfaceVariant,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .tvFocusHighlight(RoundedCornerShape(10.dp), PureWhite)
                                     ) {
                                         Box(
                                             contentAlignment = Alignment.Center,
@@ -1502,20 +1510,20 @@ fun LibraryProfileScreen(
                                     }
                                 }
                             }
-                            // Live Subtitle Preview Box
+                            // Live Subtitle Preview Box (reacts live while dragging Slider!)
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFF0A0F1C))
+                                    .background(ObsidianBackground)
                                     .padding(horizontal = 12.dp, vertical = 10.dp)
                             ) {
                                 Text(
                                     text = "বাংলা সাবটাইটেল প্রিভিউ",
                                     style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = (11.5f * clampedSubScale).sp,
-                                        lineHeight = (15.0f * clampedSubScale).sp,
+                                        fontSize = (11.5f * sliderSubScale).sp,
+                                        lineHeight = (15.0f * sliderSubScale).sp,
                                         fontWeight = FontWeight.SemiBold
                                     ),
                                     color = PureWhite,

@@ -158,11 +158,9 @@ class RemoteConfigRepository {
         .followRedirects(true)
         .build()
 
-    // 32-bit armeabi-v7a phones must download the dual-ABI build (arm64-v8a + armeabi-v7a) instead of arm64-only Mobile APK.
-    private val needsDualAbiApk: Boolean = runCatching {
-        val abis = Build.SUPPORTED_ABIS.orEmpty()
-        abis.isNotEmpty() && abis.none { it.contains("arm64", ignoreCase = true) }
-    }.getOrDefault(false)
+    // Both Mobile and TV APKs now ship dual-ABI (arm64-v8a + armeabi-v7a) in app/build.gradle.kts,
+    // so 32-bit phones must NEVER be redirected to the TV APK (APP_PLATFORM=TV).
+    private val needsDualAbiApk: Boolean = false
 
     private data class GitHubReleaseUpdate(
         val versionCode: Int,
@@ -322,6 +320,7 @@ class RemoteConfigRepository {
     }
 
     private fun fetchLatestGitHubRelease(isTvDevice: Boolean): GitHubReleaseUpdate? {
+        var apiExplicitlySkippedForPlatform = false
         val fromApi = runCatching {
             val request = Request.Builder()
                 .url(DEFAULT_GITHUB_RELEASES_API)
@@ -339,7 +338,7 @@ class RemoteConfigRepository {
                 val body = obj.optString("body").trim()
                 val assets = obj.optJSONArray("assets")
 
-                val preferDualAbi = isTvDevice || needsDualAbiApk
+                val preferDualAbi = isTvDevice
                 var apkUrl = ""
                 var fallbackApkUrl = ""
                 if (assets != null) {
@@ -355,7 +354,6 @@ class RemoteConfigRepository {
                                 apkUrl = dl
                                 break
                             }
-                            // Allow universal/auto APKs when no dedicated dual-ABI asset exists, never arm64-only Mobile APK.
                             if (!isMobileAsset && fallbackApkUrl.isBlank()) {
                                 fallbackApkUrl = dl
                             }
@@ -383,13 +381,15 @@ class RemoteConfigRepository {
                     .find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 if (isTvDevice && tvMetaCode == null && mobileMetaCode != null) {
                     // Mobile-only release — do not prompt Android TV users to reinstall an older TV APK.
+                    apiExplicitlySkippedForPlatform = true
                     return@use null
                 }
-                if (!isTvDevice && !needsDualAbiApk && mobileMetaCode == null && tvMetaCode != null) {
-                    // TV-only release — do not prompt 64-bit Mobile users to reinstall an older Mobile APK.
+                if (!isTvDevice && mobileMetaCode == null && tvMetaCode != null) {
+                    // TV-only release — do not prompt Mobile users to reinstall an older Mobile APK.
+                    apiExplicitlySkippedForPlatform = true
                     return@use null
                 }
-                val platformMetaCode = if (isTvDevice || needsDualAbiApk) tvMetaCode else mobileMetaCode
+                val platformMetaCode = if (isTvDevice) tvMetaCode else mobileMetaCode
                 val explicitCode = Regex("""versionCode\s*=\s*(\d+)""", RegexOption.IGNORE_CASE)
                     .find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 val derivedFromTag = Regex("""v?\d+\.(\d+)""")
@@ -423,6 +423,7 @@ class RemoteConfigRepository {
         }.getOrNull()
 
         if (fromApi != null) return fromApi
+        if (apiExplicitlySkippedForPlatform) return null
 
         // Rate-limit-free fallback: HEAD redirect from /releases/latest -> /releases/tag/v1.XX
         return runCatching {
@@ -693,9 +694,9 @@ class RemoteConfigRepository {
         return runCatching {
             val rc = FirebaseRemoteConfig.getInstance()
             val settings = FirebaseRemoteConfigSettings.Builder()
-                .setMinimumFetchIntervalInSeconds(0L)
+                .setMinimumFetchIntervalInSeconds(300L)
                 .build()
-            rc.setConfigSettingsAsync(settings)
+            awaitPlayTask(rc.setConfigSettingsAsync(settings))
             awaitPlayTask(rc.fetchAndActivate())
             rc
         }.onFailure {
@@ -794,16 +795,16 @@ class RemoteConfigRepository {
             noticeTitle = remoteString("notice_title") ?: base.noticeTitle,
             noticeMessage = remoteString("notice_message") ?: base.noticeMessage,
             noticeActionLabel = remoteString("notice_action_label") ?: base.noticeActionLabel,
-            noticeActionUrl = remoteString("notice_action_url")?.let(::sanitizeHttpsUrl) ?: base.noticeActionUrl,
+            noticeActionUrl = remoteString("notice_action_url")?.let(::sanitizeHttpsUrl)?.ifBlank { null } ?: base.noticeActionUrl,
             defaultSource = remoteSource ?: base.defaultSource,
-            supportUrl = remoteString("support_url")?.let(::sanitizeHttpsUrl) ?: base.supportUrl,
+            supportUrl = remoteString("support_url")?.let(::sanitizeHttpsUrl)?.ifBlank { null } ?: base.supportUrl,
             supportLabel = remoteString("support_label") ?: base.supportLabel,
             sponsorEnabled = remoteBool("sponsor_enabled") ?: base.sponsorEnabled,
             sponsorBadge = remoteString("sponsor_badge") ?: base.sponsorBadge,
             sponsorTitle = remoteString("sponsor_title") ?: base.sponsorTitle,
             sponsorSubtitle = remoteString("sponsor_subtitle") ?: base.sponsorSubtitle,
             sponsorActionLabel = remoteString("sponsor_action_label") ?: base.sponsorActionLabel,
-            sponsorUrl = remoteString("sponsor_url")?.let(::sanitizeHttpsUrl) ?: base.sponsorUrl,
+            sponsorUrl = remoteString("sponsor_url")?.let(::sanitizeHttpsUrl)?.ifBlank { null } ?: base.sponsorUrl,
             pinnedHeroItems = remoteString("pinned_hero_json")
                 ?.let { raw -> runCatching { parsePinnedItems(JSONArray(raw)) }.getOrNull() }
                 ?: base.pinnedHeroItems,

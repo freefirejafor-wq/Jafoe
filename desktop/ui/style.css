@@ -1,18 +1,18 @@
 :root {
-  --bg: #060A16;
-  --bg-2: #0A1226;
-  --glass: rgba(16, 26, 48, 0.72);
-  --glass-strong: rgba(20, 34, 64, 0.90);
-  --surface-1: #0B1328;
-  --surface-2: #121D36;
-  --surface-3: #1B2B4E;
-  --border: rgba(255, 255, 255, 0.11);
-  --border-hi: rgba(82, 184, 242, 0.42);
-  --text: #F8FAFC;
-  --text-muted: #9EB0CE;
-  --accent: #2A6DF4;
-  --cyan: #52B8F2;
-  --accent-tint: rgba(42, 109, 244, 0.22);
+  --bg: #0A0A0D;
+  --bg-2: #0F1015;
+  --glass: rgba(18, 19, 25, 0.78);
+  --glass-strong: rgba(20, 21, 28, 0.94);
+  --surface-1: #121318;
+  --surface-2: #181A21;
+  --surface-3: #222530;
+  --border: rgba(255, 255, 255, 0.10);
+  --border-hi: rgba(229, 45, 56, 0.42);
+  --text: #F5F5F7;
+  --text-muted: #989BA6;
+  --accent: #E52D38;
+  --cyan: #54A8FF;
+  --accent-tint: rgba(229, 45, 56, 0.18);
   --telegram: #2AABEE;
   --telegram-deep: #1A8CD8;
   --gold: #F5C518;
@@ -29,8 +29,8 @@
 html, body {
   min-height: 100%;
   background:
-    radial-gradient(ellipse 85% 440px at 50% -110px, rgba(42, 109, 244, 0.28), transparent 68%),
-    radial-gradient(ellipse 60% 340px at 94% 20%, rgba(82, 184, 242, 0.11), transparent 64%),
+    radial-gradient(ellipse 80% 420px at 30% -110px, rgba(47, 107, 255, 0.16), transparent 65%),
+    radial-gradient(ellipse 75% 400px at 78% -90px, rgba(229, 45, 56, 0.16), transparent 65%),
     var(--bg);
   color: var(--text);
   font-family: "DM Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -59,7 +59,8 @@ a { color: inherit; text-decoration: none; }
   inset: 0;
   z-index: 9999;
   background:
-    radial-gradient(circle at 50% 44%, rgba(42, 109, 244, 0.30) 0%, rgba(10, 18, 38, 0.96) 52%, #050812 100%);
+    radial-gradient(circle at 38% 42%, rgba(47, 107, 255, 0.18) 0%, transparent 50%),
+    radial-gradient(circle at 62% 54%, rgba(229, 45, 56, 0.20) 0%, rgba(10, 10, 13, 0.98) 54%, #060608 100%);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -78,16 +79,16 @@ a { color: inherit; text-decoration: none; }
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: rgba(42, 109, 244, 0.14);
-  border: 1.5px solid rgba(130, 182, 255, 0.38);
-  box-shadow: 0 0 60px rgba(42, 109, 244, 0.45);
+  background: rgba(229, 45, 56, 0.10);
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 0 54px rgba(229, 45, 56, 0.28), 0 0 36px rgba(47, 107, 255, 0.22);
   animation: popIn 0.55s cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
 }
 .splash-plate {
   width: 78px;
   height: 78px;
   border-radius: 22px;
-  background: linear-gradient(145deg, #1E2D52, #0C1428);
+  background: linear-gradient(145deg, #161F38, #0D0E14, #221318);
   border: 1px solid rgba(255, 255, 255, 0.24);
   display: grid;
   place-items: center;

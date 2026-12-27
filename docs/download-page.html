@@ -1328,19 +1328,31 @@
       }
     });
 
+    // Auto-resolve portal base so both Cloudflare Pages (/) and GitHub Pages (/CineNova-Releases/) work with zero 404s!
+    const PORTAL_BASE = location.hostname.endsWith("github.io") ? "https://cinenova-app.pages.dev" : "";
+    if (PORTAL_BASE) {
+      document.querySelectorAll('a[href^="/dl/"]').forEach((a) => {
+        a.setAttribute("href", PORTAL_BASE + a.getAttribute("href"));
+      });
+      document.querySelectorAll('img[src^="/screenshots/"]').forEach((img) => {
+        img.setAttribute("src", "." + img.getAttribute("src"));
+      });
+    }
+
     // Auto-detect OS for Hero Primary CTA & Default Guide Tab
     (function detectPlatform() {
       const ua = navigator.userAgent || "";
       let os = "mobile";
+      const isIos = /iPhone|iPad|iPod/i.test(ua);
       if (/AndroidTV|GoogleTV|AFT|BRAVIA|SmartTV|MIBOX|SHIELD/i.test(ua)) os = "tv";
       else if (/Windows/i.test(ua)) os = "win";
-      else if (/Macintosh|Mac OS X/i.test(ua) && !/iPhone|iPad/i.test(ua)) os = "mac";
+      else if (/Macintosh|Mac OS X/i.test(ua) && !isIos) os = "mac";
 
       const specs = {
-        mobile: { href: "/dl/mobile", icon: "📱", title: "Android মোবাইল APK ডাউনলোড", size: "~6.7 MB", card: "cardMobile" },
-        tv:     { href: "/dl/tv",     icon: "📺", title: "Android / Google TV APK ডাউনলোড", size: "~6.7 MB", card: "cardTv" },
-        win:    { href: "/dl/win",    icon: "💻", title: "Windows PC (.msi) ডাউনলোড", size: "~5.3 MB", card: "cardWin" },
-        mac:    { href: "/dl/mac",    icon: "🍎", title: "macOS (.dmg) ডাউনলোড", size: "~11 MB", card: "cardMac" }
+        mobile: { href: PORTAL_BASE + "/dl/mobile", icon: "📱", title: isIos ? "iOS (Android / PC / TV ডাউনলোড করুন)" : "Android মোবাইল APK ডাউনলোড", size: "~6.7 MB", card: "cardMobile" },
+        tv:     { href: PORTAL_BASE + "/dl/tv",     icon: "📺", title: "Android / Google TV APK ডাউনলোড", size: "~6.7 MB", card: "cardTv" },
+        win:    { href: PORTAL_BASE + "/dl/win",    icon: "💻", title: "Windows PC (.msi) ডাউনলোড", size: "~5.3 MB", card: "cardWin" },
+        mac:    { href: PORTAL_BASE + "/dl/mac",    icon: "🍎", title: "macOS (.dmg) ডাউনলোড", size: "~11 MB", card: "cardMac" }
       };
       const pick = specs[os];
       document.getElementById("heroPrimaryBtn").href = pick.href;
@@ -1368,7 +1380,7 @@
     }
     (async function loadLiveStats() {
       try {
-        const res = await fetch("/api/releases");
+        const res = await fetch(PORTAL_BASE + "/api/releases");
         if (!res.ok) return;
         const releases = await res.json();
         if (!Array.isArray(releases) || !releases.length) return;

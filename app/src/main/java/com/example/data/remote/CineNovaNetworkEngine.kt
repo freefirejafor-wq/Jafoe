@@ -2,6 +2,7 @@ package com.example.data.remote
 
 import android.util.Log
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -14,6 +15,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Unified networking backbone for CineNova:
@@ -27,6 +30,24 @@ object CineNovaNetworkEngine {
     private const val MAX_TTL_MS = 600_000L
     private const val MAX_CACHE_SIZE = 512
 
+    private val ispBlockedHostHints = listOf(
+        "moviebox",
+        "movielinkbd",
+        "hdhub4u",
+        "myflixbd",
+        "hakuna",
+        "h5-static",
+        "aoneroom",
+        "hubcloud",
+        "hubdrive",
+        "hubcdn",
+        "hblinks",
+        "gadgetsweb",
+        "cryptoinsights",
+        "cinepulse",
+        "fmovies"
+    )
+
     private data class CachedDnsEntry(
         val addresses: List<InetAddress>,
         val expiresAtMs: Long
@@ -34,13 +55,28 @@ object CineNovaNetworkEngine {
 
     private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
     private val ipv4LiteralRegex = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
-    private val dohRaceExecutor = Executors.newFixedThreadPool(6) { runnable ->
-        Thread(runnable, "CineNova-DoH").apply { isDaemon = true }
+    private val dohThreadCounter = AtomicInteger(1)
+    private val dohRaceExecutor = Executors.newFixedThreadPool(12) { runnable ->
+        Thread(runnable, "CineNova-DoH-${dohThreadCounter.getAndIncrement()}").apply { isDaemon = true }
     }
 
     /** Shared warm HTTP/2 + HTTP/1.1 connection pool reused across clients to minimize TCP/TLS handshakes. */
     val sharedConnectionPool: ConnectionPool by lazy {
         ConnectionPool(20, 5, TimeUnit.MINUTES)
+    }
+
+    private val sharedOkHttpDispatcher: Dispatcher by lazy {
+        Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 12
+        }
+    }
+
+    /** Shared high-throughput OkHttp Dispatcher configured for concurrent playback, scraping, and probing. */
+    fun sharedDispatcher(): Dispatcher = sharedOkHttpDispatcher
+
+    private fun isIspBlockedHost(host: String): Boolean {
+        return ispBlockedHostHints.any { hint -> host.contains(hint, ignoreCase = true) }
     }
 
     /** Direct-IP bootstrap client used solely for DoH queries so ISP DNS cannot hijack or loop DoH lookups. */
