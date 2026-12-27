@@ -253,8 +253,8 @@ class MainActivity : ComponentActivity() {
                 val imageOkHttp = OkHttpClient.Builder()
                     .dispatcher(
                         Dispatcher().apply {
-                            maxRequests = if (isLowRam) 4 else if (isTv) 8 else 12
-                            maxRequestsPerHost = if (isLowRam) 2 else if (isTv) 4 else 6
+                            maxRequests = if (isLowRam) 6 else 16
+                            maxRequestsPerHost = if (isLowRam) 3 else 8
                         }
                     )
                     .connectionPool(com.example.data.remote.CineNovaNetworkEngine.sharedConnectionPool)
@@ -287,9 +287,7 @@ class MainActivity : ComponentActivity() {
                 ImageLoader.Builder(appCtx)
                     .okHttpClient(imageOkHttp)
                     .allowRgb565(true)
-                    // Many budget Android TV boxes report >2.3GB RAM with flaky hardware bitmap GPU drivers.
-                    // Always use software RGB_565 on TV to eliminate GPU crashes, black frames, and OOM spikes.
-                    .allowHardware(!isLowRam && !isTv)
+                    .allowHardware(!isLowRam)
                     .memoryCache {
                         MemoryCache.Builder(appCtx)
                             .maxSizePercent(if (isLowRam) 0.10 else if (isTv) 0.18 else 0.14)

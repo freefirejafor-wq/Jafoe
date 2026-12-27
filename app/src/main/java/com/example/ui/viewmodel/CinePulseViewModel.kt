@@ -183,6 +183,17 @@ class CinePulseViewModel(
     private val homeTabCacheTtlMs = 10L * 60L * 1000L
 
     init {
+        // Pre-warm Home instantaneously from disk snapshot BEFORE DataStore preferencesFlow even emits
+        viewModelScope.launch(Dispatchers.IO) {
+            val bootCache = runCatching { preferencesRepository.loadCachedHomeFeed(ContentSource.ALL) }.getOrNull()
+            if (bootCache != null && _homeState.value.feedState is UiState.Loading) {
+                _homeState.update { cur ->
+                    if (cur.feedState is UiState.Loading) {
+                        cur.copy(feedState = UiState.Success(bootCache), isRefreshingHome = false)
+                    } else cur
+                }
+            }
+        }
         viewModelScope.launch {
             var initialized = false
             preferencesRepository.preferencesFlow.collect { prefs ->
@@ -545,7 +556,23 @@ class CinePulseViewModel(
                             .getOrDefault(emptyList())
                         _homeState.update { it.copy(updates24h = updates) }
                     }
+                    // On brand-new install (empty disk cache), paint fast ~1s shelves immediately while full 4-server feed loads
+                    val fastPaintJob = if (!keepExistingFeed) {
+                        launch {
+                            val quick = runCatching { apiClient.getFastInitialHome(prefs.source, prefs.safeMode) }.getOrNull()
+                            if (quick != null) {
+                                _homeState.update { cur ->
+                                    if (cur.feedState is UiState.Loading) {
+                                        cur.copy(feedState = UiState.Success(quick), isRefreshingHome = false)
+                                    } else cur
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    }
                     val feed = apiClient.getHome(prefs.source, prefs.language, prefs.safeMode, forceRefresh)
+                    fastPaintJob?.cancel()
                     val feedHasContent = feed.banners.isNotEmpty() || feed.sections.isNotEmpty() || feed.trendingItems.isNotEmpty()
                     lastHomeAutoSyncMs = System.currentTimeMillis()
                     if (feedHasContent || !keepExistingFeed) {

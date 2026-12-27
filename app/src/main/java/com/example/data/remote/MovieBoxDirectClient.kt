@@ -1110,12 +1110,12 @@ class MovieBoxDirectClient {
 
         val parsed = homeDeferred.await()
         val hasPrimaryHome = parsed != null && (parsed.banners.isNotEmpty() || parsed.sections.isNotEmpty())
-        val sharedDeadlineAt = System.currentTimeMillis() + if (hasPrimaryHome) 950L else 2800L
-        fun remainingMs(minMs: Long = 100L): Long =
+        val sharedDeadlineAt = System.currentTimeMillis() + if (hasPrimaryHome) 320L else 1800L
+        fun remainingMs(minMs: Long = 80L): Long =
             (sharedDeadlineAt - System.currentTimeMillis()).coerceAtLeast(minMs)
 
-        val extraMovieSections = withTimeoutOrNull(remainingMs(450L)) { moviesTabDeferred.await() }.orEmpty()
-        val trending = withTimeoutOrNull(remainingMs(if (hasPrimaryHome) 350L else 1200L)) { trendingDeferred.await() }.orEmpty()
+        val extraMovieSections = withTimeoutOrNull(remainingMs(200L)) { moviesTabDeferred.await() }.orEmpty()
+        val trending = withTimeoutOrNull(remainingMs(if (hasPrimaryHome) 180L else 900L)) { trendingDeferred.await() }.orEmpty()
             .ifEmpty {
                 runCatching { withTimeoutOrNull(1400L) { getRanking(1, lang, safeMode) }.orEmpty() }.getOrDefault(emptyList())
             }

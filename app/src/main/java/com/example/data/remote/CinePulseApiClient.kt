@@ -333,13 +333,13 @@ class CinePulseApiClient(
             val upcomingDeferred = async { runCatching { getUpcoming(source, homeSafeMode, language.code) }.getOrDefault(emptyList()) }
             val trendingDeferred = async { runCatching { getTrending(source, homeSafeMode, language.code) }.getOrDefault(emptyList()) }
 
-            // Give MovieBox Direct primary priority without freezing Home for 10s when MovieBox is slow:
-            // If MovieBox doesn't reply within 3.6s, immediately render ready MyFlixBD/HDHub4u/MovieLinkBD shelves
+            // Give MovieBox Direct primary priority without freezing Home on slow Wi-Fi:
+            // If MovieBox doesn't reply within 2.2s, immediately render ready MyFlixBD/HDHub4u/MovieLinkBD shelves
             // while enrichHomeFeedWithMovieBox() merges MovieBox smoothly in the background.
-            val directTimeoutMs = if (source == ContentSource.ALL) 3_600L else 6_500L
+            val directTimeoutMs = if (source == ContentSource.ALL) 2_200L else 5_500L
             val directFeed = withTimeoutOrNull(directTimeoutMs) { directDeferred.await() }
             val hasFastPrimary = directFeed != null && (directFeed.sections.isNotEmpty() || directFeed.banners.isNotEmpty())
-            val sharedGraceMs = if (hasFastPrimary) 600L else 2_400L
+            val sharedGraceMs = if (hasFastPrimary) 400L else 900L
             val mergeDeadlineAt = System.currentTimeMillis() + sharedGraceMs
             fun remainingMs(minMs: Long = 100L): Long =
                 (mergeDeadlineAt - System.currentTimeMillis()).coerceAtLeast(minMs)
@@ -499,6 +499,59 @@ class CinePulseApiClient(
             saveHomeToDiskCache(cacheKey, feed)
         }
         feed
+        }
+    }
+
+    /**
+     * Ultra-fast (~0.8-1.3s) first-paint Home feed for cold launches when disk cache is empty.
+     * Queries the fastest CDN endpoints (HDHub4u Pingora + MyFlixBD) so posters paint immediately
+     * while full 4-server getHome() completes seamlessly right behind it.
+     */
+    suspend fun getFastInitialHome(
+        source: ContentSource,
+        safeMode: Boolean
+    ): HomeFeed? = withContext(Dispatchers.Default) {
+        if (source == ContentSource.MOVIEBOX || source == ContentSource.MOVIELINKBD) return@withContext null
+        supervisorScope {
+            val hdDef = async {
+                withTimeoutOrNull(1_800L) {
+                    runCatching { hdHub4uDirect.getHome(true) }.getOrNull()
+                }
+            }
+            val mfDef = async {
+                withTimeoutOrNull(1_800L) {
+                    runCatching { myFlixBdDirect.getHome(true) }.getOrNull()
+                }
+            }
+            val hd = hdDef.await()
+            val mf = mfDef.await()
+            val banners = ((mf?.banners.orEmpty()) + (hd?.banners.orEmpty()))
+                .filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+                .deduplicateByCanonicalTitle()
+                .take(10)
+            val sections = (mf?.sections.orEmpty() + hd?.sections.orEmpty())
+                .map { sec ->
+                    sec.copy(
+                        items = sec.items
+                            .filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+                            .deduplicateByCanonicalTitle()
+                    )
+                }
+                .filter { it.items.size >= 3 }
+            val trending = ((mf?.trendingItems.orEmpty()) + (hd?.trendingItems.orEmpty()))
+                .filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+                .deduplicateByCanonicalTitle()
+            if (banners.isEmpty() && sections.isEmpty() && trending.isEmpty()) {
+                null
+            } else {
+                HomeFeed(
+                    banners = banners,
+                    sections = sections,
+                    sportsMatches = emptyList(),
+                    upcomingItems = emptyList(),
+                    trendingItems = trending
+                )
+            }
         }
     }
 

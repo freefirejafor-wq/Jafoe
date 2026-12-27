@@ -78,7 +78,7 @@ class HdHub4uDirectClient {
             """window\.open\(['"](/file/\d+)['"][^)]*\)[\s\S]{0,600}?pack-clean-title[^>]*>([^<]+)</div>""",
             RegexOption.IGNORE_CASE
         )
-        private val REGEX_GREENMOTORS_PAYLOAD = Regex("""s\(\s*['"]o['"]\s*,\s*['"]([A-Za-z0-9+/=_-]+)['"]\s*\)""")
+        private val REGEX_GREENMOTORS_PAYLOAD = Regex("""s\(\s*['"]o['"]\s*,\s*['"]([A-Za-z0-9+/=_-]+)['"]""")
         private val REGEX_ARCHIVE = Regex("""(?i)\b(?:pack|zip|rar|7z|tar|gz|iso)\b|\.(?:zip|rar|7z|tar|gz|iso)\b""")
 
         fun isArchiveOrPackText(text: String): Boolean {
@@ -876,6 +876,7 @@ class HdHub4uDirectClient {
                 if (
                     "r2.cloudflarestorage.com" in lu ||
                     "pixeldrain.com/api/file/" in lu ||
+                    "pixeldrain.dev/api/file/" in lu ||
                     "fsl-lover" in lu ||
                     "fsl.gigabytes" in lu ||
                     "fsl." in lu ||
@@ -924,12 +925,12 @@ class HdHub4uDirectClient {
                         else -> 0
                     }
                 }
-                .take(2)
+                .take(3)
                 .toList()
             val merged = LinkedHashSet<String>()
             for (inner in innerLinks) {
                 merged.addAll(resolveDirectVideoUrls(inner))
-                if (merged.size >= 3) break
+                if (merged.size >= 4) break
             }
             return merged.sortedByDescending { mirrorSpeedScore(it) }
         }
