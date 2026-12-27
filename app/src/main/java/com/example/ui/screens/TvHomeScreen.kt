@@ -1628,7 +1628,47 @@ fun TvHomeScreen(
                                 }
                             }
 
-                            if (homeState.canLoadMoreDiscover) {
+                            val hasAnyMovieShelf = heroBanners.isNotEmpty() ||
+                                ultraHd4kItems.isNotEmpty() ||
+                                newReleases.isNotEmpty() ||
+                                banglaShelfItems.size >= 3 ||
+                                indianShelfItems.size >= 3 ||
+                                webSeriesShelfItems.size >= 3 ||
+                                trendingMovies.isNotEmpty() ||
+                                trendingSeries.isNotEmpty() ||
+                                animeItems.size >= 3 ||
+                                kMoviesAndSeries.isNotEmpty() ||
+                                movieBoxHomeSections.isNotEmpty() ||
+                                extraServerSections.isNotEmpty() ||
+                                curatedSections.isNotEmpty() ||
+                                discoverItems.isNotEmpty()
+
+                            if (!hasAnyMovieShelf) {
+                                item(key = "tv_shelves_warming", contentType = "tv_loading") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 36.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = PureWhite,
+                                                strokeWidth = 2.4.dp,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Text(
+                                                text = "Loading movies & shows…",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = TextSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (homeState.canLoadMoreDiscover) {
                                 item(key = "tv_load_more", contentType = "tv_load_more") {
                                     TvLoadMoreButton(
                                         isLoading = homeState.isLoadingDiscoverMore,

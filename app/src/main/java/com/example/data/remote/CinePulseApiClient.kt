@@ -333,10 +333,13 @@ class CinePulseApiClient(
             val upcomingDeferred = async { runCatching { getUpcoming(source, homeSafeMode, language.code) }.getOrDefault(emptyList()) }
             val trendingDeferred = async { runCatching { getTrending(source, homeSafeMode, language.code) }.getOrDefault(emptyList()) }
 
-            // Give MovieBox Direct strong primary priority so its live Banner & operatingList always lead Home
-            val directFeed = withTimeoutOrNull(10_500L) { directDeferred.await() }
+            // Give MovieBox Direct primary priority without freezing Home for 10s when MovieBox is slow:
+            // If MovieBox doesn't reply within 3.6s, immediately render ready MyFlixBD/HDHub4u/MovieLinkBD shelves
+            // while enrichHomeFeedWithMovieBox() merges MovieBox smoothly in the background.
+            val directTimeoutMs = if (source == ContentSource.ALL) 3_600L else 6_500L
+            val directFeed = withTimeoutOrNull(directTimeoutMs) { directDeferred.await() }
             val hasFastPrimary = directFeed != null && (directFeed.sections.isNotEmpty() || directFeed.banners.isNotEmpty())
-            val sharedGraceMs = if (hasFastPrimary) 600L else 3800L
+            val sharedGraceMs = if (hasFastPrimary) 600L else 2_400L
             val mergeDeadlineAt = System.currentTimeMillis() + sharedGraceMs
             fun remainingMs(minMs: Long = 100L): Long =
                 (mergeDeadlineAt - System.currentTimeMillis()).coerceAtLeast(minMs)

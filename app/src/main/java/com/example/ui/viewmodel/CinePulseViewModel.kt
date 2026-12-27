@@ -499,6 +499,11 @@ class CinePulseViewModel(
             }
             val cachedFeed = if (!forceRefresh) {
                 runCatching { apiClient.getCachedHome(prefs.source, prefs.language, prefs.safeMode) }.getOrNull()
+                    ?: runCatching {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            preferencesRepository.loadCachedHomeFeed(prefs.source)
+                        }
+                    }.getOrNull()
             } else {
                 null
             }
@@ -541,16 +546,26 @@ class CinePulseViewModel(
                         _homeState.update { it.copy(updates24h = updates) }
                     }
                     val feed = apiClient.getHome(prefs.source, prefs.language, prefs.safeMode, forceRefresh)
+                    val feedHasContent = feed.banners.isNotEmpty() || feed.sections.isNotEmpty() || feed.trendingItems.isNotEmpty()
                     lastHomeAutoSyncMs = System.currentTimeMillis()
-                    _homeState.update {
-                        it.copy(
-                            feedState = UiState.Success(feed),
-                            isRefreshingHome = false,
-                            discoverMoreItems = emptyList(),
-                            discoverMorePage = 1,
-                            canLoadMoreDiscover = true,
-                            isLoadingDiscoverMore = false
-                        )
+                    if (feedHasContent || !keepExistingFeed) {
+                        _homeState.update {
+                            it.copy(
+                                feedState = UiState.Success(feed),
+                                isRefreshingHome = false,
+                                discoverMoreItems = emptyList(),
+                                discoverMorePage = 1,
+                                canLoadMoreDiscover = true,
+                                isLoadingDiscoverMore = false
+                            )
+                        }
+                        if (feedHasContent) {
+                            launch(kotlinx.coroutines.Dispatchers.IO) {
+                                preferencesRepository.saveCachedHomeFeed(prefs.source, feed)
+                            }
+                        }
+                    } else {
+                        _homeState.update { it.copy(isRefreshingHome = false) }
                     }
                     // If MovieBox or Server 2 missed cold start on a slow network, recover silently in background
                     val supplementJob = launch {
@@ -568,6 +583,9 @@ class CinePulseViewModel(
                                 val currentData = (cur.feedState as? UiState.Success)?.data
                                 if (currentData != null) cur.copy(feedState = UiState.Success(mbRecovered)) else cur
                             }
+                            launch(kotlinx.coroutines.Dispatchers.IO) {
+                                preferencesRepository.saveCachedHomeFeed(prefs.source, mbRecovered)
+                            }
                         }
                         val enriched = runCatching {
                             apiClient.enrichHomeFeedWithMovieLinkBd(
@@ -582,13 +600,16 @@ class CinePulseViewModel(
                                 val currentData = (cur.feedState as? UiState.Success)?.data
                                 if (currentData != null) cur.copy(feedState = UiState.Success(enriched)) else cur
                             }
+                            launch(kotlinx.coroutines.Dispatchers.IO) {
+                                preferencesRepository.saveCachedHomeFeed(prefs.source, enriched)
+                            }
                         }
                     }
-                    // Load extra curated shelves quickly right after primary feed renders (deferred on TV to keep cold start smooth)
+                    // Start extra curated shelves immediately on BOTH Mobile & TV (no 2.5s artificial TV stall!)
                     curatedShelvesJob?.cancel()
                     curatedShelvesJob = viewModelScope.launch {
-                        delay(if (isTvDevice) 2_500L else 120L)
-                        val emitThrottleMs = if (isTvDevice) 1_200L else 450L
+                        delay(if (isTvDevice) 180L else 100L)
+                        val emitThrottleMs = if (isTvDevice) 500L else 450L
                         val streamed = mutableListOf<com.example.data.model.HomeSection>()
                         var lastEmitMs = 0L
                         runCatching {

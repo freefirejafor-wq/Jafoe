@@ -62,7 +62,8 @@ fun buildEpisodeProgressKey(contentId: String, title: String, season: Int, episo
 }
 
 class UserPreferencesRepository(context: Context) {
-    private val dataStore = context.applicationContext.cinePulseDataStore
+    private val appContext = context.applicationContext
+    private val dataStore = appContext.cinePulseDataStore
     private val resumeHintsPrefs = context.applicationContext.getSharedPreferences(
         "cinepulse_resume_audio_hints",
         Context.MODE_PRIVATE
@@ -284,5 +285,12 @@ class UserPreferencesRepository(context: Context) {
             }
         }
         return out
+    }
+
+    fun loadCachedHomeFeed(source: ContentSource): com.example.data.model.HomeFeed? =
+        HomeFeedDiskCache.load(appContext, source)
+
+    fun saveCachedHomeFeed(source: ContentSource, feed: com.example.data.model.HomeFeed) {
+        HomeFeedDiskCache.save(appContext, source, feed)
     }
 }
