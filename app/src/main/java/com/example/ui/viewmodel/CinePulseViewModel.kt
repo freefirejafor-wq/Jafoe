@@ -605,11 +605,11 @@ class CinePulseViewModel(
                             }
                         }
                     }
-                    // Start extra curated shelves immediately on BOTH Mobile & TV (no 2.5s artificial TV stall!)
+                    // Start extra curated shelves immediately on BOTH Mobile & TV; batch TV emits so scrolling never jumps
                     curatedShelvesJob?.cancel()
                     curatedShelvesJob = viewModelScope.launch {
                         delay(if (isTvDevice) 180L else 100L)
-                        val emitThrottleMs = if (isTvDevice) 500L else 450L
+                        val emitThrottleMs = if (isTvDevice) 2_400L else 450L
                         val streamed = mutableListOf<com.example.data.model.HomeSection>()
                         var lastEmitMs = 0L
                         runCatching {

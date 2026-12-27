@@ -1095,17 +1095,17 @@ fun CinePulseVideoPlayer(
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else if (is4kStream && isTvDevice) {
-                // TV 4K anti-buffering profile: builds a generous 2.5s start cushion + 25-55s lookahead
-                // so high-bitrate 4K MKV/HEVC spikes play smoothly without mid-scene stalls on Android TV.
+                // TV 4K anti-buffering profile: builds a solid 3s head-start cushion + deep forward lookahead
+                // while keeping back-buffer lean so RAM goes toward preventing mid-scene 4K HEVC/MKV stalls.
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        /* minBufferMs = */ if (isLowRamDevice) 20_000 else 28_000,
-                        /* maxBufferMs = */ if (isLowRamDevice) 40_000 else 60_000,
-                        /* bufferForPlaybackMs = */ 2_200,
-                        /* bufferForPlaybackAfterRebufferMs = */ 4_500
+                        /* minBufferMs = */ if (isLowRamDevice) 25_000 else 35_000,
+                        /* maxBufferMs = */ if (isLowRamDevice) 50_000 else 75_000,
+                        /* bufferForPlaybackMs = */ 3_000,
+                        /* bufferForPlaybackAfterRebufferMs = */ 5_500
                     )
-                    .setBackBuffer(if (isLowRamDevice) 6_000 else 12_000, true)
-                    .setTargetBufferBytes((if (isLowRamDevice) 64 else 112) * 1024 * 1024)
+                    .setBackBuffer(if (isLowRamDevice) 4_000 else 8_000, false)
+                    .setTargetBufferBytes((if (isLowRamDevice) 80 else 144) * 1024 * 1024)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
             } else if (is4kStream) {

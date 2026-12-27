@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -113,6 +114,8 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import com.example.ui.theme.CinemaGold
 import com.example.ui.theme.CinemaRed
@@ -215,7 +218,7 @@ private fun computeTvHomeDerived(
     pinnedHeroItems: List<MediaItem>
 ): TvHomeDerived {
     if (successFeed == null && curatedShelves.isEmpty() && updates24h.isEmpty()) {
-        return TvHomeDerived(isReady = true)
+        return TvHomeDerived(isReady = false)
     }
     fun <T> safeSection(name: String, fallback: T, block: () -> T): T = try {
         block()
@@ -623,39 +626,45 @@ fun TvHomeScreen(
     val derivedInputKey = remember(successFeed, homeState.curatedShelves, homeState.updates24h, pinnedHeroItems) {
         TvDerivedCacheKey(successFeed, homeState.curatedShelves, homeState.updates24h, pinnedHeroItems)
     }
-    val initialDerived = remember(derivedInputKey) {
-        if (derivedInputKey.matches(TvHomeUiMemoryCache.derivedKey)) {
-            TvHomeUiMemoryCache.derivedValue ?: TvHomeDerived.Empty
-        } else {
-            TvHomeDerived.Empty
-        }
-    }
-    val derived by produceState(
-        initialValue = initialDerived,
-        derivedInputKey
-    ) {
-        if (derivedInputKey.matches(TvHomeUiMemoryCache.derivedKey) && TvHomeUiMemoryCache.derivedValue != null) {
-            value = TvHomeUiMemoryCache.derivedValue!!
-            return@produceState
-        }
-        val computed = try {
-            withContext(Dispatchers.Default) {
-                computeTvHomeDerived(
-                    successFeed = successFeed,
-                    curatedShelves = homeState.curatedShelves,
-                    updates24h = homeState.updates24h,
-                    pinnedHeroItems = pinnedHeroItems
-                )
+    val latestDerivedInput = rememberUpdatedState(derivedInputKey)
+    var derived by remember {
+        mutableStateOf(
+            if (derivedInputKey.matches(TvHomeUiMemoryCache.derivedKey)) {
+                TvHomeUiMemoryCache.derivedValue ?: TvHomeDerived.Empty
+            } else {
+                TvHomeDerived.Empty
             }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            android.util.Log.e("TvHomeScreen", "computeTvHomeDerived crashed: ${t.javaClass.simpleName}: ${t.message}", t)
-            TvHomeDerived(isReady = true)
-        }
-        TvHomeUiMemoryCache.derivedKey = derivedInputKey
-        TvHomeUiMemoryCache.derivedValue = computed
-        value = computed
+        )
+    }
+    // Non-cancelling conflated worker: prevents background curatedShelves/updates24h ticks from
+    // cancelling in-flight computeTvHomeDerived on TV CPUs (which caused infinite spinner starvation).
+    LaunchedEffect(Unit) {
+        snapshotFlow { latestDerivedInput.value }
+            .conflate()
+            .collect { inputKey ->
+                if (inputKey.matches(TvHomeUiMemoryCache.derivedKey) && TvHomeUiMemoryCache.derivedValue != null) {
+                    derived = TvHomeUiMemoryCache.derivedValue!!
+                    return@collect
+                }
+                val computed = try {
+                    withContext(Dispatchers.Default) {
+                        computeTvHomeDerived(
+                            successFeed = inputKey.feed,
+                            curatedShelves = inputKey.curated,
+                            updates24h = inputKey.updates,
+                            pinnedHeroItems = inputKey.pinned
+                        )
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    android.util.Log.e("TvHomeScreen", "computeTvHomeDerived crashed: ${t.javaClass.simpleName}: ${t.message}", t)
+                    TvHomeDerived(isReady = inputKey.feed != null)
+                }
+                TvHomeUiMemoryCache.derivedKey = inputKey
+                TvHomeUiMemoryCache.derivedValue = computed
+                derived = computed
+            }
     }
 
     val heroPool = derived.heroPool
@@ -803,9 +812,9 @@ fun TvHomeScreen(
         val hist = pendingFocusHistory
         val media = pendingFocusMedia
         if (hist == null && media == null) return@LaunchedEffect
-        delay(220L)
+        delay(380L)
         while (listState.isScrollInProgress) {
-            delay(80L)
+            delay(100L)
         }
         if (hist != null) {
             spotlightState.focusedHistory = hist
@@ -1756,7 +1765,7 @@ private fun TvHeroSlot(
     val heroCount = heroBanners.take(8).size
     LaunchedEffect(heroCount, safeIndex, isThumbFocused, spotlightState.focusedHistory, isHeroVisible) {
         if (!isHeroVisible || heroCount <= 1 || isThumbFocused || spotlightState.focusedHistory != null) return@LaunchedEffect
-        delay(7_000L)
+        delay(12_000L)
         val nextIdx = (safeIndex + 1) % heroCount
         val nextItem = heroBanners.getOrNull(nextIdx) ?: return@LaunchedEffect
         spotlightState.focusedHistory = null
@@ -1809,12 +1818,9 @@ private fun TvHero(
     val isLowRamTv = remember(context) { context.isLowRamHardware() }
     var heroCardFocused by remember { mutableStateOf(false) }
     val thumbListState = rememberLazyListState()
-    LaunchedEffect(bannerIndex, heroBanners.size, isLowRamTv) {
+    LaunchedEffect(bannerIndex, heroBanners.size) {
         if (heroBanners.isNotEmpty() && bannerIndex in heroBanners.indices) {
-            runCatching {
-                if (isLowRamTv) thumbListState.scrollToItem(bannerIndex)
-                else thumbListState.animateScrollToItem(bannerIndex)
-            }
+            runCatching { thumbListState.scrollToItem(bannerIndex) }
         }
     }
 
@@ -1843,7 +1849,7 @@ private fun TvHero(
             .size(heroReqW, heroReqH)
             .precision(Precision.INEXACT)
             .allowRgb565(true)
-            .allowHardware(false)
+            .allowHardware(!isLowRamTv)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
             .crossfade(false)
@@ -1884,7 +1890,7 @@ private fun TvHero(
                 .clip(heroCardShape)
                 .background(Color(0xFF10182C), heroCardShape)
                 .border(
-                    width = if (heroCardFocused) 2.6.dp else 1.dp,
+                    width = 2.4.dp,
                     color = if (heroCardFocused) TvFocusCyan else Color.White.copy(alpha = 0.14f),
                     shape = heroCardShape
                 )
@@ -2087,7 +2093,7 @@ private fun TvHeroMiniPoster(
             .size(140, 200)
             .precision(Precision.INEXACT)
             .allowRgb565(true)
-            .allowHardware(false)
+            .allowHardware(!isLowRamTv)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
             .crossfade(false)
@@ -2441,9 +2447,8 @@ private fun TvPosterShelf(
             if (isLowRam) return@LaunchedEffect
             val loader = Coil.imageLoader(context)
             snapshotFlow {
-                val lastVisible = rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                lastVisible
-            }.collect { lastIdx ->
+                rowState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            }.distinctUntilChanged().collect { lastIdx ->
                 val start = (lastIdx + 1).coerceAtLeast(0)
                 val end = (lastIdx + 4).coerceAtMost(items.lastIndex)
                 for (i in start..end) {
@@ -2456,7 +2461,7 @@ private fun TvPosterShelf(
                             .size(190, 285)
                             .precision(Precision.INEXACT)
                             .allowRgb565(true)
-                            .allowHardware(false)
+                            .allowHardware(!isLowRam)
                             .memoryCachePolicy(CachePolicy.ENABLED)
                             .diskCachePolicy(CachePolicy.ENABLED)
                             .build()

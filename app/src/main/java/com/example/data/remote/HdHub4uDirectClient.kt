@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import android.util.Base64
 import android.util.Log
 import com.example.data.model.AdultContentFilter
 import com.example.data.model.CaptionTrack
@@ -41,7 +42,8 @@ private data class HdHubLinkCandidate(
     val quality: String,
     val qualityRank: Int,
     val url: String,
-    val episodeNumber: Int = 0
+    val episodeNumber: Int = 0,
+    val isPackPage: Boolean = false
 )
 
 /**
@@ -71,6 +73,12 @@ class HdHub4uDirectClient {
         private val REGEX_HTML_TAG = Regex("""<[^>]+>""")
         private val REGEX_ANCHOR = Regex("""<a[^>]+href="(https?://[^"]+)"[^>]*>(.*?)</a>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         private val REGEX_EP_NUM = Regex("""(?i)\b(?:ep(?:isode)?)\s*[-:.#]?\s*(\d{1,3})\b""")
+        private val REGEX_SXXEXX = Regex("""(?i)\bS\d{1,2}\s*E(\d{1,3})\b""")
+        private val REGEX_PACK_FILE = Regex(
+            """window\.open\(['"](/file/\d+)['"][^)]*\)[\s\S]{0,600}?pack-clean-title[^>]*>([^<]+)</div>""",
+            RegexOption.IGNORE_CASE
+        )
+        private val REGEX_GREENMOTORS_PAYLOAD = Regex("""s\(\s*['"]o['"]\s*,\s*['"]([A-Za-z0-9+/=_-]+)['"]\s*\)""")
         private val REGEX_ARCHIVE = Regex("""(?i)\b(?:pack|zip|rar|7z|tar|gz|iso)\b|\.(?:zip|rar|7z|tar|gz|iso)\b""")
 
         fun isArchiveOrPackText(text: String): Boolean {
@@ -153,6 +161,7 @@ class HdHub4uDirectClient {
     private val searchCache = ConcurrentHashMap<String, HdHubTimedCache<List<MediaItem>>>()
     private val detailCache = ConcurrentHashMap<String, HdHubTimedCache<MediaDetail>>()
     private val streamCache = ConcurrentHashMap<String, HdHubTimedCache<List<StreamOption>>>()
+    private val packCache = ConcurrentHashMap<String, HdHubTimedCache<List<HdHubLinkCandidate>>>()
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectionPool(CineNovaNetworkEngine.sharedConnectionPool)
@@ -558,20 +567,24 @@ class HdHub4uDirectClient {
             val url = m.groupValues[1].trim()
             if (url.isBlank() || !seenUrls.add(url)) continue
             val lowerUrl = url.lowercase(Locale.US)
-            if ("/packs/" in lowerUrl || "/pack/" in lowerUrl) continue
+            val isHubDrivePackPage = ("/packs/" in lowerUrl || "/pack/" in lowerUrl) && "hubdrive." in lowerUrl
+            if (("/packs/" in lowerUrl || "/pack/" in lowerUrl) && !isHubDrivePackPage) continue
             val isSupportedHost = "hubdrive." in lowerUrl ||
                 "hubcloud." in lowerUrl ||
                 "hubcdn." in lowerUrl ||
                 "pixeldrain.com" in lowerUrl ||
-                "r2.cloudflarestorage.com" in lowerUrl
+                "r2.cloudflarestorage.com" in lowerUrl ||
+                "greenmotors." in lowerUrl ||
+                "hblinks." in lowerUrl
             if (!isSupportedHost) continue
 
             val rawLabel = decodeHtmlEntities(REGEX_HTML_TAG.replace(m.groupValues[2], " "))
             if (rawLabel.isBlank()) continue
             val lowerLabel = rawLabel.lowercase(Locale.US)
-            // Skip full-season .ZIP/.RAR archive packs (e.g. "1080p WEB-DL PACK [82.6GB]", "480p EP - PACK")
-            // which cannot be played by ExoPlayer and trigger UnrecognizedInputFormatException / Source error.
-            if (isArchiveOrPackText(lowerLabel) || Regex("""\.(?:zip|rar|7z|tar|gz|iso)(?:$|\?)""", RegexOption.IGNORE_CASE).containsMatchIn(lowerUrl)) continue
+            if (Regex("""\.(?:zip|rar|7z|tar|gz|iso)(?:$|\?)""", RegexOption.IGNORE_CASE).containsMatchIn(lowerUrl)) continue
+            // Skip single-file .ZIP/.RAR archive packs (e.g. "1080p WEB-DL PACK [82.6GB]" -> /file/...)
+            // while preserving HubDrive HTML /packs/... episode-list pages for expansion.
+            if (!isHubDrivePackPage && isArchiveOrPackText(lowerLabel)) continue
 
             val quality: String
             val rank: Int
@@ -598,19 +611,141 @@ class HdHub4uDirectClient {
                 }
             }
 
-            val epNum = REGEX_EP_NUM.find(rawLabel)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            val epNum = REGEX_SXXEXX.find(rawLabel)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: REGEX_EP_NUM.find(rawLabel)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: 0
             candidates.add(
                 HdHubLinkCandidate(
                     label = rawLabel,
                     quality = quality,
                     qualityRank = rank,
                     url = url,
-                    episodeNumber = epNum
+                    episodeNumber = epNum,
+                    isPackPage = isHubDrivePackPage
                 )
             )
         }
         return candidates
     }
+
+    private fun fetchHubDrivePackEpisodes(pack: HdHubLinkCandidate): List<HdHubLinkCandidate> {
+        val now = System.currentTimeMillis()
+        packCache[pack.url]?.takeIf { now < it.expiresAtMs }?.let { return it.value }
+
+        val origin = runCatching {
+            val idx = pack.url.indexOf('/', startIndex = 8)
+            if (idx > 0) pack.url.substring(0, idx) else "https://hubdrive.blog"
+        }.getOrDefault("https://hubdrive.blog")
+
+        val html = runCatching {
+            val req = Request.Builder()
+                .url(pack.url)
+                .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
+                .header("Referer", "${activeBaseHost()}/")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use ""
+                res.body?.string().orEmpty()
+            }
+        }.getOrDefault("")
+        if (html.length < 300) return emptyList()
+
+        val out = mutableListOf<HdHubLinkCandidate>()
+        val seen = HashSet<String>()
+        var fallbackIndex = 0
+        for (m in REGEX_PACK_FILE.findAll(html)) {
+            val relPath = m.groupValues[1].trim()
+            val title = decodeHtmlEntities(m.groupValues[2].trim())
+            if (relPath.isBlank() || title.isBlank()) continue
+            val lowerTitle = title.lowercase(Locale.US)
+            if (lowerTitle.endsWith(".zip") || lowerTitle.endsWith(".rar") || lowerTitle.endsWith(".7z") || lowerTitle.endsWith(".tar")) continue
+            val fullUrl = "$origin$relPath"
+            if (!seen.add(fullUrl)) continue
+            fallbackIndex += 1
+            val epNum = REGEX_SXXEXX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: REGEX_EP_NUM.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: fallbackIndex
+            out.add(
+                HdHubLinkCandidate(
+                    label = "${pack.quality} • $title",
+                    quality = pack.quality,
+                    qualityRank = pack.qualityRank,
+                    url = fullUrl,
+                    episodeNumber = epNum,
+                    isPackPage = false
+                )
+            )
+        }
+        if (out.isNotEmpty()) {
+            packCache[pack.url] = HdHubTimedCache(out, now + CACHE_TTL_MS)
+        }
+        return out
+    }
+
+    private suspend fun expandLinkCandidates(raw: List<HdHubLinkCandidate>): List<HdHubLinkCandidate> =
+        supervisorScope {
+            val directs = raw.filterNot { it.isPackPage }
+            val packs = raw.filter { it.isPackPage }
+            if (packs.isEmpty()) return@supervisorScope directs
+
+            // Pick up to 3 best pack quality tiers (prioritize HEVC 1080p / 720p / 4K) so details & streams stay fast
+            val selectedPacks = packs
+                .groupBy { it.quality }
+                .values
+                .mapNotNull { tierList ->
+                    tierList.sortedByDescending { it.label.contains("HEVC", ignoreCase = true) || it.label.contains("x265", ignoreCase = true) }
+                        .firstOrNull()
+                }
+                .sortedByDescending { it.qualityRank }
+                .take(3)
+
+            val expanded = selectedPacks.map { pack ->
+                async {
+                    withTimeoutOrNull(6_000L) {
+                        runCatching { fetchHubDrivePackEpisodes(pack) }.getOrDefault(emptyList())
+                    }.orEmpty()
+                }
+            }.awaitAll().flatten()
+
+            (directs + expanded).distinctBy { "${it.url}#${it.episodeNumber}" }
+        }
+
+    private fun rot13(input: String): String {
+        val sb = StringBuilder(input.length)
+        for (ch in input) {
+            sb.append(
+                when (ch) {
+                    in 'a'..'m', in 'A'..'M' -> ch + 13
+                    in 'n'..'z', in 'N'..'Z' -> ch - 13
+                    else -> ch
+                }
+            )
+        }
+        return sb.toString()
+    }
+
+    private fun decodeBase64Utf8(raw: String): String {
+        val cleaned = raw.trim().replace("-", "+").replace("_", "/")
+        val padded = when (cleaned.length % 4) {
+            2 -> "$cleaned=="
+            3 -> "$cleaned="
+            else -> cleaned
+        }
+        return String(Base64.decode(padded, Base64.DEFAULT), Charsets.UTF_8)
+    }
+
+    private fun decodeGreenMotorsTarget(html: String): String = runCatching {
+        val encoded = REGEX_GREENMOTORS_PAYLOAD.find(html)?.groupValues?.getOrNull(1).orEmpty()
+        if (encoded.isBlank()) return@runCatching ""
+        val s1 = decodeBase64Utf8(encoded)
+        val s2 = decodeBase64Utf8(s1)
+        val s3 = rot13(s2)
+        val jsonStr = decodeBase64Utf8(s3)
+        val obj = JSONObject(jsonStr)
+        val oVal = obj.optString("o").trim()
+        if (oVal.isBlank()) "" else decodeBase64Utf8(oVal).trim()
+    }.getOrDefault("")
 
     suspend fun getDetails(item: MediaItem, @Suppress("UNUSED_PARAMETER") safeMode: Boolean = true): MediaDetail =
         withContext(Dispatchers.IO) {
@@ -631,7 +766,7 @@ class HdHub4uDirectClient {
                 ?.takeIf { it.length >= 20 }
                 ?: item.description
 
-            val candidates = extractLinkCandidates(html)
+            val candidates = expandLinkCandidates(extractLinkCandidates(html))
             val epNums = candidates.mapNotNull { it.episodeNumber.takeIf { ep -> ep > 0 } }.distinct().sorted()
             val seasonNum = REGEX_SEASON.find(item.title)?.groupValues?.drop(1)?.firstOrNull { it.isNotBlank() }?.toIntOrNull() ?: 1
             val seasons = if (item.mediaType != MediaCategoryType.MOVIE && epNums.isNotEmpty()) {
@@ -757,10 +892,52 @@ class HdHub4uDirectClient {
             return urls.sortedByDescending { mirrorSpeedScore(it) }
         }
 
+        // Step 0a: Unwrap greenmotors.* redirector -> hblinks / hubdrive / hubcloud
+        var currentUrl = candidateUrl
+        if ("greenmotors." in lower) {
+            val gmHtml = httpGet(candidateUrl, referer = "${activeBaseHost()}/")
+            val decoded = decodeGreenMotorsTarget(gmHtml)
+            if (decoded.startsWith("http", ignoreCase = true)) {
+                currentUrl = decoded
+            } else {
+                return emptyList()
+            }
+        }
+
+        // Step 0b: Unwrap hblinks.* archive page -> pick fastest HubCloud / HubDrive mirrors
+        val currentLower = currentUrl.lowercase(Locale.US)
+        if ("hblinks." in currentLower) {
+            val hbHtml = httpGet(currentUrl, referer = "https://greenmotors.cc/")
+            val directFromHb = extractPlayableFromHtml(hbHtml)
+            if (directFromHb.isNotEmpty()) return directFromHb
+            val innerLinks = Regex("""href="(https?://[^"]*(?:hubcloud\.|hubdrive\.|hubcdn\.)[^"]+)"""", RegexOption.IGNORE_CASE)
+                .findAll(hbHtml)
+                .map { decodeHtmlEntities(it.groupValues[1].trim()) }
+                .filterNot { "/packs/" in it.lowercase(Locale.US) || "/pack/" in it.lowercase(Locale.US) }
+                .distinct()
+                .sortedByDescending { u ->
+                    val lu = u.lowercase(Locale.US)
+                    when {
+                        "hubcloud." in lu -> 3
+                        "hubcdn." in lu -> 2
+                        "hubdrive." in lu -> 1
+                        else -> 0
+                    }
+                }
+                .take(2)
+                .toList()
+            val merged = LinkedHashSet<String>()
+            for (inner in innerLinks) {
+                merged.addAll(resolveDirectVideoUrls(inner))
+                if (merged.size >= 3) break
+            }
+            return merged.sortedByDescending { mirrorSpeedScore(it) }
+        }
+
         // Step 1: If HubDrive, follow the HubCloud Server button
-        var hubCloudUrl = candidateUrl
-        if ("hubdrive." in lower) {
-            val hdHtml = httpGet(candidateUrl, referer = "${activeBaseHost()}/")
+        var hubCloudUrl = currentUrl
+        if ("hubdrive." in currentLower) {
+            val hdHtml = httpGet(currentUrl, referer = "${activeBaseHost()}/")
             val directFromHd = extractPlayableFromHtml(hdHtml)
             if (directFromHd.isNotEmpty()) return directFromHd
             hubCloudUrl = Regex("""href="(https?://[^"]*hubcloud\.[^"]+)"""", RegexOption.IGNORE_CASE)
@@ -808,7 +985,7 @@ class HdHub4uDirectClient {
             val html = fetchDetailHtml(item.detailPath)
             if (html.isBlank()) return@supervisorScope emptyList<StreamOption>() to emptyList()
 
-            val allCandidates = extractLinkCandidates(html)
+            val allCandidates = expandLinkCandidates(extractLinkCandidates(html))
             if (allCandidates.isEmpty()) return@supervisorScope emptyList<StreamOption>() to emptyList()
 
             val targetCandidates = if (!isMovie && episode > 0) {

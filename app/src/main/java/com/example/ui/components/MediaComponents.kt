@@ -238,7 +238,7 @@ fun CinedorPosterImage(
                     .size(effWidthPx, effHeightPx)
                     .precision(Precision.INEXACT)
                     .allowRgb565(true)
-                    .allowHardware(!isLowRam && !isTvDevice)
+                    .allowHardware(!isLowRam)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .crossfade(false)

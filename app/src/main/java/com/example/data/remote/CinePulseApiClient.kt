@@ -2348,7 +2348,7 @@ class CinePulseApiClient(
                 collectedStreams.addAll(s.map(::decorateStream))
                 collectedCaptions.addAll(c)
             }
-            // Smart cross-source fallback to MovieBox / MovieLinkBD if an HDHub4u title only has shortener links
+            // Smart cross-source fallback to MovieBox / MyFlixBD / MovieLinkBD if an HDHub4u title has no playable link
             if (collectedStreams.isEmpty() && cleanTitle.length >= 2) {
                 val mbFallback = runCatching {
                     val matched = movieBoxDirect.search(cleanTitle, 1, lang, safeMode = true)
@@ -2360,7 +2360,22 @@ class CinePulseApiClient(
                 if (mbFallback != null && mbFallback.first.isNotEmpty()) {
                     collectedStreams.addAll(mbFallback.first.map(::decorateStream))
                     collectedCaptions.addAll(mbFallback.second)
-                } else {
+                }
+                if (collectedStreams.isEmpty()) {
+                    val mfMatch = runCatching {
+                        myFlixBdDirect.search(cleanTitle, 1, safeMode = true)
+                            .firstOrNull { isStrictCrossSourceMatch(cleanTitle, it.title, item.year, it.year) }
+                    }.getOrNull()
+                    if (mfMatch != null) {
+                        runCatching {
+                            myFlixBdDirect.getStreams(mfMatch, isMovie, effectiveSe, effectiveEp)
+                        }.getOrNull()?.let { (s, c) ->
+                            collectedStreams.addAll(s.map(::decorateStream))
+                            collectedCaptions.addAll(c)
+                        }
+                    }
+                }
+                if (collectedStreams.isEmpty()) {
                     val mlbdMatch = runCatching {
                         movieLinkBdDirect.search(cleanTitle, 1, safeMode = true)
                             .firstOrNull { isStrictCrossSourceMatch(cleanTitle, it.title, item.year, it.year) }
