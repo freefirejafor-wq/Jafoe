@@ -337,7 +337,7 @@ fun DetailPlayerScreen(
         when {
             isFullscreen -> isFullscreen = false
             isTvDevice -> onBack()
-            state.selectedStream != null -> onMinimize()
+            state.selectedStream != null && isMiniPlaying && state.streamError.isNullOrBlank() -> onMinimize()
             else -> onBack()
         }
     }

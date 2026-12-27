@@ -133,5 +133,44 @@ class ExampleUnitTest {
         )
         assertEquals(2160, com.example.ui.components.HardwareCodecCapabilities.extractStreamHeight(underscore4k))
     }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test
+    fun safeSurroundDownmixProcessor_passesThroughStereoAndDownmixes51() {
+        val processor = com.example.ui.components.SafeSurroundDownmixAudioProcessor()
+        // 1ch Mono, 2ch Stereo, and PCM_FLOAT MUST pass through without throwing!
+        val stereoOut = processor.configure(
+            androidx.media3.common.audio.AudioProcessor.AudioFormat(48000, 2, androidx.media3.common.C.ENCODING_PCM_16BIT)
+        )
+        assertEquals(androidx.media3.common.audio.AudioProcessor.AudioFormat.NOT_SET, stereoOut)
+
+        val monoOut = processor.configure(
+            androidx.media3.common.audio.AudioProcessor.AudioFormat(48000, 1, androidx.media3.common.C.ENCODING_PCM_16BIT)
+        )
+        assertEquals(androidx.media3.common.audio.AudioProcessor.AudioFormat.NOT_SET, monoOut)
+
+        val floatOut = processor.configure(
+            androidx.media3.common.audio.AudioProcessor.AudioFormat(48000, 6, androidx.media3.common.C.ENCODING_PCM_FLOAT)
+        )
+        assertEquals(androidx.media3.common.audio.AudioProcessor.AudioFormat.NOT_SET, floatOut)
+
+        // 6ch 5.1 PCM_16BIT MUST downmix cleanly to 2ch Stereo PCM_16BIT!
+        val surroundOut = processor.configure(
+            androidx.media3.common.audio.AudioProcessor.AudioFormat(48000, 6, androidx.media3.common.C.ENCODING_PCM_16BIT)
+        )
+        assertEquals(2, surroundOut.channelCount)
+        assertEquals(androidx.media3.common.C.ENCODING_PCM_16BIT, surroundOut.encoding)
+        processor.flush()
+        val input = java.nio.ByteBuffer.allocateDirect(12).order(java.nio.ByteOrder.nativeOrder())
+        // 1 frame of 5.1: FL=10000, FR=10000, FC=10000, LFE=5000, BL=0, BR=0
+        input.putShort(10000).putShort(10000).putShort(10000).putShort(5000).putShort(0).putShort(0)
+        input.flip()
+        processor.queueInput(input)
+        val out = processor.getOutput()
+        assertEquals(4, out.remaining())
+        val l = out.short.toInt()
+        val r = out.short.toInt()
+        assertTrue(l > 8000 && r > 8000)
+    }
 }
 

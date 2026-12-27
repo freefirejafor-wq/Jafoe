@@ -1196,18 +1196,11 @@ fun CinePulseVideoPlayer(
                     enableFloatOutput: Boolean,
                     enableAudioTrackPlaybackParams: Boolean
                 ): AudioSink {
-                    // Downmix 5.1 / 7.1 surround (Dolby AC-3 / E-AC-3 Atmos / DTS / TrueHD / Opus 5.1) cleanly
-                    // into crisp 2.0 stereo PCM so 4K & MKV movies NEVER play silent or drop center dialogue!
-                    val downmixProcessor = androidx.media3.common.audio.ChannelMixingAudioProcessor().apply {
-                        for (inCh in intArrayOf(3, 4, 5, 6, 7, 8)) {
-                            runCatching {
-                                putChannelMixingMatrix(
-                                    androidx.media3.common.audio.ChannelMixingMatrix.create(inCh, 2)
-                                )
-                            }
-                        }
-                    }
-                    // Disable float output on TV and 4K/MKV streams so multi-channel audio downmixes cleanly to 16-bit PCM.
+                    // Safe ITU-R BS.775 5.1/7.1 surround -> 2.0 stereo downmix:
+                    // passes through 1ch/2ch/non-PCM16 with ZERO exceptions (AudioFormat.NOT_SET) while
+                    // ensuring 4K/MKV 5.1/7.1 Dolby/DTS/TrueHD/Opus tracks NEVER play silent!
+                    val downmixProcessor = SafeSurroundDownmixAudioProcessor()
+                    // Disable float output on TV and 4K/MKV streams so multi-channel audio decodes to 16-bit PCM for downmix.
                     val useFloat = if (isTvDevice || is4kStream || isMkvOrLargeDirect) false else enableFloatOutput
                     return DefaultAudioSink.Builder(context)
                         .setEnableFloatOutput(useFloat)
@@ -1402,8 +1395,8 @@ fun CinePulseVideoPlayer(
             stream.quality.contains("4k", ignoreCase = true) ||
             stream.quality.contains("2160", ignoreCase = true)
         val watchdogDelayMs = when {
-            isSlowHeaderStream || is4kWatchdog -> 4_500L
-            else -> 2_200L
+            isSlowHeaderStream || is4kWatchdog -> 7_500L
+            else -> 4_800L
         }
         delay(watchdogDelayMs)
         if (exoPlayer.currentPosition <= startPos + 500L &&
@@ -3152,7 +3145,11 @@ private fun ChromiumFallbackVideoView(
                         allowContentAccess = false
                         userAgentString = MovieBoxDirectClient.CHROME_USER_AGENT
                     }
-                    webChromeClient = WebChromeClient()
+                    webChromeClient = object : WebChromeClient() {
+                        override fun getDefaultVideoPoster(): android.graphics.Bitmap {
+                            return android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
+                        }
+                    }
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
                     }
@@ -3563,7 +3560,11 @@ private fun YouTubeEmbedPlayerView(
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     }
                     addJavascriptInterface(jsBridge, "YtAndroid")
-                    webChromeClient = WebChromeClient()
+                    webChromeClient = object : WebChromeClient() {
+                        override fun getDefaultVideoPoster(): android.graphics.Bitmap {
+                            return android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
+                        }
+                    }
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                             val target = request?.url ?: return false
@@ -3629,4 +3630,82 @@ private fun isBundledFfmpegAudioAvailable(): Boolean {
     cachedFfmpegAudioAvailable = available
     return available
 }
+
+/**
+ * Crash-proof 5.1 / 7.1 surround -> 2.0 stereo downmix audio processor for Media3 ExoPlayer.
+ * Unlike Media3's built-in ChannelMixingAudioProcessor (which throws UnhandledAudioFormatException
+ * whenever a channel count like 1ch/2ch or encoding like PCM_FLOAT isn't registered), this processor
+ * returns AudioFormat.NOT_SET (zero-cost pass-through) for all mono/stereo/non-PCM16 streams and ONLY
+ * activates ITU-R BS.775 downmixing for 3..8-channel PCM-16 surround tracks (Dolby AC-3/E-AC-3/DTS/TrueHD).
+ */
+@UnstableApi
+internal class SafeSurroundDownmixAudioProcessor : androidx.media3.common.audio.BaseAudioProcessor() {
+    override fun onConfigure(
+        inputAudioFormat: androidx.media3.common.audio.AudioProcessor.AudioFormat
+    ): androidx.media3.common.audio.AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount <= 2) {
+            return androidx.media3.common.audio.AudioProcessor.AudioFormat.NOT_SET
+        }
+        return androidx.media3.common.audio.AudioProcessor.AudioFormat(
+            inputAudioFormat.sampleRate,
+            2,
+            C.ENCODING_PCM_16BIT
+        )
+    }
+
+    override fun queueInput(inputBuffer: java.nio.ByteBuffer) {
+        val ch = inputAudioFormat.channelCount
+        if (ch <= 2 || !inputBuffer.hasRemaining()) {
+            inputBuffer.position(inputBuffer.limit())
+            return
+        }
+        val frameBytesIn = ch * 2
+        val frameCount = inputBuffer.remaining() / frameBytesIn
+        if (frameCount <= 0) return
+        val out = replaceOutputBuffer(frameCount * 4)
+        for (f in 0 until frameCount) {
+            val left: Float
+            val right: Float
+            when (ch) {
+                6 -> { // 5.1 surround: FL, FR, FC, LFE, BL, BR
+                    val fl = inputBuffer.short.toFloat()
+                    val fr = inputBuffer.short.toFloat()
+                    val fc = inputBuffer.short.toFloat()
+                    inputBuffer.short // skip LFE to prevent bass clipping
+                    val bl = inputBuffer.short.toFloat()
+                    val br = inputBuffer.short.toFloat()
+                    left = (fl + 0.7071f * fc + 0.7071f * bl) * 0.65f
+                    right = (fr + 0.7071f * fc + 0.7071f * br) * 0.65f
+                }
+                8 -> { // 7.1 surround: FL, FR, FC, LFE, BL, BR, SL, SR
+                    val fl = inputBuffer.short.toFloat()
+                    val fr = inputBuffer.short.toFloat()
+                    val fc = inputBuffer.short.toFloat()
+                    inputBuffer.short // skip LFE
+                    val bl = inputBuffer.short.toFloat()
+                    val br = inputBuffer.short.toFloat()
+                    val sl = inputBuffer.short.toFloat()
+                    val sr = inputBuffer.short.toFloat()
+                    left = (fl + 0.7071f * fc + 0.55f * bl + 0.55f * sl) * 0.58f
+                    right = (fr + 0.7071f * fc + 0.55f * br + 0.55f * sr) * 0.58f
+                }
+                else -> { // Generic 3/4/5/7ch surround -> balanced stereo
+                    val fl = inputBuffer.short.toFloat()
+                    val fr = inputBuffer.short.toFloat()
+                    var extra = 0f
+                    for (c in 2 until ch) {
+                        extra += inputBuffer.short.toFloat()
+                    }
+                    val scale = 1f / (1f + 0.5f * (ch - 2))
+                    left = (fl + 0.5f * extra) * scale
+                    right = (fr + 0.5f * extra) * scale
+                }
+            }
+            out.putShort(left.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
+            out.putShort(right.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
+        }
+        out.flip()
+    }
+}
+
 
