@@ -67,6 +67,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -180,10 +182,17 @@ fun DetailPlayerScreen(
     val appName = stringResource(R.string.app_name)
     val isTvDevice = remember(context) { context.isAndroidTvDevice() }
     val gridColumns = rememberPosterGridColumns(isTvDevice)
-    // Open TV titles on the Detail + Episodes + Resources view first (like MovieBoxTV) so Seasons,
-    // Episodes, Dubs, Quality, and Subtitles are immediately visible; Play/Episode enters Fullscreen.
-    var isFullscreen by rememberSaveable { mutableStateOf(false) }
     val activeItemKey = state.selectedItem?.id
+    // On Android TV, open directly into 100% Fullscreen playback so the video immediately fills the TV;
+    // pressing Back exits to the Detail + Episodes + Resources screen with the Fullscreen button auto-focused!
+    var isFullscreen by rememberSaveable(activeItemKey, isTvDevice) { mutableStateOf(isTvDevice) }
+    val tvFullscreenBtnFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(isTvDevice, isFullscreen, isMinimized, activeItemKey) {
+        if (isTvDevice && !isFullscreen && !isMinimized) {
+            delay(90L)
+            runCatching { tvFullscreenBtnFocusRequester.requestFocus() }
+        }
+    }
     var infoExpanded by remember(activeItemKey) { mutableStateOf(false) }
     var subtitlesExpanded by remember(activeItemKey) { mutableStateOf(false) }
     var allEpisodesExpanded by remember(activeItemKey) { mutableStateOf(false) }
@@ -466,6 +475,7 @@ fun DetailPlayerScreen(
                         },
                         onToggleWatchlist = { onToggleWatchlist(displayItem) },
                         onToggleFullscreen = { isFullscreen = !isFullscreen },
+                        fullscreenFocusRequester = if (isTvDevice) tvFullscreenBtnFocusRequester else null,
                         onShare = {
                             runCatching {
                                 val shareText = if (isYouTubeItem) {

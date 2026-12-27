@@ -849,6 +849,19 @@ fun CinedorMainShell(
             }
         }
 
+        LaunchedEffect(isTvDevice, selectedDetail) {
+            if (isTvDevice && selectedDetail == null && hasDoneInitialTvFocus) {
+                delay(140L)
+                val focusedContent = runCatching { tvContentFocusRequester.requestFocus() }.isSuccess
+                if (!focusedContent) {
+                    runCatching { initialTvNavFocusRequester.requestFocus() }
+                }
+            }
+        }
+
+        // On Android TV, unmount the hidden Home/NavRail tree while DetailPlayerScreen is active so
+        // D-pad focus can NEVER stay trapped on invisible Home cards and TV RAM/GPU go 100% to playback.
+        if (!(isTvDevice && selectedDetail != null && !isDetailMinimized)) {
         Scaffold(
             containerColor = ObsidianBackground,
             snackbarHost = {
@@ -1298,6 +1311,7 @@ fun CinedorMainShell(
                     )
                 }
             }
+        }
         }
 
         // Persistent Detail/Player overlay: full-screen when expanded, floating mini-player bar when minimized

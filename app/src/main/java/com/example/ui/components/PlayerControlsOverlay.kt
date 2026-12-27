@@ -622,6 +622,7 @@ internal fun CinedorPlayerControlsOverlay(
             else -> {
                 requestSeekBarFocusOnOpen = false
                 if (isFullscreen) {
+                    delay(70L)
                     runCatching { playerFocusRequester.requestFocus() }
                 }
             }
@@ -799,6 +800,11 @@ internal fun CinedorPlayerControlsOverlay(
                                 commitTvScrubNow()
                                 true
                             }
+                            // On Android TV inline preview (!isFullscreen), pressing OK enlarges directly to Fullscreen!
+                            isTvDevice && !latestIsFullscreen && !latestSettingsOpen && rootDirectlyFocused -> {
+                                latestOnToggleFullscreen()
+                                true
+                            }
                             !effectiveControlsVisible && !latestSettingsOpen -> {
                                 controlsVisible = true
                                 interactionTick++
@@ -819,7 +825,10 @@ internal fun CinedorPlayerControlsOverlay(
                         if (tvScrubActive) {
                             commitTvScrubNow()
                         }
-                        if (!effectiveControlsVisible && !latestSettingsOpen) {
+                        if (isTvDevice && !latestIsFullscreen && !latestSettingsOpen) {
+                            // Never swallow Down in TV inline preview so remote smoothly reaches Fullscreen & Episodes below!
+                            false
+                        } else if (!effectiveControlsVisible && !latestSettingsOpen) {
                             requestSeekBarFocusOnOpen = true
                             controlsVisible = true
                             interactionTick++
@@ -833,7 +842,7 @@ internal fun CinedorPlayerControlsOverlay(
                         if (tvScrubActive) {
                             commitTvScrubNow()
                         }
-                        if (!effectiveControlsVisible && !latestSettingsOpen) {
+                        if (!effectiveControlsVisible && !latestSettingsOpen && latestIsFullscreen) {
                             controlsVisible = true
                             interactionTick++
                             true
@@ -844,7 +853,7 @@ internal fun CinedorPlayerControlsOverlay(
                     }
                     keyEvent.key == Key.DirectionLeft -> {
                         if (!latestIsLocked && !latestSettingsOpen &&
-                            (tvScrubActive || !effectiveControlsVisible || (isTvDevice && playPauseFocused))
+                            (tvScrubActive || (latestIsFullscreen && (!effectiveControlsVisible || (isTvDevice && playPauseFocused))))
                         ) {
                             requestSeekBarFocusOnOpen = true
                             stepTvScrub(forward = false, isRepeat = isRepeat)
@@ -856,7 +865,7 @@ internal fun CinedorPlayerControlsOverlay(
                     }
                     keyEvent.key == Key.DirectionRight -> {
                         if (!latestIsLocked && !latestSettingsOpen &&
-                            (tvScrubActive || !effectiveControlsVisible || (isTvDevice && playPauseFocused))
+                            (tvScrubActive || (latestIsFullscreen && (!effectiveControlsVisible || (isTvDevice && playPauseFocused))))
                         ) {
                             requestSeekBarFocusOnOpen = true
                             stepTvScrub(forward = true, isRepeat = isRepeat)
@@ -1995,32 +2004,30 @@ internal fun CinedorPlayerControlsOverlay(
                                     )
                                 }
 
-                                if (!isTvDevice) {
-                                    IconButton(
-                                        onClick = {
-                                            interactionTick++
-                                            pinnedBrightnessSlider = false
-                                            onToggleFullscreen()
-                                        },
+                                IconButton(
+                                    onClick = {
+                                        interactionTick++
+                                        pinnedBrightnessSlider = false
+                                        onToggleFullscreen()
+                                    },
+                                    modifier = Modifier
+                                        .tvFocusHighlight(CircleShape)
+                                        .testTag("player_fullscreen_button")
+                                ) {
+                                    Box(
                                         modifier = Modifier
-                                            .tvFocusHighlight(CircleShape)
-                                            .testTag("player_fullscreen_button")
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.42f))
+                                            .border(0.65.dp, Color.White.copy(alpha = 0.14f), CircleShape),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(36.dp)
-                                                .clip(CircleShape)
-                                                .background(Color.Black.copy(alpha = 0.42f))
-                                                .border(0.65.dp, Color.White.copy(alpha = 0.14f), CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = CinedorIcons.FullscreenExit,
-                                                contentDescription = "Exit fullscreen",
-                                                tint = PureWhite,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = CinedorIcons.FullscreenExit,
+                                            contentDescription = "Exit fullscreen",
+                                            tint = PureWhite,
+                                            modifier = Modifier.size(20.dp)
+                                        )
                                     }
                                 }
                             }

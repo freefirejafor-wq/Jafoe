@@ -60,6 +60,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -141,6 +143,7 @@ internal fun DetailHeaderMetaSection(
     onStartOver: () -> Unit = {},
     onToggleWatchlist: () -> Unit,
     onToggleFullscreen: () -> Unit = {},
+    fullscreenFocusRequester: FocusRequester? = null,
     onShare: () -> Unit,
     onDownloadClick: () -> Unit,
     onViewDownloads: () -> Unit,
@@ -396,7 +399,9 @@ internal fun DetailHeaderMetaSection(
                     active = false,
                     onClick = onToggleFullscreen,
                     testTag = "detail_fullscreen_action",
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(if (fullscreenFocusRequester != null) Modifier.focusRequester(fullscreenFocusRequester) else Modifier)
                 )
             }
         } else {
