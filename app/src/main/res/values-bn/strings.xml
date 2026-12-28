@@ -114,4 +114,7 @@
     <string name="check_for_updates">আপডেট চেক করুন</string>
     <string name="checking_updates">চেক করা হচ্ছে…</string>
     <string name="update_badge_new">নতুন</string>
+    <string name="me_tv_home_preview">গুগল টিভি হোম প্রিভিউ ও প্লে নেক্সট</string>
+    <string name="me_tv_home_preview_on">চালু: গুগল টিভি হোমে CineNova ট্রেন্ডিং চ্যানেল ও কন্টিনিউ ওয়াচিং দেখাবে</string>
+    <string name="me_tv_home_preview_off">বন্ধ: গুগল টিভি হোম থেকে চ্যানেল, প্রিভিউ কার্ড ও প্লে নেক্সট মুছে যাবে</string>
 </resources>

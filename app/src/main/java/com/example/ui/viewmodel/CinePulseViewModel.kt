@@ -454,6 +454,19 @@ class CinePulseViewModel(
         }
     }
 
+    fun updateTvHomePreviewEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setTvHomePreviewEnabled(enabled)
+            emitToast(
+                if (enabled) {
+                    "Google TV Home preview ON"
+                } else {
+                    "Google TV Home preview OFF • Channel & Play Next removed"
+                }
+            )
+        }
+    }
+
     /**
      * Silently checks MovieBox, MovieLinkBD & YouTube for newly released titles whenever the user
      * returns to the app after [minIntervalMs], keeping existing posters visible with zero flicker.
