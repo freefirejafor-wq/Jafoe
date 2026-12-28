@@ -137,7 +137,7 @@ data class DownloadedMediaItem(
                 val bytes = totalBytes.coerceAtLeast(downloadedBytes)
                 formatBytesDisplay(bytes)
             }
-            totalBytes > 0L -> "${formatBytesDisplay(downloadedBytes)} / ${formatBytesDisplay(totalBytes)}"
+            totalBytes > 0L -> formatBytesProgress(downloadedBytes, totalBytes)
             downloadedBytes > 0L -> formatBytesDisplay(downloadedBytes)
             else -> "Preparing…"
         }
@@ -191,5 +191,24 @@ fun formatBytesDisplay(bytes: Long): String {
         gb >= 1.0 -> String.format(Locale.US, "%.2f GB", gb)
         mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
         else -> String.format(Locale.US, "%.0f KB", kb.coerceAtLeast(1.0))
+    }
+}
+
+/**
+ * Formats an active download as "downloaded / total" with a single unit suffix
+ * (e.g. "124.5 / 512.0 MB" instead of "124.5 MB / 512.0 MB") so the label never
+ * reads as a duplicated "MB".
+ */
+fun formatBytesProgress(downloadedBytes: Long, totalBytes: Long): String {
+    val total = totalBytes.coerceAtLeast(0L)
+    val downloaded = downloadedBytes.coerceAtLeast(0L)
+    val totalText = formatBytesDisplay(total)
+    val unit = totalText.substringAfterLast(' ', "")
+    val downDisplay = formatBytesDisplay(downloaded)
+    val downUnit = downDisplay.substringAfterLast(' ', "")
+    return if (unit.isNotBlank() && downUnit == unit) {
+        "${downDisplay.removeSuffix(" $unit")} / $totalText"
+    } else {
+        "$downDisplay / $totalText"
     }
 }

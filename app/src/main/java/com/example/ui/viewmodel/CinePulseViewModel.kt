@@ -4047,7 +4047,7 @@ class CinePulseViewModel(
             detailState = UiState.Success(
                 MediaDetail(
                     item = mediaItem,
-                    synopsis = "Saved locally on your device (${download.sizeSummary}). Plays anytime with zero internet connection.",
+                    synopsis = "Saved locally on your device. Plays anytime with zero internet connection.",
                     seasons = offlineSeasons
                 )
             ),
