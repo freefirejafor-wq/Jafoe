@@ -212,7 +212,6 @@ fun DetailPlayerScreen(
     var subtitlesExpanded by remember(activeItemKey) { mutableStateOf(false) }
     var allEpisodesExpanded by remember(activeItemKey) { mutableStateOf(false) }
     var qualitySheetVisible by remember(activeItemKey) { mutableStateOf(false) }
-    var languageSheetVisible by remember(activeItemKey) { mutableStateOf(false) }
     var resourceInfoDialogVisible by remember(activeItemKey) { mutableStateOf(false) }
     var sportsChannelDropdownExpanded by remember(activeItemKey) { mutableStateOf(false) }
     var seasonSheetVisible by remember(activeItemKey) { mutableStateOf(false) }
@@ -314,7 +313,6 @@ fun DetailPlayerScreen(
     LaunchedEffect(isFullscreen, isInPipMode, isMinimized) {
         if (isFullscreen || isInPipMode || isMinimized) {
             qualitySheetVisible = false
-            languageSheetVisible = false
             resourceInfoDialogVisible = false
             sportsChannelDropdownExpanded = false
             seasonSheetVisible = false
@@ -565,7 +563,6 @@ fun DetailPlayerScreen(
                         streamDialogueTranslateEnabled = streamDialogueTranslateEnabled,
                         onToggleSportsDropdown = { sportsChannelDropdownExpanded = it },
                         onOpenResourceInfo = { resourceInfoDialogVisible = true },
-                        onOpenLanguageSheet = { languageSheetVisible = true },
                         onOpenQualitySheet = { qualitySheetVisible = true },
                         onOpenSeasonSheet = { seasonSheetVisible = true },
                         onSelectSeason = { se ->
@@ -862,20 +859,10 @@ fun DetailPlayerScreen(
                     val playerArtwork = (detailForTitle?.item ?: item).posterUrl
                         .ifBlank { (detailForTitle?.item ?: item).backdropUrl }
                     val isSportsStream = (detailForTitle?.item ?: item).source.equals("sports", ignoreCase = true)
-                    val playerDubs = remember(detailForTitle, item) {
-                        val parsed = detailForTitle?.dubs.orEmpty()
-                        if (parsed.isNotEmpty()) {
-                            parsed.map { it.copy(label = CinePulseJsonParser.sanitizeDubLabel(it.label)) }
-                        } else {
-                            listOf(
-                                DubOption(
-                                    subjectId = item.id,
-                                    label = CinePulseJsonParser.inferDubLabel(item.title, item.languageBadge, item.genres),
-                                    detailPath = item.detailPath,
-                                    isCurrent = true
-                                )
-                            )
-                        }
+                    val playerDubs = remember(detailForTitle) {
+                        detailForTitle?.dubs.orEmpty()
+                            .map { it.copy(label = CinePulseJsonParser.sanitizeDubLabel(it.label)) }
+                            .filter { it.subjectId.isNotBlank() && it.label.isNotBlank() }
                     }
                     val playerCurrentDubLabel = playerDubs.firstOrNull { it.isCurrent }?.label
                         ?: item.languageBadge.takeIf { it.isNotBlank() }
@@ -1213,33 +1200,6 @@ fun DetailPlayerScreen(
                 onSelectStream(opt)
             },
             onDismiss = { qualitySheetVisible = false }
-        )
-    }
-
-    if (languageSheetVisible) {
-        val detailForDubs: MediaDetail? = (state.detailState as? UiState.Success)?.data
-        val sheetDubs = remember(detailForDubs, item) {
-            val parsed = detailForDubs?.dubs.orEmpty()
-            if (parsed.isNotEmpty()) {
-                parsed.map { it.copy(label = CinePulseJsonParser.sanitizeDubLabel(it.label)) }
-            } else {
-                listOf(
-                    DubOption(
-                        subjectId = item.id,
-                        label = CinePulseJsonParser.inferDubLabel(item.title, item.languageBadge, item.genres),
-                        detailPath = item.detailPath,
-                        isCurrent = true
-                    )
-                )
-            }
-        }
-        LanguageDubSheet(
-            dubs = sheetDubs,
-            onSelectDub = { dub ->
-                isPlayingTrailer = false
-                onSelectDub(dub)
-            },
-            onDismiss = { languageSheetVisible = false }
         )
     }
 

@@ -6,6 +6,10 @@ import android.app.NotificationManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -42,7 +46,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.Call
 import okhttp3.ConnectionPool
@@ -89,6 +95,147 @@ class VideoDownloadManager(
         val legacyDir: File?
     )
     private val publicExportTargets = ConcurrentHashMap<String, PublicExportTarget>()
+    private val publicExportPrefs = appContext.getSharedPreferences("cinenova_dl_public_exports", Context.MODE_PRIVATE)
+    private val subtitleSaveLocks = ConcurrentHashMap<String, Mutex>()
+
+    private fun storePublicExportTarget(downloadId: String, target: PublicExportTarget) {
+        publicExportTargets[downloadId] = target
+        runCatching {
+            val obj = JSONObject().apply {
+                put("baseName", target.baseName)
+                put("seriesSubFolder", target.seriesSubFolder)
+                put("legacyDir", target.legacyDir?.absolutePath.orEmpty())
+            }
+            publicExportPrefs.edit().putString(downloadId, obj.toString()).apply()
+        }
+    }
+
+    private fun getPublicExportTarget(downloadId: String): PublicExportTarget? {
+        publicExportTargets[downloadId]?.let { return it }
+        val raw = publicExportPrefs.getString(downloadId, null) ?: return null
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val base = obj.optString("baseName").trim()
+        if (base.isBlank()) return null
+        val legacyPath = obj.optString("legacyDir").trim()
+        val target = PublicExportTarget(
+            baseName = base,
+            seriesSubFolder = obj.optString("seriesSubFolder"),
+            legacyDir = legacyPath.takeIf { it.isNotBlank() }?.let { File(it) }
+        )
+        publicExportTargets[downloadId] = target
+        return target
+    }
+
+    private class MuxTrackReader(
+        val extractor: MediaExtractor,
+        val outputTrackIndex: Int,
+        val buffer: ByteBuffer
+    ) {
+        val info = MediaCodec.BufferInfo()
+        var ptsUs: Long = Long.MAX_VALUE
+            private set
+        var ready: Boolean = false
+            private set
+
+        init { advance() }
+
+        fun advance(): Boolean {
+            buffer.clear()
+            val size = extractor.readSampleData(buffer, 0)
+            if (size < 0) {
+                ready = false
+                ptsUs = Long.MAX_VALUE
+                return false
+            }
+            buffer.position(0)
+            buffer.limit(size)
+            info.set(0, size, extractor.sampleTime.coerceAtLeast(0L), extractor.sampleFlags)
+            ptsUs = info.presentationTimeUs
+            ready = true
+            extractor.advance()
+            return true
+        }
+
+        fun writeTo(muxer: MediaMuxer) {
+            if (ready) muxer.writeSampleData(outputTrackIndex, buffer, info)
+        }
+    }
+
+    /**
+     * Muxes a video-only HLS download with its separate HLS audio rendition into one MP4.
+     * Multi-audio series commonly ship HLS with `#EXT-X-MEDIA:TYPE=AUDIO`; without this the
+     * downloaded file would have no sound or fail to play after download.
+     */
+    private fun muxVideoAndAudioToMp4(videoFile: File, audioFile: File, outputFile: File) {
+        val videoExtractor = MediaExtractor()
+        val audioExtractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        try {
+            videoExtractor.setDataSource(videoFile.absolutePath)
+            audioExtractor.setDataSource(audioFile.absolutePath)
+            var videoTrack = -1
+            for (i in 0 until videoExtractor.trackCount) {
+                val mime = videoExtractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("video/")) { videoTrack = i; break }
+            }
+            if (videoTrack < 0) throw IllegalStateException("Downloaded HLS video has no video track")
+            var audioTrack = -1
+            for (i in 0 until audioExtractor.trackCount) {
+                val mime = audioExtractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) { audioTrack = i; break }
+            }
+            if (audioTrack < 0) throw IllegalStateException("Downloaded HLS audio has no audio track")
+
+            videoExtractor.selectTrack(videoTrack)
+            audioExtractor.selectTrack(audioTrack)
+            val videoFormat = videoExtractor.getTrackFormat(videoTrack)
+            val audioFormat = audioExtractor.getTrackFormat(audioTrack)
+            fun maxInputSize(format: MediaFormat, fallback: Int): Int =
+                if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    runCatching { format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrDefault(fallback)
+                } else fallback
+
+            if (outputFile.exists()) outputFile.delete()
+            val outMuxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = outMuxer
+            val outVideoTrack = outMuxer.addTrack(videoFormat)
+            val outAudioTrack = outMuxer.addTrack(audioFormat)
+            outMuxer.start()
+
+            val videoCap = maxOf(maxInputSize(videoFormat, 2 * 1024 * 1024), 1024 * 1024)
+            val audioCap = maxOf(maxInputSize(audioFormat, 512 * 1024), 512 * 1024)
+            val vReader = MuxTrackReader(videoExtractor, outVideoTrack, ByteBuffer.allocateDirect(videoCap))
+            val aReader = MuxTrackReader(audioExtractor, outAudioTrack, ByteBuffer.allocateDirect(audioCap))
+
+            while (vReader.ready || aReader.ready) {
+                when {
+                    !vReader.ready -> {
+                        aReader.writeTo(outMuxer)
+                        aReader.advance()
+                    }
+                    !aReader.ready -> {
+                        vReader.writeTo(outMuxer)
+                        vReader.advance()
+                    }
+                    vReader.ptsUs <= aReader.ptsUs -> {
+                        vReader.writeTo(outMuxer)
+                        vReader.advance()
+                    }
+                    else -> {
+                        aReader.writeTo(outMuxer)
+                        aReader.advance()
+                    }
+                }
+            }
+            outMuxer.stop()
+            outMuxer.release()
+            muxer = null
+        } finally {
+            runCatching { muxer?.release() }
+            runCatching { videoExtractor.release() }
+            runCatching { audioExtractor.release() }
+        }
+    }
 
     private fun registerCall(downloadId: String, call: Call) {
         val set = activeCalls.computeIfAbsent(downloadId) {
@@ -435,100 +582,141 @@ class VideoDownloadManager(
         if (deduped.isEmpty()) return
 
         scope.launch(Dispatchers.IO) {
-            runCatching {
-                val subsDir = subtitleDirForId(downloadId)
-                if (!subsDir.exists()) subsDir.mkdirs()
+            val lock = subtitleSaveLocks.getOrPut(downloadId) { Mutex() }
+            lock.withLock {
+                runCatching {
+                    val subsDir = subtitleDirForId(downloadId)
+                    if (!subsDir.exists()) subsDir.mkdirs()
 
-                val manifestArray = JSONArray()
-                var savedCount = 0
-                val savedByUrl = HashMap<String, String>()
-
-                // Preserve any previously saved sidecar files if they exist and match URL
-                val existingManifestFile = File(subsDir, "manifest.json")
-                if (existingManifestFile.exists()) {
-                    runCatching {
-                        val oldArr = JSONArray(existingManifestFile.readText())
-                        for (i in 0 until oldArr.length()) {
-                            val obj = oldArr.optJSONObject(i) ?: continue
-                            val srcUrl = obj.optString("sourceUrl")
-                            val fName = obj.optString("fileName")
-                            if (srcUrl.isNotBlank() && fName.isNotBlank() && File(subsDir, fName).exists()) {
-                                savedByUrl[srcUrl] = fName
-                            }
-                        }
-                    }
-                }
-
-                deduped.forEachIndexed { idx, track ->
-                    val rawUrl = track.url.trim()
-                    val existingName = savedByUrl[rawUrl]
-                    val finalFileName: String? = if (existingName != null && File(subsDir, existingName).length() > 0L) {
-                        existingName
-                    } else {
-                        val bytes = fetchSubtitleBytes(rawUrl, refererHeader)
-                        if (bytes.isEmpty() || looksLikeHtmlDocument(bytes)) {
-                            null
-                        } else {
-                            val isVtt = rawUrl.substringBefore('?').endsWith(".vtt", ignoreCase = true) ||
-                                bytes.copyOfRange(0, minOf(bytes.size, 32))
-                                    .toString(Charsets.UTF_8)
-                                    .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
-                                    .startsWith("WEBVTT", ignoreCase = true)
-                            val ext = if (isVtt) "vtt" else "srt"
-                            val safeLang = track.language
-                                .lowercase()
-                                .replace(Regex("[^a-z0-9_-]"), "")
-                                .take(12)
-                                .ifBlank { "sub" }
-                            val fileName = "${idx + 1}_${safeLang}.$ext"
-                            val outFile = File(subsDir, fileName)
-                            val tmpFile = File(subsDir, "$fileName.tmp")
-                            runCatching {
-                                tmpFile.writeBytes(bytes)
-                                if (outFile.exists()) outFile.delete()
-                                if (!tmpFile.renameTo(outFile)) {
-                                    tmpFile.copyTo(outFile, overwrite = true)
-                                    tmpFile.delete()
+                    val existingManifestFile = File(subsDir, "manifest.json")
+                    val existingByUrl = LinkedHashMap<String, JSONObject>()
+                    val usedFileNames = HashSet<String>()
+                    var existingDefaultUrl = ""
+                    if (existingManifestFile.exists()) {
+                        runCatching {
+                            val oldArr = JSONArray(existingManifestFile.readText())
+                            for (i in 0 until oldArr.length()) {
+                                val obj = oldArr.optJSONObject(i) ?: continue
+                                val srcUrl = obj.optString("sourceUrl").trim()
+                                val fName = obj.optString("fileName").trim()
+                                if (srcUrl.isNotBlank() && fName.isNotBlank() && File(subsDir, fName).exists()) {
+                                    if (obj.optBoolean("isDefault", false) && existingDefaultUrl.isBlank()) {
+                                        existingDefaultUrl = srcUrl
+                                    }
+                                    existingByUrl[srcUrl] = obj
+                                    usedFileNames.add(fName)
                                 }
-                                fileName
-                            }.getOrNull()
+                            }
                         }
                     }
 
-                    if (finalFileName != null) {
-                        val isDef = (preferredUrl.isNotBlank() && rawUrl == preferredUrl) ||
-                            (preferredUrl.isBlank() && savedCount == 0)
-                        manifestArray.put(
-                            JSONObject().apply {
-                                put("id", track.id.ifBlank { "offline_sub_${idx + 1}" })
-                                put("language", track.language.ifBlank { "en" })
-                                put("label", track.label.ifBlank { track.language.ifBlank { "Subtitle" } })
-                                put("fileName", finalFileName)
-                                put("sourceUrl", rawUrl)
-                                put("isDefault", isDef)
-                            }
-                        )
-                        savedCount++
-                    }
-                }
+                    val finalEntries = mutableListOf<Pair<JSONObject, String>>()
+                    val processedUrls = HashSet<String>()
+                    var savedCount = 0
 
-                if (manifestArray.length() > 0) {
-                    val tmpManifest = File(subsDir, "manifest.json.tmp")
-                    tmpManifest.writeText(manifestArray.toString())
-                    if (existingManifestFile.exists()) existingManifestFile.delete()
-                    if (!tmpManifest.renameTo(existingManifestFile)) {
-                        tmpManifest.copyTo(existingManifestFile, overwrite = true)
-                        tmpManifest.delete()
+                    fun registerEntry(track: CaptionTrack, url: String, fileName: String, isNew: Boolean) {
+                        processedUrls.add(url)
+                        val entry = JSONObject().apply {
+                            put("id", track.id.ifBlank { "offline_sub_${finalEntries.size + 1}" })
+                            put("language", track.language.ifBlank { "en" })
+                            put("label", track.label.ifBlank { track.language.ifBlank { "Subtitle" } })
+                            put("fileName", fileName)
+                            put("sourceUrl", url)
+                            put("isDefault", false)
+                        }
+                        // Preserve original id/language/label metadata when reusing an already-saved track
+                        if (!isNew) {
+                            existingByUrl[url]?.let { old ->
+                                if (old.optString("id").isNotBlank()) entry.put("id", old.optString("id"))
+                                if (old.optString("language").isNotBlank()) entry.put("language", old.optString("language"))
+                                if (old.optString("label").isNotBlank()) entry.put("label", old.optString("label"))
+                            }
+                        }
+                        finalEntries.add(entry to url)
                     }
-                    // If the video was already exported to Download/CineNova, drop matching .srt files right beside it now!
-                    publicExportTargets[downloadId]?.let { target ->
-                        exportSubtitlesToPublicFolder(downloadId, target)
+
+                    deduped.forEachIndexed { idx, track ->
+                        val rawUrl = track.url.trim()
+                        val existingObj = existingByUrl[rawUrl]
+                        val existingName = existingObj?.optString("fileName")?.trim().orEmpty()
+                        if (existingName.isNotBlank() && File(subsDir, existingName).let { it.exists() && it.length() > 0L }) {
+                            registerEntry(track, rawUrl, existingName, isNew = false)
+                            savedCount++
+                            return@forEachIndexed
+                        }
+                        val bytes = fetchSubtitleBytes(rawUrl, refererHeader)
+                        if (bytes.isEmpty() || looksLikeHtmlDocument(bytes)) return@forEachIndexed
+                        val isVtt = rawUrl.substringBefore('?').endsWith(".vtt", ignoreCase = true) ||
+                            bytes.copyOfRange(0, minOf(bytes.size, 32))
+                                .toString(Charsets.UTF_8)
+                                .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+                                .startsWith("WEBVTT", ignoreCase = true)
+                        val ext = if (isVtt) "vtt" else "srt"
+                        val safeLang = track.language
+                            .lowercase()
+                            .replace(Regex("[^a-z0-9_-]"), "")
+                            .take(12)
+                            .ifBlank { "sub" }
+                        var fileName = "${idx + 1}_${safeLang}.$ext"
+                        var dupIdx = 2
+                        while (fileName in usedFileNames || File(subsDir, fileName).exists()) {
+                            fileName = "${idx + 1}_${safeLang}_${dupIdx}.$ext"
+                            dupIdx++
+                        }
+                        val outFile = File(subsDir, fileName)
+                        val tmpFile = File(subsDir, "$fileName.tmp")
+                        val wrote = runCatching {
+                            tmpFile.writeBytes(bytes)
+                            if (outFile.exists()) outFile.delete()
+                            if (!tmpFile.renameTo(outFile)) {
+                                tmpFile.copyTo(outFile, overwrite = true)
+                                tmpFile.delete()
+                            }
+                            true
+                        }.getOrDefault(false)
+                        if (wrote) {
+                            usedFileNames.add(fileName)
+                            registerEntry(track, rawUrl, fileName, isNew = true)
+                            savedCount++
+                        }
                     }
-                } else if (subsDir.listFiles().isNullOrEmpty()) {
-                    subsDir.delete()
+
+                    // Keep previously saved tracks for this exact download even if this pass only has a subset
+                    for ((oldUrl, oldObj) in existingByUrl) {
+                        if (oldUrl in processedUrls) continue
+                        val fName = oldObj.optString("fileName").trim()
+                        if (fName.isBlank() || !File(subsDir, fName).let { it.exists() && it.length() > 0L }) continue
+                        finalEntries.add(oldObj to oldUrl)
+                    }
+
+                    if (finalEntries.isNotEmpty()) {
+                        val manifestArray = JSONArray()
+                        val chosenDefaultUrl = when {
+                            preferredUrl.isNotBlank() -> preferredUrl.takeIf { pu -> finalEntries.any { it.second == pu } }.orEmpty()
+                            existingDefaultUrl.isNotBlank() && finalEntries.any { it.second == existingDefaultUrl } -> existingDefaultUrl
+                            else -> finalEntries.first().second
+                        }
+                        finalEntries.forEachIndexed { _, (obj, url) ->
+                            obj.put("isDefault", url == chosenDefaultUrl)
+                            manifestArray.put(obj)
+                        }
+                        val tmpManifest = File(subsDir, "manifest.json.tmp")
+                        tmpManifest.writeText(manifestArray.toString())
+                        if (existingManifestFile.exists()) existingManifestFile.delete()
+                        if (!tmpManifest.renameTo(existingManifestFile)) {
+                            tmpManifest.copyTo(existingManifestFile, overwrite = true)
+                            tmpManifest.delete()
+                        }
+                        // If the video was already exported to Download/CineNova, drop matching .srt files beside it now!
+                        getPublicExportTarget(downloadId)?.let { target ->
+                            exportSubtitlesToPublicFolder(downloadId, target)
+                        }
+                    } else if (subsDir.listFiles().isNullOrEmpty()) {
+                        subsDir.delete()
+                    }
+                }.onFailure { err ->
+                    Log.w(TAG, "Offline subtitle save failed for $downloadId: ${err.message}")
                 }
-            }.onFailure { err ->
-                Log.w(TAG, "Offline subtitle save failed for $downloadId: ${err.message}")
             }
         }
     }
@@ -1216,7 +1404,8 @@ class VideoDownloadManager(
                         throw IllegalStateException("No video segments found in HLS playlist.")
                     }
 
-                    val ext = if (plan.isFmp4) "mp4" else "ts"
+                    val hasSeparateAudio = !plan.audioPlaylistUrl.isNullOrBlank()
+                    val ext = if (plan.isFmp4 || hasSeparateAudio) "mp4" else "ts"
                     val baseId = sanitizeLocalDocId(record.id, "video")
                     val finalFile = File(offlineDir, "$baseId.$ext")
                     val partFile = File("${finalFile.absolutePath}.part")
@@ -1225,7 +1414,7 @@ class VideoDownloadManager(
 
                     val updatedRecord = record.copy(
                         localFilePath = finalFile.absolutePath,
-                        format = if (plan.isFmp4) "MP4" else "TS",
+                        format = if (plan.isFmp4 || hasSeparateAudio) "MP4" else "TS",
                         totalBytes = estTotalBytes,
                         status = DownloadStatus.DOWNLOADING,
                         updatedAtMillis = System.currentTimeMillis()
@@ -1335,20 +1524,85 @@ class VideoDownloadManager(
                         return@withPermit
                     }
 
-                    if (finalFile.exists()) finalFile.delete()
-                    val renamed = partFile.renameTo(finalFile)
-                    if (!renamed) {
-                        partFile.copyTo(finalFile, overwrite = true)
-                        partFile.delete()
+                    if (hasSeparateAudio) {
+                        val audioPlaylistUrl = plan.audioPlaylistUrl.orEmpty()
+                        val audioPlan = StreamSizeProbe.resolveHlsMediaPlan(
+                            masterOrMediaUrl = audioPlaylistUrl,
+                            headers = mergedHeaders,
+                            preferredHeight = 0,
+                            client = hlsClient
+                        ) ?: throw IllegalStateException("Could not read HLS audio playlist from server.")
+                        if (audioPlan.isEncrypted) {
+                            throw IllegalStateException("This HLS audio track is encrypted (DRM) and cannot be saved offline.")
+                        }
+                        if (audioPlan.segmentUrls.isEmpty()) {
+                            throw IllegalStateException("No audio segments found in HLS playlist.")
+                        }
+                        val audioPartFile = File(offlineDir, "$baseId.audio.part")
+                        if (audioPartFile.exists()) audioPartFile.delete()
+                        FileOutputStream(audioPartFile, false).use { audioOut ->
+                            if (!audioPlan.initMapUrl.isNullOrBlank()) {
+                                val initBytes = fetchSegmentBytesWithRetry(record.id, audioPlan.initMapUrl, mergedHeaders)
+                                audioOut.write(initBytes)
+                                downloadedBytes += initBytes.size.toLong()
+                            }
+                            var audioIdx = 0
+                            val audioTotal = audioPlan.segmentUrls.size
+                            while (audioIdx < audioTotal) {
+                                if (!isActive || pausedIds.contains(record.id)) {
+                                    audioOut.flush()
+                                    cancelDownloadNotification(record.id)
+                                    return@withPermit
+                                }
+                                val batchEnd = (audioIdx + HLS_PARALLEL_SEGMENTS).coerceAtMost(audioTotal)
+                                val batchResults = coroutineScope {
+                                    (audioIdx until batchEnd).map { idx ->
+                                        async {
+                                            idx to fetchSegmentBytesWithRetry(record.id, audioPlan.segmentUrls[idx], mergedHeaders)
+                                        }
+                                    }.awaitAll()
+                                }.sortedBy { it.first }
+                                for ((_, segBytes) in batchResults) {
+                                    audioOut.write(segBytes)
+                                    downloadedBytes += segBytes.size.toLong()
+                                }
+                                audioIdx = batchEnd
+                                if (audioIdx == audioTotal || audioIdx % (HLS_PARALLEL_SEGMENTS * 4) == 0) {
+                                    repository.updateDownloadProgress(
+                                        id = record.id,
+                                        downloadedBytes = downloadedBytes,
+                                        totalBytes = maxOf(estTotalBytes, downloadedBytes),
+                                        status = DownloadStatus.DOWNLOADING
+                                    )
+                                }
+                            }
+                            audioOut.flush()
+                        }
+                        if (finalFile.exists()) finalFile.delete()
+                        muxVideoAndAudioToMp4(
+                            videoFile = partFile,
+                            audioFile = audioPartFile,
+                            outputFile = finalFile
+                        )
+                        runCatching { partFile.delete() }
+                        runCatching { audioPartFile.delete() }
+                        runCatching { metaFile.delete() }
+                    } else {
+                        if (finalFile.exists()) finalFile.delete()
+                        val renamed = partFile.renameTo(finalFile)
+                        if (!renamed) {
+                            partFile.copyTo(finalFile, overwrite = true)
+                            partFile.delete()
+                        }
+                        runCatching { metaFile.delete() }
                     }
-                    runCatching { metaFile.delete() }
 
                     val finalSize = finalFile.length().coerceAtLeast(downloadedBytes)
                     finalizeCompletedDownload(
                         record = record,
                         finalFile = finalFile,
                         finalSize = finalSize,
-                        formatForGallery = if (plan.isFmp4) "MP4" else "TS"
+                        formatForGallery = if (plan.isFmp4 || hasSeparateAudio) "MP4" else "TS"
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -1857,6 +2111,43 @@ class VideoDownloadManager(
      * external-player naming (`VideoBase.srt` for primary + `VideoBase.en.srt` / `VideoBase.bn.srt`)
      * so MX Player, VLC, Nova, and built-in Gallery players detect and display them automatically.
      */
+    private fun subtitleLangSuffix(language: String, label: String): String {
+        val raw = language.trim().lowercase().substringBefore('-').substringBefore('_')
+        val normalized = when (raw) {
+            "ben", "bangla", "bengali", "bn" -> "bn"
+            "eng", "english", "en" -> "en"
+            "hin", "hindi", "hi" -> "hi"
+            "urd", "urdu", "ur" -> "ur"
+            "ara", "arabic", "ar" -> "ar"
+            "fre", "fra", "french", "fr" -> "fr"
+            "spa", "spanish", "es" -> "es"
+            "ind", "indonesian", "id" -> "id"
+            "tam", "tamil", "ta" -> "ta"
+            "tel", "telugu", "te" -> "te"
+            "mal", "may", "malayalam", "ml" -> "ml"
+            "kan", "kannada", "kn" -> "kn"
+            "jpn", "japanese", "ja" -> "ja"
+            "kor", "korean", "ko" -> "ko"
+            "chi", "zho", "chinese", "zh" -> "zh"
+            "por", "portuguese", "pt" -> "pt"
+            "rus", "russian", "ru" -> "ru"
+            "tur", "turkish", "tr" -> "tr"
+            "vie", "vietnamese", "vi" -> "vi"
+            "tha", "thai", "th" -> "th"
+            "fil", "filipino", "tagalog", "tl" -> "tl"
+            "ger", "deu", "german", "de" -> "de"
+            else -> raw.replace(Regex("[^a-z0-9]"), "").take(8)
+        }
+        if (normalized.isNotBlank()) return normalized
+        val l = label.lowercase()
+        return when {
+            "bangla" in l || "bengali" in l || "বাংলা" in label -> "bn"
+            "english" in l -> "en"
+            "hindi" in l -> "hi"
+            else -> "sub"
+        }
+    }
+
     private fun exportSubtitlesToPublicFolder(downloadId: String, target: PublicExportTarget) {
         val subsDir = subtitleDirForId(downloadId)
         val manifestFile = File(subsDir, "manifest.json")
@@ -1865,10 +2156,11 @@ class VideoDownloadManager(
         if (arr.length() == 0) return
 
         val usedSuffixes = HashSet<String>()
-        for (i in 0 until minOf(arr.length(), 3)) {
+        // Export ALL saved tracks (not just 3) so multi-subtitle series keep every language beside the video.
+        for (i in 0 until minOf(arr.length(), MAX_PUBLIC_SUBTITLE_EXPORTS)) {
             val obj = arr.optJSONObject(i) ?: continue
-            val fName = obj.optString("fileName")
-            val lang = obj.optString("language").lowercase().replace(Regex("[^a-z]"), "").take(3)
+            val fName = obj.optString("fileName").trim()
+            if (fName.isBlank()) continue
             val srcFile = File(subsDir, fName)
             if (!srcFile.exists() || srcFile.length() <= 0L) continue
             val srtText = runCatching {
@@ -1876,17 +2168,22 @@ class VideoDownloadManager(
                 convertVttToSrt(decoded)
             }.getOrDefault("")
             if (srtText.isBlank()) continue
-            val srtBytes = srtText.toByteArray(Charsets.UTF_8)
 
-            // Primary subtitle uses exact matching basename (`Title.srt`) so MX Player loads it by default!
+            val langSuffix = subtitleLangSuffix(obj.optString("language"), obj.optString("label"))
             val subDisplayName = if (i == 0) {
                 "${target.baseName}.srt"
             } else {
-                val suffix = lang.ifBlank { "sub$i" }
-                if (!usedSuffixes.add(suffix)) continue
+                var suffix = langSuffix
+                var dup = 2
+                while (!usedSuffixes.add(suffix)) {
+                    suffix = "$langSuffix$dup"
+                    dup++
+                }
                 "${target.baseName}.$suffix.srt"
             }
+            usedSuffixes.add(subDisplayName)
 
+            val srtBytes = srtText.toByteArray(Charsets.UTF_8)
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val resolver = appContext.contentResolver
@@ -1994,7 +2291,7 @@ class VideoDownloadManager(
                     seriesSubFolder = seriesSubFolder,
                     legacyDir = null
                 )
-                publicExportTargets[downloadId] = exportTarget
+                storePublicExportTarget(downloadId, exportTarget)
                 exportSubtitlesToPublicFolder(downloadId, exportTarget)
                 GalleryExportResult(
                     uriOrPath = uri.toString(),
@@ -2023,7 +2320,7 @@ class VideoDownloadManager(
                     seriesSubFolder = seriesSubFolder,
                     legacyDir = moviesDir
                 )
-                publicExportTargets[downloadId] = exportTarget
+                storePublicExportTarget(downloadId, exportTarget)
                 exportSubtitlesToPublicFolder(downloadId, exportTarget)
                 GalleryExportResult(
                     uriOrPath = dest.absolutePath,
@@ -2042,7 +2339,8 @@ class VideoDownloadManager(
         const val PARALLEL_MIN_BYTES = 8L * 1024L * 1024L
         const val PARALLEL_CHUNKS_HAKUNA = 2
         const val PARALLEL_CHUNKS_DEFAULT = 4
-        const val MAX_OFFLINE_SUBTITLES = 6
+        const val MAX_OFFLINE_SUBTITLES = 12
+        const val MAX_PUBLIC_SUBTITLE_EXPORTS = 12
         const val MAX_SUBTITLE_BYTES = 8L * 1024L * 1024L
         val CONTENT_RANGE_TOTAL_REGEX = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
         val NON_ALNUM_REGEX = Regex("[^A-Za-z0-9]")

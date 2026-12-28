@@ -8,7 +8,6 @@ import com.example.data.model.CategoryChip
 import com.example.data.model.CommentItem
 import com.example.data.model.ContentLanguage
 import com.example.data.model.ContentSource
-import com.example.data.model.DubOption
 import com.example.data.model.FilterOptions
 import com.example.data.model.HomeFeed
 import com.example.data.model.MediaCategoryType
@@ -134,106 +133,7 @@ class CinePulseApiClient(
     private val detailCache = ConcurrentHashMap<String, TimedCacheEntry<MediaDetail>>()
     private val streamCache = ConcurrentHashMap<String, TimedCacheEntry<Pair<List<StreamOption>, List<CaptionTrack>>>>()
     private val searchCache = ConcurrentHashMap<String, TimedCacheEntry<List<MediaItem>>>()
-    // Stores sibling language/dub variants collapsed during search so Details always shows every dub from that site.
-    private val searchGroupedDubsCache = ConcurrentHashMap<String, List<DubOption>>()
-
-    private fun dubGroupCacheKey(item: MediaItem): String {
-        val isMovieFlag = if (item.mediaType == MediaCategoryType.MOVIE) "m" else "s"
-        return "${item.source.lowercase()}:$isMovieFlag:${item.year.trim()}:${item.canonicalDedupeKey()}"
-    }
-
-    private fun sortDubOptions(dubs: List<DubOption>): List<DubOption> {
-        val order = listOf(
-            "Original audio", "English dub", "Hindi dub", "Bengali dub",
-            "Tamil dub", "Telugu dub", "Malayalam dub", "Kannada dub", "Spanish dub"
-        )
-        return dubs.sortedWith(
-            compareBy<DubOption> { opt ->
-                val idx = order.indexOfFirst { it.equals(opt.label, ignoreCase = true) }
-                if (idx >= 0) idx else Int.MAX_VALUE
-            }.thenBy { it.label.lowercase() }
-        )
-    }
-
-    /**
-     * Indexes sibling language/dub entries within the SAME site WITHOUT hiding or removing any search cards.
-     * Every search result from all sites and all languages remains visible, while Details still knows every dub.
-     */
-    private fun indexSearchDubs(items: List<MediaItem>): List<MediaItem> {
-        if (items.size <= 1) return items
-        val groups = LinkedHashMap<String, MutableList<MediaItem>>(items.size)
-        for (item in items) {
-            val isYouTube = item.source.equals("youtube", ignoreCase = true) || item.id.startsWith("yt_")
-            if (isYouTube) continue
-            groups.getOrPut(dubGroupCacheKey(item)) { mutableListOf() }.add(item)
-        }
-        for (group in groups.values) {
-            if (group.size < 2) continue
-            val byLabel = LinkedHashMap<String, DubOption>()
-            for (cand in group) {
-                if (cand.id.isBlank() || !cand.hasResource) continue
-                val label = CinePulseJsonParser.inferDubLabel(cand.title, cand.languageBadge)
-                if (!byLabel.containsKey(label)) {
-                    byLabel[label] = DubOption(
-                        subjectId = cand.id,
-                        label = label,
-                        languageCode = label.substringBefore(' ').lowercase(),
-                        detailPath = cand.detailPath,
-                        isCurrent = false
-                    )
-                }
-            }
-            val siblings = sortDubOptions(byLabel.values.toList())
-            if (siblings.size >= 2) {
-                val sample = group[0]
-                searchGroupedDubsCache[dubGroupCacheKey(sample)] = siblings
-                for (sib in siblings) {
-                    searchGroupedDubsCache["id:${sample.source.lowercase()}:${sib.subjectId}"] = siblings
-                }
-            }
-        }
-        return items
-    }
-
-    private fun mergeSearchDubs(item: MediaItem, detail: MediaDetail): MediaDetail {
-        // When MovieBox's official /detail endpoint already returned authoritative real dubs,
-        // NEVER pollute them with guessed search-cache siblings!
-        if (detail.dubs.count { it.subjectId.isNotBlank() } >= 2) return detail
-        val fromGroup = searchGroupedDubsCache[dubGroupCacheKey(item)]
-        val fromId = searchGroupedDubsCache["id:${item.source.lowercase()}:${item.id}"]
-        val cachedSiblings = when {
-            !fromGroup.isNullOrEmpty() && !fromId.isNullOrEmpty() -> (fromGroup + fromId)
-            !fromGroup.isNullOrEmpty() -> fromGroup
-            !fromId.isNullOrEmpty() -> fromId
-            else -> emptyList()
-        }
-        if (cachedSiblings.isEmpty()) return detail
-
-        val byKey = LinkedHashMap<String, DubOption>()
-        fun addAllPreferCurrent(list: List<DubOption>) {
-            for (opt in list) {
-                val idKey = if (opt.subjectId.isNotBlank()) "id:${opt.subjectId}" else "lbl:${opt.label.lowercase()}"
-                val existing = byKey[idKey]
-                if (existing == null || opt.subjectId == item.id) {
-                    byKey[idKey] = opt.copy(isCurrent = opt.subjectId == item.id || (opt.subjectId.isBlank() && opt.isCurrent))
-                }
-            }
-        }
-        addAllPreferCurrent(detail.dubs)
-        addAllPreferCurrent(cachedSiblings)
-
-        // Collapse duplicate labels keeping the active subjectId if present
-        val byLabel = LinkedHashMap<String, DubOption>()
-        for (opt in byKey.values) {
-            val lblKey = opt.label.lowercase()
-            val existing = byLabel[lblKey]
-            if (existing == null || opt.isCurrent || (existing.subjectId.isBlank() && opt.subjectId.isNotBlank())) {
-                byLabel[lblKey] = opt
-            }
-        }
-        val merged = sortDubOptions(byLabel.values.toList())
-        return if (merged.size > 1) detail.copy(dubs = merged) else detail
-    }
+    // Sibling dub guessing was removed: the Audio/Dub selector must show ONLY official server-provided dubs.
 
     private fun <T> ConcurrentHashMap<String, TimedCacheEntry<T>>.getFresh(key: String): T? {
         val entry = this[key] ?: return null
@@ -1657,7 +1557,7 @@ class CinePulseApiClient(
         }
 
         if (source == ContentSource.MOVIEBOX) {
-            val res = indexSearchDubs(movieBoxDirect.search(cleanQuery, page, lang, safeMode))
+            val res = movieBoxDirect.search(cleanQuery, page, lang, safeMode)
             if (res.isNotEmpty()) {
                 searchCache[cacheKey] = TimedCacheEntry(res, System.currentTimeMillis() + 120_000L)
             }
@@ -1808,20 +1708,12 @@ class CinePulseApiClient(
         }
 
         fun buildMerged(): List<MediaItem> {
-            val mbItems = indexSearchDubs(
-                directListRef.get().distinctBy { searchIdentityKey(it, includeSource = false) }
-            )
-            val mlbdItems = indexSearchDubs(
-                directMlbdListRef.get()
-                    .map { if (it.source.equals("movielinkbd", ignoreCase = true)) it else it.copy(source = "movielinkbd") }
-                    .distinctBy { searchIdentityKey(it, includeSource = false) }
-            )
-            val hdHubItems = indexSearchDubs(
-                directHdHubListRef.get().distinctBy { searchIdentityKey(it, includeSource = false) }
-            )
-            val myFlixItems = indexSearchDubs(
-                directMyFlixListRef.get().distinctBy { searchIdentityKey(it, includeSource = false) }
-            )
+            val mbItems = directListRef.get().distinctBy { searchIdentityKey(it, includeSource = false) }
+            val mlbdItems = directMlbdListRef.get()
+                .map { if (it.source.equals("movielinkbd", ignoreCase = true)) it else it.copy(source = "movielinkbd") }
+                .distinctBy { searchIdentityKey(it, includeSource = false) }
+            val hdHubItems = directHdHubListRef.get().distinctBy { searchIdentityKey(it, includeSource = false) }
+            val myFlixItems = directMyFlixListRef.get().distinctBy { searchIdentityKey(it, includeSource = false) }
             val ytMatched = ytMatchedRef.get()
             if (mbItems.isEmpty() && mlbdItems.isEmpty() && hdHubItems.isEmpty() && myFlixItems.isEmpty() && ytMatched.isEmpty()) {
                 return emptyList()
@@ -2075,7 +1967,7 @@ class CinePulseApiClient(
         val hasNumericId = item.id.isNotBlank() && item.id.all(Char::isDigit)
 
         detailCache.getFresh(cacheKey)?.let { cached ->
-            return@supervisorScope if (isMovieBoxSource) mergeSearchDubs(item, cached) else cached
+            return@supervisorScope cached
         }
 
         if (isMyFlixBdSource) {
@@ -2231,9 +2123,8 @@ class CinePulseApiClient(
         if (isMovieBoxSource && hasNumericId) {
             val directDetail = runCatching { movieBoxDirect.getDetails(item, lang, safeMode) }.getOrNull()
             if (directDetail != null) {
-                val withSearchDubs = mergeSearchDubs(item, directDetail)
-                detailCache[cacheKey] = TimedCacheEntry(withSearchDubs, System.currentTimeMillis() + detailCacheTtl(withSearchDubs))
-                return@supervisorScope withSearchDubs
+                detailCache[cacheKey] = TimedCacheEntry(directDetail, System.currentTimeMillis() + detailCacheTtl(directDetail))
+                return@supervisorScope directDetail
             }
         }
 

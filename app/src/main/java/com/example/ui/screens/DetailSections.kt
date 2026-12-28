@@ -487,7 +487,6 @@ internal fun DetailResourcesSection(
     streamDialogueTranslateEnabled: Boolean = false,
     onToggleSportsDropdown: (Boolean) -> Unit,
     onOpenResourceInfo: () -> Unit,
-    onOpenLanguageSheet: () -> Unit,
     onOpenQualitySheet: () -> Unit,
     onOpenSeasonSheet: () -> Unit,
     onSelectSeason: ((SeasonInfo) -> Unit)? = null,
@@ -510,22 +509,12 @@ internal fun DetailResourcesSection(
     val currentSeason = seasons.firstOrNull { it.seasonNumber == state.selectedSeason }
         ?: seasons.firstOrNull()
 
-    val availableDubs = remember(detail, item) {
-        val parsed = detail?.dubs.orEmpty()
-        if (parsed.isNotEmpty()) {
-            parsed.map { it.copy(label = CinePulseJsonParser.sanitizeDubLabel(it.label)) }
-        } else {
-            listOf(
-                DubOption(
-                    subjectId = item.id,
-                    label = CinePulseJsonParser.inferDubLabel(item.title, item.languageBadge),
-                    detailPath = item.detailPath,
-                    isCurrent = true
-                )
-            )
-        }
+    // Only official server-provided dubs with a real subjectId; never inferred/fabricated options.
+    val availableDubs = remember(detail) {
+        detail?.dubs.orEmpty()
+            .map { it.copy(label = CinePulseJsonParser.sanitizeDubLabel(it.label)) }
+            .filter { it.subjectId.isNotBlank() && it.label.isNotBlank() }
     }
-    val activeDub = availableDubs.firstOrNull { it.isCurrent } ?: availableDubs.first()
     fun progressForEpisode(ep: EpisodeInfo): EpisodeWatchProgress? {
         val directKey = buildEpisodeProgressKey(item.id, item.title, ep.season, ep.episode)
         episodeProgress[directKey]?.let { return it }
@@ -729,16 +718,6 @@ internal fun DetailResourcesSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PremiumResourceDropdownPill(
-                    icon = CinedorIcons.GraphicEq,
-                    label = activeDub.label,
-                    highlighted = false,
-                    compact = !isTvDevice,
-                    onClick = onOpenLanguageSheet,
-                    testTag = "detail_language_dub_button",
-                    modifier = Modifier.weight(1f)
-                )
-
                 if (hasSeasonSelector && currentSeason != null) {
                     PremiumResourceDropdownPill(
                         icon = CinedorIcons.Layers,
@@ -807,12 +786,15 @@ internal fun DetailResourcesSection(
                 }
             }
 
-            // Consolidated Seasons + Audio/Dub strip: switch episodes and language variants on the same page.
-            if (!isYouTube && currentSeason != null && (seasons.size > 1 || availableDubs.size > 1)) {
+            // Single consolidated Seasons + Audio/Dub strip: episodes and official language variants
+            // stay on the same page for both series and movies (no duplicate top Audio/Dub pill).
+            val showInlineSeasonsDubs = !isYouTube &&
+                ((currentSeason != null && seasons.size > 1) || availableDubs.size > 1)
+            if (showInlineSeasonsDubs) {
                 Spacer(modifier = Modifier.height(10.dp))
                 SeriesSeasonsDubsInlinePanel(
                     seasons = seasons,
-                    selectedSeason = currentSeason.seasonNumber,
+                    selectedSeason = currentSeason?.seasonNumber ?: state.selectedSeason,
                     dubs = availableDubs,
                     onSelectSeason = { se ->
                         val selectSeasonCb = onSelectSeason
@@ -1016,7 +998,11 @@ internal fun DetailResourcesSection(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = listOfNotNull(activeDub.label, qualTag, state.selectedStream?.format).joinToString(" • "),
+                        text = listOfNotNull(
+                            availableDubs.firstOrNull { it.isCurrent }?.label ?: item.languageBadge.takeIf { it.isNotBlank() },
+                            qualTag,
+                            state.selectedStream?.format
+                        ).joinToString(" • "),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary,
                         maxLines = 1,

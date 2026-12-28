@@ -278,6 +278,12 @@ private data class MobileDiscoverCacheKey(
         other != null && items === other.items
 }
 
+private data class HomeScrollAnchor(
+    val scrolling: Boolean,
+    val index: Int,
+    val offset: Int
+)
+
 private object MobileHomeUiMemoryCache {
     @Volatile var derivedKey: MobileDerivedCacheKey? = null
     @Volatile var derivedValue: MobileHomeDerived? = null
@@ -285,6 +291,7 @@ private object MobileHomeUiMemoryCache {
     @Volatile var filteredValue: List<MediaItem> = emptyList()
     @Volatile var discoverKey: MobileDiscoverCacheKey? = null
     @Volatile var discoverValue: List<MediaItem> = emptyList()
+    @Volatile var ambientBackdropUrl: String = ""
 }
 
 @Immutable
@@ -1020,7 +1027,10 @@ fun HomeScreen(
             .distinct()
             .filterNot { it in hidden || it == "sports" || it == "new2026" }
     }
-    var ambientBackdropUrl by remember { mutableStateOf("") }
+    var ambientBackdropUrl by remember { mutableStateOf(MobileHomeUiMemoryCache.ambientBackdropUrl) }
+    LaunchedEffect(ambientBackdropUrl) {
+        MobileHomeUiMemoryCache.ambientBackdropUrl = ambientBackdropUrl
+    }
     val isFullHomeWithHero = homeState.selectedTab == "All" &&
         (homeState.feedState is UiState.Loading || heroBanners.isNotEmpty())
     val isLowRamHome = remember(context) { context.isLowRamHardware() }
@@ -1200,28 +1210,40 @@ fun HomeScreen(
         }
     }
 
-    // Automatic Infinite Scroll: smoothly loads next page when user nears the bottom
-    LaunchedEffect(
-        listState,
-        homeState.selectedTab,
-        homeState.canLoadMoreHomeTab,
-        homeState.isLoadingMoreHomeTab,
-        homeState.canLoadMoreDiscover,
-        homeState.isLoadingDiscoverMore
-    ) {
+    // Automatic Infinite Scroll: only paginate after an actual user scroll at the bottom.
+    // Restored scroll positions / remounts (e.g. returning from Search) must never auto-load pages.
+    val latestHomeState by rememberUpdatedState(homeState)
+    val latestLoadMoreDiscover by rememberUpdatedState(onLoadMoreHomeDiscover)
+    val latestLoadMoreTab by rememberUpdatedState(onLoadMoreHomeTab)
+    LaunchedEffect(listState, homeState.selectedTab) {
+        var userHasScrolled = false
+        var lastIndex = listState.firstVisibleItemIndex
+        var lastOffset = listState.firstVisibleItemScrollOffset
         snapshotFlow {
+            HomeScrollAnchor(
+                scrolling = listState.isScrollInProgress,
+                index = listState.firstVisibleItemIndex,
+                offset = listState.firstVisibleItemScrollOffset
+            )
+        }.collect { anchor ->
+            if (anchor.index != lastIndex || anchor.offset != lastOffset) {
+                if (anchor.scrolling) userHasScrolled = true
+                lastIndex = anchor.index
+                lastOffset = anchor.offset
+            }
+            if (!userHasScrolled) return@collect
             val info = listState.layoutInfo
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            lastVisible to info.totalItemsCount
-        }.collect { (lastVisible, total) ->
+            val total = info.totalItemsCount
             if (total >= 6 && lastVisible >= total - 3) {
-                when (homeState.selectedTab) {
-                    "All" -> if (homeState.canLoadMoreDiscover && !homeState.isLoadingDiscoverMore) {
-                        onLoadMoreHomeDiscover()
+                val st = latestHomeState
+                when (st.selectedTab) {
+                    "All" -> if (st.canLoadMoreDiscover && !st.isLoadingDiscoverMore) {
+                        latestLoadMoreDiscover()
                     }
                     "Bangla", "Movies", "4K", "Series", "Anime", "Dramas", "18+", "Natok", "Music" ->
-                        if (homeState.canLoadMoreHomeTab && !homeState.isLoadingMoreHomeTab) {
-                            onLoadMoreHomeTab()
+                        if (st.canLoadMoreHomeTab && !st.isLoadingMoreHomeTab) {
+                            latestLoadMoreTab()
                         }
                 }
             }

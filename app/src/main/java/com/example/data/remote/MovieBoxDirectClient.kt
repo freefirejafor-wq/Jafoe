@@ -7,7 +7,6 @@ import com.example.data.model.ApiStatusInfo
 import com.example.data.model.CaptionTrack
 import com.example.data.model.CategoryPurityFilter
 import com.example.data.model.CommentItem
-import com.example.data.model.DubOption
 import com.example.data.model.EpisodeInfo
 import com.example.data.model.FilterOptions
 import com.example.data.model.HomeFeed
@@ -306,7 +305,6 @@ class MovieBoxDirectClient {
     }
 
     private val probedSeasonsCache = ConcurrentHashMap<String, List<SeasonInfo>>()
-    private val dubsCache = ConcurrentHashMap<String, List<DubOption>>()
 
     private val memberRightsMutex = Mutex()
 
@@ -2094,113 +2092,6 @@ class MovieBoxDirectClient {
         seasons
     }
 
-    /**
-     * Discovers all language/dub sibling subjects (Original, English, Hindi, Bengali, Tamil, Telugu,
-     * Malayalam, Kannada, Spanish) via fast parallel search when MovieBox's `/detail` returns 404 or omits `dubs`.
-     */
-    suspend fun discoverSiblingDubs(
-        item: MediaItem,
-        lang: String = "en",
-        safeMode: Boolean = true
-    ): List<DubOption> = supervisorScope {
-        val baseTitle = cleanDubBaseTitle(item.title)
-        if (baseTitle.length < 2) return@supervisorScope emptyList()
-
-        val itemIsMovie = item.mediaType == MediaCategoryType.MOVIE
-        val itemIsNetflix = item.title.contains("netflix", ignoreCase = true)
-        val itemIsAnimeKnown = item.mediaType == MediaCategoryType.ANIME ||
-            item.genres.any { it.equals("anime", ignoreCase = true) }
-
-        val cacheKey = "$baseTitle|${item.year}|$itemIsMovie|$itemIsNetflix|$itemIsAnimeKnown"
-        dubsCache[cacheKey]?.let { cached ->
-            if (cached.size > 1) {
-                return@supervisorScope cached.map { it.copy(isCurrent = it.subjectId == item.id) }
-            }
-        }
-
-        if (sessionBearerToken.isBlank()) {
-            runCatching { withTimeoutOrNull(2500L) { bootstrapSessionToken(lang) } }
-        }
-        val queries = buildList {
-            add(baseTitle)
-            add("$baseTitle Hindi")
-            add("$baseTitle English")
-            add("$baseTitle Bengali")
-            add("$baseTitle Bangla")
-            add("$baseTitle Tamil")
-            add("$baseTitle Telugu")
-            add("$baseTitle Dub")
-        }
-        val allCandidates = queries.map { q ->
-            async {
-                withTimeoutOrNull(2_600L) {
-                    runCatching { search(q, 1, lang, safeMode) }.getOrDefault(emptyList())
-                }.orEmpty()
-            }
-        }.awaitAll()
-            .flatten()
-            .distinctBy { it.id }
-
-        val itemYear4 = Regex("""\b(19\d{2}|20\d{2})\b""").find(item.year)?.groupValues?.getOrNull(1).orEmpty()
-        val matched = allCandidates.filter { cand ->
-            // NEVER surface fake/placeholder dubs that have no playable stream on MovieBox!
-            if (cand.id != item.id && (!cand.hasResource || !cand.id.all(Char::isDigit))) return@filter false
-            val candBase = cleanDubBaseTitle(cand.title)
-            val candIsMovie = cand.mediaType == MediaCategoryType.MOVIE
-            val candIsNetflix = cand.title.contains("netflix", ignoreCase = true)
-            val candYear4 = Regex("""\b(19\d{2}|20\d{2})\b""").find(cand.year)?.groupValues?.getOrNull(1).orEmpty()
-            val yearOk = itemYear4.isBlank() || candYear4.isBlank() || itemYear4 == candYear4
-            // Do not reject sibling dubs when MovieBox omits the "anime" genre tag on the English/Hindi dub entry.
-            candBase == baseTitle &&
-                candIsMovie == itemIsMovie &&
-                candIsNetflix == itemIsNetflix &&
-                yearOk
-        }
-
-        val byLabel = LinkedHashMap<String, DubOption>()
-        fun register(cand: MediaItem) {
-            val label = CinePulseJsonParser.inferDubLabel(cand.title, cand.languageBadge, cand.genres)
-            val l = label.lowercase()
-            // Never mix subtitle-only variants ("English sub", etc.) into the Audio Dub language picker!
-            if (cand.id != item.id && l.endsWith(" sub")) {
-                return
-            }
-            val existing = byLabel[label]
-            if (existing == null || cand.id == item.id) {
-                byLabel[label] = DubOption(
-                    subjectId = cand.id,
-                    label = label,
-                    languageCode = label.substringBefore(' ').lowercase(),
-                    detailPath = cand.detailPath,
-                    isCurrent = cand.id == item.id
-                )
-            }
-        }
-        // Register fresh API search matches FIRST so a stale title on the caller's item cannot poison dubsCache
-        matched.forEach(::register)
-        if (byLabel.values.none { it.subjectId == item.id }) {
-            register(item)
-        }
-
-        val order = listOf(
-            "Original audio", "English sub", "English dub", "Bengali dub", "Hindi dub",
-            "Tamil dub", "Telugu dub", "Filipino dub", "Malayalam dub", "Kannada dub", "Spanish dub"
-        )
-        val sorted = byLabel.values.sortedWith(
-            compareBy<DubOption> { opt ->
-                val idx = order.indexOfFirst { it.equals(opt.label, ignoreCase = true) }
-                if (idx >= 0) idx else Int.MAX_VALUE
-            }.thenBy { it.label.lowercase() }
-        )
-
-        if (sorted.size > 1) {
-            dubsCache[cacheKey] = sorted
-            sorted
-        } else {
-            emptyList()
-        }
-    }
-
     suspend fun getDetails(item: MediaItem, lang: String = "en", safeMode: Boolean = true): MediaDetail = supervisorScope {
         val rawPath = item.detailPath.trim().trimStart('/')
         if (item.id.isNotBlank() && rawPath.isNotBlank() && !rawPath.equals("movie", ignoreCase = true)) {
@@ -2317,11 +2208,6 @@ class MovieBoxDirectClient {
             if (item.id.isNotBlank()) runCatching { getCommentsWithTotal(item.id, cleanPath) }.getOrDefault(emptyList<CommentItem>() to 0)
             else emptyList<CommentItem>() to 0
         }
-        val dubsDeferred = async {
-            if (item.title.isNotBlank()) runCatching { discoverSiblingDubs(item, lang, safeMode) }.getOrDefault(emptyList())
-            else emptyList()
-        }
-
         val parsedDetail = detailDeferred.await()
         val baseDetail = parsedDetail ?: MediaDetail(item = item, synopsis = item.description)
         val likelySeriesOrAnime = item.mediaType != MediaCategoryType.MOVIE ||
@@ -2357,14 +2243,6 @@ class MovieBoxDirectClient {
         val extrasDeadlineMs = System.currentTimeMillis() + 1_400L
         fun remainingExtrasMs(capMs: Long): Long =
             (extrasDeadlineMs - System.currentTimeMillis()).coerceIn(80L, capMs)
-        val finalDubs = if (withSeasons.dubs.size > 1) {
-            dubsDeferred.cancel()
-            withSeasons.dubs
-        } else {
-            val fastDubs = withTimeoutOrNull(remainingExtrasMs(1_200L)) { dubsDeferred.await() }.orEmpty()
-            if (fastDubs.isEmpty()) dubsDeferred.cancel()
-            fastDubs.ifEmpty { withSeasons.dubs }
-        }
         val (commentsList, commentsTotal) = withTimeoutOrNull(remainingExtrasMs(700L)) { commentsDeferred.await() }
             ?: run {
                 commentsDeferred.cancel()
@@ -2384,7 +2262,6 @@ class MovieBoxDirectClient {
             v
         }.orEmpty().ifBlank { detailPathCache[item.id].orEmpty() }
         // Guarantee supervisorScope returns immediately without hanging on slow background jobs
-        if (dubsDeferred.isActive) dubsDeferred.cancel()
         if (commentsDeferred.isActive) commentsDeferred.cancel()
         if (relatedDeferred.isActive) relatedDeferred.cancel()
         val finalItem = if (resolvedPath.isNotBlank() &&
@@ -2396,7 +2273,6 @@ class MovieBoxDirectClient {
         }
         withSeasons.copy(
             item = finalItem,
-            dubs = finalDubs,
             related = finalRelated,
             comments = commentsList,
             totalCommentsCount = maxOf(withSeasons.totalCommentsCount, commentsTotal, commentsList.size)

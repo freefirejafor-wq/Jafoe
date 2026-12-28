@@ -69,6 +69,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
@@ -171,6 +172,7 @@ class CinePulseViewModel(
     private var lastSavedProgressMs: Long = -1L
     private var activeDetailSeq: Long = 0L
     private var lastHomeAutoSyncMs: Long = 0L
+    private var lastHomeFeedKey: String = ""
     private var exploreMetaLoadedKey: String? = null
     private var exploreMetaJobKey: String? = null
     private var homeTabMoreJob: Job? = null
@@ -600,16 +602,28 @@ class CinePulseViewModel(
                     fastPaintJob?.cancel()
                     val feedHasContent = feed.banners.isNotEmpty() || feed.sections.isNotEmpty() || feed.trendingItems.isNotEmpty()
                     lastHomeAutoSyncMs = System.currentTimeMillis()
+                    val feedKey = "${prefs.source.apiValue}|${prefs.language.code}|${prefs.safeMode}"
+                    val resetDiscoverPagination = forceRefresh || feedKey != lastHomeFeedKey
+                    lastHomeFeedKey = feedKey
                     if (feedHasContent || !keepExistingFeed) {
-                        _homeState.update {
-                            it.copy(
-                                feedState = UiState.Success(feed),
-                                isRefreshingHome = false,
-                                discoverMoreItems = emptyList(),
-                                discoverMorePage = 1,
-                                canLoadMoreDiscover = true,
-                                isLoadingDiscoverMore = false
-                            )
+                        _homeState.update { cur ->
+                            if (resetDiscoverPagination) {
+                                cur.copy(
+                                    feedState = UiState.Success(feed),
+                                    isRefreshingHome = false,
+                                    discoverMoreItems = emptyList(),
+                                    discoverMorePage = 1,
+                                    canLoadMoreDiscover = true,
+                                    isLoadingDiscoverMore = false
+                                )
+                            } else {
+                                // Background/auto refresh for the same source must keep already-paginated
+                                // Discover rows so Home never shrinks or reloads them when returning.
+                                cur.copy(
+                                    feedState = UiState.Success(feed),
+                                    isRefreshingHome = false
+                                )
+                            }
                         }
                         if (feedHasContent) {
                             launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -3803,9 +3817,50 @@ class CinePulseViewModel(
         emitToast("Comment posted")
     }
 
+    private suspend fun resolveDownloadCaptions(
+        item: MediaItem,
+        season: Int,
+        episode: Int,
+        isMovie: Boolean,
+        streams: List<StreamOption>,
+        baseCaptions: List<CaptionTrack>,
+        selectedCaption: CaptionTrack?
+    ): Pair<List<CaptionTrack>, CaptionTrack?> {
+        val preferredUrl = selectedCaption?.url?.trim().orEmpty()
+        val firstStreamId = streams.firstOrNull { !it.id.startsWith("stream_") }?.id.orEmpty()
+        val result = runCatching {
+            apiClient.ensureBanglaCaptionsDetailed(
+                item = item,
+                season = season,
+                episode = episode,
+                isMovie = isMovie,
+                existingCaptions = baseCaptions,
+                firstStreamId = firstStreamId
+            )
+        }.getOrNull()
+        val merged = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(
+            buildList {
+                if (selectedCaption != null) add(selectedCaption)
+                addAll(result?.captions.orEmpty())
+                addAll(baseCaptions)
+            }.filter { it.url.isNotBlank() }.distinctBy { it.url.trim() }
+        )
+        val preferred = when {
+            preferredUrl.isNotBlank() -> merged.firstOrNull { it.url.trim() == preferredUrl }
+            else -> null
+        } ?: result?.banglaTrack?.let { bn -> merged.firstOrNull { it.url.trim() == bn.url.trim() } }
+            ?: BanglaSubtitleEngine.pickPreferredBanglaTrack(merged)
+            ?: merged.firstOrNull()
+        return merged to preferred
+    }
+
     fun startOfflineDownload(stream: StreamOption, saveToGallery: Boolean = true) {
         val current = _detailState.value
         val item = current.selectedItem ?: return
+        val initialCaptions = buildList {
+            if (current.selectedCaption != null) add(current.selectedCaption)
+            addAll(current.captions)
+        }.filter { it.url.isNotBlank() }.distinctBy { it.url.trim() }
         val result = downloadManager.startDownload(
             media = item,
             stream = stream,
@@ -3814,17 +3869,28 @@ class CinePulseViewModel(
             episode = current.selectedEpisode,
             wifiOnly = preferences.value.wifiOnlyDownloads,
             saveToGallery = saveToGallery,
-            captions = current.captions,
+            captions = initialCaptions,
             selectedCaption = current.selectedCaption
         )
         result.onSuccess { downloadId ->
-            if (current.captions.isEmpty()) {
-                val isMovieSnap = current.isMovie
-                val seasonSnap = current.selectedSeason
-                val episodeSnap = current.selectedEpisode
-                val langSnap = preferences.value.language.code
-                val refererSnap = stream.headers["Referer"].orEmpty()
-                viewModelScope.launch(Dispatchers.IO) {
+            val isMovieSnap = current.isMovie
+            val seasonSnap = current.selectedSeason
+            val episodeSnap = current.selectedEpisode
+            val langSnap = preferences.value.language.code
+            val refererSnap = stream.headers["Referer"].orEmpty()
+            val selectedSnap = current.selectedCaption
+            val streamSnap = stream
+            val streamsSnap = current.streams.ifEmpty { listOf(stream) }
+            // Always resolve full subtitles (online lookup + verified Bangla/translated track) in background
+            // so downloaded files opened in MX Player/VLC have matching external .srt sidecars.
+            viewModelScope.launch(Dispatchers.IO) {
+                fun serializedCaptions(seed: List<CaptionTrack>): List<CaptionTrack> =
+                    buildList {
+                        if (selectedSnap != null) add(selectedSnap)
+                        addAll(seed)
+                    }.filter { it.url.isNotBlank() }.distinctBy { it.url.trim() }
+                var baseCaptions = serializedCaptions(initialCaptions)
+                if (baseCaptions.isEmpty()) {
                     val fetchedCaptions = runCatching {
                         apiClient.getStreams(
                             item = item,
@@ -3836,14 +3902,24 @@ class CinePulseViewModel(
                             awaitOnlineCaptions = true
                         ).second
                     }.getOrDefault(emptyList())
-                    if (fetchedCaptions.isNotEmpty()) {
-                        downloadManager.saveSubtitlesForDownload(
-                            downloadId = downloadId,
-                            captions = fetchedCaptions,
-                            preferredCaption = null,
-                            refererHeader = refererSnap
-                        )
-                    }
+                    baseCaptions = serializedCaptions(fetchedCaptions)
+                }
+                val (merged, preferred) = resolveDownloadCaptions(
+                    item = item,
+                    season = seasonSnap,
+                    episode = episodeSnap,
+                    isMovie = isMovieSnap,
+                    streams = streamsSnap,
+                    baseCaptions = baseCaptions,
+                    selectedCaption = selectedSnap
+                )
+                if (merged.isNotEmpty()) {
+                    downloadManager.saveSubtitlesForDownload(
+                        downloadId = downloadId,
+                        captions = merged,
+                        preferredCaption = preferred,
+                        refererHeader = refererSnap
+                    )
                 }
             }
             CineNovaAnalytics.logDownloadStarted(item.title, stream.quality)
@@ -3910,6 +3986,7 @@ class CinePulseViewModel(
             var queuedCount = 0
             var skippedCount = 0
             var failedCount = 0
+            val captionSemaphore = kotlinx.coroutines.sync.Semaphore(2)
 
             episodes.forEachIndexed { epIdx, ep ->
                 val dlId = buildDownloadId(item.id, item.title, isMovie = false, season = ep.season, episode = ep.episode)
@@ -3988,6 +4065,13 @@ class CinePulseViewModel(
                 }
 
                 if (bestStream != null) {
+                    val isCurrentEpisode = ep.season == current.selectedSeason && ep.episode == current.selectedEpisode
+                    val selectedForEpisode = if (isCurrentEpisode) current.selectedCaption else null
+                    val seedCaptions = buildList {
+                        if (selectedForEpisode != null) add(selectedForEpisode)
+                        if (isCurrentEpisode) addAll(current.captions)
+                        addAll(fetchedCaptions)
+                    }.filter { it.url.isNotBlank() }.distinctBy { it.url.trim() }
                     val res = downloadManager.startDownload(
                         media = item,
                         stream = bestStream,
@@ -3996,9 +4080,45 @@ class CinePulseViewModel(
                         episode = ep.episode,
                         wifiOnly = wifiOnly,
                         saveToGallery = saveToGallery,
-                        captions = fetchedCaptions
+                        captions = seedCaptions,
+                        selectedCaption = selectedForEpisode
                     )
-                    if (res.isSuccess) queuedCount++ else failedCount++
+                    if (res.isSuccess) {
+                        queuedCount++
+                        val targetDownloadId = res.getOrNull()
+                        if (targetDownloadId != null) {
+                            // Resolve online/Bangla/translated subtitle tracks for this exact episode and
+                            // re-save sidecars once ready (they also export beside public video for MX Player).
+                            val epSeason = ep.season
+                            val epNumber = ep.episode
+                            val refererSnap = bestStream.headers["Referer"].orEmpty()
+                            val streamsSnap = fetched
+                            val baseForEp = seedCaptions
+                            viewModelScope.launch(Dispatchers.IO) {
+                                captionSemaphore.withPermit {
+                                    runCatching {
+                                        val (merged, preferred) = resolveDownloadCaptions(
+                                            item = item,
+                                            season = epSeason,
+                                            episode = epNumber,
+                                            isMovie = false,
+                                            streams = streamsSnap,
+                                            baseCaptions = baseForEp,
+                                            selectedCaption = selectedForEpisode
+                                        )
+                                        if (merged.isNotEmpty()) {
+                                            downloadManager.saveSubtitlesForDownload(
+                                                downloadId = targetDownloadId,
+                                                captions = merged,
+                                                preferredCaption = preferred,
+                                                refererHeader = refererSnap
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else failedCount++
                 } else {
                     failedCount++
                 }

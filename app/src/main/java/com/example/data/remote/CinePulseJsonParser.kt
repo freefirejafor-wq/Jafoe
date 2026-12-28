@@ -1511,17 +1511,16 @@ object CinePulseJsonParser {
             }
         }
 
-        val inferredCurrentDubLabel = inferDubLabel(parsedItem.title, parsedItem.languageBadge)
-        val normalizedDubs = buildList {
+        // Only expose audio/dub variants explicitly provided by the server with a real playable subject.
+        // Never fabricate fallback entries from the title or guessed release-tag strings.
+        val normalizedDubs = run {
             val sanitized = parsedDubs.map { opt ->
                 opt.copy(label = sanitizeDubLabel(opt.label))
             }.filter { opt ->
-                // Audio Dub selector must show ONLY real audio dubs (plus Original audio) — NEVER fake subtitle-only
-                // entries like "English sub" / "Arabic sub" (subtitles live in the CC picker!).
                 val l = opt.label.lowercase()
-                opt.isCurrent || !l.endsWith(" sub")
+                opt.subjectId.isNotBlank() && opt.label.isNotBlank() && !l.endsWith(" sub")
             }
-            // Deduplicate by subjectId first, then collapse any duplicate labels (keeping isCurrent first)
+            // Deduplicate by subjectId first, then collapse duplicate labels (keeping isCurrent first)
             val byId = sanitized.distinctBy {
                 if (it.subjectId.isNotBlank()) "id:${it.subjectId}" else "lbl:${it.label.lowercase()}"
             }
@@ -1533,7 +1532,6 @@ object CinePulseJsonParser {
                         val l = opt.label.lowercase()
                         when {
                             l.startsWith("original") -> 0
-                            l == "english sub" -> 1
                             l == "english dub" -> 2
                             l == "bengali dub" || l == "bangla dub" -> 3
                             l == "hindi dub" -> 4
@@ -1545,40 +1543,24 @@ object CinePulseJsonParser {
                         }
                     }.thenBy { it.label.lowercase() }
                 )
-            if (deduped.isEmpty()) {
-                add(
-                    DubOption(
-                        subjectId = parsedItem.id,
-                        label = inferredCurrentDubLabel,
-                        detailPath = parsedItem.detailPath,
-                        isCurrent = true
-                    )
-                )
+            if (deduped.isEmpty() || deduped.any { it.isCurrent }) {
+                deduped
             } else {
-                val hasCurrentMatch = deduped.any { it.isCurrent }
-                if (!hasCurrentMatch) {
-                    val labelMatchIdx = deduped.indexOfFirst {
-                        it.label.equals(inferredCurrentDubLabel, ignoreCase = true) ||
-                            (!inferredCurrentDubLabel.equals("Original audio", ignoreCase = true) &&
-                                it.label.contains(inferredCurrentDubLabel.removeSuffix(" dub"), ignoreCase = true))
-                    }
-                    if (labelMatchIdx >= 0) {
-                        deduped.forEachIndexed { idx, opt ->
-                            add(opt.copy(isCurrent = idx == labelMatchIdx))
-                        }
-                    } else {
-                        add(
-                            DubOption(
-                                subjectId = parsedItem.id,
-                                label = inferredCurrentDubLabel,
-                                detailPath = parsedItem.detailPath,
-                                isCurrent = true
-                            )
-                        )
-                        addAll(deduped)
+                // Try to mark an existing real server entry as current using the official language badge.
+                val currentLabel = sanitizeDubLabel(parsedItem.languageBadge)
+                val labelMatchIdx = if (currentLabel.isNotBlank()) {
+                    deduped.indexOfFirst {
+                        it.label.equals(currentLabel, ignoreCase = true) ||
+                            (!currentLabel.equals("Original audio", ignoreCase = true) &&
+                                it.label.contains(currentLabel.removeSuffix(" dub"), ignoreCase = true))
                     }
                 } else {
-                    addAll(deduped)
+                    -1
+                }
+                if (labelMatchIdx >= 0) {
+                    deduped.mapIndexed { idx, opt -> opt.copy(isCurrent = idx == labelMatchIdx) }
+                } else {
+                    deduped
                 }
             }
         }
@@ -1766,7 +1748,8 @@ object CinePulseJsonParser {
         if (looksLikeEpisodeOrReleaseTag || trimmed.length > 18) {
             return "Original audio"
         }
-        return if (lower.endsWith("dub") || lower.endsWith("sub") || lower.endsWith("audio")) trimmed else "$trimmed dub"
+        // Preserve official server labels verbatim; never invent "<raw> dub" fake variants.
+        return trimmed
     }
 
     fun inferDubLabel(title: String, languageBadge: String, genres: List<String> = emptyList()): String {
