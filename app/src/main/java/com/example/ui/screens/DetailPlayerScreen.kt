@@ -93,6 +93,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.example.R
 import com.example.data.local.DownloadStatus
 import com.example.data.local.DownloadedMediaItem
+import com.example.data.local.EpisodeWatchProgress
 import com.example.data.local.buildDownloadId
 import com.example.data.model.CaptionTrack
 import com.example.data.model.CastMember
@@ -139,6 +140,9 @@ fun DetailPlayerScreen(
     state: DetailUiState,
     isInWatchlist: Boolean,
     downloads: List<DownloadedMediaItem> = emptyList(),
+    episodeProgress: Map<String, EpisodeWatchProgress> = emptyMap(),
+    onSetEpisodeWatched: (Int, Int, Boolean) -> Unit = { _, _, _ -> },
+    onSetSeasonWatched: (Int, Boolean) -> Unit = { _, _ -> },
     staffState: UiState<StaffDetail>? = null,
     subtitleScale: Float = 1.0f,
     onUpdateSubtitleScale: (Float) -> Unit = {},
@@ -539,6 +543,9 @@ fun DetailPlayerScreen(
                         state = state,
                         detail = detail,
                         downloads = downloads,
+                        episodeProgress = episodeProgress,
+                        onSetEpisodeWatched = onSetEpisodeWatched,
+                        onSetSeasonWatched = onSetSeasonWatched,
                         isSportsLiveItem = isSportsLiveItem,
                         isPlayingOfflineNow = isPlayingOfflineNow,
                         subtitlesExpanded = subtitlesExpanded,

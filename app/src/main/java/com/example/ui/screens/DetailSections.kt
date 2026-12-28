@@ -79,11 +79,14 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.DownloadStatus
 import com.example.data.local.DownloadedMediaItem
+import com.example.data.local.EpisodeWatchProgress
 import com.example.data.local.buildDownloadId
+import com.example.data.local.buildEpisodeProgressKey
 import com.example.data.model.CaptionTrack
 import com.example.data.model.CastMember
 import com.example.data.model.CommentItem
 import com.example.data.model.DubOption
+import com.example.data.model.EpisodeInfo
 import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaDetail
 import com.example.data.model.MediaItem
@@ -471,6 +474,9 @@ internal fun DetailResourcesSection(
     state: DetailUiState,
     detail: MediaDetail?,
     downloads: List<DownloadedMediaItem>,
+    episodeProgress: Map<String, EpisodeWatchProgress> = emptyMap(),
+    onSetEpisodeWatched: (Int, Int, Boolean) -> Unit = { _, _, _ -> },
+    onSetSeasonWatched: (Int, Boolean) -> Unit = { _, _ -> },
     isSportsLiveItem: Boolean,
     isPlayingOfflineNow: Boolean,
     subtitlesExpanded: Boolean,
@@ -516,6 +522,16 @@ internal fun DetailResourcesSection(
         }
     }
     val activeDub = availableDubs.firstOrNull { it.isCurrent } ?: availableDubs.first()
+    fun progressForEpisode(ep: EpisodeInfo): EpisodeWatchProgress? {
+        val directKey = buildEpisodeProgressKey(item.id, item.title, ep.season, ep.episode)
+        episodeProgress[directKey]?.let { return it }
+        val resolved = detail?.item
+        if (resolved != null && (resolved.id != item.id || resolved.title != item.title)) {
+            val resolvedKey = buildEpisodeProgressKey(resolved.id, resolved.title, ep.season, ep.episode)
+            episodeProgress[resolvedKey]?.let { return it }
+        }
+        return null
+    }
 
     // Open OLED Resources layout (no heavy outer box, matching reference screenshot)
     Column(
@@ -1010,6 +1026,11 @@ internal fun DetailResourcesSection(
                     val selected = state.selectedSeason == ep.season && state.selectedEpisode == ep.episode
                     val epDownloadId = buildDownloadId(item.id, item.title, false, ep.season, ep.episode)
                     val epDownloaded = downloads.any { it.id == epDownloadId && it.status == DownloadStatus.COMPLETED }
+                    val epProgress = progressForEpisode(ep)
+                    val epWatched = epProgress?.isWatched == true
+                    val epPartialFraction = if (!epWatched && epProgress != null && epProgress.positionMs > 5_000L) {
+                        epProgress.progressFraction
+                    } else 0f
                     Box(
                         modifier = Modifier
                             .size(width = 58.dp, height = 54.dp)
@@ -1035,6 +1056,26 @@ internal fun DetailResourcesSection(
                             ),
                             color = if (selected) Color.Black else TextSecondary
                         )
+                        if (epWatched) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Episode watched",
+                                tint = if (selected) Color.Black else LiveEmerald,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(4.dp)
+                                    .size(12.dp)
+                            )
+                        }
+                        if (epPartialFraction > 0.01f) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth(epPartialFraction.coerceIn(0f, 1f))
+                                    .height(3.dp)
+                                    .background(if (selected) Color.Black.copy(alpha = 0.78f) else CinemaRed)
+                            )
+                        }
                         if (epDownloaded) {
                             Box(
                                 modifier = Modifier
@@ -1083,11 +1124,48 @@ internal fun DetailResourcesSection(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "${formatSeasonTitle(currentSeason)} • ${allEps.size} Episodes",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = TextSecondary
-                    )
+                    val seasonWatchedCount = allEps.count { progressForEpisode(it)?.isWatched == true }
+                    val allSeasonWatched = allEps.isNotEmpty() && seasonWatchedCount >= allEps.size
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = buildString {
+                                append(formatSeasonTitle(currentSeason))
+                                append(" • ${allEps.size} Episodes")
+                                if (seasonWatchedCount > 0) append(" • $seasonWatchedCount watched")
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = TextSecondary,
+                            maxLines = 2,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!isSportsLiveItem) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (allSeasonWatched) LiveEmerald.copy(alpha = 0.16f) else ObsidianCard,
+                                onClick = { onSetSeasonWatched(currentSeason.seasonNumber, !allSeasonWatched) },
+                                modifier = Modifier
+                                    .tvFocusHighlight(RoundedCornerShape(9.dp), PureWhite)
+                                    .border(
+                                        0.8.dp,
+                                        if (allSeasonWatched) LiveEmerald.copy(alpha = 0.45f) else GlassSoftRim,
+                                        RoundedCornerShape(9.dp)
+                                    )
+                                    .testTag("episode_season_mark_all")
+                            ) {
+                                Text(
+                                    text = if (allSeasonWatched) "Unmark season" else "Mark season watched",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (allSeasonWatched) LiveEmerald else PureWhite,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
                     if (needsRanges) {
                         Row(
                             modifier = Modifier
@@ -1124,6 +1202,16 @@ internal fun DetailResourcesSection(
                     if (hasRichMetadata) {
                         visibleEps.forEach { ep ->
                             val selected = state.selectedSeason == ep.season && state.selectedEpisode == ep.episode
+                            val epProgress = progressForEpisode(ep)
+                            val epWatched = epProgress?.isWatched == true
+                            val epPartialFraction = if (!epWatched && epProgress != null && epProgress.positionMs > 5_000L) {
+                                epProgress.progressFraction
+                            } else 0f
+                            val epProgressLabel = when {
+                                epWatched -> "Watched"
+                                epProgress != null && epProgress.positionMs > 5_000L -> "${epProgress.progressPercent}% watched"
+                                else -> null
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1167,15 +1255,59 @@ internal fun DetailResourcesSection(
                                     )
                                     val meta = listOfNotNull(
                                         "EP ${ep.episode.toString().padStart(2, '0')}",
-                                        ep.durationText.takeIf { it.isNotBlank() }
+                                        ep.durationText.takeIf { it.isNotBlank() },
+                                        epProgressLabel
                                     ).joinToString(" • ")
                                     Text(
                                         text = meta,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = TextSecondary
+                                        color = if (epWatched) LiveEmerald else TextSecondary
                                     )
+                                    if (epPartialFraction > 0.01f) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .width(110.dp)
+                                                .height(3.dp)
+                                                .clip(CircleShape)
+                                                .background(ObsidianSurfaceVariant)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(epPartialFraction.coerceIn(0f, 1f))
+                                                    .height(3.dp)
+                                                    .background(CinemaRed)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (!isSportsLiveItem) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (epWatched) LiveEmerald.copy(alpha = 0.16f) else ObsidianSurfaceVariant,
+                                        onClick = { onSetEpisodeWatched(ep.season, ep.episode, !epWatched) },
+                                        modifier = Modifier
+                                            .tvFocusHighlight(CircleShape, PureWhite)
+                                            .border(
+                                                0.7.dp,
+                                                if (epWatched) LiveEmerald.copy(alpha = 0.45f) else GlassSoftRim,
+                                                CircleShape
+                                            )
+                                            .testTag("episode_watched_toggle_${ep.season}_${ep.episode}")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (epWatched) Icons.Rounded.CheckCircle else Icons.Rounded.Check,
+                                            contentDescription = if (epWatched) "Mark episode unwatched" else "Mark episode watched",
+                                            tint = if (epWatched) LiveEmerald else TextSecondary,
+                                            modifier = Modifier
+                                                .padding(7.dp)
+                                                .size(19.dp)
+                                        )
+                                    }
                                 }
                                 if (selected) {
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Icon(
                                         imageVector = Icons.Rounded.PlayArrow,
                                         contentDescription = "Playing",
@@ -1193,6 +1325,11 @@ internal fun DetailResourcesSection(
                             ) {
                                 rowEps.forEach { ep ->
                                     val selected = state.selectedSeason == ep.season && state.selectedEpisode == ep.episode
+                                    val epProgress = progressForEpisode(ep)
+                                    val epWatched = epProgress?.isWatched == true
+                                    val epPartialFraction = if (!epWatched && epProgress != null && epProgress.positionMs > 5_000L) {
+                                        epProgress.progressFraction
+                                    } else 0f
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
@@ -1216,8 +1353,28 @@ internal fun DetailResourcesSection(
                                             style = MaterialTheme.typography.labelLarge.copy(
                                                 fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
                                             ),
-                                            color = if (selected) Color.Black else TextSecondary
+                                            color = if (selected) Color.Black else if (epWatched) LiveEmerald else TextSecondary
                                         )
+                                        if (epWatched) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = "Episode watched",
+                                                tint = if (selected) Color.Black else LiveEmerald,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(4.dp)
+                                                    .size(12.dp)
+                                            )
+                                        }
+                                        if (epPartialFraction > 0.01f) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .fillMaxWidth(epPartialFraction.coerceIn(0f, 1f))
+                                                    .height(3.dp)
+                                                    .background(if (selected) Color.Black.copy(alpha = 0.78f) else CinemaRed)
+                                            )
+                                        }
                                     }
                                 }
                                 repeat(5 - rowEps.size) {

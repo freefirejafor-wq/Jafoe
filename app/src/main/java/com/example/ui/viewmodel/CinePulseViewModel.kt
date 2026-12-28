@@ -3463,6 +3463,89 @@ class CinePulseViewModel(
         }
     }
 
+    fun setEpisodeWatched(season: Int, episode: Int, watched: Boolean) {
+        val current = _detailState.value
+        val item = current.selectedItem ?: return
+        val detail = (current.detailState as? UiState.Success)?.data
+        val epInfo = detail?.seasons
+            ?.firstOrNull { it.seasonNumber == season }
+            ?.episodes
+            ?.firstOrNull { it.episode == episode }
+        if (updateEpisodeWatchedState(item, season, episode, epInfo?.durationText.orEmpty(), watched)) {
+            emitToast(if (watched) "S$season E$episode marked watched" else "S$season E$episode marked unwatched")
+            scheduleCloudPush(immediate = true)
+        }
+    }
+
+    fun setSeasonWatched(season: Int, watched: Boolean) {
+        val current = _detailState.value
+        val item = current.selectedItem ?: return
+        val detail = (current.detailState as? UiState.Success)?.data ?: return
+        val seasonInfo = detail.seasons.firstOrNull { it.seasonNumber == season } ?: return
+        var changed = 0
+        seasonInfo.episodes.forEach { ep ->
+            if (updateEpisodeWatchedState(item, season, ep.episode, ep.durationText, watched)) {
+                changed++
+            }
+        }
+        if (changed > 0) {
+            emitToast(if (watched) "Season $season marked watched" else "Season $season marked unwatched")
+            scheduleCloudPush(immediate = true)
+        }
+    }
+
+    private fun updateEpisodeWatchedState(
+        item: MediaItem,
+        season: Int,
+        episode: Int,
+        durationText: String,
+        watched: Boolean
+    ): Boolean {
+        val key = com.example.data.local.buildEpisodeProgressKey(item.id, item.title, season, episode)
+        val existing = _episodeProgress.value[key]
+        if (watched && existing?.isWatched == true) return false
+        if (!watched && (existing == null || (!existing.isWatched && existing.positionMs <= 0L))) return false
+        val fallbackDurationMs = parseEpisodeDurationMs(durationText) ?: 45L * 60L * 1000L
+        val durationMs = existing?.durationMs?.takeIf { it > 60_000L } ?: fallbackDurationMs
+        val now = System.currentTimeMillis()
+        val positionMs = if (watched) durationMs else 0L
+        preferencesRepository.saveEpisodeProgress(
+            contentId = item.id,
+            title = item.title,
+            season = season,
+            episode = episode,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            updatedAtMillis = now
+        )
+        _episodeProgress.update {
+            it + (key to com.example.data.local.EpisodeWatchProgress(
+                positionMs = positionMs,
+                durationMs = durationMs,
+                updatedAtMillis = now
+            ))
+        }
+        return true
+    }
+
+    private fun parseEpisodeDurationMs(raw: String): Long? {
+        val text = raw.trim()
+        if (text.isBlank()) return null
+        val clock = Regex("""^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$""").find(text.substringBefore(' '))
+        if (clock != null) {
+            val h = clock.groupValues[1].toLongOrNull() ?: 0L
+            val m = clock.groupValues[2].toLongOrNull() ?: 0L
+            val sec = clock.groupValues[3].toLongOrNull() ?: 0L
+            val ms = ((h * 3600L) + (m * 60L) + sec) * 1000L
+            if (ms > 0L) return ms
+        }
+        val h = Regex("""(\d+)\s*(?:h|hr|hour)""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val m = Regex("""(\d+)\s*(?:m|min|minute)""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val sec = Regex("""(\d+)\s*(?:s|sec|second)""", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val ms = ((h * 3600L) + (m * 60L) + sec) * 1000L
+        return ms.takeIf { it > 0L }
+    }
+
     fun createCloudSyncCode() {
         if (_cloudSyncBusy.value) return
         viewModelScope.launch {
