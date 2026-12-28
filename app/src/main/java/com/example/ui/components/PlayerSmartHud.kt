@@ -586,6 +586,9 @@ internal fun SmartPlayerSettingsDrawer(
     subtitleColorKey: String = "WHITE",
     subtitlePillBg: Boolean = false,
     subtitleFontKey: String = SubtitleStyleOptions.defaultFontKey,
+    subtitlePositionY: Float = 0.06f,
+    subtitlePositionX: Float = 0.0f,
+    onSelectSubtitlePosition: (Float, Float) -> Unit = { _, _ -> },
     onSelectSubtitleScale: (Float) -> Unit = {},
     onSelectSubtitleColor: (String) -> Unit = {},
     onToggleSubtitleBg: (Boolean) -> Unit = {},
@@ -1314,6 +1317,83 @@ internal fun SmartPlayerSettingsDrawer(
                                 )
                             }
                         }
+                        val clampedPosY = subtitlePositionY.coerceIn(0.0f, 0.85f)
+                        val clampedPosX = subtitlePositionX.coerceIn(-0.35f, 0.35f)
+                        val posPercent = kotlin.math.round(clampedPosY * 100f).toInt()
+                        val posLabel = when {
+                            posPercent <= 10 -> "$posPercent% • Bottom"
+                            posPercent <= 35 -> "$posPercent% • Lower"
+                            posPercent <= 60 -> "$posPercent% • Middle"
+                            else -> "$posPercent% • Top"
+                        }
+                        SettingsSectionHeader(
+                            icon = CinedorIcons.Tune,
+                            title = "Subtitle Position",
+                            badge = posLabel
+                        )
+                        if (!isTvDevice) {
+                            Slider(
+                                value = clampedPosY,
+                                onValueChange = { raw ->
+                                    onSelectSubtitlePosition(raw.coerceIn(0.0f, 0.85f), clampedPosX)
+                                },
+                                valueRange = 0.0f..0.85f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = PureWhite,
+                                    activeTrackColor = CinemaRed,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SmartSettingPill(
+                                text = "Bottom",
+                                selected = clampedPosY <= 0.10f && abs(clampedPosX) < 0.04f,
+                                onClick = { onSelectSubtitlePosition(0.06f, 0.0f) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SmartSettingPill(
+                                text = "Middle",
+                                selected = clampedPosY in 0.36f..0.52f,
+                                onClick = { onSelectSubtitlePosition(0.44f, clampedPosX) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SmartSettingPill(
+                                text = "Top",
+                                selected = clampedPosY >= 0.72f,
+                                onClick = { onSelectSubtitlePosition(0.78f, clampedPosX) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SmartSettingPill(
+                                text = "Down −5%",
+                                selected = false,
+                                onClick = { onSelectSubtitlePosition((clampedPosY - 0.05f).coerceIn(0.0f, 0.85f), clampedPosX) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SmartSettingPill(
+                                text = "Reset",
+                                selected = abs(clampedPosY - 0.06f) < 0.02f && abs(clampedPosX) < 0.02f,
+                                onClick = { onSelectSubtitlePosition(0.06f, 0.0f) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SmartSettingPill(
+                                text = "Up +5%",
+                                selected = false,
+                                onClick = { onSelectSubtitlePosition((clampedPosY + 0.05f).coerceIn(0.0f, 0.85f), clampedPosX) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (!isTvDevice) {
+                            Text(
+                                text = "Tip: You can also drag subtitles directly on the video screen.",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = TextMuted
+                            )
+                        }
+
                         val syncBadge = if (subtitleOffsetMs == 0L) "0.0s" else String.format(java.util.Locale.US, "%+.1fs", subtitleOffsetMs / 1000f)
                         SettingsSectionHeader(
                             icon = CinedorIcons.Tune,

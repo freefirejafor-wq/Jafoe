@@ -2557,11 +2557,9 @@ class CinePulseViewModel(
         // Pick whichever of local per-episode progress vs synced WatchHistory has the newer timestamp
         val preferHistory = historyMatch != null &&
             (epSaved == null || historyMatch.updatedAtMillis > epSaved.updatedAtMillis)
-        val savedPos = if (preferHistory) {
-            historyMatch!!.let { h ->
-                val finished = h.durationMs > 60_000L && h.positionMs >= (h.durationMs * 95L) / 100L
-                if (finished) 0L else h.positionMs.coerceAtLeast(0L)
-            }
+        val savedPos = if (preferHistory && historyMatch != null) {
+            val finished = historyMatch.durationMs > 60_000L && historyMatch.positionMs >= (historyMatch.durationMs * 95L) / 100L
+            if (finished) 0L else historyMatch.positionMs.coerceAtLeast(0L)
         } else {
             epSaved?.let { e ->
                 val finished = e.durationMs > 60_000L && e.positionMs >= (e.durationMs * 95L) / 100L
@@ -3904,9 +3902,21 @@ class CinePulseViewModel(
         return merged to preferred
     }
 
-    fun startOfflineDownload(stream: StreamOption, saveToGallery: Boolean = true) {
+    fun startOfflineDownload(
+        stream: StreamOption,
+        saveToGallery: Boolean = true,
+        dubLabel: String = ""
+    ) {
         val current = _detailState.value
         val item = current.selectedItem ?: return
+        val detailDubs = (current.detailState as? UiState.Success)?.data?.dubs.orEmpty()
+        val effectiveDubLabel = dubLabel.trim().ifBlank {
+            if (detailDubs.size > 1) {
+                detailDubs.firstOrNull { it.isCurrent }?.label.orEmpty()
+            } else {
+                ""
+            }
+        }
         val initialCaptions = buildList {
             if (current.selectedCaption != null) add(current.selectedCaption)
             addAll(current.captions)
@@ -3920,7 +3930,8 @@ class CinePulseViewModel(
             wifiOnly = preferences.value.wifiOnlyDownloads,
             saveToGallery = saveToGallery,
             captions = initialCaptions,
-            selectedCaption = current.selectedCaption
+            selectedCaption = current.selectedCaption,
+            dubLabel = effectiveDubLabel
         )
         result.onSuccess { downloadId ->
             val isMovieSnap = current.isMovie
@@ -3978,6 +3989,247 @@ class CinePulseViewModel(
             emitToast("Downloading \"${item.title}\"$epTag • ${stream.quality.ifBlank { "HD" }} ($destTag)")
         }.onFailure { err ->
             emitToast(err.localizedMessage ?: "Cannot download this stream")
+        }
+    }
+
+    /**
+     * Downloads one or multiple chosen audio/dub versions (e.g. Hindi + English, or Hindi + Bangla)
+     * for either a Movie or selected Series episodes at the requested quality tier, keeping each dub
+     * as its own clean, exact-size offline file with matching subtitles.
+     */
+    fun downloadWithDubs(
+        selectedDubs: List<DubOption>,
+        episodeNumbers: Set<Int>,
+        preferredQuality: String,
+        saveToGallery: Boolean = true
+    ) {
+        val current = _detailState.value
+        val baseItem = current.selectedItem ?: return
+        val detail = (current.detailState as? UiState.Success)?.data
+        val activeDubs = selectedDubs.ifEmpty {
+            listOfNotNull(detail?.dubs?.firstOrNull { it.isCurrent })
+        }
+        if (activeDubs.isEmpty()) {
+            if (current.isMovie) {
+                val stream = current.streams.firstOrNull { !StreamSizeProbe.isDashStream(it) } ?: return
+                startOfflineDownload(stream, saveToGallery)
+            } else {
+                downloadSelectedEpisodes(episodeNumbers, preferredQuality, saveToGallery)
+            }
+            return
+        }
+
+        val isMovie = current.isMovie
+        val season = detail?.seasons?.firstOrNull { it.seasonNumber == current.selectedSeason }
+            ?: detail?.seasons?.firstOrNull()
+        val targetEpisodes: List<Pair<Int, Int>> = if (isMovie) {
+            listOf(0 to 0)
+        } else {
+            val eps = when {
+                episodeNumbers.isNotEmpty() && season != null ->
+                    season.episodes.filter { it.episode in episodeNumbers }.map { it.season to it.episode }
+                episodeNumbers.isNotEmpty() ->
+                    episodeNumbers.sorted().map { current.selectedSeason.coerceAtLeast(1) to it }
+                else ->
+                    listOf(current.selectedSeason.coerceAtLeast(1) to current.selectedEpisode.coerceAtLeast(1))
+            }
+            eps.ifEmpty { listOf(current.selectedSeason.coerceAtLeast(1) to current.selectedEpisode.coerceAtLeast(1)) }
+        }
+
+        val wifiOnly = preferences.value.wifiOnlyDownloads
+        val lang = preferences.value.language.code
+        val destTag = if (saveToGallery) "Phone" else "In-App"
+        val dubSummary = activeDubs.joinToString(" + ") { it.label }
+        emitToast("Preparing $dubSummary (${preferredQuality.ifBlank { "Auto" }}) → $destTag…")
+
+        val targetHeight = when {
+            preferredQuality.contains("2160") || preferredQuality.contains("4k", true) -> 2160
+            preferredQuality.contains("1080") -> 1080
+            preferredQuality.contains("720") -> 720
+            preferredQuality.contains("480") -> 480
+            preferredQuality.contains("360") -> 360
+            else -> 0
+        }
+
+        fun pickStreamForQuality(pool: List<StreamOption>): StreamOption? {
+            if (pool.isEmpty()) return null
+            val directMp4s = pool.filter { s ->
+                val url = s.url.trim()
+                (url.startsWith("http://", true) || url.startsWith("https://", true)) &&
+                    !StreamSizeProbe.isDashStream(s) &&
+                    !StreamSizeProbe.isHlsStream(s)
+            }
+            val hlsFallback = pool.filter { s ->
+                val url = s.url.trim()
+                (url.startsWith("http://", true) || url.startsWith("https://", true)) &&
+                    StreamSizeProbe.isHlsStream(s)
+            }
+            val candidates = directMp4s.ifEmpty { hlsFallback }
+            if (candidates.isEmpty()) return null
+
+            fun pickCompact(sub: List<StreamOption>): StreamOption? = sub.sortedWith(
+                compareBy<StreamOption> { opt ->
+                    val b = StreamSizeProbe.parseSizeTextToBytes(opt.sizeText)
+                    if (b > 0L) b else Long.MAX_VALUE
+                }.thenByDescending { opt ->
+                    val l = opt.label.lowercase()
+                    if ("compact" in l || "hevc" in l || "265" in l) 2 else 0
+                }
+            ).firstOrNull()
+
+            return if (targetHeight > 0) {
+                val exact = candidates.filter { s ->
+                    val h = com.example.ui.components.HardwareCodecCapabilities.extractStreamHeight(s)
+                    h in (targetHeight - 80)..(targetHeight + 80)
+                }
+                pickCompact(exact) ?: candidates.minByOrNull { s ->
+                    val h = com.example.ui.components.HardwareCodecCapabilities.extractStreamHeight(s)
+                    kotlin.math.abs(h - targetHeight)
+                }
+            } else {
+                val grouped = candidates.groupBy { s ->
+                    val h = com.example.ui.components.HardwareCodecCapabilities.extractStreamHeight(s)
+                    when {
+                        h >= 1000 -> 1080
+                        h >= 680 -> 720
+                        h >= 440 -> 480
+                        else -> 360
+                    }
+                }
+                val bestTier = grouped.keys.maxOrNull()
+                bestTier?.let { pickCompact(grouped[it].orEmpty()) } ?: candidates.firstOrNull()
+            }
+        }
+
+        val cleanedBaseTitle = MovieBoxDirectClient.cleanDubBaseTitle(baseItem.title).ifBlank { baseItem.title }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            var queuedCount = 0
+            var failedCount = 0
+            val captionSemaphore = kotlinx.coroutines.sync.Semaphore(2)
+            var fetchCounter = 0
+
+            for (dub in activeDubs) {
+                val isSeparateSubject = dub.subjectId.isNotBlank() && dub.subjectId != baseItem.id
+                val dubTargetItem = if (isSeparateSubject) {
+                    baseItem.copy(
+                        id = dub.subjectId,
+                        title = cleanedBaseTitle,
+                        detailPath = dub.detailPath.ifBlank { baseItem.detailPath },
+                        languageBadge = dub.label
+                    )
+                } else {
+                    baseItem.copy(
+                        title = cleanedBaseTitle,
+                        languageBadge = dub.label
+                    )
+                }
+                val langToken = dub.label
+                    .replace(Regex("""(?i)\s+(?:dub|dubbed|sub|audio|version)$"""), "")
+                    .trim()
+
+                for ((epSe, epNum) in targetEpisodes) {
+                    val isCurrentLoaded = !isSeparateSubject &&
+                        (isMovie || (epSe == current.selectedSeason && epNum == current.selectedEpisode)) &&
+                        current.streams.isNotEmpty()
+
+                    val (fetchedStreams, fetchedCaptions) = if (isCurrentLoaded) {
+                        current.streams to current.captions
+                    } else {
+                        if (fetchCounter > 0) delay(350L)
+                        fetchCounter++
+                        runCatching {
+                            apiClient.getStreams(
+                                item = dubTargetItem,
+                                isMovie = isMovie,
+                                season = if (isMovie) 1 else epSe,
+                                episode = if (isMovie) 1 else epNum,
+                                lang = lang,
+                                forceRefresh = false,
+                                awaitOnlineCaptions = true
+                            )
+                        }.getOrDefault(emptyList<StreamOption>() to emptyList())
+                    }
+
+                    // If multiple audio tracks share one subject (e.g. MovieLinkBD/MyFlixBD/HDHub4u streams),
+                    // narrow to streams matching this dub's language token when available.
+                    val dubFilteredStreams = if (!isSeparateSubject && langToken.isNotBlank()) {
+                        val matched = fetchedStreams.filter { opt ->
+                            opt.audioLanguage.contains(langToken, ignoreCase = true) ||
+                                opt.label.contains(langToken, ignoreCase = true)
+                        }
+                        matched.ifEmpty { fetchedStreams }
+                    } else {
+                        fetchedStreams
+                    }
+
+                    val chosenStream = pickStreamForQuality(dubFilteredStreams)
+                    if (chosenStream == null) {
+                        failedCount++
+                        continue
+                    }
+
+                    val seedCaptions = buildList {
+                        if (isCurrentLoaded && current.selectedCaption != null) add(current.selectedCaption)
+                        addAll(fetchedCaptions)
+                    }.filter { it.url.isNotBlank() }.distinctBy { it.url.trim() }
+
+                    val res = downloadManager.startDownload(
+                        media = dubTargetItem,
+                        stream = chosenStream,
+                        isMovie = isMovie,
+                        season = epSe,
+                        episode = epNum,
+                        wifiOnly = wifiOnly,
+                        saveToGallery = saveToGallery,
+                        captions = seedCaptions,
+                        selectedCaption = if (isCurrentLoaded) current.selectedCaption else null,
+                        dubLabel = dub.label
+                    )
+
+                    if (res.isSuccess) {
+                        queuedCount++
+                        val dlId = res.getOrNull()
+                        if (dlId != null) {
+                            val refererSnap = chosenStream.headers["Referer"].orEmpty()
+                            val streamsSnap = dubFilteredStreams
+                            val selectedSnap = if (isCurrentLoaded) current.selectedCaption else null
+                            viewModelScope.launch(Dispatchers.IO) {
+                                captionSemaphore.withPermit {
+                                    runCatching {
+                                        val (merged, preferred) = resolveDownloadCaptions(
+                                            item = dubTargetItem,
+                                            season = if (isMovie) 1 else epSe,
+                                            episode = if (isMovie) 1 else epNum,
+                                            isMovie = isMovie,
+                                            streams = streamsSnap,
+                                            baseCaptions = seedCaptions,
+                                            selectedCaption = selectedSnap
+                                        )
+                                        if (merged.isNotEmpty()) {
+                                            downloadManager.saveSubtitlesForDownload(
+                                                downloadId = dlId,
+                                                captions = merged,
+                                                preferredCaption = preferred,
+                                                refererHeader = refererSnap
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        failedCount++
+                    }
+                }
+            }
+
+            val msg = buildString {
+                if (queuedCount > 0) append("Downloading $queuedCount file(s) • $dubSummary ($destTag)")
+                if (failedCount > 0 && queuedCount == 0) append("Selected dub stream unavailable for download")
+                else if (failedCount > 0) append(" • $failedCount unavailable")
+            }.ifBlank { "No downloadable streams found" }
+            emitToast(msg)
         }
     }
 

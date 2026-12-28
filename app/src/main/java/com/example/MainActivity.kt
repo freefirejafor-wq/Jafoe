@@ -1449,6 +1449,9 @@ fun CinedorMainShell(
                     onDownloadSelectedEpisodes = { eps, qual, saveToGallery ->
                         viewModel.downloadSelectedEpisodes(eps, qual, saveToGallery)
                     },
+                    onDownloadWithDubs = { dubs, eps, qual, saveToGallery ->
+                        viewModel.downloadWithDubs(dubs, eps, qual, saveToGallery)
+                    },
                     onDownloadAllEpisodes = { viewModel.downloadAllSeasonEpisodes() },
                     onPlayOffline = { viewModel.openOfflineDownload(it) },
                     onViewDownloads = {

@@ -976,8 +976,9 @@ fun HomeScreen(
         snapshotFlow { latestDerivedInput.value }
             .conflate()
             .collect { inputKey ->
-                if (inputKey.matches(MobileHomeUiMemoryCache.derivedKey) && MobileHomeUiMemoryCache.derivedValue != null) {
-                    homeDerived = MobileHomeUiMemoryCache.derivedValue!!
+                val cachedDerived = MobileHomeUiMemoryCache.derivedValue
+                if (inputKey.matches(MobileHomeUiMemoryCache.derivedKey) && cachedDerived != null) {
+                    homeDerived = cachedDerived
                     return@collect
                 }
                 val computed = try {

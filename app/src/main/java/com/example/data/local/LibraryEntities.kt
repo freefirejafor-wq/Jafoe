@@ -172,14 +172,33 @@ fun sanitizeLocalDocId(rawId: String, fallbackTitle: String = ""): String {
 
 /**
  * Deterministic download ID for a movie or a specific series episode.
+ * When [dubLabel] is provided (e.g. multi-dub downloads like Hindi + English),
+ * includes a clean normalized dub suffix so multiple dubs coexist without overwriting each other.
  */
-fun buildDownloadId(contentId: String, title: String, isMovie: Boolean, season: Int, episode: Int): String {
-    val base = sanitizeLocalDocId(contentId, title).take(64)
+fun buildDownloadId(
+    contentId: String,
+    title: String,
+    isMovie: Boolean,
+    season: Int,
+    episode: Int,
+    dubLabel: String = ""
+): String {
+    val base = sanitizeLocalDocId(contentId, title).take(56)
+    val dubSuffix = normalizeDubKey(dubLabel).takeIf { it.isNotBlank() }?.let { "_dub_$it" }.orEmpty()
     return if (isMovie) {
-        "${base}_movie"
+        "${base}_movie$dubSuffix"
     } else {
-        "${base}_s${season.coerceAtLeast(1)}_e${episode.coerceAtLeast(1)}"
+        "${base}_s${season.coerceAtLeast(1)}_e${episode.coerceAtLeast(1)}$dubSuffix"
     }
+}
+
+fun normalizeDubKey(raw: String): String {
+    val cleaned = raw.trim().lowercase(Locale.US)
+        .replace(Regex("""\b(dub|dubbed|audio|version|track)\b"""), "")
+        .replace(Regex("""[^a-z0-9]+"""), "_")
+        .trim('_')
+        .take(20)
+    return cleaned
 }
 
 fun formatBytesDisplay(bytes: Long): String {

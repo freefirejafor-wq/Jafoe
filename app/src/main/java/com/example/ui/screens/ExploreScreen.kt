@@ -1371,7 +1371,7 @@ fun ExploreScreen(
                             .distinctBy { it.title.lowercase().trim() }
                             .take(10)
                         val showRecommendedStrip = recommendedFallback.isNotEmpty() &&
-                            (filteredList.size < 6 || state.hasSubmittedSearch)
+                            filteredList.size < 4
                         val showPopularSearchesStrip = trendingChips.isNotEmpty() && state.hasSubmittedSearch
 
                         if (filteredList.isEmpty()) {

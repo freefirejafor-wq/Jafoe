@@ -457,16 +457,20 @@ internal fun SeasonPickerSheet(
 @Composable
 internal fun DownloadQualitySheet(
     title: String,
+    posterUrl: String = "",
     isMovie: Boolean,
     season: Int,
     episode: Int,
     episodes: List<EpisodeInfo> = emptyList(),
+    dubOptions: List<DubOption> = emptyList(),
+    currentDubLabel: String = "",
     defaultSelectAll: Boolean = false,
     isTvDevice: Boolean = false,
     isStreamLoading: Boolean,
     downloadableStreams: List<StreamOption>,
     onDownloadStream: (StreamOption, Boolean) -> Unit,
     onDownloadSelectedEpisodes: (Set<Int>, String, Boolean) -> Unit = { _, _, _ -> },
+    onDownloadWithDubs: (List<DubOption>, Set<Int>, String, Boolean) -> Unit = { _, _, _, _ -> },
     onRetryStream: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -480,6 +484,30 @@ internal fun DownloadQualitySheet(
             if (isTvDevice) false else dlLocationPrefs.getBoolean("save_to_gallery", true)
         )
     }
+
+    // Multi-select Audio / Dub picker (user can pick 1 dub OR 2+ dubs e.g. Hindi + English)
+    val availableDubs = remember(dubOptions) {
+        dubOptions.distinctBy { it.label.trim().lowercase() }
+    }
+    val currentDub = remember(availableDubs, currentDubLabel) {
+        availableDubs.firstOrNull { it.isCurrent }
+            ?: availableDubs.firstOrNull { currentDubLabel.isNotBlank() && it.label.equals(currentDubLabel, ignoreCase = true) }
+            ?: availableDubs.firstOrNull()
+    }
+    var selectedDubLabels by remember(availableDubs, currentDub) {
+        mutableStateOf(
+            currentDub?.label?.let { setOf(it) } ?: emptySet()
+        )
+    }
+    val selectedDubList = remember(availableDubs, selectedDubLabels) {
+        availableDubs.filter { it.label in selectedDubLabels }
+    }
+    val isCustomDubSelection = availableDubs.size > 1 && (
+        selectedDubList.size > 1 ||
+            (selectedDubList.size == 1 && currentDub != null &&
+                !selectedDubList.first().label.equals(currentDub.label, ignoreCase = true))
+        )
+
     val showEpisodePicker = !isMovie && episodes.size > 1
     var multiSelectMode by remember(episodes, episode, defaultSelectAll) {
         mutableStateOf(showEpisodePicker && defaultSelectAll)
@@ -494,7 +522,7 @@ internal fun DownloadQualitySheet(
         )
     }
     val allSelected = showEpisodePicker && selectedEpisodes.size == episodes.size
-    val isBatchMode = showEpisodePicker && (selectedEpisodes.size > 1 || (selectedEpisodes.size == 1 && !selectedEpisodes.contains(episode)))
+    val isBatchMode = isCustomDubSelection || (showEpisodePicker && (selectedEpisodes.size > 1 || (selectedEpisodes.size == 1 && !selectedEpisodes.contains(episode))))
 
     // Real device free storage computed asynchronously off the main thread
     var freeStorageBytes by remember { mutableStateOf(-1L) }
@@ -516,7 +544,7 @@ internal fun DownloadQualitySheet(
         else -> LiveEmerald
     }
 
-    // Real HTTP HEAD / Content-Range & HLS playlist size probing (bounded to 3 concurrent probes to avoid CDN 429)
+    // Real HTTP HEAD / Content-Range & HLS segment size probing (bounded to 3 concurrent probes)
     val probedSizes = remember { mutableStateMapOf<String, StreamSizeInfo>() }
     val probingUrls = remember { mutableStateMapOf<String, Boolean>() }
     LaunchedEffect(downloadableStreams) {
@@ -549,17 +577,17 @@ internal fun DownloadQualitySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = ObsidianSurface,
+        containerColor = Color(0xFF0E1016),
         contentColor = TextPrimary,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = {
             Box(
                 modifier = Modifier
                     .padding(top = 12.dp, bottom = 8.dp)
-                    .width(40.dp)
+                    .width(42.dp)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.22f))
+                    .background(Color.White.copy(alpha = 0.24f))
             )
         }
     ) {
@@ -568,115 +596,160 @@ internal fun DownloadQualitySheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 18.dp)
-                .padding(bottom = 14.dp)
+                .padding(bottom = 16.dp)
         ) {
-            // Flagship Header with Color-Coded Real Storage Pill
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            // Pro Cinema Download Header Card with Poster Thumbnail + Free Storage Badge
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xFF151923),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.8.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(CinemaRed.copy(alpha = 0.16f))
-                            .border(0.8.dp, CinemaRed.copy(alpha = 0.42f), RoundedCornerShape(13.dp))
-                    ) {
-                        Icon(
-                            imageVector = CinedorIcons.Download,
-                            contentDescription = null,
-                            tint = PureWhite,
-                            modifier = Modifier.size(19.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    CinemaRed.copy(alpha = 0.12f),
+                                    Color.Transparent
+                                )
+                            )
                         )
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (posterUrl.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 44.dp, height = 58.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ObsidianSurface)
+                                .border(0.7.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                        ) {
+                            CinedorPosterImage(
+                                primaryUrl = posterUrl,
+                                title = title,
+                                targetWidthPx = 120,
+                                targetHeightPx = 160,
+                                showTitleOnError = false,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    } else {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(CinemaRed.copy(alpha = 0.18f))
+                                .border(0.8.dp, CinemaRed.copy(alpha = 0.45f), RoundedCornerShape(13.dp))
+                        ) {
+                            Icon(
+                                imageVector = CinedorIcons.Download,
+                                contentDescription = null,
+                                tint = PureWhite,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
                         Text(
-                            text = "Download Offline",
-                            style = MaterialTheme.typography.titleMedium.copy(
+                            text = title,
+                            style = MaterialTheme.typography.titleSmall.copy(
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 letterSpacing = (-0.2).sp
                             ),
-                            color = TextPrimary,
+                            color = PureWhite,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         val epLabel = when {
                             isMovie -> "Full Movie"
                             selectedEpisodes.size > 1 -> "S${season.toString().padStart(2, '0')} • ${selectedEpisodes.size} Episodes"
-                            else -> "S${season.toString().padStart(2, '0')} • Ep ${selectedEpisodes.firstOrNull() ?: episode}"
+                            else -> "S${season.toString().padStart(2, '0')} • Ep ${(selectedEpisodes.firstOrNull() ?: episode).toString().padStart(2, '0')}"
+                        }
+                        val dubSubtitle = when {
+                            selectedDubList.size > 1 -> "${selectedDubList.size} Dubs"
+                            selectedDubList.size == 1 -> selectedDubList.first().label
+                            currentDubLabel.isNotBlank() -> currentDubLabel
+                            else -> "Original Audio"
                         }
                         Text(
-                            text = "$title • $epLabel",
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                            text = "$epLabel • $dubSubtitle",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
                             color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    }
-                }
-                if (freeStorageLabel.isNotBlank()) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = freeStorageColor.copy(alpha = 0.10f),
-                        modifier = Modifier.border(
-                            0.7.dp,
-                            freeStorageColor.copy(alpha = 0.30f),
-                            RoundedCornerShape(50)
-                        )
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(freeStorageColor)
-                            )
-                            Text(
-                                text = "$freeStorageLabel free",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.5.sp
-                                ),
-                                color = freeStorageColor
-                            )
+                        if (freeStorageLabel.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(top = 2.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(freeStorageColor)
+                                )
+                                Text(
+                                    text = "$freeStorageLabel available • Original file size",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 10.5.sp
+                                    ),
+                                    color = freeStorageColor
+                                )
+                            }
                         }
+                    }
+
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.07f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close download sheet",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Compact Save Location Switcher (concise 2x / Best cue without extra paragraph)
+            // Sleek Save Location Switcher (Phone Gallery vs Private Vault — strictly 1× Original MB)
             if (!isTvDevice) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = ObsidianBackground,
+                    color = Color(0xFF151923),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(0.75.dp, GlassHairline, RoundedCornerShape(14.dp))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         listOf(
-                            Triple(true, "Phone", "Gallery Only • 1×"),
-                            Triple(false, "In-App", "Private Vault • 1×")
+                            Triple(true, "Phone Storage", "Download/CineNova • MX / VLC"),
+                            Triple(false, "In-App Vault", "Private Offline • 1× Size")
                         ).forEach { (isGalleryOption, mainTitle, subHint) ->
                             val selected = saveToGallery == isGalleryOption
                             Surface(
@@ -684,7 +757,7 @@ internal fun DownloadQualitySheet(
                                     saveToGallery = isGalleryOption
                                     dlLocationPrefs.edit().putBoolean("save_to_gallery", isGalleryOption).apply()
                                 },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(11.dp),
                                 color = if (selected) PureWhite else Color.Transparent,
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -706,9 +779,109 @@ internal fun DownloadQualitySheet(
                                             fontSize = 9.5.sp,
                                             letterSpacing = 0.1.sp
                                         ),
-                                        color = if (selected) OnPureWhite.copy(alpha = 0.68f) else TextMuted
+                                        color = if (selected) OnPureWhite.copy(alpha = 0.68f) else TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+            }
+
+            // Multi-Dub / Audio Selector (select 1 dub OR 2+ dubs to download together!)
+            if (availableDubs.size > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "AUDIO / DUB LANGUAGE",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            fontSize = 10.sp
+                        ),
+                        color = TextMuted
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (selectedDubList.size >= 2) LiveEmerald.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f),
+                        modifier = Modifier.border(
+                            0.6.dp,
+                            if (selectedDubList.size >= 2) LiveEmerald.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.10f),
+                            RoundedCornerShape(50)
+                        )
+                    ) {
+                        Text(
+                            text = if (selectedDubList.size >= 2) {
+                                "${selectedDubList.size} Dubs Selected"
+                            } else {
+                                "Tap 2+ for Multi-Dub"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.5.sp
+                            ),
+                            color = if (selectedDubList.size >= 2) LiveEmerald else TextSecondary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    itemsIndexed(
+                        availableDubs,
+                        key = { idx, dub -> "dl_dub_${dub.subjectId}_${dub.label}_$idx" }
+                    ) { _, dub ->
+                        val picked = dub.label in selectedDubLabels
+                        Surface(
+                            shape = RoundedCornerShape(11.dp),
+                            color = if (picked) CinemaRed else Color(0xFF171B26),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(11.dp))
+                                .border(
+                                    width = 0.85.dp,
+                                    color = if (picked) CinemaRed else Color.White.copy(alpha = 0.12f),
+                                    shape = RoundedCornerShape(11.dp)
+                                )
+                                .tvFocusHighlight(RoundedCornerShape(11.dp))
+                                .clickable {
+                                    selectedDubLabels = if (picked) {
+                                        (selectedDubLabels - dub.label).ifEmpty { setOf(dub.label) }
+                                    } else {
+                                        selectedDubLabels + dub.label
+                                    }
+                                }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                if (picked) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = PureWhite,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                                Text(
+                                    text = dub.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 12.sp
+                                    ),
+                                    color = if (picked) PureWhite else TextPrimary
+                                )
                             }
                         }
                     }
@@ -728,7 +901,7 @@ internal fun DownloadQualitySheet(
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.8.sp,
-                            fontSize = 10.5.sp
+                            fontSize = 10.sp
                         ),
                         color = TextMuted
                     )
@@ -738,12 +911,12 @@ internal fun DownloadQualitySheet(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = if (multiSelectMode && !allSelected) CinemaRed else ObsidianCard,
+                            color = if (multiSelectMode && !allSelected) CinemaRed else Color(0xFF171B26),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .border(
                                     0.75.dp,
-                                    if (multiSelectMode && !allSelected) CinemaRed else GlassHairline,
+                                    if (multiSelectMode && !allSelected) CinemaRed else Color.White.copy(alpha = 0.12f),
                                     RoundedCornerShape(50)
                                 )
                                 .tvFocusHighlight(RoundedCornerShape(50))
@@ -763,12 +936,12 @@ internal fun DownloadQualitySheet(
                         }
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = if (allSelected) PureWhite else ObsidianCard,
+                            color = if (allSelected) PureWhite else Color(0xFF171B26),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .border(
                                     0.75.dp,
-                                    if (allSelected) PureWhite else GlassHairline,
+                                    if (allSelected) PureWhite else Color.White.copy(alpha = 0.12f),
                                     RoundedCornerShape(50)
                                 )
                                 .tvFocusHighlight(RoundedCornerShape(50))
@@ -804,12 +977,12 @@ internal fun DownloadQualitySheet(
                         val picked = ep.episode in selectedEpisodes
                         Surface(
                             shape = RoundedCornerShape(9.dp),
-                            color = if (picked) PureWhite else ObsidianCard,
+                            color = if (picked) PureWhite else Color(0xFF171B26),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(9.dp))
                                 .border(
                                     0.75.dp,
-                                    if (picked) PureWhite else GlassHairline,
+                                    if (picked) PureWhite else Color.White.copy(alpha = 0.11f),
                                     RoundedCornerShape(9.dp)
                                 )
                                 .tvFocusHighlight(RoundedCornerShape(9.dp))
@@ -821,7 +994,6 @@ internal fun DownloadQualitySheet(
                                             selectedEpisodes + ep.episode
                                         }
                                     } else {
-                                        // 1-tap instant switch to the tapped episode (no double-tap needed!)
                                         setOf(ep.episode)
                                     }
                                 }
@@ -860,7 +1032,7 @@ internal fun DownloadQualitySheet(
                 downloadableStreams.isEmpty() && !isBatchMode -> {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFF131D33),
+                        color = Color(0xFF151923),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 8.dp)
@@ -905,6 +1077,11 @@ internal fun DownloadQualitySheet(
 
                 isBatchMode -> {
                     val batchQualities = listOf("1080p", "720p", "480p", "Auto")
+                    val dubCount = selectedDubList.size.coerceAtLeast(1)
+                    val epCount = if (isMovie) 1 else selectedEpisodes.size.coerceAtLeast(1)
+                    val totalFiles = dubCount * epCount
+                    val dubNamesJoined = selectedDubList.joinToString(" + ") { it.label }
+
                     fun estimateBatchSizeHint(q: String): String {
                         val targetH = when (q) {
                             "1080p" -> 1080
@@ -926,47 +1103,127 @@ internal fun DownloadQualitySheet(
                             }
                             .minOrNull()
                             ?: return ""
-                        val perEp = formatBytesDisplay(bestBytes)
-                        val total = formatBytesDisplay(bestBytes * selectedEpisodes.size.coerceAtLeast(1))
-                        return " · ~$perEp/ep (~$total total)"
+                        val perFile = formatBytesDisplay(bestBytes)
+                        return if (totalFiles > 1) {
+                            val total = formatBytesDisplay(bestBytes * totalFiles)
+                            " · ~$perFile/file (~$total total)"
+                        } else {
+                            " · ~$perFile"
+                        }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                    Text(
+                        text = if (isCustomDubSelection) {
+                            "SELECT QUALITY FOR $dubNamesJoined".uppercase()
+                        } else {
+                            "SELECT BATCH QUALITY (${selectedEpisodes.size} EPISODES)"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            fontSize = 10.sp
+                        ),
+                        color = TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         batchQualities.forEach { q ->
                             val sizeHint = estimateBatchSizeHint(q)
                             val baseDesc = when (q) {
-                                "1080p" -> "Full HD • Compact priority"
-                                "720p" -> "HD • Recommended data saver"
-                                "480p" -> "SD • Smallest size"
-                                else -> "Best compact per episode"
+                                "1080p" -> "Full HD • Crisp original file"
+                                "720p" -> "HD • Balanced size & clarity"
+                                "480p" -> "SD • Fastest download"
+                                else -> "Best available original quality"
                             }
-                            val desc = baseDesc + sizeHint
+                            val isAccent = q == "1080p"
+                            val badgeBg = when (q) {
+                                "1080p" -> Color(0xFF2B1216)
+                                "720p" -> Color(0xFF0E2920)
+                                else -> Color(0xFF1E2230)
+                            }
+                            val badgeFg = when (q) {
+                                "1080p" -> Color(0xFFFF7A82)
+                                "720p" -> LiveEmerald
+                                else -> TextPrimary
+                            }
+                            val actionTitle = when {
+                                isCustomDubSelection && isMovie ->
+                                    if (dubCount > 1) "Download $dubCount Dubs ($dubNamesJoined)"
+                                    else "Download $dubNamesJoined"
+                                isCustomDubSelection ->
+                                    "Download $dubCount Dub${if (dubCount > 1) "s" else ""} × $epCount Ep"
+                                else ->
+                                    "Download $epCount Episodes"
+                            }
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
-                                color = ObsidianCard,
+                                color = Color(0xFF151923),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .border(0.75.dp, GlassHairline, RoundedCornerShape(16.dp))
+                                    .border(
+                                        0.75.dp,
+                                        if (isAccent) CinemaRed.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.09f),
+                                        RoundedCornerShape(16.dp)
+                                    )
                                     .tvFocusHighlight(RoundedCornerShape(16.dp))
                                     .clickable {
                                         onDismiss()
-                                        onDownloadSelectedEpisodes(selectedEpisodes, q, saveToGallery)
+                                        if (isCustomDubSelection) {
+                                            onDownloadWithDubs(selectedDubList, selectedEpisodes, q, saveToGallery)
+                                        } else {
+                                            onDownloadSelectedEpisodes(selectedEpisodes, q, saveToGallery)
+                                        }
                                     }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .width(56.dp)
+                                            .height(36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(badgeBg)
+                                            .border(0.75.dp, badgeFg.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                    ) {
                                         Text(
-                                            text = "Download ${selectedEpisodes.size} ep • $q",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = TextPrimary
+                                            text = q,
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 11.5.sp
+                                            ),
+                                            color = badgeFg
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(
+                                            text = actionTitle,
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.5.sp
+                                            ),
+                                            color = PureWhite,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = desc,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary
+                                            text = baseDesc + sizeHint,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     Box(
@@ -974,14 +1231,18 @@ internal fun DownloadQualitySheet(
                                         modifier = Modifier
                                             .size(36.dp)
                                             .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.09f))
-                                            .border(0.7.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                            .background(if (isAccent) CinemaRed else Color.White.copy(alpha = 0.09f))
+                                            .border(
+                                                0.7.dp,
+                                                if (isAccent) CinemaRed else Color.White.copy(alpha = 0.14f),
+                                                CircleShape
+                                            )
                                     ) {
                                         Icon(
                                             imageVector = CinedorIcons.Download,
-                                            contentDescription = "Download selected episodes",
+                                            contentDescription = "Download $q",
                                             tint = PureWhite,
-                                            modifier = Modifier.size(17.dp)
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 }
@@ -991,8 +1252,6 @@ internal fun DownloadQualitySheet(
                 }
 
                 else -> {
-                    // Sort within each resolution tier so smaller compact files (e.g. 170 MB HEVC 720p)
-                    // appear FIRST above bloated high-bitrate files (e.g. 370 MB H.264 720p).
                     fun resolvedBytesFor(opt: StreamOption): Long {
                         val probed = probedSizes[opt.url.trim()]?.bytes ?: -1L
                         if (probed > 0L) return probed
@@ -1016,7 +1275,6 @@ internal fun DownloadQualitySheet(
                                 if (b > 0L) b else Long.MAX_VALUE
                             }
                     )
-                    // Track smallest & largest real byte sizes per resolution bucket to label Compact vs High Bitrate honestly
                     val bucketSizes = sortedDownloadable.groupBy { opt ->
                         val h = com.example.ui.components.HardwareCodecCapabilities.extractStreamHeight(opt)
                         when {
@@ -1105,13 +1363,13 @@ internal fun DownloadQualitySheet(
                             is4k -> Color(0xFF2B210B)
                             is1080 -> Color(0xFF2B1216)
                             is720 -> Color(0xFF0E2920)
-                            else -> ObsidianSurfaceVariant
+                            else -> Color(0xFF1E2230)
                         }
                         val badgeRim = when {
                             is4k -> CinemaGold.copy(alpha = 0.52f)
                             is1080 -> CinemaRed.copy(alpha = 0.48f)
                             is720 -> LiveEmerald.copy(alpha = 0.42f)
-                            else -> GlassHairline
+                            else -> Color.White.copy(alpha = 0.14f)
                         }
                         val badgeFg = when {
                             is4k -> CinemaGold
@@ -1134,7 +1392,7 @@ internal fun DownloadQualitySheet(
                             isProbing || sizeInfo == null -> "Checking…"
                             isProtected -> "Protected"
                             sizeInfo.isUnavailable -> if (opt.sizeText.isNotBlank()) opt.sizeText else "Size N/A"
-                            sizeInfo.isEstimate -> "${sizeInfo.label} est."
+                            sizeInfo.isEstimate -> sizeInfo.label
                             else -> sizeInfo.label
                         }
 
@@ -1159,13 +1417,13 @@ internal fun DownloadQualitySheet(
                         val cardRim = when {
                             isProtected -> Color(0x44E0626E)
                             is4k -> CinemaGold.copy(alpha = 0.28f)
-                            is1080 -> CinemaRed.copy(alpha = 0.28f)
-                            else -> GlassHairline
+                            is1080 -> CinemaRed.copy(alpha = 0.30f)
+                            else -> Color.White.copy(alpha = 0.09f)
                         }
 
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = ObsidianCard,
+                            color = Color(0xFF151923),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .border(0.75.dp, cardRim, RoundedCornerShape(16.dp))
@@ -1188,7 +1446,6 @@ internal fun DownloadQualitySheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                // Refined Resolution Badge
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
@@ -1210,7 +1467,6 @@ internal fun DownloadQualitySheet(
                                     )
                                 }
 
-                                // Clean non-truncated title + Real size pill + compact meta
                                 Column(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -1222,7 +1478,7 @@ internal fun DownloadQualitySheet(
                                             fontSize = 13.5.sp,
                                             letterSpacing = (-0.1).sp
                                         ),
-                                        color = if (isProtected) TextMuted else TextPrimary,
+                                        color = if (isProtected) TextMuted else PureWhite,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1232,10 +1488,10 @@ internal fun DownloadQualitySheet(
                                     ) {
                                         Surface(
                                             shape = RoundedCornerShape(6.dp),
-                                            color = sizeBadgeColor.copy(alpha = 0.13f),
+                                            color = sizeBadgeColor.copy(alpha = 0.14f),
                                             modifier = Modifier.border(
                                                 0.5.dp,
-                                                sizeBadgeColor.copy(alpha = 0.25f),
+                                                sizeBadgeColor.copy(alpha = 0.28f),
                                                 RoundedCornerShape(6.dp)
                                             )
                                         ) {
@@ -1271,7 +1527,6 @@ internal fun DownloadQualitySheet(
                                     }
                                 }
 
-                                // Sleek Circular Download Trigger
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
@@ -1280,13 +1535,13 @@ internal fun DownloadQualitySheet(
                                         .background(
                                             if (isProtected) Color.White.copy(alpha = 0.04f)
                                             else if (is1080 || is4k) CinemaRed
-                                            else ObsidianSurfaceVariant
+                                            else Color.White.copy(alpha = 0.09f)
                                         )
                                         .border(
                                             0.75.dp,
                                             if (isProtected) Color.Transparent
                                             else if (is1080 || is4k) CinemaRed
-                                            else GlassHairline,
+                                            else Color.White.copy(alpha = 0.15f),
                                             CircleShape
                                         )
                                 ) {
@@ -1304,13 +1559,13 @@ internal fun DownloadQualitySheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 380.dp)
+                            .heightIn(max = 360.dp)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (highResStreams.isNotEmpty()) {
                             SectionLabel(
-                                text = if (has4k) "ULTRA & FULL HD • STREAM TO FILE" else "FULL HD • ADAPTIVE STREAM",
+                                text = if (has4k) "ULTRA & FULL HD • ORIGINAL SIZE" else "FULL HD • ORIGINAL SIZE",
                                 count = highResStreams.size
                             )
                             highResStreams.forEach { opt -> DownloadStreamCard(opt) }

@@ -134,6 +134,7 @@ class VideoDownloadManager(
         val info = MediaCodec.BufferInfo()
         var ptsUs: Long = Long.MAX_VALUE
             private set
+        private var lastWrittenPtsUs: Long = -1L
         var ready: Boolean = false
             private set
 
@@ -149,15 +150,20 @@ class VideoDownloadManager(
             }
             buffer.position(0)
             buffer.limit(size)
-            info.set(0, size, extractor.sampleTime.coerceAtLeast(0L), extractor.sampleFlags)
-            ptsUs = info.presentationTimeUs
+            val rawPts = extractor.sampleTime.coerceAtLeast(0L)
+            val safePts = if (lastWrittenPtsUs >= 0L && rawPts < lastWrittenPtsUs) lastWrittenPtsUs else rawPts
+            info.set(0, size, safePts, extractor.sampleFlags)
+            ptsUs = safePts
             ready = true
             extractor.advance()
             return true
         }
 
         fun writeTo(muxer: MediaMuxer) {
-            if (ready) muxer.writeSampleData(outputTrackIndex, buffer, info)
+            if (ready) {
+                lastWrittenPtsUs = info.presentationTimeUs
+                muxer.writeSampleData(outputTrackIndex, buffer, info)
+            }
         }
     }
 
@@ -437,7 +443,8 @@ class VideoDownloadManager(
         wifiOnly: Boolean = false,
         saveToGallery: Boolean = true,
         captions: List<CaptionTrack> = emptyList(),
-        selectedCaption: CaptionTrack? = null
+        selectedCaption: CaptionTrack? = null,
+        dubLabel: String = ""
     ): Result<String> {
         val cleanUrl = stream.url.trim()
         if (!cleanUrl.startsWith("http://", ignoreCase = true) &&
@@ -457,12 +464,14 @@ class VideoDownloadManager(
         }
 
         val isHls = StreamSizeProbe.isHlsStream(stream)
-        val downloadId = buildDownloadId(media.id, media.title, isMovie, season, episode)
+        val cleanDubLabel = dubLabel.trim()
+        val dubKey = normalizeDubKey(cleanDubLabel)
+        val downloadId = buildDownloadId(media.id, media.title, isMovie, season, episode, dubLabel = cleanDubLabel)
         val effSe = if (isMovie) 0 else season.coerceAtLeast(1)
         val effEp = if (isMovie) 0 else episode.coerceAtLeast(1)
         val canonicalTitleKey = MovieBoxDirectClient.cleanDubBaseTitle(media.title)
             .ifBlank { media.title.trim().lowercase() }
-        val canonicalEpKey = "$canonicalTitleKey|s$effSe|e$effEp"
+        val canonicalEpKey = "$canonicalTitleKey|s$effSe|e$effEp|d:$dubKey"
         val existingActiveId = activeEpisodeKeys[canonicalEpKey]
         if (existingActiveId != null && activeJobs[existingActiveId]?.isActive == true) {
             return Result.success(existingActiveId)
@@ -473,11 +482,19 @@ class VideoDownloadManager(
         val referer = stream.headers["Referer"].orEmpty()
         val chosenQuality = stream.quality.ifBlank { "HD" }.take(32)
         val initialBytes = StreamSizeProbe.parseSizeTextToBytes(stream.sizeText).coerceAtLeast(0L)
+        val baseTitle = media.title.ifBlank { "Untitled Video" }.trim()
+        val displayTitle = if (cleanDubLabel.isNotBlank() &&
+            !baseTitle.contains(cleanDubLabel.substringBefore(' '), ignoreCase = true)
+        ) {
+            "$baseTitle [$cleanDubLabel]"
+        } else {
+            baseTitle
+        }.take(200)
 
         val initialRecord = DownloadedMediaItem(
             id = downloadId,
             contentId = media.id.ifBlank { downloadId }.take(128),
-            title = media.title.ifBlank { "Untitled Video" }.take(200),
+            title = displayTitle,
             posterUrl = media.posterUrl.ifBlank { media.backdropUrl }.take(1024),
             mediaType = media.mediaType.wireValue,
             source = media.source.ifBlank { "moviebox" }.take(32),
@@ -1015,19 +1032,24 @@ class VideoDownloadManager(
 
         val canonicalTitleKey = MovieBoxDirectClient.cleanDubBaseTitle(record.title)
             .ifBlank { record.title.trim().lowercase() }
-        val canonicalEpKey = "$canonicalTitleKey|s${record.season}|e${record.episode}"
+        val recordDubKey = extractDubKeyFromRecord(record)
+        val canonicalEpKey = "$canonicalTitleKey|s${record.season}|e${record.episode}|d:$recordDubKey"
 
         lateinit var job: Job
         job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
             prevJob?.let { runCatching { it.join() } }
             val previous = repository.getDownloadById(record.id)
-            // Prevent double-saved copies if the same episode was previously downloaded under a different contentId/mirror
+            // Prevent double-saved copies of the EXACT SAME dub + episode under a different mirror,
+            // while allowing 2+ different dubs (e.g. Hindi + English) of the same movie/episode to coexist!
             val existingAll = runCatching { repository.observeDownloads().firstOrNull().orEmpty() }.getOrDefault(emptyList())
             for (other in existingAll) {
                 if (other.id == record.id) continue
                 val otherKey = MovieBoxDirectClient.cleanDubBaseTitle(other.title).ifBlank { other.title.trim().lowercase() }
-                if (otherKey == canonicalTitleKey && other.season == record.season && other.episode == record.episode) {
+                val otherDubKey = extractDubKeyFromRecord(other)
+                if (otherKey == canonicalTitleKey && other.season == record.season && other.episode == record.episode &&
+                    otherDubKey == recordDubKey
+                ) {
                     if (other.isActive) {
                         // Already downloading this exact episode under another mirror ID — do not double-download
                         return@launch
@@ -1298,7 +1320,7 @@ class VideoDownloadManager(
                                     partFile.delete()
                                 }
 
-                                val finalSize = finalFile.length().coerceAtLeast(downloaded)
+                                val finalSize = finalFile.length().takeIf { it > 0L } ?: downloaded
                                 finalizeCompletedDownload(
                                     record = record,
                                     finalFile = finalFile,
@@ -1597,7 +1619,7 @@ class VideoDownloadManager(
                         runCatching { metaFile.delete() }
                     }
 
-                    val finalSize = finalFile.length().coerceAtLeast(downloadedBytes)
+                    val finalSize = finalFile.length().takeIf { it > 0L } ?: downloadedBytes
                     finalizeCompletedDownload(
                         record = record,
                         finalFile = finalFile,
@@ -1629,7 +1651,8 @@ class VideoDownloadManager(
                 val myJob = coroutineContext[kotlinx.coroutines.Job]
                 if (myJob != null) activeJobs.remove(record.id, myJob) else activeJobs.remove(record.id)
                 val canonicalTitleKey = MovieBoxDirectClient.cleanDubBaseTitle(record.title).ifBlank { record.title.trim().lowercase() }
-                activeEpisodeKeys.remove("$canonicalTitleKey|s${record.season}|e${record.episode}", record.id)
+                val recordDubKey = extractDubKeyFromRecord(record)
+                activeEpisodeKeys.remove("$canonicalTitleKey|s${record.season}|e${record.episode}|d:$recordDubKey", record.id)
                 if (activeJobs.isEmpty()) BackgroundDownloadService.stop(appContext)
             }
         }
@@ -1948,7 +1971,7 @@ class VideoDownloadManager(
         }
         runCatching { rangesFile.delete() }
 
-        val finalSize = finalFile.length().coerceAtLeast(totalBytes)
+        val finalSize = finalFile.length().takeIf { it > 0L } ?: totalBytes
         finalizeCompletedDownload(
             record = record,
             finalFile = finalFile,
@@ -2054,7 +2077,7 @@ class VideoDownloadManager(
             format = item.format
         ).getOrElse { return Result.failure(it) }
 
-        val sizeBytes = file.length().coerceAtLeast(item.totalBytes)
+        val sizeBytes = file.length().takeIf { it > 0L } ?: item.totalBytes
         runCatching { file.delete() }
         repository.updateDownloadLocation(
             id = item.id,
@@ -2240,11 +2263,23 @@ class VideoDownloadManager(
             ""
         }
         val qSuffix = quality.trim().takeIf { it.isNotBlank() }?.let { "_${it.replace(NON_ALNUM_REGEX, "")}" }.orEmpty()
-        val safeBase = title.replace(SAFE_FILENAME_REGEX, "").trim().replace(WHITESPACE_REGEX, "_").take(50).ifBlank { "CineNova_Video" }
-        val baseWithoutExt = "${safeBase}${epSuffix}${qSuffix}"
+        val dubTagFromId = downloadId.substringAfter("_dub_", "").trim().take(18)
+        val dubSuffix = if (dubTagFromId.isNotBlank() && !title.contains(dubTagFromId.replace('_', ' '), ignoreCase = true)) {
+            "_${dubTagFromId.replace(NON_ALNUM_REGEX, "")}"
+        } else {
+            ""
+        }
+        val safeBase = title.replace(SAFE_FILENAME_REGEX, "").trim().replace(WHITESPACE_REGEX, "_").take(46).ifBlank { "CineNova_Video" }
+        val baseWithoutExt = "${safeBase}${dubSuffix}${epSuffix}${qSuffix}"
         val displayName = "$baseWithoutExt.$ext"
         // Keep series episodes grouped inside their own series folder in Phone Storage / MX Player
-        val seriesSubFolder = if (isSeriesEp) "/${safeBase.take(40)}" else ""
+        val folderTitle = MovieBoxDirectClient.cleanDubBaseTitle(title)
+            .replace(SAFE_FILENAME_REGEX, "")
+            .trim()
+            .replace(WHITESPACE_REGEX, "_")
+            .take(40)
+            .ifBlank { safeBase.take(40) }
+        val seriesSubFolder = if (isSeriesEp) "/$folderTitle" else ""
 
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -2328,6 +2363,13 @@ class VideoDownloadManager(
                 )
             }
         }
+    }
+
+    private fun extractDubKeyFromRecord(record: DownloadedMediaItem): String {
+        val fromId = record.id.substringAfter("_dub_", "").trim()
+        if (fromId.isNotBlank()) return normalizeDubKey(fromId)
+        val bracketMatch = Regex("""\[([^]]+)]""").find(record.title)?.groupValues?.getOrNull(1).orEmpty()
+        return normalizeDubKey(bracketMatch)
     }
 
     private companion object {

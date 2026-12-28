@@ -269,48 +269,135 @@ fun DownloadsScreen(
             }
         }
 
-        // Smart Storage Analytics Card (when vault has items)
+        // Pro Storage & Activity Dashboard Card (when vault has items)
         if (downloads.isNotEmpty()) {
             item(key = "downloads_storage_card") {
                 val totalCapacity = (usedBytes + availableStorageBytes).coerceAtLeast(1L)
                 val usedRatio = (usedBytes.toFloat() / totalCapacity.toFloat()).coerceIn(0.02f, 1f)
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = ObsidianCard,
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xFF141822),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .border(0.7.dp, GlassSoftRim, RoundedCornerShape(14.dp))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp)
+                        modifier = Modifier
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        CinemaRed.copy(alpha = 0.08f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Vault Storage Used",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = PureWhite
-                            )
-                            Text(
-                                text = "${formatBytesDisplay(usedBytes)} • ${downloads.size} items",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = TextSecondary
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(CinemaRed.copy(alpha = 0.16f))
+                                        .border(0.7.dp, CinemaRed.copy(alpha = 0.35f), RoundedCornerShape(9.dp))
+                                ) {
+                                    Icon(
+                                        imageVector = CinedorIcons.Download,
+                                        contentDescription = null,
+                                        tint = PureWhite,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "Offline Storage",
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.5.sp
+                                        ),
+                                        color = PureWhite
+                                    )
+                                    Text(
+                                        text = "${formatBytesDisplay(usedBytes)} used • ${formatBytesDisplay(availableStorageBytes)} free",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = LiveEmerald.copy(alpha = 0.14f),
+                                modifier = Modifier.border(0.6.dp, LiveEmerald.copy(alpha = 0.35f), RoundedCornerShape(50))
+                            ) {
+                                Text(
+                                    text = "${downloads.size} file${if (downloads.size != 1) "s" else ""}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.5.sp
+                                    ),
+                                    color = LiveEmerald,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.height(10.dp))
                         LinearProgressIndicator(
                             progress = { usedRatio },
-                            color = PureWhite,
-                            trackColor = ObsidianSurfaceVariant,
+                            color = CinemaRed,
+                            trackColor = Color.White.copy(alpha = 0.10f),
                             strokeCap = StrokeCap.Round,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(5.dp)
+                                .height(6.dp)
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                Triple("Ready", "$completedCount", LiveEmerald),
+                                Triple("Active", "$activeCount", CinemaRed),
+                                Triple("Paused", "$pausedOrFailedCount", CinemaGold)
+                            ).forEach { (statLabel, statValue, accent) ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFF0E1118),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .border(0.65.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(10.dp))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = statLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                            color = TextSecondary
+                                        )
+                                        Text(
+                                            text = statValue,
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 12.sp
+                                            ),
+                                            color = if (statValue == "0") TextMuted else accent
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(14.dp))
@@ -750,17 +837,17 @@ private fun DownloadSeriesGroupCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = ObsidianCard,
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xFF141822),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .border(
-                width = 0.9.dp,
-                color = if (readyCount == group.episodes.size) LiveEmerald.copy(alpha = 0.35f) else GlassSoftRim,
-                shape = RoundedCornerShape(16.dp)
+                width = 0.85.dp,
+                color = if (readyCount == group.episodes.size) LiveEmerald.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.09f),
+                shape = RoundedCornerShape(18.dp)
             )
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .testTag("download_group_${group.groupKey}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -889,6 +976,7 @@ private fun DownloadGroupEpisodeRow(
     val watched = watchProgress?.isWatched == true
     val pct = watchProgress?.progressPercent ?: 0
     val hasWatchProgress = watchProgress != null && watchProgress.positionMs > 5_000L
+    val dubBadge = remember(item.title, item.id) { extractDownloadDubBadge(item) }
 
     Row(
         modifier = Modifier
@@ -964,6 +1052,23 @@ private fun DownloadGroupEpisodeRow(
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                     color = PureWhite
                 )
+                if (dubBadge.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(5.dp),
+                        color = CinemaGold.copy(alpha = 0.16f),
+                        modifier = Modifier.border(0.5.dp, CinemaGold.copy(alpha = 0.36f), RoundedCornerShape(5.dp))
+                    ) {
+                        Text(
+                            text = dubBadge,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = CinemaGold,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
                 Text(
                     text = item.quality.ifBlank { "HD" },
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -987,9 +1092,9 @@ private fun DownloadGroupEpisodeRow(
                         color = LiveEmerald
                     )
                 }
-                isReady && hasWatchProgress -> {
+                isReady && hasWatchProgress && watchProgress != null -> {
                     LinearProgressIndicator(
-                        progress = { watchProgress!!.progressFraction.coerceIn(0.03f, 1f) },
+                        progress = { watchProgress.progressFraction.coerceIn(0.03f, 1f) },
                         color = CinemaRed,
                         trackColor = ObsidianSurfaceVariant,
                         strokeCap = StrokeCap.Round,
@@ -1102,23 +1207,28 @@ private fun DownloadItemCard(
     val isReady = item.status == DownloadStatus.COMPLETED
     val isDownloading = item.isActive
     val isFailed = item.status == DownloadStatus.FAILED
+    val dubBadge = remember(item.title, item.id) { extractDownloadDubBadge(item) }
+    val cleanDisplayTitle = remember(item.title) {
+        item.title.replace(Regex("""\s*\[[^]]*]"""), "").trim().ifBlank { item.title }
+    }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = ObsidianCard,
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xFF141822),
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .border(
-                width = 0.9.dp,
+                width = 0.85.dp,
                 color = when {
-                    isReady -> LiveEmerald.copy(alpha = 0.35f)
-                    isFailed -> ErrorRed.copy(alpha = 0.35f)
-                    else -> GlassSoftRim
+                    isReady -> LiveEmerald.copy(alpha = 0.34f)
+                    isDownloading -> CinemaRed.copy(alpha = 0.36f)
+                    isFailed -> ErrorRed.copy(alpha = 0.36f)
+                    else -> Color.White.copy(alpha = 0.09f)
                 },
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(18.dp)
             )
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .testTag("download_card_${item.id}")
     ) {
         Row(
@@ -1228,17 +1338,37 @@ private fun DownloadItemCard(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = TextPrimary,
+                    text = cleanDisplayTitle,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    ),
+                    color = PureWhite,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(3.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (dubBadge.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = CinemaGold.copy(alpha = 0.16f),
+                            modifier = Modifier.border(0.5.dp, CinemaGold.copy(alpha = 0.36f), RoundedCornerShape(5.dp))
+                        ) {
+                            Text(
+                                text = dubBadge,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = CinemaGold,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
                     Text(
                         text = item.episodeLabel,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -1247,7 +1377,7 @@ private fun DownloadItemCard(
                     Text("•", color = TextMuted, fontSize = 11.sp)
                     Text(
                         text = item.sizeSummary,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                         color = TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1417,4 +1547,16 @@ private fun DownloadItemCard(
             }
         }
     }
+}
+
+private fun extractDownloadDubBadge(item: DownloadedMediaItem): String {
+    val bracket = Regex("""\[([^]]+)]""").find(item.title)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+    if (bracket.isNotBlank() && bracket.length <= 20) return bracket
+    val fromId = item.id.substringAfter("_dub_", "").trim()
+    if (fromId.isNotBlank()) {
+        return fromId.split('_').filter { it.isNotBlank() }
+            .joinToString(" ") { part -> part.replaceFirstChar { it.uppercaseChar() } }
+            .take(18)
+    }
+    return ""
 }

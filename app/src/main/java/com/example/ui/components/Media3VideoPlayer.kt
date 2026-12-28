@@ -27,6 +27,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -35,12 +36,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Refresh
@@ -871,6 +876,23 @@ fun CinePulseVideoPlayer(
             playerPrefs.getString("subtitle_font_key", SubtitleStyleOptions.defaultFontKey)
                 ?: SubtitleStyleOptions.defaultFontKey
         )
+    }
+    // User-customizable subtitle position (vertical: 0.0 bottom .. 0.85 top, horizontal: -0.35 left .. +0.35 right)
+    var subtitlePosY by remember {
+        mutableFloatStateOf(playerPrefs.getFloat("subtitle_pos_y", 0.06f).coerceIn(0.0f, 0.85f))
+    }
+    var subtitlePosX by remember {
+        mutableFloatStateOf(playerPrefs.getFloat("subtitle_pos_x", 0.0f).coerceIn(-0.35f, 0.35f))
+    }
+    val persistSubtitlePos: (Float, Float) -> Unit = { nextY, nextX ->
+        val cy = nextY.coerceIn(0.0f, 0.85f)
+        val cx = nextX.coerceIn(-0.35f, 0.35f)
+        subtitlePosY = cy
+        subtitlePosX = cx
+        playerPrefs.edit()
+            .putFloat("subtitle_pos_y", cy)
+            .putFloat("subtitle_pos_x", cx)
+            .apply()
     }
     var subtitleOffsetMs by remember(stream.url) { mutableStateOf(0L) }
     var backgroundAudioEnabled by remember(isTvDevice) {
@@ -2424,16 +2446,16 @@ fun CinePulseVideoPlayer(
                     captionTypeface
                 )
             }
-            val baseSubBottomPad = when {
+            val controlsFloorPad = when {
                 playerControlsShown && !isInPipMode && isTvDevice && isFullscreen -> 0.28f
                 playerControlsShown && !isInPipMode && isFullscreen -> 0.24f
-                playerControlsShown && !isInPipMode -> 0.30f
-                isTvDevice && isFullscreen -> 0.12f
-                else -> 0.08f
+                playerControlsShown && !isInPipMode -> 0.28f
+                else -> 0.0f
             }
+            val baseSubBottomPad = maxOf(subtitlePosY.coerceIn(0.02f, 0.82f), controlsFloorPad)
             // Keep captions safely inside visible screen bounds when SurfaceView is zoomed > 100%
             val subBottomPad = if (isTvDevice && isFullscreen && zoomScale > 1.01f) {
-                (baseSubBottomPad + (zoomScale - 1f) * 0.38f).coerceAtMost(0.45f)
+                (baseSubBottomPad + (zoomScale - 1f) * 0.38f).coerceAtMost(0.82f)
             } else {
                 baseSubBottomPad
             }
@@ -2814,6 +2836,9 @@ fun CinePulseVideoPlayer(
                 subtitleColorKey = subtitleColorKey,
                 subtitlePillBg = subtitlePillBg,
                 subtitleFontKey = subtitleFontKey,
+                subtitlePositionY = subtitlePosY,
+                subtitlePositionX = subtitlePosX,
+                onSelectSubtitlePosition = persistSubtitlePos,
                 onSelectSubtitleScale = { activeSubtitleScale = it.coerceIn(0.50f, 3.00f) },
                 onSelectSubtitleColor = { nextColor ->
                     subtitleColorKey = nextColor
@@ -2968,6 +2993,9 @@ fun CinePulseVideoPlayer(
                 subtitleColorKey = subtitleColorKey,
                 subtitlePillBg = subtitlePillBg,
                 subtitleFontKey = subtitleFontKey,
+                subtitlePositionY = subtitlePosY,
+                subtitlePositionX = subtitlePosX,
+                onSelectSubtitlePosition = persistSubtitlePos,
                 onSelectSubtitleScale = { activeSubtitleScale = it.coerceIn(0.50f, 3.00f) },
                 onSelectSubtitleColor = { nextColor ->
                     subtitleColorKey = nextColor
@@ -3066,62 +3094,90 @@ fun CinePulseVideoPlayer(
             val activeExternalSubText = remember(externalSubCues, currentPositionMs, subtitleOffsetMs) {
                 findActiveCueText(externalSubCues, (currentPositionMs + subtitleOffsetMs).coerceAtLeast(0L))
             }
-            if (!hidePlayerChrome && playbackError == null && activeExternalSubText.isNotBlank()) {
-                val subTextColor = SubtitleStyleOptions.composeColorForKey(subtitleColorKey)
-                val subTextFontFamily = SubtitleStyleOptions.composeFontFamily(subtitleFontKey)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(
-                            start = 14.dp,
-                            end = 14.dp,
-                            bottom = when {
-                                playerControlsShown && isFullscreen && isTvDevice -> 90.dp
-                                playerControlsShown && isFullscreen -> 68.dp
-                                playerControlsShown -> 58.dp
-                                isFullscreen && isTvDevice -> 16.dp
-                                isFullscreen -> 8.dp
-                                else -> 8.dp
-                            }
-                        )
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(if (subtitlePillBg) Color(0xCC000000) else Color.Transparent)
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
+            if (!hidePlayerChrome && playbackError == null && (activeExternalSubText.isNotBlank() || liveCueOverlayActive)) {
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    Text(
-                        text = activeExternalSubText,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = (11.5f * activeSubtitleScale).sp,
-                            lineHeight = (15.0f * activeSubtitleScale).sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = subTextFontFamily
-                        ),
-                        color = subTextColor,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            } else if (!hidePlayerChrome && playbackError == null && liveCueOverlayActive) {
-                MovieDialogueBanglaOverlay(
-                    banglaText = liveStreamCueBangla,
-                    sourceText = liveStreamCueRaw,
-                    isFullscreen = isFullscreen,
-                    subtitleScale = activeSubtitleScale,
-                    textColor = SubtitleStyleOptions.composeColorForKey(subtitleColorKey),
-                    fontFamily = SubtitleStyleOptions.composeFontFamily(subtitleFontKey),
-                    showBackground = subtitlePillBg,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(
-                            bottom = when {
-                                playerControlsShown && isFullscreen && isTvDevice -> 90.dp
-                                playerControlsShown && isFullscreen -> 68.dp
-                                playerControlsShown -> 58.dp
-                                isFullscreen && isTvDevice -> 16.dp
-                                isFullscreen -> 8.dp
-                                else -> 8.dp
-                            }
+                    val containerW = constraints.maxWidth.coerceAtLeast(1).toFloat()
+                    val containerH = constraints.maxHeight.coerceAtLeast(1).toFloat()
+                    val minControlsBottomDp = when {
+                        playerControlsShown && isFullscreen && isTvDevice -> 90.dp
+                        playerControlsShown && isFullscreen -> 68.dp
+                        playerControlsShown -> 56.dp
+                        else -> 0.dp
+                    }
+                    val customBottomDp = maxHeight * subtitlePosY.coerceIn(0.0f, 0.85f)
+                    val effectiveBottomDp = maxOf(customBottomDp, minControlsBottomDp)
+                    val xOffsetPx = (containerW * subtitlePosX.coerceIn(-0.35f, 0.35f)).roundToInt()
+
+                    if (activeExternalSubText.isNotBlank()) {
+                        val subTextColor = SubtitleStyleOptions.composeColorForKey(subtitleColorKey)
+                        val subTextFontFamily = SubtitleStyleOptions.composeFontFamily(subtitleFontKey)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(start = 14.dp, end = 14.dp, bottom = effectiveBottomDp)
+                                .offset { IntOffset(xOffsetPx, 0) }
+                                .then(
+                                    if (!isTvDevice) {
+                                        Modifier.pointerInput(containerW, containerH) {
+                                            detectDragGestures { change, dragAmount ->
+                                                change.consume()
+                                                val nextY = (subtitlePosY - (dragAmount.y / containerH)).coerceIn(0.0f, 0.85f)
+                                                val nextX = (subtitlePosX + (dragAmount.x / containerW)).coerceIn(-0.35f, 0.35f)
+                                                persistSubtitlePos(nextY, nextX)
+                                            }
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (subtitlePillBg) Color(0xCC000000) else Color.Transparent)
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = activeExternalSubText,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = (11.5f * activeSubtitleScale).sp,
+                                    lineHeight = (15.0f * activeSubtitleScale).sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = subTextFontFamily
+                                ),
+                                color = subTextColor,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else if (liveCueOverlayActive) {
+                        MovieDialogueBanglaOverlay(
+                            banglaText = liveStreamCueBangla,
+                            sourceText = liveStreamCueRaw,
+                            isFullscreen = isFullscreen,
+                            subtitleScale = activeSubtitleScale,
+                            textColor = SubtitleStyleOptions.composeColorForKey(subtitleColorKey),
+                            fontFamily = SubtitleStyleOptions.composeFontFamily(subtitleFontKey),
+                            showBackground = subtitlePillBg,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = effectiveBottomDp)
+                                .offset { IntOffset(xOffsetPx, 0) }
+                                .then(
+                                    if (!isTvDevice) {
+                                        Modifier.pointerInput(containerW, containerH) {
+                                            detectDragGestures { change, dragAmount ->
+                                                change.consume()
+                                                val nextY = (subtitlePosY - (dragAmount.y / containerH)).coerceIn(0.0f, 0.85f)
+                                                val nextX = (subtitlePosX + (dragAmount.x / containerW)).coerceIn(-0.35f, 0.35f)
+                                                persistSubtitlePos(nextY, nextX)
+                                            }
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                         )
-                )
+                    }
+                }
             }
         }
     }

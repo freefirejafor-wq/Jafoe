@@ -269,6 +269,9 @@ internal fun CinedorPlayerControlsOverlay(
     subtitleColorKey: String = "WHITE",
     subtitlePillBg: Boolean = false,
     subtitleFontKey: String = SubtitleStyleOptions.defaultFontKey,
+    subtitlePositionY: Float = 0.06f,
+    subtitlePositionX: Float = 0.0f,
+    onSelectSubtitlePosition: (Float, Float) -> Unit = { _, _ -> },
     onSelectSubtitleScale: (Float) -> Unit = {},
     onSelectSubtitleColor: (String) -> Unit = {},
     onToggleSubtitleBg: (Boolean) -> Unit = {},
@@ -2477,6 +2480,14 @@ internal fun CinedorPlayerControlsOverlay(
             subtitleColorKey = subtitleColorKey,
             subtitlePillBg = subtitlePillBg,
             subtitleFontKey = subtitleFontKey,
+            subtitlePositionY = subtitlePositionY,
+            subtitlePositionX = subtitlePositionX,
+            onSelectSubtitlePosition = { nextY, nextX ->
+                onSelectSubtitlePosition(nextY, nextX)
+                val pctY = kotlin.math.round(nextY.coerceIn(0f, 0.85f) * 100f).toInt()
+                statusToastText = "Subtitle Position: $pctY%"
+                statusToastTick++
+            },
             onSelectSubtitleScale = { nextScale ->
                 val clamped = nextScale.coerceIn(0.50f, 3.00f)
                 onSelectSubtitleScale(clamped)

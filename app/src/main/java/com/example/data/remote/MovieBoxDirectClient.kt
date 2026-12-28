@@ -973,7 +973,7 @@ class MovieBoxDirectClient {
                         }
                         val parsed = runCatching { JSONObject(body) }.getOrNull()
                         val validPayload = parsed != null && (parsed.optInt("code", -1) == 0 || parsed.has("data"))
-                        val accepted = validPayload && (acceptPayload == null || acceptPayload(parsed!!))
+                        val accepted = parsed != null && validPayload && (acceptPayload == null || acceptPayload(parsed))
                         if (accepted) {
                             if (!sports && customHosts == null) preferredHostIndex = hostIdx
                             hit = body to latency

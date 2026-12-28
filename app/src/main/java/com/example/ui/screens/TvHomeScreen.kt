@@ -695,8 +695,9 @@ fun TvHomeScreen(
         snapshotFlow { latestDerivedInput.value }
             .conflate()
             .collect { inputKey ->
-                if (inputKey.matches(TvHomeUiMemoryCache.derivedKey) && TvHomeUiMemoryCache.derivedValue != null) {
-                    derived = TvHomeUiMemoryCache.derivedValue!!
+                val cachedDerived = TvHomeUiMemoryCache.derivedValue
+                if (inputKey.matches(TvHomeUiMemoryCache.derivedKey) && cachedDerived != null) {
+                    derived = cachedDerived
                     return@collect
                 }
                 val computed = try {

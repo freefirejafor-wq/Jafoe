@@ -1646,13 +1646,28 @@ class CinePulseApiClient(
         val directHdHubListRef = AtomicReference<List<MediaItem>>(emptyList())
         val directMyFlixListRef = AtomicReference<List<MediaItem>>(emptyList())
         val ytMatchedRef = AtomicReference<List<MediaItem>>(emptyList())
+        val movieBoxFinished = java.util.concurrent.atomic.AtomicBoolean(false)
 
-        // 5-Source Direct Search: MovieBox + HDHub4u 4K + MyFlixBD + MovieLinkBD + YouTube
+        // 5-Source Direct Search ordered strictly: MovieBox -> MovieLinkBD -> MyFlixBD -> HDHub4u (+ YouTube)
         val fastJobs = listOf(
             launch {
-                directHdHubListRef.set(
-                    withTimeoutOrNull(6000L) {
-                        runCatching { hdHub4uDirect.search(cleanQuery, page, safeMode) }
+                try {
+                    directListRef.set(
+                        withTimeoutOrNull(8500L) {
+                            runCatching { movieBoxDirect.search(cleanQuery, page, lang, safeMode) }
+                                .getOrDefault(emptyList())
+                        }.orEmpty()
+                    )
+                } finally {
+                    movieBoxFinished.set(true)
+                    signal.trySend(Unit)
+                }
+            },
+            launch {
+                directMlbdListRef.set(
+                    withTimeoutOrNull(7500L) {
+                        runCatching { movieLinkBdDirect.search(cleanQuery, page, safeMode) }
+                            .onFailure { err -> Log.w(TAG, "Direct MovieLinkBD search failed: ${err.message}") }
                             .getOrDefault(emptyList())
                     }.orEmpty()
                 )
@@ -1668,9 +1683,9 @@ class CinePulseApiClient(
                 signal.trySend(Unit)
             },
             launch {
-                directListRef.set(
-                    withTimeoutOrNull(8500L) {
-                        runCatching { movieBoxDirect.search(cleanQuery, page, lang, safeMode) }
+                directHdHubListRef.set(
+                    withTimeoutOrNull(6000L) {
+                        runCatching { hdHub4uDirect.search(cleanQuery, page, safeMode) }
                             .getOrDefault(emptyList())
                     }.orEmpty()
                 )
@@ -1679,20 +1694,7 @@ class CinePulseApiClient(
             launch {
                 ytMatchedRef.set(
                     withTimeoutOrNull(5200L) {
-                        runCatching { youTubeFeed.searchYouTube(cleanQuery, maxResults = 16, page = page) }
-                            .getOrDefault(emptyList())
-                    }.orEmpty()
-                )
-                signal.trySend(Unit)
-            }
-        )
-
-        val slowJobs = listOf(
-            launch {
-                directMlbdListRef.set(
-                    withTimeoutOrNull(7500L) {
-                        runCatching { movieLinkBdDirect.search(cleanQuery, page, safeMode) }
-                            .onFailure { err -> Log.w(TAG, "Direct MovieLinkBD search failed: ${err.message}") }
+                        runCatching { youTubeFeed.searchYouTube(cleanQuery, maxResults = 12, page = page) }
                             .getOrDefault(emptyList())
                     }.orEmpty()
                 )
@@ -1705,28 +1707,70 @@ class CinePulseApiClient(
             .filter { it.isNotBlank() }
             .toList()
         val cleanQueryLower = MovieBoxDirectClient.cleanSearchTitle(cleanQuery).lowercase().trim()
+        val compactQuery = cleanQueryLower.replace(Regex("""[^a-z0-9\u0980-\u09FF]+"""), "")
         val coreTokens = cleanQueryLower
             .split(Regex("""[^a-z0-9\u0980-\u09FF]+"""))
             .filter { it.length >= 2 }
             .distinct()
 
+        fun matchesQueryTitle(item: MediaItem): Boolean {
+            if (coreTokens.isEmpty() && compactQuery.length < 2) return true
+            val titleLower = item.title.lowercase()
+            val cleanLower = MovieBoxDirectClient.cleanSearchTitle(item.title).lowercase()
+            if (cleanQueryLower.length >= 2 && (cleanLower.contains(cleanQueryLower) || titleLower.contains(cleanQueryLower))) {
+                return true
+            }
+            val compactTitle = cleanLower.replace(Regex("""[^a-z0-9\u0980-\u09FF]+"""), "")
+            if (compactQuery.length >= 3 && compactTitle.contains(compactQuery)) {
+                return true
+            }
+            if (coreTokens.isEmpty()) return true
+            var hits = 0
+            for (tok in coreTokens) {
+                if (cleanLower.contains(tok) || titleLower.contains(tok) || (tok.length >= 3 && compactTitle.contains(tok))) {
+                    hits++
+                }
+            }
+            // For multi-word queries (e.g. "classroom of the elite"), require at least half of significant tokens
+            // (or the main longest token) so unrelated titles sharing only "the"/"of" never leak in.
+            val significantTokens = coreTokens.filterNot {
+                it in setOf("the", "of", "and", "in", "to", "for", "on", "at", "by", "an", "is", "or", "movie", "series", "season", "episode", "full", "hd", "hindi", "bangla", "dub", "dubbed")
+            }.ifEmpty { coreTokens }
+            var sigHits = 0
+            for (tok in significantTokens) {
+                if (cleanLower.contains(tok) || titleLower.contains(tok) || (tok.length >= 3 && compactTitle.contains(tok))) {
+                    sigHits++
+                }
+            }
+            if (sigHits == 0) return false
+            return when {
+                significantTokens.size <= 1 -> sigHits >= 1
+                significantTokens.size == 2 -> sigHits >= 1 && (hits >= 1)
+                else -> sigHits >= (significantTokens.size + 1) / 2
+            }
+        }
+
         fun relevanceScore(item: MediaItem, baseIdx: Int): Int {
             if (coreTokens.isEmpty()) return 0
             val titleLower = item.title.lowercase()
             val cleanLower = MovieBoxDirectClient.cleanSearchTitle(item.title).lowercase()
+            val compactTitle = cleanLower.replace(Regex("""[^a-z0-9\u0980-\u09FF]+"""), "")
             var coreHits = 0
             for (tok in coreTokens) {
-                if (cleanLower.contains(tok) || titleLower.contains(tok)) {
+                if (cleanLower.contains(tok) || titleLower.contains(tok) || (tok.length >= 3 && compactTitle.contains(tok))) {
                     coreHits++
                 }
             }
-            if (coreHits == 0) return -1000
+            if (coreHits == 0 && !(compactQuery.length >= 3 && compactTitle.contains(compactQuery))) return -1000
             var score = coreHits * 100
-            if (coreHits == coreTokens.size) score += 220
+            if (coreHits == coreTokens.size) score += 240
             if (cleanQueryLower.length >= 3 && (cleanLower.contains(cleanQueryLower) || titleLower.contains(cleanQueryLower))) {
-                score += 160
+                score += 180
+            } else if (compactQuery.length >= 3 && compactTitle.contains(compactQuery)) {
+                score += 150
             }
-            if (coreTokens.firstOrNull()?.let { cleanLower.startsWith(it) } == true) score += 40
+            if (cleanLower == cleanQueryLower || compactTitle == compactQuery) score += 200
+            if (coreTokens.firstOrNull()?.let { cleanLower.startsWith(it) } == true) score += 45
             if (langHints.any { lh -> titleLower.contains(lh) || item.languageBadge.lowercase().contains(lh) }) {
                 score += 60
             }
@@ -1739,13 +1783,17 @@ class CinePulseApiClient(
             if (coreTokens.isEmpty()) return true
             val titleLower = item.title.lowercase()
             val cleanLower = MovieBoxDirectClient.cleanSearchTitle(item.title).lowercase()
+            val compactTitle = cleanLower.replace(Regex("""[^a-z0-9\u0980-\u09FF]+"""), "")
             if (cleanQueryLower.length >= 3 && (cleanLower.contains(cleanQueryLower) || titleLower.contains(cleanQueryLower))) {
+                return true
+            }
+            if (compactQuery.length >= 3 && compactTitle.contains(compactQuery)) {
                 return true
             }
             return coreTokens.all { tok -> cleanLower.contains(tok) || titleLower.contains(tok) }
         }
 
-        // Preserve separate seasons, all 3 sites, and all language entries (zero hidden results!)
+        // Preserve separate seasons, all 4 sites, and all language entries
         fun searchIdentityKey(item: MediaItem, includeSource: Boolean): String {
             val idPart = item.id.trim().lowercase()
             val titlePart = item.title.trim().lowercase()
@@ -1761,18 +1809,20 @@ class CinePulseApiClient(
             val mlbdItems = directMlbdListRef.get()
                 .map { if (it.source.equals("movielinkbd", ignoreCase = true)) it else it.copy(source = "movielinkbd") }
                 .distinctBy { searchIdentityKey(it, includeSource = false) }
-            val hdHubItems = directHdHubListRef.get().distinctBy { searchIdentityKey(it, includeSource = false) }
             val myFlixItems = directMyFlixListRef.get().distinctBy { searchIdentityKey(it, includeSource = false) }
+            val hdHubItems = directHdHubListRef.get().distinctBy { searchIdentityKey(it, includeSource = false) }
             val ytMatched = ytMatchedRef.get()
-            if (mbItems.isEmpty() && mlbdItems.isEmpty() && hdHubItems.isEmpty() && myFlixItems.isEmpty() && ytMatched.isEmpty()) {
+            if (mbItems.isEmpty() && mlbdItems.isEmpty() && myFlixItems.isEmpty() && hdHubItems.isEmpty() && ytMatched.isEmpty()) {
                 return emptyList()
             }
 
-            // Rank softly INSIDE each site bucket without dropping any valid result,
-            // then output strictly in order: MovieBox -> HDHub4u -> MyFlixBD -> MovieLinkBD!
+            // Filter out unrelated zero-match noise inside each site bucket, then output STRICTLY in order:
+            // 1. MovieBox -> 2. MovieLinkBD -> 3. MyFlixBD -> 4. HDHub4u
             fun rankBucket(items: List<MediaItem>): List<MediaItem> {
-                if (coreTokens.isEmpty() || items.size <= 1) return items
-                val (strong, weak) = items.partition { isStrongMatch(it) }
+                if (items.isEmpty()) return emptyList()
+                val relevant = if (coreTokens.isEmpty()) items else items.filter { matchesQueryTitle(it) }
+                if (relevant.size <= 1) return relevant
+                val (strong, weak) = relevant.partition { isStrongMatch(it) }
                 val sortedStrong = strong.withIndex()
                     .sortedByDescending { (idx, item) -> relevanceScore(item, idx) }
                     .map { it.value }
@@ -1782,34 +1832,41 @@ class CinePulseApiClient(
                 return sortedStrong + sortedWeak
             }
 
-            val orderedCatalog = rankBucket(mbItems) +
-                rankBucket(hdHubItems) +
-                rankBucket(myFlixItems) +
-                rankBucket(mlbdItems)
+            val rankedMb = rankBucket(mbItems)
+            val rankedMlbd = rankBucket(mlbdItems)
+            val rankedMyFlix = rankBucket(myFlixItems)
+            val rankedHdHub = rankBucket(hdHubItems)
 
-            val merged = if (ytPriority) {
-                interleaveDualSite(ytMatched, orderedCatalog)
-            } else if (orderedCatalog.isNotEmpty()) {
-                orderedCatalog + ytMatched.take(10)
+            val strictCatalog = rankedMb + rankedMlbd + rankedMyFlix + rankedHdHub
+            // Fallback ONLY if no title across all 4 sites matched (e.g. searching an actor/director name)
+            val orderedCatalog = if (strictCatalog.isNotEmpty()) {
+                strictCatalog
             } else {
-                ytMatched
+                mbItems.take(15) + mlbdItems.take(6)
+            }
+
+            val relevantYt = if (coreTokens.isEmpty()) ytMatched else ytMatched.filter { matchesQueryTitle(it) }
+            val merged = if (ytPriority) {
+                interleaveDualSite(relevantYt.ifEmpty { ytMatched }, orderedCatalog)
+            } else if (orderedCatalog.isNotEmpty()) {
+                orderedCatalog + relevantYt.take(6)
+            } else {
+                relevantYt.ifEmpty { ytMatched }
             }
             return merged.distinctBy { searchIdentityKey(it, includeSource = true) }
         }
 
-        // Emit fast partial results once any primary cinema/4K source arrives (never flash YouTube-only before movies!)
+        // Wait for MovieBox to finish (or arrive) before flashing secondary sites on top,
+        // so MovieBox content always appears first without visual jumping!
         var lastEmittedSnap: List<MediaItem> = emptyList()
         val updaterJob = launch {
             for (ignored in signal) {
                 val snap = buildMerged()
-                val hasCinemaResult = directListRef.get().isNotEmpty() ||
-                    directHdHubListRef.get().isNotEmpty() ||
-                    directMyFlixListRef.get().isNotEmpty() ||
-                    directMlbdListRef.get().isNotEmpty()
+                val mbReady = movieBoxFinished.get() || directListRef.get().isNotEmpty()
                 val readyForFirstEmit = if (ytPriority) {
-                    ytMatchedRef.get().isNotEmpty() || hasCinemaResult
+                    ytMatchedRef.get().isNotEmpty() || mbReady
                 } else {
-                    hasCinemaResult
+                    mbReady
                 }
                 if (readyForFirstEmit && snap.isNotEmpty() && snap != lastEmittedSnap) {
                     lastEmittedSnap = snap
@@ -1819,7 +1876,6 @@ class CinePulseApiClient(
         }
 
         fastJobs.forEach { it.join() }
-        slowJobs.forEach { it.join() }
         signal.close()
         updaterJob.join()
 

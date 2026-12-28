@@ -268,10 +268,7 @@ class BackgroundPlaybackService : Service() {
                         val x = (raw.width - size) / 2
                         val y = (raw.height - size) / 2
                         val square = Bitmap.createBitmap(raw, x, y, size, size)
-                        val scaled = if (size > 256) Bitmap.createScaledBitmap(square, 256, 256, true) else square
-                        if (square !== raw && square !== scaled) square.recycle()
-                        if (raw !== scaled) raw.recycle()
-                        scaled
+                        if (size > 256) Bitmap.createScaledBitmap(square, 256, 256, true) else square
                     }
                 } finally {
                     runCatching { conn?.disconnect() }
@@ -283,8 +280,6 @@ class BackgroundPlaybackService : Service() {
                         currentArtworkUrl = url
                         currentArtworkBitmap = bmp
                         updateSessionAndNotification()
-                    } else {
-                        runCatching { bmp.recycle() }
                     }
                 }
             }
@@ -544,22 +539,47 @@ class BackgroundPlaybackService : Service() {
             durationMs: Long = 0L
         ) {
             shouldBeRunning.set(true)
+            val safeTitle = title.ifBlank { "CineNova" }
+            val safeSubtitle = subtitle.ifBlank { "CineNova Cinema" }
+            val safePos = positionMs.coerceAtLeast(0L)
+            val safeDur = durationMs.coerceAtLeast(0L)
+            // Update running foreground service in-process to avoid Android 12+ BackgroundServiceStartNotAllowedException
+            val runningSvc = activeInstance?.get()
+            if (isServiceRunning && runningSvc != null && runningSvc.isForegroundActive) {
+                runningSvc.mainHandler.post {
+                    val metaChanged = safeTitle != runningSvc.currentTitle ||
+                        safeSubtitle != runningSvc.currentSubtitle ||
+                        isPlaying != runningSvc.currentIsPlaying ||
+                        (safeDur > 0L && kotlin.math.abs(safeDur - runningSvc.currentDurationMs) > 1500L)
+                    runningSvc.currentTitle = safeTitle
+                    runningSvc.currentSubtitle = safeSubtitle
+                    runningSvc.currentPositionMs = safePos
+                    runningSvc.currentDurationMs = safeDur
+                    runningSvc.currentIsPlaying = isPlaying
+                    runningSvc.updateWakeLock(isPlaying)
+                    runningSvc.updateMediaSessionState()
+                    if (metaChanged) {
+                        val mgr = runningSvc.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                        runCatching { mgr?.notify(NOTIFICATION_ID, runningSvc.buildMediaNotification()) }
+                    }
+                    if (artworkUrl.isNotBlank() && artworkUrl != runningSvc.currentArtworkUrl) {
+                        runningSvc.loadArtworkAsync(artworkUrl)
+                    }
+                }
+                return
+            }
             val appCtx = context.applicationContext
             val intent = Intent(appCtx, BackgroundPlaybackService::class.java).apply {
                 action = if (isServiceRunning) ACTION_UPDATE_STATE else ACTION_START
-                putExtra(EXTRA_TITLE, title.ifBlank { "CineNova" })
-                putExtra(EXTRA_SUBTITLE, subtitle.ifBlank { "CineNova Cinema" })
+                putExtra(EXTRA_TITLE, safeTitle)
+                putExtra(EXTRA_SUBTITLE, safeSubtitle)
                 putExtra(EXTRA_IS_PLAYING, isPlaying)
                 putExtra(EXTRA_ARTWORK_URL, artworkUrl)
-                putExtra(EXTRA_POSITION_MS, positionMs.coerceAtLeast(0L))
-                putExtra(EXTRA_DURATION_MS, durationMs.coerceAtLeast(0L))
+                putExtra(EXTRA_POSITION_MS, safePos)
+                putExtra(EXTRA_DURATION_MS, safeDur)
             }
             runCatching {
-                if (isServiceRunning) {
-                    appCtx.startService(intent)
-                } else {
-                    ContextCompat.startForegroundService(appCtx, intent)
-                }
+                ContextCompat.startForegroundService(appCtx, intent)
             }.onFailure { err ->
                 Log.w(TAG, "Unable to start BackgroundPlaybackService: ${err.message}")
             }

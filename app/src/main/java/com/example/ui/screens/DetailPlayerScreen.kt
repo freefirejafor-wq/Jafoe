@@ -170,6 +170,7 @@ fun DetailPlayerScreen(
     onPostComment: (String) -> Unit = {},
     onDownloadStream: (StreamOption, Boolean) -> Unit = { _, _ -> },
     onDownloadSelectedEpisodes: (Set<Int>, String, Boolean) -> Unit = { _, _, _ -> },
+    onDownloadWithDubs: (List<DubOption>, Set<Int>, String, Boolean) -> Unit = { _, _, _, _ -> },
     onDownloadAllEpisodes: () -> Unit = {},
     onPlayOffline: (DownloadedMediaItem) -> Unit = {},
     onViewDownloads: () -> Unit = {},
@@ -1224,12 +1225,18 @@ fun DetailPlayerScreen(
         val dlDetail = (state.detailState as? UiState.Success)?.data
         val dlSeason = dlDetail?.seasons?.firstOrNull { it.seasonNumber == state.selectedSeason }
             ?: dlDetail?.seasons?.firstOrNull()
+        val dlDubs = dlDetail?.dubs.orEmpty()
+        val activeDubLabel = dlDubs.firstOrNull { it.isCurrent }?.label.orEmpty()
+            .ifBlank { item.languageBadge }
         DownloadQualitySheet(
             title = item.title,
+            posterUrl = item.posterUrl.ifBlank { item.backdropUrl },
             isMovie = state.isMovie,
             season = state.selectedSeason,
             episode = state.selectedEpisode,
             episodes = dlSeason?.episodes.orEmpty(),
+            dubOptions = dlDubs,
+            currentDubLabel = activeDubLabel,
             defaultSelectAll = downloadSheetSelectAll,
             isTvDevice = isTvDevice,
             isStreamLoading = state.isStreamLoading,
@@ -1242,6 +1249,10 @@ fun DetailPlayerScreen(
             onDownloadSelectedEpisodes = { eps, qual, toGallery ->
                 com.example.ui.components.PipPlaybackBridge.onPauseForDownload?.invoke()
                 onDownloadSelectedEpisodes(eps, qual, toGallery)
+            },
+            onDownloadWithDubs = { dubs, eps, qual, toGallery ->
+                com.example.ui.components.PipPlaybackBridge.onPauseForDownload?.invoke()
+                onDownloadWithDubs(dubs, eps, qual, toGallery)
             },
             onRetryStream = onRetryStream,
             onDismiss = {
