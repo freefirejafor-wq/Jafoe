@@ -99,6 +99,7 @@ import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaItem
 import com.example.data.model.SportsMatch
 import com.example.data.model.canonicalDedupeKey
+import com.example.data.model.canonicalBannerGroupKey
 import com.example.data.model.deduplicateByCanonicalTitle
 import com.example.data.model.hasExplicitReleaseDate
 import com.example.data.model.isReleasedWithinDays
@@ -460,7 +461,8 @@ private fun computeMobileHomeDerived(
 
     val heroBanners = safeSection("heroBanners", emptyList()) {
         val pinned = pinnedHeroItems
-        val pinnedKeys = pinned.map { it.canonicalDedupeKey() }.toSet()
+        // Group season variants of a series under one banner; seasons/dubs are chosen on the detail page.
+        val pinnedKeys = pinned.map { it.canonicalBannerGroupKey() }.toSet()
         val feedBanners = successFeed?.banners.orEmpty()
             .filterNot { item ->
                 val tl = item.title.lowercase()
@@ -476,9 +478,11 @@ private fun computeMobileHomeDerived(
         val orderedFeed = mbFeedBanners + otherFeedBanners
         val baseCandidates = (orderedFeed + newReleases2026)
             .filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
-            .filterNot { it.canonicalDedupeKey() in pinnedKeys }
+            .filterNot { it.canonicalBannerGroupKey() in pinnedKeys }
             .deduplicateByCanonicalTitle()
-        (pinned + baseCandidates).deduplicateByCanonicalTitle().take(12)
+        (pinned + baseCandidates)
+            .distinctBy { it.canonicalBannerGroupKey() }
+            .take(12)
     }
 
     val genrePreviewsMap = safeSection("genrePreviewsMap", emptyMap<String, String?>()) {

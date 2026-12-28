@@ -292,6 +292,8 @@ internal fun DetailHeaderMetaSection(
                 } else if (detail?.durationText?.isNotBlank() == true) {
                     add(detail.durationText)
                 }
+                val audioCount = detail?.dubs?.size ?: 0
+                if (audioCount > 1) add("$audioCount Audio")
                 if (displayItem.viewCountText.isNotBlank()) add(displayItem.viewCountText)
             }
             if (metaTail.isNotEmpty()) {
@@ -482,6 +484,7 @@ internal fun DetailResourcesSection(
     onOpenLanguageSheet: () -> Unit,
     onOpenQualitySheet: () -> Unit,
     onOpenSeasonSheet: () -> Unit,
+    onSelectSeason: ((SeasonInfo) -> Unit)? = null,
     onToggleAllEpisodes: () -> Unit,
     onToggleSubtitlesPanel: () -> Unit = {},
     onSelectEpisode: (Int, Int) -> Unit,
@@ -492,6 +495,7 @@ internal fun DetailResourcesSection(
     onToggleStreamDialogueTranslate: () -> Unit = {},
     onTranslateMovieToBangla: () -> Unit = {},
     onOpenAddSubtitle: () -> Unit = {},
+    onSelectDub: (DubOption) -> Unit = {},
     onDownloadAllEpisodes: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -785,6 +789,26 @@ internal fun DetailResourcesSection(
                         )
                     }
                 }
+            }
+
+            // Consolidated Seasons + Audio/Dub strip: switch episodes and language variants on the same page.
+            if (!isYouTube && currentSeason != null && (seasons.size > 1 || availableDubs.size > 1)) {
+                Spacer(modifier = Modifier.height(10.dp))
+                SeriesSeasonsDubsInlinePanel(
+                    seasons = seasons,
+                    selectedSeason = currentSeason.seasonNumber,
+                    dubs = availableDubs,
+                    onSelectSeason = { se ->
+                        val selectSeasonCb = onSelectSeason
+                        if (selectSeasonCb != null) {
+                            selectSeasonCb(se)
+                        } else {
+                            val firstEp = se.episodes.firstOrNull()?.episode ?: 1
+                            onSelectEpisode(se.seasonNumber, firstEp)
+                        }
+                    },
+                    onSelectDub = onSelectDub
+                )
             }
         }
 
@@ -1223,6 +1247,121 @@ internal fun DetailResourcesSection(
                                 repeat(5 - rowEps.size) {
                                     Spacer(modifier = Modifier.weight(1f))
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeriesSeasonsDubsInlinePanel(
+    seasons: List<SeasonInfo>,
+    selectedSeason: Int,
+    dubs: List<DubOption>,
+    onSelectSeason: (SeasonInfo) -> Unit,
+    onSelectDub: (DubOption) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(ObsidianCard)
+            .border(0.85.dp, GlassSoftRim, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("detail_seasons_dubs_panel"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (dubs.size > 1) {
+            Text(
+                text = "Audio & Dub (${dubs.size})",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = TextSecondary
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                dubs.forEach { dub ->
+                    val selected = dub.isCurrent
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (selected) PureWhite else ObsidianSurfaceVariant,
+                        border = BorderStroke(
+                            width = if (selected) 1.2.dp else 0.8.dp,
+                            color = if (selected) PureWhite else GlassSoftRim
+                        ),
+                        onClick = { if (!selected) onSelectDub(dub) },
+                        modifier = Modifier
+                            .tvFocusHighlight(RoundedCornerShape(50), PureWhite)
+                            .testTag("inline_dub_${dub.label.lowercase().replace(' ', '_')}")
+                    ) {
+                        Text(
+                            text = dub.label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                fontSize = 12.5.sp
+                            ),
+                            color = if (selected) Color.Black else TextPrimary,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+        }
+        if (seasons.size > 1) {
+            Text(
+                text = "Seasons (${seasons.size})",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = TextSecondary
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                seasons.forEach { se ->
+                    val selected = se.seasonNumber == selectedSeason
+                    Surface(
+                        shape = RoundedCornerShape(11.dp),
+                        color = if (selected) PureWhite else ObsidianSurfaceVariant,
+                        border = BorderStroke(
+                            width = if (selected) 1.2.dp else 0.8.dp,
+                            color = if (selected) PureWhite else GlassSoftRim
+                        ),
+                        onClick = { if (!selected) onSelectSeason(se) },
+                        modifier = Modifier
+                            .tvFocusHighlight(RoundedCornerShape(11.dp), PureWhite)
+                            .testTag("inline_season_${se.seasonNumber}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = formatSeasonTitle(se),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    fontSize = 12.5.sp
+                                ),
+                                color = if (selected) Color.Black else TextPrimary,
+                                maxLines = 1
+                            )
+                            if (se.episodes.isNotEmpty()) {
+                                Text(
+                                    text = "${se.episodes.size} Ep",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = if (selected) Color.Black.copy(alpha = 0.72f) else TextMuted,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }

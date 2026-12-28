@@ -550,6 +550,10 @@ fun DetailPlayerScreen(
                         onOpenLanguageSheet = { languageSheetVisible = true },
                         onOpenQualitySheet = { qualitySheetVisible = true },
                         onOpenSeasonSheet = { seasonSheetVisible = true },
+                        onSelectSeason = { se ->
+                            isPlayingTrailer = false
+                            onSelectEpisode(se.seasonNumber, se.episodes.firstOrNull()?.episode ?: 1)
+                        },
                         onToggleAllEpisodes = { allEpisodesExpanded = !allEpisodesExpanded },
                         onToggleSubtitlesPanel = { subtitlesExpanded = !subtitlesExpanded },
                         onSelectEpisode = { se, ep ->
@@ -572,6 +576,10 @@ fun DetailPlayerScreen(
                             onTranslateMovieToBangla()
                         },
                         onOpenAddSubtitle = { addSubtitleDialogVisible = true },
+                        onSelectDub = { dub ->
+                            isPlayingTrailer = false
+                            onSelectDub(dub)
+                        },
                         onDownloadAllEpisodes = {
                             downloadSheetSelectAll = true
                             downloadSheetVisible = true

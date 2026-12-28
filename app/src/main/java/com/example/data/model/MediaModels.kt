@@ -621,6 +621,21 @@ private fun MediaItem.computeCanonicalDedupeKey(): String {
     }
 }
 
+private val BANNER_SEASON_TOKEN_REGEX = Regex("""(?i)\b(?:s|season)\s*\d{1,2}\b""")
+
+/**
+ * Groups all season variants of the same series under one hero banner / detail entry.
+ * Example: "Demon Slayer S1", "Demon Slayer S2" and "Demon Slayer [Hindi Dub]" all map
+ * to the same key so users see ONE banner and pick seasons/dubs on its detail page.
+ */
+fun MediaItem.canonicalBannerGroupKey(): String {
+    val base = canonicalDedupeKey()
+    val stripped = BANNER_SEASON_TOKEN_REGEX.replace(base, " ")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+    return stripped.ifBlank { base }
+}
+
 private fun MediaItem.dedupePreferenceScore(): Int {
     val t = title.lowercase(java.util.Locale.US)
     val badge = languageBadge.lowercase(java.util.Locale.US)
