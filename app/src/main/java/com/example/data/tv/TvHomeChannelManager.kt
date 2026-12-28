@@ -48,6 +48,7 @@ object TvHomeChannelManager {
     private const val KEY_CACHED_ITEMS_JSON = "cached_channel_items_json"
     private const val KEY_DISMISSED_PREVIEW_IDS = "dismissed_preview_ids"
     private const val KEY_DISMISSED_WATCH_NEXT_IDS = "dismissed_watch_next_ids"
+    private const val KEY_PREVIEW_ENABLED = "home_preview_enabled"
 
     private const val CHANNEL_INTERNAL_ID = "cinenova_home_trending_v1"
     private const val CHANNEL_DISPLAY_NAME = "CineNova • Trending & New Hits"
@@ -111,6 +112,115 @@ object TvHomeChannelManager {
     }
 
     /**
+     * User preference gate for Google TV / Android TV Home Screen channel & Play Next.
+     * Defaults to ON to preserve existing behavior until the user turns it off in Settings.
+     */
+    fun isHomePreviewEnabled(context: Context): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_PREVIEW_ENABLED, true)
+    }
+
+    /**
+     * Enables or disables publishing to the TV launcher. Disabling immediately removes
+     * CineNova's preview channel/programs and all Play Next cards already written to TvProvider.
+     */
+    @SuppressLint("RestrictedApi")
+    fun setHomePreviewEnabled(context: Context, enabled: Boolean) {
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_PREVIEW_ENABLED, enabled).apply()
+        if (!enabled && isSupportedOnDevice(appCtx)) {
+            clearPublishedContent(appCtx)
+        }
+    }
+
+    /**
+     * Deletes CineNova's preview channel, its preview programs and its Watch Next cards,
+     * then resets sync signatures so re-enabling publishes fresh content immediately.
+     */
+    @SuppressLint("RestrictedApi")
+    fun clearPublishedContent(context: Context) {
+        val appCtx = context.applicationContext
+        if (!isSupportedOnDevice(appCtx)) return
+        runCatching {
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val resolver = appCtx.contentResolver
+
+            // 1) Delete our preview channel + all of its preview programs
+            val channelIds = linkedSetOf<Long>()
+            prefs.getLong(KEY_CHANNEL_ID, -1L).takeIf { it > 0L }?.let { channelIds.add(it) }
+            resolver.query(
+                TvContractCompat.Channels.CONTENT_URI,
+                CHANNEL_PROJECTION,
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(0)
+                    val internalId = cursor.getString(1).orEmpty()
+                    if (internalId == CHANNEL_INTERNAL_ID) channelIds.add(id)
+                }
+            }
+            channelIds.forEach { channelId ->
+                resolver.query(
+                    TvContractCompat.PreviewPrograms.CONTENT_URI,
+                    PREVIEW_PROGRAM_PROJECTION,
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val progId = cursor.getLong(0)
+                        val progChannelId = cursor.getLong(1)
+                        if (progChannelId == channelId) {
+                            runCatching {
+                                resolver.delete(TvContractCompat.buildPreviewProgramUri(progId), null, null)
+                            }
+                        }
+                    }
+                }
+                runCatching {
+                    resolver.delete(TvContractCompat.buildChannelUri(channelId), null, null)
+                }
+            }
+
+            // 2) Delete all Watch Next (Play Next) cards owned by CineNova
+            val watchNextRowIds = mutableListOf<Long>()
+            resolver.query(
+                TvContractCompat.WatchNextPrograms.CONTENT_URI,
+                WATCH_NEXT_PROJECTION,
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val rowId = cursor.getLong(0)
+                    val providerId = cursor.getString(1).orEmpty()
+                    if (providerId.startsWith("cinenova:")) {
+                        watchNextRowIds += rowId
+                    }
+                }
+            }
+            watchNextRowIds.forEach { rowId ->
+                runCatching {
+                    resolver.delete(TvContractCompat.buildWatchNextProgramUri(rowId), null, null)
+                }
+            }
+
+            // 3) Reset caches/signatures (keep user dismissal history)
+            prefs.edit()
+                .remove(KEY_CHANNEL_ID)
+                .remove(KEY_LAST_SIGNATURE)
+                .remove(KEY_LAST_WATCH_NEXT_SIG)
+                .remove(KEY_CACHED_ITEMS_JSON)
+                .apply()
+        }.onFailure { err ->
+            Log.w(TAG, "clearPublishedContent skipped: ${err.message}")
+        }
+    }
+
+    /**
      * Parses a `cinenova://watch?...` intent launched from the Android TV / Google TV Home Screen.
      * All query values are length-clamped and URL/path sanitized because the activity is exported.
      */
@@ -165,7 +275,7 @@ object TvHomeChannelManager {
     @SuppressLint("RestrictedApi")
     fun syncHomeChannel(context: Context, feed: HomeFeed) {
         val appCtx = context.applicationContext
-        if (!isSupportedOnDevice(appCtx)) return
+        if (!isSupportedOnDevice(appCtx) || !isHomePreviewEnabled(appCtx)) return
 
         val curated = buildCuratedChannelItems(feed)
         if (curated.isEmpty()) return
@@ -181,7 +291,7 @@ object TvHomeChannelManager {
     @SuppressLint("RestrictedApi")
     fun initializeDefaultChannelFromCache(context: Context) {
         val appCtx = context.applicationContext
-        if (!isSupportedOnDevice(appCtx)) return
+        if (!isSupportedOnDevice(appCtx) || !isHomePreviewEnabled(appCtx)) return
 
         runCatching {
             val channelId = ensureDefaultChannel(appCtx)
@@ -201,7 +311,7 @@ object TvHomeChannelManager {
     @SuppressLint("RestrictedApi")
     fun syncWatchNext(context: Context, history: List<WatchHistoryItem>) {
         val appCtx = context.applicationContext
-        if (!isSupportedOnDevice(appCtx)) return
+        if (!isSupportedOnDevice(appCtx) || !isHomePreviewEnabled(appCtx)) return
 
         runCatching {
             val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -377,6 +487,7 @@ object TvHomeChannelManager {
         items: List<MediaItem>,
         forceRefresh: Boolean
     ) {
+        if (!isHomePreviewEnabled(context)) return
         runCatching {
             val channelId = ensureDefaultChannel(context)
             if (channelId <= 0L) return

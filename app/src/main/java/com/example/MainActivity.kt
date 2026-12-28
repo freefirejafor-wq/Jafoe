@@ -698,10 +698,21 @@ fun CinedorMainShell(
         onConsumeTvDeepLink()
     }
 
+    // Mirror the user's Google TV Home preview preference (also clears existing channel/programs on OFF)
+    LaunchedEffect(isTvDevice, preferences.tvHomePreviewEnabled) {
+        if (isTvDevice) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    TvHomeChannelManager.setHomePreviewEnabled(shellContext, preferences.tvHomePreviewEnabled)
+                }
+            }
+        }
+    }
+
     // Sync CineNova's Android TV Home Screen Recommendation Channel (debounced + adult-filtered)
     val successHomeFeed = (homeState.feedState as? UiState.Success)?.data
-    LaunchedEffect(isTvDevice, successHomeFeed, preferences.safeMode) {
-        if (isTvDevice && successHomeFeed != null) {
+    LaunchedEffect(isTvDevice, successHomeFeed, preferences.safeMode, preferences.tvHomePreviewEnabled) {
+        if (isTvDevice && preferences.tvHomePreviewEnabled && successHomeFeed != null) {
             delay(3_500L)
             withContext(Dispatchers.IO) {
                 runCatching { TvHomeChannelManager.syncHomeChannel(shellContext, successHomeFeed) }
@@ -710,8 +721,8 @@ fun CinedorMainShell(
     }
 
     // Sync unfinished Continue Watching items to Android TV / Google TV Play Next shelf (debounced)
-    LaunchedEffect(isTvDevice, history) {
-        if (isTvDevice) {
+    LaunchedEffect(isTvDevice, history, preferences.tvHomePreviewEnabled) {
+        if (isTvDevice && preferences.tvHomePreviewEnabled) {
             delay(2_500L)
             withContext(Dispatchers.IO) {
                 runCatching { TvHomeChannelManager.syncWatchNext(shellContext, history) }
@@ -1250,6 +1261,7 @@ fun CinedorMainShell(
                                 onUpdateAutoPlayNext = { viewModel.updateAutoPlayNextEpisode(it) },
                                 onUpdateSubtitleScale = { viewModel.updateSubtitleScale(it) },
                                 onUpdateLiteMode = { viewModel.updateLitePerformanceMode(it) },
+                                onUpdateTvHomePreview = { viewModel.updateTvHomePreviewEnabled(it) },
                                 supportLabel = remoteConfig.supportLabel,
                                 supportUrl = remoteConfig.supportUrl,
                                 isCheckingUpdate = remoteConfigState.isLoading,

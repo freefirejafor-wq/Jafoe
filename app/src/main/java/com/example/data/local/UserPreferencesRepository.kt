@@ -30,6 +30,7 @@ data class UserPreferences(
     val subtitleScale: Float = 1.0f,
     val litePerformanceMode: Boolean = false,
     val hideTelegramWelcomePopup: Boolean = false,
+    val tvHomePreviewEnabled: Boolean = true,
     val cloudSyncCode: String = "",
     val lastCloudSyncAtMs: Long = 0L
 )
@@ -86,6 +87,7 @@ class UserPreferencesRepository(context: Context) {
         val SUBTITLE_SCALE = floatPreferencesKey("subtitle_scale")
         val LITE_PERFORMANCE_MODE = booleanPreferencesKey("lite_performance_mode")
         val HIDE_TELEGRAM_WELCOME_POPUP = booleanPreferencesKey("hide_telegram_welcome_popup")
+        val TV_HOME_PREVIEW_ENABLED = booleanPreferencesKey("tv_home_preview_enabled")
         val CLOUD_SYNC_CODE = stringPreferencesKey("cloud_sync_code")
         val LAST_CLOUD_SYNC_AT = longPreferencesKey("last_cloud_sync_at")
     }
@@ -114,6 +116,7 @@ class UserPreferencesRepository(context: Context) {
             subtitleScale = (prefs[Keys.SUBTITLE_SCALE] ?: 1.0f).coerceIn(0.50f, 3.00f),
             litePerformanceMode = prefs[Keys.LITE_PERFORMANCE_MODE] ?: false,
             hideTelegramWelcomePopup = prefs[Keys.HIDE_TELEGRAM_WELCOME_POPUP] ?: false,
+            tvHomePreviewEnabled = prefs[Keys.TV_HOME_PREVIEW_ENABLED] ?: true,
             cloudSyncCode = prefs[Keys.CLOUD_SYNC_CODE].orEmpty(),
             lastCloudSyncAtMs = prefs[Keys.LAST_CLOUD_SYNC_AT] ?: 0L
         )
@@ -160,6 +163,10 @@ class UserPreferencesRepository(context: Context) {
 
     suspend fun setHideTelegramWelcomePopup(hide: Boolean) {
         dataStore.edit { it[Keys.HIDE_TELEGRAM_WELCOME_POPUP] = hide }
+    }
+
+    suspend fun setTvHomePreviewEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.TV_HOME_PREVIEW_ENABLED] = enabled }
     }
 
     suspend fun setCloudSyncCode(code: String) {

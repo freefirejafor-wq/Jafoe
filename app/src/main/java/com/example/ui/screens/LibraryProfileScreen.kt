@@ -154,6 +154,7 @@ fun LibraryProfileScreen(
     onUpdateAutoPlayNext: (Boolean) -> Unit = {},
     onUpdateSubtitleScale: (Float) -> Unit = {},
     onUpdateLiteMode: (Boolean) -> Unit = {},
+    onUpdateTvHomePreview: (Boolean) -> Unit = {},
     supportLabel: String = "",
     supportUrl: String = "",
     isCheckingUpdate: Boolean = false,
@@ -1588,6 +1589,20 @@ fun LibraryProfileScreen(
                             checked = preferences.litePerformanceMode,
                             onCheckedChange = onUpdateLiteMode
                         )
+
+                        if (remember(context) { context.isAndroidTvDevice() }) {
+                            HorizontalDivider(color = GlassSoftRim)
+                            SettingsToggleRow(
+                                title = stringResource(R.string.me_tv_home_preview),
+                                subtitle = if (preferences.tvHomePreviewEnabled) {
+                                    stringResource(R.string.me_tv_home_preview_on)
+                                } else {
+                                    stringResource(R.string.me_tv_home_preview_off)
+                                },
+                                checked = preferences.tvHomePreviewEnabled,
+                                onCheckedChange = onUpdateTvHomePreview
+                            )
+                        }
 
                         HorizontalDivider(color = GlassSoftRim)
 

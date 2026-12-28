@@ -114,4 +114,7 @@
     <string name="check_for_updates">Check for Updates</string>
     <string name="checking_updates">Checking…</string>
     <string name="update_badge_new">UPDATE</string>
+    <string name="me_tv_home_preview">Google TV Home Preview &amp; Play Next</string>
+    <string name="me_tv_home_preview_on">ON: Shows CineNova Trending channel and Continue Watching on Google TV Home</string>
+    <string name="me_tv_home_preview_off">OFF: Channel, preview cards and Play Next are removed from Google TV Home</string>
 </resources>
