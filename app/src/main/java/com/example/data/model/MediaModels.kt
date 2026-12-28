@@ -21,13 +21,19 @@ object BrandSanitizer {
     )
     private val extraSeparatorsRegex = Regex("""(?:\s*[•|·]\s*){2,}""")
     private val whitespaceRegex = Regex("""\s+""")
+    // File size badges are rendered separately, so strip embedded "(500MB)" / "[1.2GB]" tokens
+    // from stream labels to avoid showing the size twice (double-MB display).
+    private val embeddedSizeRegex = Regex(
+        """(?i)(?:\(\s*\d+(?:\.\d+)?\s*(?:gb|mb|kb)\s*\)|\[\s*\d+(?:\.\d+)?\s*(?:gb|mb|kb)\s*]|\s*[-•|/]?\s*\d+(?:\.\d+)?\s*(?:gb|mb|kb)\b)"""
+    )
 
     fun cleanText(raw: String, fallback: String = ""): String {
         val cleaned = raw
             .replace(thirdPartyBrandRegex, " ")
+            .replace(embeddedSizeRegex, " ")
             .replace(extraSeparatorsRegex, " • ")
             .replace(whitespaceRegex, " ")
-            .trim(' ', '•', '|', '-', '–', '—', '·')
+            .trim(' ', '•', '|', '-', '–', '—', '·', ',', '/')
         return cleaned.ifBlank { fallback }
     }
 
