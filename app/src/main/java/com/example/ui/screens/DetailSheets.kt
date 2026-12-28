@@ -85,6 +85,7 @@ import com.example.ui.components.HardwareCodecCapabilities
 import com.example.ui.components.PosterCard
 import com.example.ui.components.tvFocusHighlight
 import com.example.data.local.formatBytesDisplay
+import com.example.data.remote.CinePulseJsonParser
 import com.example.data.remote.StreamSizeInfo
 import com.example.data.remote.StreamSizeProbe
 import com.example.ui.theme.CinemaGold
@@ -1580,6 +1581,40 @@ internal fun MediaInfoSheet(
         }
     }
     val ratingText = resolvedItem.rating.ifBlank { displayItem.rating }
+    val infoFacts = remember(resolvedItem, displayItem, detail, ratingText) {
+        buildList<Pair<String, String>> {
+            val typeLabel = when {
+                detail?.seasons?.isNotEmpty() == true -> "Series"
+                resolvedItem.mediaType.name.isNotBlank() -> resolvedItem.mediaType.name
+                    .lowercase()
+                    .replaceFirstChar { it.uppercase() }
+                else -> ""
+            }
+            if (typeLabel.isNotBlank()) add("Type" to typeLabel)
+            if (ratingText.isNotBlank()) add("Rating" to ratingText)
+            val year = resolvedItem.year.ifBlank { displayItem.year }
+            if (year.isNotBlank()) add("Year" to year)
+            val country = resolvedItem.country.ifBlank { displayItem.country }
+            if (country.isNotBlank()) add("Country" to country)
+            val seasonList = detail?.seasons.orEmpty()
+            if (seasonList.isNotEmpty()) {
+                val epCount = seasonList.sumOf { it.episodes.size }
+                add("Seasons" to "${seasonList.size} • $epCount eps")
+            }
+            val dubLabels = detail?.dubs.orEmpty()
+                .map { CinePulseJsonParser.sanitizeDubLabel(it.label) }
+                .filter { it.isNotBlank() }
+            val audioLabels = detail?.audioLanguages.orEmpty().filter { it.isNotBlank() }
+            val audioText = (dubLabels + audioLabels).distinct().take(4).joinToString(", ")
+            if (audioText.isNotBlank()) add("Audio" to audioText)
+            val quality = resolvedItem.qualityBadge.ifBlank { displayItem.qualityBadge }
+            if (quality.isNotBlank()) add("Quality" to quality)
+            val release = resolvedItem.releaseDate.ifBlank { displayItem.releaseDate }
+            if (release.isNotBlank()) add("Release" to release)
+            val uploader = detail?.uploadedBy.orEmpty().trim()
+            if (uploader.isNotBlank()) add("Source" to uploader)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1777,6 +1812,67 @@ internal fun MediaInfoSheet(
                     ),
                     color = TextSecondary
                 )
+            }
+
+            if (infoFacts.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(18.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(18.dp)
+                            .clip(CircleShape)
+                            .background(CinemaRed)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Details",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp
+                        ),
+                        color = PureWhite
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ObsidianCard)
+                        .border(0.85.dp, ObsidianBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("media_info_details_card"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    infoFacts.chunked(2).forEach { factRow ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            factRow.forEach { (label, value) ->
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                        color = TextMuted
+                                    )
+                                    Text(
+                                        text = value,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.5.sp
+                                        ),
+                                        color = PureWhite,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (factRow.size == 1) Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
             }
 
             // Movie / Series Scene Gallery (from MovieBox official `subject.stills`)

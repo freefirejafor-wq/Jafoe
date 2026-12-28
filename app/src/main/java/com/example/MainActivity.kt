@@ -1395,6 +1395,13 @@ fun CinedorMainShell(
                     state = detailState,
                     isInWatchlist = inWatchlist,
                     downloads = downloads,
+                    episodeProgress = episodeProgress,
+                    onSetEpisodeWatched = { season, episode, watched ->
+                        viewModel.setEpisodeWatched(season, episode, watched)
+                    },
+                    onSetSeasonWatched = { season, watched ->
+                        viewModel.setSeasonWatched(season, watched)
+                    },
                     staffState = staffState,
                     subtitleScale = preferences.subtitleScale,
                     onUpdateSubtitleScale = { viewModel.updateSubtitleScale(it) },
