@@ -1441,6 +1441,7 @@ fun HomeScreen(
                                         history = history,
                                         isTvDevice = isTvDevice,
                                         onResume = onResumeHistory,
+                                        onRemove = onRemoveHistory,
                                         onOpenAll = { showAllContinueSheet = true }
                                     )
                                     Spacer(modifier = Modifier.height(12.dp))
@@ -2520,7 +2521,8 @@ fun HomeScreen(
             onResume = { entry ->
                 showAllContinueSheet = false
                 onResumeHistory(entry)
-            }
+            },
+            onRemove = onRemoveHistory
         )
     }
 }
@@ -2859,6 +2861,7 @@ private fun ContinueWatchingDock(
     history: List<WatchHistoryItem>,
     isTvDevice: Boolean,
     onResume: (WatchHistoryItem) -> Unit,
+    onRemove: (String) -> Unit = {},
     onOpenAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -2969,6 +2972,7 @@ private fun ContinueWatchingDock(
                     ContinueWatchingCompactCard(
                         entry = entry,
                         onClick = { onResume(entry) },
+                        onRemove = { onRemove(entry.id) },
                         modifier = Modifier.width(256.dp)
                     )
                 }
@@ -2978,6 +2982,7 @@ private fun ContinueWatchingDock(
             ContinueWatchingMiniBarRow(
                 entry = latest,
                 onClick = { onResume(latest) },
+                onRemove = { onRemove(latest.id) },
                 modifier = Modifier.padding(horizontal = 12.dp)
             )
         }
@@ -2988,6 +2993,7 @@ private fun ContinueWatchingDock(
 private fun ContinueWatchingMiniBarRow(
     entry: WatchHistoryItem,
     onClick: () -> Unit,
+    onRemove: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val progress = entry.progressFraction.coerceIn(0f, 1f)
@@ -3125,6 +3131,24 @@ private fun ContinueWatchingMiniBarRow(
                 )
             }
         }
+        if (onRemove != null) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .tvFocusHighlight(CircleShape, PureWhite)
+                    .clickable(onClick = onRemove)
+                    .testTag("continue_watching_remove_${entry.id}"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = CinedorIcons.DeleteOutline,
+                    contentDescription = "Remove ${entry.title} from watch history",
+                    tint = TextMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }
 
@@ -3132,6 +3156,7 @@ private fun ContinueWatchingMiniBarRow(
 private fun ContinueWatchingCompactCard(
     entry: WatchHistoryItem,
     onClick: () -> Unit,
+    onRemove: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val progress = entry.progressFraction.coerceIn(0f, 1f)
@@ -3228,6 +3253,24 @@ private fun ContinueWatchingCompactCard(
                 )
             }
         }
+        if (onRemove != null) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .tvFocusHighlight(CircleShape, PureWhite)
+                    .clickable(onClick = onRemove)
+                    .testTag("continue_watching_remove_${entry.id}"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = CinedorIcons.DeleteOutline,
+                    contentDescription = "Remove ${entry.title} from watch history",
+                    tint = TextMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
     }
 }
 
@@ -3236,7 +3279,8 @@ private fun ContinueWatchingCompactCard(
 private fun ContinueWatchingAllSheet(
     history: List<WatchHistoryItem>,
     onDismiss: () -> Unit,
-    onResume: (WatchHistoryItem) -> Unit
+    onResume: (WatchHistoryItem) -> Unit,
+    onRemove: (String) -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -3289,7 +3333,8 @@ private fun ContinueWatchingAllSheet(
                 ) { _, entry ->
                     ContinueWatchingMiniBarRow(
                         entry = entry,
-                        onClick = { onResume(entry) }
+                        onClick = { onResume(entry) },
+                        onRemove = { onRemove(entry.id) }
                     )
                 }
             }
