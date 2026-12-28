@@ -89,28 +89,51 @@ object TvHomeChannelManager {
         return hasProvider
     }
 
+    private fun sanitizeDeepLinkText(raw: String?, maxLen: Int): String =
+        raw.orEmpty().trim().filterNot { it.isISOControl() }.take(maxLen).trim()
+
+    private fun sanitizeDeepLinkHttpsUrl(raw: String?): String {
+        val clean = sanitizeDeepLinkText(raw, 500)
+        if (clean.isBlank()) return ""
+        val uri = runCatching { Uri.parse(clean) }.getOrNull() ?: return ""
+        return if (uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()) clean else ""
+    }
+
+    private fun sanitizeDeepLinkPath(raw: String?): String {
+        val clean = sanitizeDeepLinkText(raw, 300)
+        if (clean.isBlank()) return ""
+        if (clean.contains("..") || clean.contains("://") ||
+            clean.startsWith("javascript:", ignoreCase = true) ||
+            clean.startsWith("file:", ignoreCase = true) ||
+            clean.startsWith("data:", ignoreCase = true)
+        ) return ""
+        return clean
+    }
+
     /**
      * Parses a `cinenova://watch?...` intent launched from the Android TV / Google TV Home Screen.
+     * All query values are length-clamped and URL/path sanitized because the activity is exported.
      */
     fun parseWatchDeepLink(intent: Intent?): TvDeepLinkTarget? {
         val data = intent?.data ?: return null
         if (!data.scheme.equals("cinenova", ignoreCase = true)) return null
         if (!data.host.equals("watch", ignoreCase = true)) return null
 
-        val id = data.getQueryParameter("id")?.trim().orEmpty()
-        val title = data.getQueryParameter("title")?.trim().orEmpty()
+        val id = sanitizeDeepLinkText(data.getQueryParameter("id"), 128)
+        val title = sanitizeDeepLinkText(data.getQueryParameter("title"), 200)
         if (id.isBlank() || title.isBlank()) return null
 
-        val source = data.getQueryParameter("source")?.trim().orEmpty().ifBlank { "moviebox" }
-        val poster = data.getQueryParameter("poster")?.trim().orEmpty()
-        val backdrop = data.getQueryParameter("backdrop")?.trim().orEmpty()
-        val typeRaw = data.getQueryParameter("type")?.trim().orEmpty()
-        val year = data.getQueryParameter("year")?.trim().orEmpty()
-        val rating = data.getQueryParameter("rating")?.trim().orEmpty()
-        val detailPath = data.getQueryParameter("detailPath")?.trim().orEmpty()
-        val season = data.getQueryParameter("season")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
-        val episode = data.getQueryParameter("episode")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
-        val resumeMs = data.getQueryParameter("resumeMs")?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+        val rawSource = sanitizeDeepLinkText(data.getQueryParameter("source"), 32).lowercase(Locale.US)
+        val source = rawSource.takeIf { it.matches(Regex("[a-z0-9_-]{1,32}")) } ?: "moviebox"
+        val poster = sanitizeDeepLinkHttpsUrl(data.getQueryParameter("poster"))
+        val backdrop = sanitizeDeepLinkHttpsUrl(data.getQueryParameter("backdrop"))
+        val typeRaw = sanitizeDeepLinkText(data.getQueryParameter("type"), 32)
+        val year = sanitizeDeepLinkText(data.getQueryParameter("year"), 8)
+        val rating = sanitizeDeepLinkText(data.getQueryParameter("rating"), 12)
+        val detailPath = sanitizeDeepLinkPath(data.getQueryParameter("detailPath"))
+        val season = data.getQueryParameter("season")?.toIntOrNull()?.coerceIn(1, 100) ?: 1
+        val episode = data.getQueryParameter("episode")?.toIntOrNull()?.coerceIn(1, 2000) ?: 1
+        val resumeMs = data.getQueryParameter("resumeMs")?.toLongOrNull()?.coerceIn(0L, 24L * 60L * 60L * 1000L) ?: 0L
         val hasExplicitEpisode = data.getQueryParameter("season") != null ||
             data.getQueryParameter("episode") != null ||
             resumeMs > 0L

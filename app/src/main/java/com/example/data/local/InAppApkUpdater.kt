@@ -59,12 +59,30 @@ object InAppApkUpdater {
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
+            .addNetworkInterceptor { chain ->
+                val request = chain.request()
+                if (!request.url.isHttps) {
+                    throw java.io.IOException("App updates require HTTPS")
+                }
+                chain.proceed(request)
+            }
             .build()
     }
 
     fun isDirectApkUrl(url: String): Boolean {
-        val clean = url.trim().lowercase().substringBefore("?")
-        return clean.startsWith("https://") && clean.endsWith(".apk")
+        val parsed = runCatching { Uri.parse(url.trim()) }.getOrNull() ?: return false
+        return parsed.scheme.equals("https", ignoreCase = true) &&
+            !parsed.host.isNullOrBlank() &&
+            parsed.path.orEmpty().endsWith(".apk", ignoreCase = true)
+    }
+
+    private fun requireHttpsUrl(raw: String, label: String): String {
+        val clean = raw.trim()
+        val uri = Uri.parse(clean)
+        require(uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()) {
+            "$label must use HTTPS"
+        }
+        return clean
     }
 
     private fun resolveUpdatesDir(context: Context): File {
@@ -164,6 +182,8 @@ object InAppApkUpdater {
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
+            val cleanApkUrl = requireHttpsUrl(apkUrl, "APK URL")
+            val cleanPatchUrl = if (patchUrl.isNotBlank()) requireHttpsUrl(patchUrl, "Patch URL") else ""
             val dir = resolveUpdatesDir(context)
             val tempFile = File(dir, "CineNova-update.apk.tmp")
             val finalFile = File(dir, "CineNova-update.apk")
@@ -171,7 +191,7 @@ object InAppApkUpdater {
 
             // Smart Delta Patch fast path (~2-6 MB instead of 50 MB full APK).
             // Automatically falls back to full APK download if base version doesn't match or patch fails.
-            val canTryDeltaPatch = patchUrl.startsWith("https://", ignoreCase = true) &&
+            val canTryDeltaPatch = cleanPatchUrl.startsWith("https://", ignoreCase = true) &&
                 patchFromVersionCode > 0 &&
                 patchFromVersionCode == BuildConfig.VERSION_CODE
             if (canTryDeltaPatch) {
@@ -181,7 +201,7 @@ object InAppApkUpdater {
                     val deltaResult = runCatching {
                         if (patchFile.exists()) patchFile.delete()
                         val patchReq = Request.Builder()
-                            .url(patchUrl)
+                            .url(cleanPatchUrl)
                             .header("User-Agent", "CineNova-Updater/1.0")
                             .header("Accept", "application/octet-stream, */*")
                             .build()
@@ -233,7 +253,7 @@ object InAppApkUpdater {
             }
 
             val request = Request.Builder()
-                .url(apkUrl)
+                .url(cleanApkUrl)
                 .header("User-Agent", "CineNova-Updater/1.0")
                 .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
                 .build()
@@ -321,8 +341,39 @@ object InAppApkUpdater {
                 throw IllegalStateException("Already up to date (v${BuildConfig.VERSION_NAME}).")
             }
 
+            // Optional remote-config SHA-256 binds the downloaded APK to the release metadata.
+            val expectedSha = patchTargetSha256.trim().lowercase()
+            if (expectedSha.isNotBlank()) {
+                if (!expectedSha.matches(Regex("[0-9a-f]{64}"))) {
+                    finalFile.delete()
+                    throw IllegalStateException("Invalid update checksum metadata.")
+                }
+                val actualSha = sha256Hex(finalFile)
+                if (!java.security.MessageDigest.isEqual(
+                        expectedSha.toByteArray(Charsets.UTF_8),
+                        actualSha.toByteArray(Charsets.UTF_8)
+                    )
+                ) {
+                    finalFile.delete()
+                    throw IllegalStateException("Update checksum verification failed.")
+                }
+            }
+
             finalFile
         }
+    }
+
+    private fun sha256Hex(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
     }
 
     private fun readApkPackageName(context: Context, apkFile: File): String? {
