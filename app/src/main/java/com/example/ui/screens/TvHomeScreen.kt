@@ -175,11 +175,62 @@ private data class TvFilteredCacheKey(
         other != null && items === other.items && tab == other.tab
 }
 
+private data class TvDiscoverCacheKey(
+    val items: List<MediaItem>
+) {
+    fun matches(other: TvDiscoverCacheKey?): Boolean =
+        other != null && items === other.items
+}
+
+private data class TvRecommendedCacheKey(
+    val heroPool: List<MediaItem>,
+    val history: List<WatchHistoryItem>,
+    val watchlist: List<WatchlistItem>
+) {
+    fun matches(other: TvRecommendedCacheKey?): Boolean =
+        other != null &&
+            heroPool === other.heroPool &&
+            history === other.history &&
+            watchlist === other.watchlist
+}
+
+private data class TvActiveTabCacheKey(
+    val movieSubActive: Boolean,
+    val seriesSubActive: Boolean,
+    val selectedTab: String,
+    val movieSubTab: String,
+    val seriesSubTab: String,
+    val subTabMovies: List<MediaItem>,
+    val subTabSeries: List<MediaItem>,
+    val filteredItems: List<MediaItem>,
+    val filteredTabItems: List<MediaItem>,
+    val ultraHd4kItems: List<MediaItem>
+) {
+    fun matches(other: TvActiveTabCacheKey?): Boolean =
+        other != null &&
+            movieSubActive == other.movieSubActive &&
+            seriesSubActive == other.seriesSubActive &&
+            selectedTab == other.selectedTab &&
+            movieSubTab == other.movieSubTab &&
+            seriesSubTab == other.seriesSubTab &&
+            subTabMovies === other.subTabMovies &&
+            subTabSeries === other.subTabSeries &&
+            filteredItems === other.filteredItems &&
+            filteredTabItems === other.filteredTabItems &&
+            ultraHd4kItems === other.ultraHd4kItems
+}
+
 private object TvHomeUiMemoryCache {
     @Volatile var derivedKey: TvDerivedCacheKey? = null
     @Volatile var derivedValue: TvHomeDerived? = null
     @Volatile var filteredKey: TvFilteredCacheKey? = null
     @Volatile var filteredValue: List<MediaItem> = emptyList()
+    @Volatile var discoverKey: TvDiscoverCacheKey? = null
+    @Volatile var discoverValue: List<MediaItem> = emptyList()
+    @Volatile var recommendedKey: TvRecommendedCacheKey? = null
+    @Volatile var recommendedValue: List<MediaItem> = emptyList()
+    @Volatile var activeTabKey: TvActiveTabCacheKey? = null
+    @Volatile var activeTabValue: List<MediaItem> = emptyList()
 }
 
 @Immutable
@@ -688,20 +739,44 @@ fun TvHomeScreen(
     val catalogLookupById = derived.catalogLookupById
     val catalogLookupByTitle = derived.catalogLookupByTitle
 
-    val recommended = remember(heroPool, history, watchlist) {
-        val watchedIds = (history.map { it.contentId } + history.map { it.id }).toSet()
-        val watchedTitles = history.map { it.title.lowercase().trim() }.toSet()
-        heroPool.filter {
-            it.posterUrl.isNotBlank() && it.id !in watchedIds && it.title.lowercase().trim() !in watchedTitles
-        }.ifEmpty { heroPool }.take(16)
+    val recommendedKey = remember(heroPool, history, watchlist) {
+        TvRecommendedCacheKey(heroPool, history, watchlist)
+    }
+    val recommended = remember(recommendedKey) {
+        if (recommendedKey.matches(TvHomeUiMemoryCache.recommendedKey)) {
+            TvHomeUiMemoryCache.recommendedValue
+        } else {
+            val watchedIds = (history.map { it.contentId } + history.map { it.id }).toSet()
+            val watchedTitles = history.map { it.title.lowercase().trim() }.toSet()
+            val computed = heroPool.filter {
+                it.posterUrl.isNotBlank() && it.id !in watchedIds && it.title.lowercase().trim() !in watchedTitles
+            }.ifEmpty { heroPool }.take(16)
+            TvHomeUiMemoryCache.recommendedKey = recommendedKey
+            TvHomeUiMemoryCache.recommendedValue = computed
+            computed
+        }
     }
 
+    val discoverInputKey = remember(homeState.discoverMoreItems) {
+        TvDiscoverCacheKey(homeState.discoverMoreItems)
+    }
+    val initialDiscover = remember(discoverInputKey) {
+        if (discoverInputKey.matches(TvHomeUiMemoryCache.discoverKey)) {
+            TvHomeUiMemoryCache.discoverValue
+        } else {
+            emptyList()
+        }
+    }
     val discoverItems by produceState(
-        initialValue = emptyList<MediaItem>(),
-        key1 = homeState.discoverMoreItems
+        initialValue = initialDiscover,
+        key1 = discoverInputKey
     ) {
+        if (discoverInputKey.matches(TvHomeUiMemoryCache.discoverKey)) {
+            value = TvHomeUiMemoryCache.discoverValue
+            return@produceState
+        }
         val raw = homeState.discoverMoreItems
-        value = if (raw.isEmpty()) {
+        val computed = if (raw.isEmpty()) {
             emptyList()
         } else {
             try {
@@ -715,6 +790,9 @@ fun TvHomeScreen(
                 emptyList()
             }
         }
+        TvHomeUiMemoryCache.discoverKey = discoverInputKey
+        TvHomeUiMemoryCache.discoverValue = computed
+        value = computed
     }
 
     val filteredInputKey = remember(homeState.filteredItems, homeState.selectedTab) {
@@ -840,57 +918,79 @@ fun TvHomeScreen(
 
     val tvIsMovieSubActive = homeState.selectedTab == "Movies" && homeState.selectedMovieSubTab != "Cinema"
     val tvIsSeriesSubActive = homeState.selectedTab == "Series" && homeState.selectedSeriesSubTab != "Top Series"
-    val tvCachedActiveTabItems = remember(
+    val activeTabKey = remember(
         tvIsMovieSubActive,
         tvIsSeriesSubActive,
         homeState.selectedTab,
         homeState.selectedMovieSubTab,
+        homeState.selectedSeriesSubTab,
         homeState.subTabMovies,
         homeState.subTabSeries,
         homeState.filteredItems,
         filteredTabItems,
         ultraHd4kItems
     ) {
-        when {
-            tvIsMovieSubActive -> {
-                val fetched = homeState.subTabMovies.deduplicateByCanonicalTitle()
-                if (fetched.isNotEmpty()) {
-                    fetched
-                } else {
-                    when (homeState.selectedMovieSubTab) {
-                        "New Bengali" -> filteredTabItems.filter {
-                            val hay = "${it.title} ${it.country} ${it.languageBadge} ${it.genres.joinToString(" ")}".lowercase()
-                            hay.contains("bengali") || hay.contains("bangla") || hay.contains("bangladesh") ||
-                                hay.contains("kolkata") || it.source.equals("movielinkbd", ignoreCase = true)
+        TvActiveTabCacheKey(
+            movieSubActive = tvIsMovieSubActive,
+            seriesSubActive = tvIsSeriesSubActive,
+            selectedTab = homeState.selectedTab,
+            movieSubTab = homeState.selectedMovieSubTab,
+            seriesSubTab = homeState.selectedSeriesSubTab,
+            subTabMovies = homeState.subTabMovies,
+            subTabSeries = homeState.subTabSeries,
+            filteredItems = homeState.filteredItems,
+            filteredTabItems = filteredTabItems,
+            ultraHd4kItems = ultraHd4kItems
+        )
+    }
+    val tvCachedActiveTabItems = remember(activeTabKey) {
+        if (activeTabKey.matches(TvHomeUiMemoryCache.activeTabKey)) {
+            TvHomeUiMemoryCache.activeTabValue
+        } else {
+            val computed = when {
+                tvIsMovieSubActive -> {
+                    val fetched = homeState.subTabMovies.deduplicateByCanonicalTitle()
+                    if (fetched.isNotEmpty()) {
+                        fetched
+                    } else {
+                        when (homeState.selectedMovieSubTab) {
+                            "New Bengali" -> filteredTabItems.filter {
+                                val hay = "${it.title} ${it.country} ${it.languageBadge} ${it.genres.joinToString(" ")}".lowercase()
+                                hay.contains("bengali") || hay.contains("bangla") || hay.contains("bangladesh") ||
+                                    hay.contains("kolkata") || it.source.equals("movielinkbd", ignoreCase = true)
+                            }
+                            "Bollywood" -> filteredTabItems.filter {
+                                val hay = "${it.title} ${it.country} ${it.languageBadge} ${it.genres.joinToString(" ")}".lowercase()
+                                hay.contains("hindi") || hay.contains("bollywood") || hay.contains("india")
+                            }
+                            "Hollywood" -> filteredTabItems.filter {
+                                val hay = "${it.country} ${it.languageBadge}".lowercase()
+                                hay.contains("usa") || hay.contains("united states") || hay.contains("uk") ||
+                                    hay.contains("united kingdom") || hay.contains("english")
+                            }
+                            "South Indian" -> filteredTabItems.filter {
+                                val hay = "${it.title} ${it.languageBadge} ${it.genres.joinToString(" ")}".lowercase()
+                                hay.contains("tamil") || hay.contains("telugu") || hay.contains("malayalam") ||
+                                    hay.contains("kannada") || hay.contains("south")
+                            }
+                            "TOP Movies" -> filteredTabItems.sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
+                            else -> filteredTabItems
                         }
-                        "Bollywood" -> filteredTabItems.filter {
-                            val hay = "${it.title} ${it.country} ${it.languageBadge} ${it.genres.joinToString(" ")}".lowercase()
-                            hay.contains("hindi") || hay.contains("bollywood") || hay.contains("india")
-                        }
-                        "Hollywood" -> filteredTabItems.filter {
-                            val hay = "${it.country} ${it.languageBadge}".lowercase()
-                            hay.contains("usa") || hay.contains("united states") || hay.contains("uk") ||
-                                hay.contains("united kingdom") || hay.contains("english")
-                        }
-                        "South Indian" -> filteredTabItems.filter {
-                            val hay = "${it.title} ${it.languageBadge} ${it.genres.joinToString(" ")}".lowercase()
-                            hay.contains("tamil") || hay.contains("telugu") || hay.contains("malayalam") ||
-                                hay.contains("kannada") || hay.contains("south")
-                        }
-                        "TOP Movies" -> filteredTabItems.sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
-                        else -> filteredTabItems
                     }
                 }
+                tvIsSeriesSubActive -> {
+                    val fetched = homeState.subTabSeries.deduplicateByCanonicalTitle()
+                    fetched.ifEmpty { filteredTabItems }
+                }
+                homeState.selectedTab == "4K" -> {
+                    val fetched4k = homeState.filteredItems.deduplicateByCanonicalTitle()
+                    fetched4k.ifEmpty { ultraHd4kItems }
+                }
+                else -> filteredTabItems
             }
-            tvIsSeriesSubActive -> {
-                val fetched = homeState.subTabSeries.deduplicateByCanonicalTitle()
-                fetched.ifEmpty { filteredTabItems }
-            }
-            homeState.selectedTab == "4K" -> {
-                val fetched4k = homeState.filteredItems.deduplicateByCanonicalTitle()
-                fetched4k.ifEmpty { ultraHd4kItems }
-            }
-            else -> filteredTabItems
+            TvHomeUiMemoryCache.activeTabKey = activeTabKey
+            TvHomeUiMemoryCache.activeTabValue = computed
+            computed
         }
     }
     val tvCachedActiveTabRows = remember(tvCachedActiveTabItems) {

@@ -560,6 +560,12 @@ private val DEDUPE_SEASON_MARK_REGEX_CACHE = java.util.concurrent.ConcurrentHash
 private fun dedupeSeasonMarkRegex(seasonNum: Int): Regex =
     DEDUPE_SEASON_MARK_REGEX_CACHE.getOrPut(seasonNum) { Regex("""\b(?:s|season)\s*0*$seasonNum\b""") }
 
+// Bounded LRU cache of canonical keys keyed by raw title.
+// Home/Explore/TV dedupe the same catalog lists repeatedly; this cuts regex work dramatically.
+private val canonicalDedupeKeyCache = object : LinkedHashMap<String, String>(1024, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 4096
+}
+
 /**
  * Canonical title key that strips dub/language/quality/year brackets & suffixes so
  * "Unaccustomed Earth", "Unaccustomed Earth [Hindi]", "Unaccustomed Earth [English Dub]",
@@ -567,6 +573,20 @@ private fun dedupeSeasonMarkRegex(seasonNum: Int): Regex =
  * distinct seasons (e.g. "Demon Slayer S1" vs "Demon Slayer S2").
  */
 fun MediaItem.canonicalDedupeKey(): String {
+    if (title.isBlank()) {
+        return id.lowercase(java.util.Locale.US).trim()
+    }
+    synchronized(canonicalDedupeKeyCache) {
+        canonicalDedupeKeyCache[title]?.let { return it }
+    }
+    val computed = computeCanonicalDedupeKey()
+    synchronized(canonicalDedupeKeyCache) {
+        canonicalDedupeKeyCache[title] = computed
+    }
+    return computed
+}
+
+private fun MediaItem.computeCanonicalDedupeKey(): String {
     val seasonMatch = DEDUPE_SEASON_EXTRACT_REGEX.find(title)?.groupValues?.getOrNull(1)
     var cleaned = title.trim()
     cleaned = DEDUPE_BRACKETS_REGEX.replace(cleaned, " ").trim()

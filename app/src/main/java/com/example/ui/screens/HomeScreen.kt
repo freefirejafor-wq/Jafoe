@@ -36,6 +36,13 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -86,6 +93,7 @@ import com.example.data.model.AdultContentFilter
 import com.example.data.model.CategoryPurityFilter
 import com.example.data.model.ContentSource
 import com.example.data.model.HomeFeed
+import com.example.data.model.HomeSection
 import com.example.data.model.MainstreamRegionFilter
 import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaItem
@@ -225,6 +233,575 @@ internal fun MediaItem.isKoreanMedia(): Boolean {
     return false
 }
 
+private data class MobileDerivedCacheKey(
+    val feed: HomeFeed?,
+    val curated: List<HomeSection>,
+    val updates: List<MediaItem>,
+    val pinned: List<MediaItem>,
+    val movieSubTab: String,
+    val subTabMovies: List<MediaItem>,
+    val seriesSubTab: String,
+    val subTabSeries: List<MediaItem>,
+    val history: List<WatchHistoryItem>,
+    val watchlist: List<WatchlistItem>,
+    val gridColumns: Int
+) {
+    fun matches(other: MobileDerivedCacheKey?): Boolean =
+        other != null &&
+            feed === other.feed &&
+            curated === other.curated &&
+            updates === other.updates &&
+            pinned == other.pinned &&
+            movieSubTab == other.movieSubTab &&
+            subTabMovies === other.subTabMovies &&
+            seriesSubTab == other.seriesSubTab &&
+            subTabSeries === other.subTabSeries &&
+            history === other.history &&
+            watchlist === other.watchlist &&
+            gridColumns == other.gridColumns
+}
+
+private data class MobileFilteredCacheKey(
+    val items: List<MediaItem>,
+    val tab: String,
+    val isTvDevice: Boolean
+) {
+    fun matches(other: MobileFilteredCacheKey?): Boolean =
+        other != null && items === other.items && tab == other.tab && isTvDevice == other.isTvDevice
+}
+
+private data class MobileDiscoverCacheKey(
+    val items: List<MediaItem>
+) {
+    fun matches(other: MobileDiscoverCacheKey?): Boolean =
+        other != null && items === other.items
+}
+
+private object MobileHomeUiMemoryCache {
+    @Volatile var derivedKey: MobileDerivedCacheKey? = null
+    @Volatile var derivedValue: MobileHomeDerived? = null
+    @Volatile var filteredKey: MobileFilteredCacheKey? = null
+    @Volatile var filteredValue: List<MediaItem> = emptyList()
+    @Volatile var discoverKey: MobileDiscoverCacheKey? = null
+    @Volatile var discoverValue: List<MediaItem> = emptyList()
+}
+
+@Immutable
+private data class MobileHomeDerived(
+    val isReady: Boolean = false,
+    val heroPool: List<MediaItem> = emptyList(),
+    val newReleases2026: List<MediaItem> = emptyList(),
+    val kMoviesAndSeries: List<MediaItem> = emptyList(),
+    val ultraHd4kItems: List<MediaItem> = emptyList(),
+    val hallReleasedItems: List<MediaItem> = emptyList(),
+    val movieBoxHomeSections: List<HomeSection> = emptyList(),
+    val extraServerSections: List<HomeSection> = emptyList(),
+    val heroBanners: List<MediaItem> = emptyList(),
+    val genrePreviewsMap: Map<String, String?> = emptyMap(),
+    val trendingMovies: List<MediaItem> = emptyList(),
+    val trendingSeries: List<MediaItem> = emptyList(),
+    val animeShowcaseItems: List<MediaItem> = emptyList(),
+    val topRatedMasterpieces: List<MediaItem> = emptyList(),
+    val editorialSpotlightItem: MediaItem? = null,
+    val recommendedForYou: List<MediaItem> = emptyList(),
+    val unseenPopularPool: List<MediaItem> = emptyList(),
+    val popularShelfItems: List<MediaItem> = emptyList(),
+    val combinedHomeSections: List<HomeSection> = emptyList(),
+    val displayMbSections: List<HomeSection> = emptyList(),
+    val cleanUpcomingItems: List<MediaItem> = emptyList(),
+    val upcomingGridRows: List<List<MediaItem>> = emptyList()
+) {
+    companion object {
+        val Empty = MobileHomeDerived()
+    }
+}
+
+private fun computeMobileHomeDerived(
+    key: MobileDerivedCacheKey,
+    gridColumns: Int
+): MobileHomeDerived {
+    val successFeed = key.feed
+    val curatedShelves = key.curated
+    val updates24h = key.updates
+    val pinnedHeroItems = key.pinned
+    if (successFeed == null && curatedShelves.isEmpty() && updates24h.isEmpty()) {
+        return MobileHomeDerived(isReady = false)
+    }
+    fun <T> safeSection(name: String, fallback: T, block: () -> T): T = try {
+        block()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        android.util.Log.e("HomeScreen", "Failed computing mobile Home section '$name': ${t.javaClass.simpleName}: ${t.message}", t)
+        fallback
+    }
+
+    val heroPool = safeSection("heroPool", emptyList()) {
+        if (successFeed == null) {
+            emptyList()
+        } else {
+            val trending = successFeed.trendingItems
+            val sections = successFeed.sections
+                .filterNot { it.isUpcoming }
+                .flatMap { it.items }
+            (trending + sections)
+                .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) }
+                .deduplicateByCanonicalTitle()
+        }
+    }
+
+    val newReleases2026 = safeSection("newReleases2026", emptyList()) {
+        val todayIso = com.example.data.model.currentDeviceDateIso()
+        val upcomingKeys = successFeed?.upcomingItems.orEmpty()
+            .flatMap { listOf(it.id, it.title.lowercase().trim(), it.canonicalDedupeKey()) }
+            .toSet()
+
+        fun MediaItem.isCleanPlayableRelease(): Boolean =
+            (posterUrl.isNotBlank() || backdropUrl.isNotBlank()) &&
+                !isHallPrintRelease() &&
+                !isUnreleasedOrUpcoming(upcomingKeys, todayIso) &&
+                !MainstreamRegionFilter.isForeignOrNicheSpam(this)
+
+        val shelfAll = curatedShelves
+            .firstOrNull { it.id == "curated_new_2026" }
+            ?.items.orEmpty()
+            .filter { it.isCleanPlayableRelease() }
+        val updatesPlayable = updates24h.filter { it.isCleanPlayableRelease() }
+        val poolPlayable = heroPool.filter { it.isCleanPlayableRelease() }
+        val allClean = (updatesPlayable + shelfAll + poolPlayable).deduplicateByCanonicalTitle()
+
+        val within7Days = allClean
+            .filter { it.isReleasedWithinDays(7, todayIso) }
+            .sortedByDescending { it.releaseDateSortKey() }
+        val freshUndated24h = updatesPlayable
+            .filter { !it.hasExplicitReleaseDate() && it.releaseYearRank() >= (todayIso.take(4).toIntOrNull() ?: 2026) }
+
+        val weekOnly = (within7Days + freshUndated24h).deduplicateByCanonicalTitle()
+        if (weekOnly.size >= 4) {
+            weekOnly.take(16)
+        } else {
+            val within14Days = allClean
+                .filter { it.isReleasedWithinDays(14, todayIso) }
+                .sortedByDescending { it.releaseDateSortKey() }
+            (weekOnly + within14Days).deduplicateByCanonicalTitle().take(16)
+        }
+    }
+
+    val kMoviesAndSeries = safeSection("kMoviesAndSeries", emptyList()) {
+        val curatedKdrama = curatedShelves
+            .firstOrNull { it.id == "curated_kdrama" }
+            ?.items.orEmpty()
+        val extraPool = (updates24h + heroPool + successFeed?.sections.orEmpty().flatMap { it.items })
+            .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) && !it.isHallPrintRelease() && it.isKoreanMedia() }
+        (curatedKdrama + extraPool)
+            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
+            .deduplicateByCanonicalTitle()
+            .take(18)
+    }
+
+    val ultraHd4kItems = safeSection("ultraHd4kItems", emptyList()) {
+        val curated4k = curatedShelves
+            .firstOrNull { it.id == "curated_4k_uhd" }
+            ?.items.orEmpty()
+        val extra4k = (updates24h + heroPool + successFeed?.sections.orEmpty().flatMap { it.items })
+            .filter { item ->
+                val q = item.qualityBadge.uppercase()
+                item.hasResource && !CategoryPurityFilter.isAdultLeak(item) && !item.isHallPrintRelease() && (
+                    q.contains("4K") || q.contains("2160") || q.contains("UHD") || q.contains("DS4K") ||
+                        Regex("""(?i)\b(4k|2160p|ds4k|uhd)\b""").containsMatchIn(item.title)
+                    )
+            }
+        (curated4k + extra4k)
+            .filterNot { CategoryPurityFilter.isAdultLeak(it) || it.isHallPrintRelease() }
+            .deduplicateByCanonicalTitle()
+            .take(18)
+    }
+
+    val hallReleasedItems = safeSection("hallReleasedItems", emptyList()) {
+        val rawPool = updates24h +
+            curatedShelves.flatMap { it.items } +
+            heroPool +
+            successFeed?.sections.orEmpty().flatMap { it.items }
+        rawPool
+            .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) && it.isHallPrintRelease() }
+            .deduplicateByCanonicalTitle()
+            .sortedByDescending { it.releaseDateSortKey() }
+            .take(18)
+    }
+
+    val movieBoxHomeSections = safeSection("movieBoxHomeSections", emptyList()) {
+        successFeed?.sections.orEmpty()
+            .filter { sec ->
+                !sec.isUpcoming &&
+                    sec.items.size >= 3 &&
+                    !sec.id.startsWith("yt_") &&
+                    !sec.id.startsWith("movielinkbd:") &&
+                    !sec.id.startsWith("hdhub4u:") &&
+                    sec.items.any { it.source.equals("moviebox", ignoreCase = true) }
+            }
+            .distinctBy { it.title.lowercase().trim() }
+    }
+
+    val extraServerSections = safeSection("extraServerSections", emptyList()) {
+        val mbTitles = movieBoxHomeSections.map { it.title.lowercase().trim() }.toSet()
+        successFeed?.sections.orEmpty()
+            .filter { sec ->
+                !sec.isUpcoming &&
+                    sec.items.size >= 3 &&
+                    !sec.id.startsWith("yt_") &&
+                    sec.id != "hd4u_4k_uhd" &&
+                    !sec.title.contains("4k ultra hd", ignoreCase = true) &&
+                    sec.title.lowercase().trim() !in mbTitles &&
+                    (sec.id.startsWith("movielinkbd:") || sec.id.startsWith("hdhub4u:") ||
+                        sec.items.none { it.source.equals("moviebox", ignoreCase = true) })
+            }
+            .distinctBy { it.title.lowercase().trim() }
+    }
+
+    val heroBanners = safeSection("heroBanners", emptyList()) {
+        val pinned = pinnedHeroItems
+        val pinnedKeys = pinned.map { it.canonicalDedupeKey() }.toSet()
+        val feedBanners = successFeed?.banners.orEmpty()
+            .filterNot { item ->
+                val tl = item.title.lowercase()
+                MainstreamRegionFilter.isForeignOrNicheSpam(item) ||
+                    tl.contains("join communities") ||
+                    tl.contains("join moviebox") ||
+                    tl.contains("আপনার টিভিতে ইনস্টল") ||
+                    tl.contains("install on tv")
+            }
+            .filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
+            .deduplicateByCanonicalTitle()
+        val (mbFeedBanners, otherFeedBanners) = feedBanners.partition { it.source.equals("moviebox", ignoreCase = true) }
+        val orderedFeed = mbFeedBanners + otherFeedBanners
+        val baseCandidates = (orderedFeed + newReleases2026)
+            .filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+            .filterNot { it.canonicalDedupeKey() in pinnedKeys }
+            .deduplicateByCanonicalTitle()
+        (pinned + baseCandidates).deduplicateByCanonicalTitle().take(12)
+    }
+
+    val genrePreviewsMap = safeSection("genrePreviewsMap", emptyMap<String, String?>()) {
+        fun MediaItem.haystack(): String =
+            "$title ${genres.joinToString(" ")} $languageBadge $country".lowercase()
+
+        fun matchUrl(predicate: (MediaItem, String) -> Boolean): String? =
+            heroPool.firstOrNull { it.posterUrl.isNotBlank() && predicate(it, it.haystack()) }?.posterUrl
+
+        mapOf(
+            "natok" to matchUrl { _, h ->
+                h.contains("natok") || h.contains("telefilm") || (h.contains("bangla") && h.contains("drama"))
+            },
+            "music" to matchUrl { _, h ->
+                h.contains("music video") || h.contains("official song") || h.contains("audio song") || h.contains("soundtrack")
+            },
+            "bengali" to matchUrl { item, h ->
+                item.mediaType == MediaCategoryType.MOVIE &&
+                    (h.contains("bengali") || h.contains("bangla") || h.contains("kolkata") || h.contains("bangladesh"))
+            },
+            "bollywood" to matchUrl { item, h ->
+                item.mediaType == MediaCategoryType.MOVIE && (h.contains("bollywood") || h.contains("hindi"))
+            },
+            "action" to matchUrl { _, h ->
+                h.contains("action") || h.contains("sci-fi") || h.contains("scifi") || h.contains("science fiction")
+            },
+            "horror" to matchUrl { _, h ->
+                h.contains("horror") || h.contains("supernatural") || h.contains("ghost")
+            },
+            "thriller" to matchUrl { _, h ->
+                h.contains("thriller") || h.contains("crime") || h.contains("mystery")
+            },
+            "romance" to matchUrl { _, h ->
+                h.contains("romance") || h.contains("romantic")
+            },
+            "kdrama" to matchUrl { _, h ->
+                h.contains("korean") || h.contains("k-drama") || h.contains("kdrama") || h.contains("korea")
+            },
+            "anime" to matchUrl { item, h ->
+                item.mediaType == MediaCategoryType.ANIME || h.contains("anime")
+            },
+            "series" to matchUrl { item, _ ->
+                item.mediaType == MediaCategoryType.SERIES
+            }
+        )
+    }
+
+    val trendingMovies = safeSection("trendingMovies", emptyList()) {
+        fun List<MediaItem>.movieBoxFirstValid(): List<MediaItem> {
+            val valid = filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
+                .deduplicateByCanonicalTitle()
+            val (mb, others) = valid.partition { it.source.equals("moviebox", ignoreCase = true) }
+            return mb + others
+        }
+        if (key.movieSubTab != "Cinema" && key.subTabMovies.isNotEmpty()) {
+            key.subTabMovies.movieBoxFirstValid().take(15)
+        } else {
+            val mbTrendingMoviesRow = movieBoxHomeSections
+                .firstOrNull { sec ->
+                    val t = sec.title.lowercase()
+                    t.contains("trending movie") || t == "cinema" || t.contains("top movie")
+                }
+                ?.items.orEmpty()
+            val orderedTrending = mbTrendingMoviesRow + successFeed?.trendingItems.orEmpty()
+            val prioritizedPool = (orderedTrending + heroPool).movieBoxFirstValid()
+            val moviesOnly = if (mbTrendingMoviesRow.isNotEmpty() && key.movieSubTab == "Cinema") {
+                prioritizedPool
+            } else {
+                prioritizedPool.filter {
+                    it.mediaType == MediaCategoryType.MOVIE ||
+                        (it.mediaType != MediaCategoryType.SERIES &&
+                            it.mediaType != MediaCategoryType.ANIME &&
+                            it.mediaType != MediaCategoryType.DRAMA)
+                }.ifEmpty { prioritizedPool }
+            }
+            when (key.movieSubTab) {
+                "New Bengali" -> moviesOnly.filter {
+                    it.title.contains("bengali", true) ||
+                        it.title.contains("bangla", true) ||
+                        it.languageBadge.contains("ben", true) ||
+                        it.languageBadge.contains("bangla", true) ||
+                        it.country.contains("bangladesh", true) ||
+                        it.source.equals("movielinkbd", true)
+                }
+                "Bollywood" -> moviesOnly.filter {
+                    it.title.contains("hindi", true) ||
+                        it.languageBadge.contains("hindi", true) ||
+                        it.country.contains("india", true)
+                }
+                "Hollywood" -> moviesOnly.filter {
+                    it.country.contains("united states", true) ||
+                        it.country.contains("usa", true) ||
+                        it.country.contains("united kingdom", true) ||
+                        it.country.contains("uk", true) ||
+                        it.languageBadge.contains("english", true)
+                }
+                "South Indian" -> moviesOnly.filter {
+                    it.title.contains("south", true) ||
+                        it.title.contains("tamil", true) ||
+                        it.title.contains("telugu", true) ||
+                        it.title.contains("malayalam", true) ||
+                        it.title.contains("kannada", true) ||
+                        it.languageBadge.contains("tamil", true) ||
+                        it.languageBadge.contains("telugu", true) ||
+                        it.languageBadge.contains("malayalam", true) ||
+                        it.languageBadge.contains("kannada", true)
+                }
+                "TOP Movies" -> moviesOnly.sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
+                else -> moviesOnly
+            }.movieBoxFirstValid().take(15)
+        }
+    }
+
+    val trendingSeries = safeSection("trendingSeries", emptyList()) {
+        fun List<MediaItem>.movieBoxFirstValid(): List<MediaItem> {
+            val valid = filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
+                .deduplicateByCanonicalTitle()
+            val (mb, others) = valid.partition { it.source.equals("moviebox", ignoreCase = true) }
+            return mb + others
+        }
+        if (key.seriesSubTab != "Top Series" && key.subTabSeries.isNotEmpty()) {
+            key.subTabSeries.movieBoxFirstValid().take(15)
+        } else {
+            val mbTopSeriesRow = movieBoxHomeSections
+                .firstOrNull { sec ->
+                    val t = sec.title.lowercase()
+                    t.contains("top series") || t.contains("trending tv") || t == "trending now"
+                }
+                ?.items.orEmpty()
+            val orderedTrending = mbTopSeriesRow + successFeed?.trendingItems.orEmpty()
+            val prioritizedPool = (orderedTrending + heroPool).movieBoxFirstValid()
+            val seriesOnly = if (mbTopSeriesRow.isNotEmpty() && key.seriesSubTab == "Top Series") {
+                prioritizedPool
+            } else {
+                prioritizedPool.filter {
+                    it.mediaType == MediaCategoryType.SERIES ||
+                        it.mediaType == MediaCategoryType.ANIME ||
+                        it.mediaType == MediaCategoryType.DRAMA
+                }.ifEmpty { prioritizedPool }
+            }
+            when (key.seriesSubTab) {
+                "Anime" -> seriesOnly.filter {
+                    it.mediaType == MediaCategoryType.ANIME ||
+                        it.genres.any { g -> g.contains("anim", true) }
+                }
+                "Asian Drama" -> seriesOnly.filter {
+                    it.mediaType == MediaCategoryType.DRAMA ||
+                        it.country.contains("korea", true) ||
+                        it.country.contains("china", true) ||
+                        it.genres.any { g -> g.contains("drama", true) }
+                }
+                "Indian Drama" -> seriesOnly.filter {
+                    it.country.contains("india", true) ||
+                        it.languageBadge.contains("hindi", true)
+                }
+                "Western TV" -> seriesOnly.filter {
+                    it.country.contains("united states", true) ||
+                        it.country.contains("united kingdom", true) ||
+                        it.languageBadge.contains("english", true)
+                }
+                "New Release" -> seriesOnly.filter { it.year == "2026" }.ifEmpty { seriesOnly }
+                else -> seriesOnly
+            }.movieBoxFirstValid().take(15)
+        }
+    }
+
+    val animeShowcaseItems = safeSection("animeShowcaseItems", emptyList()) {
+        val curated = curatedShelves.firstOrNull { it.id == "curated_anime" }?.items.orEmpty()
+        val fromPool = heroPool.filter {
+            it.mediaType == MediaCategoryType.ANIME ||
+                it.genres.any { g -> g.equals("anime", ignoreCase = true) }
+        }
+        (curated + fromPool)
+            .deduplicateByCanonicalTitle()
+            .take(15)
+    }
+
+    val topRatedMasterpieces = safeSection("topRatedMasterpieces", emptyList()) {
+        val allCandidates = (heroPool + curatedShelves
+            .filterNot { it.id == "curated_music" }
+            .flatMap { it.items })
+            .deduplicateByCanonicalTitle()
+        val topBannerKey = successFeed?.banners?.firstOrNull()?.canonicalDedupeKey()
+        allCandidates
+            .filter { item ->
+                val score = item.rating.toDoubleOrNull() ?: 0.0
+                score >= 7.2 &&
+                    !item.title.contains("[CAM]", ignoreCase = true) &&
+                    item.canonicalDedupeKey() != topBannerKey
+            }
+            .sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
+            .take(15)
+    }
+
+    val editorialSpotlightItem = safeSection("editorialSpotlightItem", null) {
+        val bannerTitles = successFeed?.banners.orEmpty().take(2).map { it.title.lowercase().trim() }.toSet()
+        val pool = (topRatedMasterpieces + animeShowcaseItems + trendingMovies)
+            .distinctBy { it.title.lowercase().trim() }
+        pool.firstOrNull {
+            it.backdropUrl.isNotBlank() &&
+                it.title.lowercase().trim() !in bannerTitles &&
+                (it.rating.toDoubleOrNull() ?: 0.0) >= 7.0
+        } ?: pool.firstOrNull { it.backdropUrl.isNotBlank() && it.title.lowercase().trim() !in bannerTitles }
+            ?: pool.firstOrNull()
+    }
+
+    val recommendedForYou = safeSection("recommendedForYou", emptyList()) {
+        buildRecommendedHomeMovies(
+            candidates = heroPool +
+                curatedShelves
+                    .filterNot { it.id == "curated_music" || it.id == "yt_music_songs" || it.id == "yt_bangla_natok" }
+                    .flatMap { it.items } +
+                updates24h,
+            history = key.history,
+            watchlist = key.watchlist,
+            alreadyShownLeadTitles = (
+                successFeed?.banners.orEmpty().take(2).map { it.title } +
+                    newReleases2026.take(5).map { it.title } +
+                    trendingMovies.take(5).map { it.title }
+                ).map { it.lowercase().trim() }.toSet()
+        )
+    }
+
+    val unseenPopularPool = safeSection("unseenPopularPool", emptyList()) {
+        val shownKeys = (newReleases2026 + trendingMovies + recommendedForYou + topRatedMasterpieces + trendingSeries + animeShowcaseItems)
+            .map { it.title.lowercase().trim() }
+            .toSet()
+        val fresh = heroPool.filterNot { it.title.lowercase().trim() in shownKeys }
+            .distinctBy { it.title.lowercase().trim() }
+        if (fresh.size >= 18) {
+            fresh
+        } else {
+            (fresh + heroPool).distinctBy { it.title.lowercase().trim() }
+        }
+    }
+
+    val popularShelfItems = safeSection("popularShelfItems", emptyList()) {
+        unseenPopularPool
+            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
+            .deduplicateByCanonicalTitle()
+            .take(24)
+    }
+
+    val combinedHomeSections = safeSection("combinedHomeSections", emptyList()) {
+        val mbLowerTitles = movieBoxHomeSections.map { it.title.lowercase().trim() }.toSet()
+        curatedShelves
+            .filterNot {
+                it.id == "curated_new_2026" || it.id == "curated_anime" ||
+                    it.id == "curated_kdrama" || it.id == "curated_4k_uhd" ||
+                    it.id == "curated_music" || it.id == "yt_music_songs" ||
+                    it.id == "yt_bangla_natok" || it.isUpcoming ||
+                    it.title.lowercase().trim() in mbLowerTitles ||
+                    (mbLowerTitles.any { t -> t.contains("bollywood") } && it.id == "curated_bollywood")
+            }
+            .filter { it.items.size >= 3 }
+            .distinctBy { it.title.lowercase().trim() }
+            .distinctBy { it.id }
+            .take(5)
+    }
+
+    val displayMbSections = safeSection("displayMbSections", emptyList()) {
+        val mbSectionOrder = listOf(
+            "hot short tv",
+            "trending now",
+            "cinema",
+            "bollywood",
+            "south indian",
+            "hollywood",
+            "top anime series",
+            "original k-drama",
+            "original c-drama",
+            "indian dramas",
+            "original western tv"
+        )
+        movieBoxHomeSections
+            .filterNot { sec ->
+                val t = sec.title.lowercase().trim()
+                (key.movieSubTab == "Cinema" && t == "trending movies") ||
+                    (key.seriesSubTab == "Top Series" && t == "top series")
+            }
+            .sortedBy { sec ->
+                val idx = mbSectionOrder.indexOf(sec.title.lowercase().trim())
+                if (idx >= 0) idx else mbSectionOrder.size
+            }
+    }
+
+    val cleanUpcomingItems = safeSection("cleanUpcomingItems", emptyList()) {
+        successFeed?.upcomingItems.orEmpty()
+            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
+    }
+    val upcomingGridRows = safeSection("upcomingGridRows", emptyList()) {
+        if (gridColumns <= 0) emptyList()
+        else cleanUpcomingItems
+            .sortedByDescending { it.releaseYearRank() }
+            .chunked(gridColumns)
+    }
+
+    return MobileHomeDerived(
+        isReady = true,
+        heroPool = heroPool,
+        newReleases2026 = newReleases2026,
+        kMoviesAndSeries = kMoviesAndSeries,
+        ultraHd4kItems = ultraHd4kItems,
+        hallReleasedItems = hallReleasedItems,
+        movieBoxHomeSections = movieBoxHomeSections,
+        extraServerSections = extraServerSections,
+        heroBanners = heroBanners,
+        genrePreviewsMap = genrePreviewsMap,
+        trendingMovies = trendingMovies,
+        trendingSeries = trendingSeries,
+        animeShowcaseItems = animeShowcaseItems,
+        topRatedMasterpieces = topRatedMasterpieces,
+        editorialSpotlightItem = editorialSpotlightItem,
+        recommendedForYou = recommendedForYou,
+        unseenPopularPool = unseenPopularPool,
+        popularShelfItems = popularShelfItems,
+        combinedHomeSections = combinedHomeSections,
+        displayMbSections = displayMbSections,
+        cleanUpcomingItems = cleanUpcomingItems,
+        upcomingGridRows = upcomingGridRows
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -344,159 +921,92 @@ fun HomeScreen(
     val selectedSeriesSubTab = homeState.selectedSeriesSubTab
 
     val successFeed = (homeState.feedState as? UiState.Success)?.data
-    val heroPool = remember(successFeed) {
-        if (successFeed == null) {
-            emptyList()
-        } else {
-            val trending = successFeed.trendingItems
-            val sections = successFeed.sections
-                .filterNot { it.isUpcoming }
-                .flatMap { it.items }
-            (trending + sections)
-                .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) }
-                .deduplicateByCanonicalTitle()
-        }
+    val pinnedHeroItems = remoteConfig?.pinnedHeroItems.orEmpty()
+    val derivedInputKey = remember(
+        successFeed,
+        homeState.curatedShelves,
+        homeState.updates24h,
+        pinnedHeroItems,
+        selectedMovieSubTab,
+        homeState.subTabMovies,
+        selectedSeriesSubTab,
+        homeState.subTabSeries,
+        history,
+        watchlist,
+        gridColumns
+    ) {
+        MobileDerivedCacheKey(
+            feed = successFeed,
+            curated = homeState.curatedShelves,
+            updates = homeState.updates24h,
+            pinned = pinnedHeroItems,
+            movieSubTab = selectedMovieSubTab,
+            subTabMovies = homeState.subTabMovies,
+            seriesSubTab = selectedSeriesSubTab,
+            subTabSeries = homeState.subTabSeries,
+            history = history,
+            watchlist = watchlist,
+            gridColumns = gridColumns
+        )
     }
-
-    // Row 1: Latest Releases — strictly last 7 days (1 week only; never lingers old months/2025 movies!)
-    val newReleases2026 = remember(heroPool, successFeed?.upcomingItems, homeState.curatedShelves, homeState.updates24h) {
-        val todayIso = com.example.data.model.currentDeviceDateIso()
-        val upcomingKeys = successFeed?.upcomingItems.orEmpty()
-            .flatMap { listOf(it.id, it.title.lowercase().trim(), it.canonicalDedupeKey()) }
-            .toSet()
-
-        fun MediaItem.isCleanPlayableRelease(): Boolean =
-            (posterUrl.isNotBlank() || backdropUrl.isNotBlank()) &&
-                !isHallPrintRelease() &&
-                !isUnreleasedOrUpcoming(upcomingKeys, todayIso) &&
-                !MainstreamRegionFilter.isForeignOrNicheSpam(this)
-
-        val shelfAll = homeState.curatedShelves
-            .firstOrNull { it.id == "curated_new_2026" }
-            ?.items.orEmpty()
-            .filter { it.isCleanPlayableRelease() }
-        val updatesPlayable = homeState.updates24h.filter { it.isCleanPlayableRelease() }
-        val poolPlayable = heroPool.filter { it.isCleanPlayableRelease() }
-        val allClean = (updatesPlayable + shelfAll + poolPlayable).deduplicateByCanonicalTitle()
-
-        // Strictly within last 7 days first (plus fresh 24h feed items that do NOT carry an older explicit date)
-        val within7Days = allClean
-            .filter { it.isReleasedWithinDays(7, todayIso) }
-            .sortedByDescending { it.releaseDateSortKey() }
-        val freshUndated24h = updatesPlayable
-            .filter { !it.hasExplicitReleaseDate() && it.releaseYearRank() >= (todayIso.take(4).toIntOrNull() ?: 2026) }
-
-        val weekOnly = (within7Days + freshUndated24h).deduplicateByCanonicalTitle()
-        if (weekOnly.size >= 4) {
-            weekOnly.take(16)
-        } else {
-            // Safety net when upstream omits day-level dates: cap strictly at 14 days max, never old 2025 movies
-            val within14Days = allClean
-                .filter { it.isReleasedWithinDays(14, todayIso) }
-                .sortedByDescending { it.releaseDateSortKey() }
-            (weekOnly + within14Days).deduplicateByCanonicalTitle().take(16)
-        }
-    }
-
-    // Row 3: K-Movies & Series (Korean blockbusters, K-Dramas & Asian series)
-    val kMoviesAndSeries = remember(heroPool, homeState.curatedShelves, homeState.updates24h, successFeed) {
-        val curatedKdrama = homeState.curatedShelves
-            .firstOrNull { it.id == "curated_kdrama" }
-            ?.items.orEmpty()
-        val extraPool = (homeState.updates24h + heroPool + successFeed?.sections.orEmpty().flatMap { it.items })
-            .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) && !it.isHallPrintRelease() && it.isKoreanMedia() }
-        (curatedKdrama + extraPool)
-            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
-            .deduplicateByCanonicalTitle()
-            .take(18)
-    }
-
-    // Row 5: 4K Ultra HD (promoted right after Browse by OTT so true 2160p/4K movies are front & center)
-    val ultraHd4kItems = remember(heroPool, homeState.curatedShelves, homeState.updates24h, successFeed) {
-        val curated4k = homeState.curatedShelves
-            .firstOrNull { it.id == "curated_4k_uhd" }
-            ?.items.orEmpty()
-        val extra4k = (homeState.updates24h + heroPool + successFeed?.sections.orEmpty().flatMap { it.items })
-            .filter { item ->
-                val q = item.qualityBadge.uppercase()
-                item.hasResource && !CategoryPurityFilter.isAdultLeak(item) && !item.isHallPrintRelease() && (
-                    q.contains("4K") || q.contains("2160") || q.contains("UHD") || q.contains("DS4K") ||
-                        Regex("""(?i)\b(4k|2160p|ds4k|uhd)\b""").containsMatchIn(item.title)
-                    )
+    val latestDerivedInput = rememberUpdatedState(derivedInputKey)
+    var homeDerived by remember {
+        mutableStateOf(
+            if (derivedInputKey.matches(MobileHomeUiMemoryCache.derivedKey)) {
+                MobileHomeUiMemoryCache.derivedValue ?: MobileHomeDerived.Empty
+            } else {
+                MobileHomeDerived.Empty
             }
-        (curated4k + extra4k)
-            .filterNot { CategoryPurityFilter.isAdultLeak(it) || it.isHallPrintRelease() }
-            .deduplicateByCanonicalTitle()
-            .take(18)
+        )
     }
-
-    // Row 6: Hall Released (dedicated theatre / CAM / HDTS / HDTC / PreDVD hall-print releases)
-    val hallReleasedItems = remember(heroPool, homeState.curatedShelves, homeState.updates24h, successFeed) {
-        val rawPool = homeState.updates24h +
-            homeState.curatedShelves.flatMap { it.items } +
-            heroPool +
-            successFeed?.sections.orEmpty().flatMap { it.items }
-        rawPool
-            .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) && it.isHallPrintRelease() }
-            .deduplicateByCanonicalTitle()
-            .sortedByDescending { it.releaseDateSortKey() }
-            .take(18)
-    }
-
-    // Exact MovieBox Home operatingList sections in live MovieBox order (excluding upcoming & empty rows)
-    val movieBoxHomeSections = remember(successFeed?.sections) {
-        successFeed?.sections.orEmpty()
-            .filter { sec ->
-                !sec.isUpcoming &&
-                    sec.items.size >= 3 &&
-                    !sec.id.startsWith("yt_") &&
-                    !sec.id.startsWith("movielinkbd:") &&
-                    !sec.id.startsWith("hdhub4u:") &&
-                    sec.items.any { it.source.equals("moviebox", ignoreCase = true) }
+    // Off-main derived cache: returning from Explore/Search/Vault/Me to Home reuses the cached
+    // shelf derivation instead of re-running dozens of filter/dedupe/sort operations on the main thread.
+    LaunchedEffect(Unit) {
+        snapshotFlow { latestDerivedInput.value }
+            .conflate()
+            .collect { inputKey ->
+                if (inputKey.matches(MobileHomeUiMemoryCache.derivedKey) && MobileHomeUiMemoryCache.derivedValue != null) {
+                    homeDerived = MobileHomeUiMemoryCache.derivedValue!!
+                    return@collect
+                }
+                val computed = try {
+                    withContext(Dispatchers.Default) {
+                        computeMobileHomeDerived(inputKey, gridColumns)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    android.util.Log.e("HomeScreen", "computeMobileHomeDerived crashed: ${t.javaClass.simpleName}: ${t.message}", t)
+                    MobileHomeDerived(isReady = inputKey.feed != null)
+                }
+                MobileHomeUiMemoryCache.derivedKey = inputKey
+                MobileHomeUiMemoryCache.derivedValue = computed
+                homeDerived = computed
             }
-            .distinctBy { it.title.lowercase().trim() }
     }
 
-    // Extra server sections (MovieLinkBD / HDHub4u) displayed cleanly AFTER MovieBox Home rows
-    val extraServerSections = remember(successFeed?.sections, movieBoxHomeSections) {
-        val mbTitles = movieBoxHomeSections.map { it.title.lowercase().trim() }.toSet()
-        successFeed?.sections.orEmpty()
-            .filter { sec ->
-                !sec.isUpcoming &&
-                    sec.items.size >= 3 &&
-                    !sec.id.startsWith("yt_") &&
-                    sec.id != "hd4u_4k_uhd" &&
-                    !sec.title.contains("4k ultra hd", ignoreCase = true) &&
-                    sec.title.lowercase().trim() !in mbTitles &&
-                    (sec.id.startsWith("movielinkbd:") || sec.id.startsWith("hdhub4u:") ||
-                        sec.items.none { it.source.equals("moviebox", ignoreCase = true) })
-            }
-            .distinctBy { it.title.lowercase().trim() }
-    }
+    val heroPool = homeDerived.heroPool
+    val newReleases2026 = homeDerived.newReleases2026
+    val kMoviesAndSeries = homeDerived.kMoviesAndSeries
+    val ultraHd4kItems = homeDerived.ultraHd4kItems
+    val hallReleasedItems = homeDerived.hallReleasedItems
+    val movieBoxHomeSections = homeDerived.movieBoxHomeSections
+    val extraServerSections = homeDerived.extraServerSections
+    val heroBanners = homeDerived.heroBanners
+    val genrePreviewsMap = homeDerived.genrePreviewsMap
+    val trendingMovies = homeDerived.trendingMovies
+    val trendingSeries = homeDerived.trendingSeries
+    val animeShowcaseItems = homeDerived.animeShowcaseItems
+    val topRatedMasterpieces = homeDerived.topRatedMasterpieces
+    val editorialSpotlightItem = homeDerived.editorialSpotlightItem
+    val recommendedForYou = homeDerived.recommendedForYou
+    val unseenPopularPool = homeDerived.unseenPopularPool
+    val popularShelfItems = homeDerived.popularShelfItems
+    val combinedHomeSections = homeDerived.combinedHomeSections
+    val displayMbSections = homeDerived.displayMbSections
+    val cleanUpcomingItems = homeDerived.cleanUpcomingItems
+    val upcomingGridRows = homeDerived.upcomingGridRows
 
-    // Hero Carousel: keep exact MovieBox Home BD Banner order (skipping promo banners)
-    val heroBanners = remember(successFeed?.banners, remoteConfig?.pinnedHeroItems, newReleases2026) {
-        val pinned = remoteConfig?.pinnedHeroItems.orEmpty()
-        val pinnedKeys = pinned.map { it.canonicalDedupeKey() }.toSet()
-        val feedBanners = successFeed?.banners.orEmpty()
-            .filterNot { item ->
-                val tl = item.title.lowercase()
-                MainstreamRegionFilter.isForeignOrNicheSpam(item) ||
-                    tl.contains("join communities") ||
-                    tl.contains("join moviebox") ||
-                    tl.contains("আপনার টিভিতে ইনস্টল") ||
-                    tl.contains("install on tv")
-            }
-            .filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
-            .deduplicateByCanonicalTitle()
-        val (mbFeedBanners, otherFeedBanners) = feedBanners.partition { it.source.equals("moviebox", ignoreCase = true) }
-        val orderedFeed = mbFeedBanners + otherFeedBanners
-        val baseCandidates = (orderedFeed + newReleases2026)
-            .filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
-            .filterNot { it.canonicalDedupeKey() in pinnedKeys }
-            .deduplicateByCanonicalTitle()
-        (pinned + baseCandidates).deduplicateByCanonicalTitle().take(12)
-    }
     val effectiveSectionOrder = remember(remoteConfig?.homeLayoutOrder, remoteConfig?.hiddenHomeSections) {
         val configured = remoteConfig?.homeLayoutOrder.orEmpty()
         val hidden = remoteConfig?.hiddenHomeSections.orEmpty()
@@ -572,256 +1082,8 @@ fun HomeScreen(
         }
     }
 
-    val genrePreviewsMap = remember(heroPool) {
-        fun MediaItem.haystack(): String =
-            "$title ${genres.joinToString(" ")} $languageBadge $country".lowercase()
-
-        fun matchUrl(predicate: (MediaItem, String) -> Boolean): String? =
-            heroPool.firstOrNull { it.posterUrl.isNotBlank() && predicate(it, it.haystack()) }?.posterUrl
-
-        mapOf(
-            "natok" to matchUrl { _, h ->
-                h.contains("natok") || h.contains("telefilm") || (h.contains("bangla") && h.contains("drama"))
-            },
-            "music" to matchUrl { _, h ->
-                h.contains("music video") || h.contains("official song") || h.contains("audio song") || h.contains("soundtrack")
-            },
-            "bengali" to matchUrl { item, h ->
-                item.mediaType == MediaCategoryType.MOVIE &&
-                    (h.contains("bengali") || h.contains("bangla") || h.contains("kolkata") || h.contains("bangladesh"))
-            },
-            "bollywood" to matchUrl { item, h ->
-                item.mediaType == MediaCategoryType.MOVIE && (h.contains("bollywood") || h.contains("hindi"))
-            },
-            "action" to matchUrl { _, h ->
-                h.contains("action") || h.contains("sci-fi") || h.contains("scifi") || h.contains("science fiction")
-            },
-            "horror" to matchUrl { _, h ->
-                h.contains("horror") || h.contains("supernatural") || h.contains("ghost")
-            },
-            "thriller" to matchUrl { _, h ->
-                h.contains("thriller") || h.contains("crime") || h.contains("mystery")
-            },
-            "romance" to matchUrl { _, h ->
-                h.contains("romance") || h.contains("romantic")
-            },
-            "kdrama" to matchUrl { _, h ->
-                h.contains("korean") || h.contains("k-drama") || h.contains("kdrama") || h.contains("korea")
-            },
-            "anime" to matchUrl { item, h ->
-                item.mediaType == MediaCategoryType.ANIME || h.contains("anime")
-            },
-            "series" to matchUrl { item, _ ->
-                item.mediaType == MediaCategoryType.SERIES
-            }
-        )
-    }
-
-    val trendingMovies = remember(successFeed, heroPool, selectedMovieSubTab, homeState.subTabMovies) {
-        fun List<MediaItem>.movieBoxFirstValid(): List<MediaItem> {
-            val valid = filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
-                .deduplicateByCanonicalTitle()
-            val (mb, others) = valid.partition { it.source.equals("moviebox", ignoreCase = true) }
-            return mb + others
-        }
-        if (selectedMovieSubTab != "Cinema" && homeState.subTabMovies.isNotEmpty()) {
-            homeState.subTabMovies.movieBoxFirstValid().take(15)
-        } else {
-            // Match MovieBox's live "Trending Movies" / "Cinema" operatingList row FIRST, then MovieBox trending, then other sites
-            val mbTrendingMoviesRow = movieBoxHomeSections
-                .firstOrNull { sec ->
-                    val t = sec.title.lowercase()
-                    t.contains("trending movie") || t == "cinema" || t.contains("top movie")
-                }
-                ?.items.orEmpty()
-            val orderedTrending = mbTrendingMoviesRow + successFeed?.trendingItems.orEmpty()
-            val prioritizedPool = (orderedTrending + heroPool).movieBoxFirstValid()
-            val moviesOnly = if (mbTrendingMoviesRow.isNotEmpty() && selectedMovieSubTab == "Cinema") {
-                prioritizedPool
-            } else {
-                prioritizedPool.filter {
-                    it.mediaType == MediaCategoryType.MOVIE ||
-                        (it.mediaType != MediaCategoryType.SERIES &&
-                            it.mediaType != MediaCategoryType.ANIME &&
-                            it.mediaType != MediaCategoryType.DRAMA)
-                }.ifEmpty { prioritizedPool }
-            }
-            when (selectedMovieSubTab) {
-                "New Bengali" -> moviesOnly.filter {
-                    it.title.contains("bengali", true) ||
-                        it.title.contains("bangla", true) ||
-                        it.languageBadge.contains("ben", true) ||
-                        it.languageBadge.contains("bangla", true) ||
-                        it.country.contains("bangladesh", true) ||
-                        it.source.equals("movielinkbd", true)
-                }
-                "Bollywood" -> moviesOnly.filter {
-                    it.title.contains("hindi", true) ||
-                        it.languageBadge.contains("hindi", true) ||
-                        it.country.contains("india", true)
-                }
-                "Hollywood" -> moviesOnly.filter {
-                    it.country.contains("united states", true) ||
-                        it.country.contains("usa", true) ||
-                        it.country.contains("united kingdom", true) ||
-                        it.country.contains("uk", true) ||
-                        it.languageBadge.contains("english", true)
-                }
-                "South Indian" -> moviesOnly.filter {
-                    it.title.contains("south", true) ||
-                        it.title.contains("tamil", true) ||
-                        it.title.contains("telugu", true) ||
-                        it.title.contains("malayalam", true) ||
-                        it.title.contains("kannada", true) ||
-                        it.languageBadge.contains("tamil", true) ||
-                        it.languageBadge.contains("telugu", true) ||
-                        it.languageBadge.contains("malayalam", true) ||
-                        it.languageBadge.contains("kannada", true)
-                }
-                "TOP Movies" -> moviesOnly.sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
-                else -> moviesOnly
-            }.movieBoxFirstValid().take(15)
-        }
-    }
-
-    val trendingSeries = remember(successFeed, movieBoxHomeSections, heroPool, selectedSeriesSubTab, homeState.subTabSeries) {
-        fun List<MediaItem>.movieBoxFirstValid(): List<MediaItem> {
-            val valid = filter { it.posterUrl.isNotBlank() || it.backdropUrl.isNotBlank() }
-                .deduplicateByCanonicalTitle()
-            val (mb, others) = valid.partition { it.source.equals("moviebox", ignoreCase = true) }
-            return mb + others
-        }
-        if (selectedSeriesSubTab != "Top Series" && homeState.subTabSeries.isNotEmpty()) {
-            homeState.subTabSeries.movieBoxFirstValid().take(15)
-        } else {
-            val mbTopSeriesRow = movieBoxHomeSections
-                .firstOrNull { sec ->
-                    val t = sec.title.lowercase()
-                    t.contains("top series") || t.contains("trending tv") || t == "trending now"
-                }
-                ?.items.orEmpty()
-            val orderedTrending = mbTopSeriesRow + successFeed?.trendingItems.orEmpty()
-            val prioritizedPool = (orderedTrending + heroPool).movieBoxFirstValid()
-            val seriesOnly = if (mbTopSeriesRow.isNotEmpty() && selectedSeriesSubTab == "Top Series") {
-                prioritizedPool
-            } else {
-                prioritizedPool.filter {
-                    it.mediaType == MediaCategoryType.SERIES ||
-                        it.mediaType == MediaCategoryType.ANIME ||
-                        it.mediaType == MediaCategoryType.DRAMA
-                }.ifEmpty { prioritizedPool }
-            }
-            when (selectedSeriesSubTab) {
-                "Anime" -> seriesOnly.filter {
-                    it.mediaType == MediaCategoryType.ANIME ||
-                        it.genres.any { g -> g.contains("anim", true) }
-                }
-                "Asian Drama" -> seriesOnly.filter {
-                    it.mediaType == MediaCategoryType.DRAMA ||
-                        it.country.contains("korea", true) ||
-                        it.country.contains("china", true) ||
-                        it.genres.any { g -> g.contains("drama", true) }
-                }
-                "Indian Drama" -> seriesOnly.filter {
-                    it.country.contains("india", true) ||
-                        it.languageBadge.contains("hindi", true)
-                }
-                "Western TV" -> seriesOnly.filter {
-                    it.country.contains("united states", true) ||
-                        it.country.contains("united kingdom", true) ||
-                        it.languageBadge.contains("english", true)
-                }
-                "New Release" -> seriesOnly.filter { it.year == "2026" }.ifEmpty { seriesOnly }
-                else -> seriesOnly
-            }.movieBoxFirstValid().take(15)
-        }
-    }
-
-    // Dedicated Top Anime Showcase (promoted high on Home)
-    val animeShowcaseItems = remember(heroPool, homeState.curatedShelves) {
-        val curated = homeState.curatedShelves.firstOrNull { it.id == "curated_anime" }?.items.orEmpty()
-        val fromPool = heroPool.filter {
-            it.mediaType == MediaCategoryType.ANIME ||
-                it.genres.any { g -> g.equals("anime", ignoreCase = true) }
-        }
-        (curated + fromPool)
-            .deduplicateByCanonicalTitle()
-            .take(15)
-    }
-
-    // Top Rated Masterpieces (IMDb 7.2+ across Movies, Series & Anime, sorted highest first)
-    val topRatedMasterpieces = remember(heroPool, homeState.curatedShelves, successFeed?.banners) {
-        val allCandidates = (heroPool + homeState.curatedShelves
-            .filterNot { it.id == "curated_music" }
-            .flatMap { it.items })
-            .deduplicateByCanonicalTitle()
-        val topBannerKey = successFeed?.banners?.firstOrNull()?.canonicalDedupeKey()
-        allCandidates
-            .filter { item ->
-                val score = item.rating.toDoubleOrNull() ?: 0.0
-                score >= 7.2 &&
-                    !item.title.contains("[CAM]", ignoreCase = true) &&
-                    item.canonicalDedupeKey() != topBannerKey
-            }
-            .sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }
-            .take(15)
-    }
-
-    // Apple TV+ Mid-Page Editorial Spotlight (highest-rated visual cinema feature with backdrop)
-    val editorialSpotlightItem = remember(topRatedMasterpieces, trendingMovies, animeShowcaseItems, successFeed?.banners) {
-        val bannerTitles = successFeed?.banners.orEmpty().take(2).map { it.title.lowercase().trim() }.toSet()
-        val pool = (topRatedMasterpieces + animeShowcaseItems + trendingMovies)
-            .distinctBy { it.title.lowercase().trim() }
-        pool.firstOrNull {
-            it.backdropUrl.isNotBlank() &&
-                it.title.lowercase().trim() !in bannerTitles &&
-                (it.rating.toDoubleOrNull() ?: 0.0) >= 7.0
-        } ?: pool.firstOrNull { it.backdropUrl.isNotBlank() && it.title.lowercase().trim() !in bannerTitles }
-            ?: pool.firstOrNull()
-    }
-
-    // Smart Recommended Movies & Hot Picks (excludes watched items, balances MovieBox + MovieLinkBD)
-    val recommendedForYou = remember(
-        heroPool,
-        homeState.curatedShelves,
-        homeState.updates24h,
-        history,
-        watchlist,
-        newReleases2026,
-        trendingMovies,
-        successFeed?.banners
-    ) {
-        buildRecommendedHomeMovies(
-            candidates = heroPool +
-                homeState.curatedShelves
-                    .filterNot { it.id == "curated_music" || it.id == "yt_music_songs" || it.id == "yt_bangla_natok" }
-                    .flatMap { it.items } +
-                homeState.updates24h,
-            history = history,
-            watchlist = watchlist,
-            alreadyShownLeadTitles = (
-                successFeed?.banners.orEmpty().take(2).map { it.title } +
-                    newReleases2026.take(5).map { it.title } +
-                    trendingMovies.take(5).map { it.title }
-                ).map { it.lowercase().trim() }.toSet()
-        )
-    }
     val hasTasteHistory = remember(history, watchlist) {
         history.isNotEmpty() || watchlist.isNotEmpty()
-    }
-
-    // Items not yet shown in top flagship shelves, backfilled from heroPool so Most Popular always scrolls smoothly with 18+ titles
-    val unseenPopularPool = remember(heroPool, newReleases2026, trendingMovies, recommendedForYou, topRatedMasterpieces, trendingSeries, animeShowcaseItems) {
-        val shownKeys = (newReleases2026 + trendingMovies + recommendedForYou + topRatedMasterpieces + trendingSeries + animeShowcaseItems)
-            .map { it.title.lowercase().trim() }
-            .toSet()
-        val fresh = heroPool.filterNot { it.title.lowercase().trim() in shownKeys }
-            .distinctBy { it.title.lowercase().trim() }
-        if (fresh.size >= 18) {
-            fresh
-        } else {
-            (fresh + heroPool).distinctBy { it.title.lowercase().trim() }
-        }
     }
 
     val leagueTabs = remember(successFeed?.sportsMatches, homeState.sportsLeagues) {
@@ -845,16 +1107,55 @@ fun HomeScreen(
         }
     }
 
-    val sortedFilteredTabItems = remember(homeState.filteredItems, homeState.selectedTab, isTvDevice) {
-        val pureItems = CategoryPurityFilter.filterForCategory(homeState.filteredItems, homeState.selectedTab)
-            .deduplicateByCanonicalTitle()
-        if (homeState.selectedTab == "18+") {
-            pureItems.filter { !AdultContentFilter.isBlockedKidsOrFamily(it) }
-        } else if (isTvDevice) {
-            pureItems.sortedByDescending { it.releaseDateSortKey() }
+    val filteredInputKey = remember(homeState.filteredItems, homeState.selectedTab, isTvDevice) {
+        MobileFilteredCacheKey(
+            items = homeState.filteredItems,
+            tab = homeState.selectedTab,
+            isTvDevice = isTvDevice
+        )
+    }
+    val initialFiltered = remember(filteredInputKey) {
+        if (filteredInputKey.matches(MobileHomeUiMemoryCache.filteredKey)) {
+            MobileHomeUiMemoryCache.filteredValue
         } else {
-            pureItems
+            emptyList()
         }
+    }
+    val sortedFilteredTabItems by produceState(
+        initialValue = initialFiltered,
+        key1 = filteredInputKey
+    ) {
+        if (filteredInputKey.matches(MobileHomeUiMemoryCache.filteredKey)) {
+            value = MobileHomeUiMemoryCache.filteredValue
+            return@produceState
+        }
+        val raw = homeState.filteredItems
+        val tab = homeState.selectedTab
+        val tv = isTvDevice
+        val computed = if (raw.isEmpty()) {
+            emptyList()
+        } else {
+            try {
+                withContext(Dispatchers.Default) {
+                    val pureItems = CategoryPurityFilter.filterForCategory(raw, tab)
+                        .deduplicateByCanonicalTitle()
+                    if (tab == "18+") {
+                        pureItems.filter { !AdultContentFilter.isBlockedKidsOrFamily(it) }
+                    } else if (tv) {
+                        pureItems.sortedByDescending { it.releaseDateSortKey() }
+                    } else {
+                        pureItems
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+        MobileHomeUiMemoryCache.filteredKey = filteredInputKey
+        MobileHomeUiMemoryCache.filteredValue = computed
+        value = computed
     }
     val visibleTopTabs = remember(
         preferences.safeMode,
@@ -923,70 +1224,45 @@ fun HomeScreen(
         }
     }
 
-    // Hoist all LazyColumn shelf derivations out of LazyListScope so scrolling NEVER filters/sorts/deduplicates on the main thread
-    val displayMbSections = remember(movieBoxHomeSections, selectedMovieSubTab, selectedSeriesSubTab) {
-        val mbSectionOrder = listOf(
-            "hot short tv",
-            "trending now",
-            "cinema",
-            "bollywood",
-            "south indian",
-            "hollywood",
-            "top anime series",
-            "original k-drama",
-            "original c-drama",
-            "indian dramas",
-            "original western tv"
-        )
-        movieBoxHomeSections
-            .filterNot { sec ->
-                val t = sec.title.lowercase().trim()
-                (selectedMovieSubTab == "Cinema" && t == "trending movies") ||
-                    (selectedSeriesSubTab == "Top Series" && t == "top series")
+    val discoverInputKey = remember(homeState.discoverMoreItems) {
+        MobileDiscoverCacheKey(items = homeState.discoverMoreItems)
+    }
+    val initialDiscover = remember(discoverInputKey) {
+        if (discoverInputKey.matches(MobileHomeUiMemoryCache.discoverKey)) {
+            MobileHomeUiMemoryCache.discoverValue
+        } else {
+            emptyList()
+        }
+    }
+    val extraDiscoverGrid by produceState(
+        initialValue = initialDiscover,
+        key1 = discoverInputKey
+    ) {
+        if (discoverInputKey.matches(MobileHomeUiMemoryCache.discoverKey)) {
+            value = MobileHomeUiMemoryCache.discoverValue
+            return@produceState
+        }
+        val raw = homeState.discoverMoreItems
+        val computed = if (raw.isEmpty()) {
+            emptyList()
+        } else {
+            try {
+                withContext(Dispatchers.Default) {
+                    raw.filterNot { CategoryPurityFilter.isAdultLeak(it) }
+                        .deduplicateByCanonicalTitle()
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emptyList()
             }
-            .sortedBy { sec ->
-                val idx = mbSectionOrder.indexOf(sec.title.lowercase().trim())
-                if (idx >= 0) idx else mbSectionOrder.size
-            }
-    }
-    val combinedHomeSections = remember(homeState.curatedShelves, movieBoxHomeSections) {
-        val mbLowerTitles = movieBoxHomeSections.map { it.title.lowercase().trim() }.toSet()
-        homeState.curatedShelves
-            .filterNot {
-                it.id == "curated_new_2026" || it.id == "curated_anime" ||
-                    it.id == "curated_kdrama" || it.id == "curated_4k_uhd" ||
-                    it.id == "curated_music" || it.id == "yt_music_songs" ||
-                    it.id == "yt_bangla_natok" || it.isUpcoming ||
-                    it.title.lowercase().trim() in mbLowerTitles ||
-                    (mbLowerTitles.any { t -> t.contains("bollywood") } && it.id == "curated_bollywood")
-            }
-            .filter { it.items.size >= 3 }
-            .distinctBy { it.title.lowercase().trim() }
-            .distinctBy { it.id }
-            .take(5)
-    }
-    val cleanUpcomingItems = remember(successFeed?.upcomingItems) {
-        successFeed?.upcomingItems.orEmpty()
-            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
-    }
-    val upcomingGridRows = remember(cleanUpcomingItems, gridColumns) {
-        cleanUpcomingItems
-            .sortedByDescending { it.releaseYearRank() }
-            .chunked(gridColumns)
-    }
-    val popularShelfItems = remember(unseenPopularPool) {
-        unseenPopularPool
-            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
-            .deduplicateByCanonicalTitle()
-            .take(24)
-    }
-    val extraDiscoverGrid = remember(homeState.discoverMoreItems) {
-        homeState.discoverMoreItems
-            .filterNot { CategoryPurityFilter.isAdultLeak(it) }
-            .deduplicateByCanonicalTitle()
+        }
+        MobileHomeUiMemoryCache.discoverKey = discoverInputKey
+        MobileHomeUiMemoryCache.discoverValue = computed
+        value = computed
     }
     val discoverGridRows = remember(extraDiscoverGrid, gridColumns) {
-        extraDiscoverGrid.chunked(gridColumns)
+        if (gridColumns <= 0) emptyList() else extraDiscoverGrid.chunked(gridColumns)
     }
 
     val homeBgBrush = remember {
