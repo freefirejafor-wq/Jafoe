@@ -99,6 +99,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CaptionTrack
+import com.example.data.model.DubOption
 import com.example.data.model.StreamOption
 import com.example.data.remote.BanglaSubtitleEngine
 import com.example.ui.theme.CinemaGold
@@ -239,6 +240,9 @@ internal fun CinedorPlayerControlsOverlay(
     selectedStream: StreamOption,
     audioTracks: List<EmbeddedAudioTrack> = emptyList(),
     onSelectAudioTrack: (EmbeddedAudioTrack) -> Unit = {},
+    dubOptions: List<DubOption> = emptyList(),
+    currentDubLabel: String = "",
+    onSelectDub: (DubOption) -> Unit = {},
     captions: List<CaptionTrack>,
     selectedCaption: CaptionTrack?,
     onBack: () -> Unit,
@@ -380,6 +384,9 @@ internal fun CinedorPlayerControlsOverlay(
         settingsDrawerOpen = true
     }
 
+    val hasMultipleAudioChoices = audioTracks.size > 1 || dubOptions.size > 1
+    val activeDubLabel = dubOptions.firstOrNull { it.isCurrent }?.label?.takeIf { it.isNotBlank() }
+        ?: currentDubLabel
     val effectiveControlsVisible = controlsVisible && !isLocked && !settingsDrawerOpen && !gestureSeekActive && !isDraggingVerticalHud
     LaunchedEffect(effectiveControlsVisible) {
         onControlsVisibilityChanged(effectiveControlsVisible)
@@ -757,7 +764,7 @@ internal fun CinedorPlayerControlsOverlay(
                     }
                     nativeCode == AndroidKeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> {
                         if (!latestIsLocked) {
-                            openPlayerPanel(if (audioTracks.size > 1) SmartPanelTab.AUDIO else SmartPanelTab.ALL)
+                            openPlayerPanel(if (hasMultipleAudioChoices) SmartPanelTab.AUDIO else SmartPanelTab.ALL)
                             true
                         } else {
                             false
@@ -1920,8 +1927,9 @@ internal fun CinedorPlayerControlsOverlay(
                                 )
                                 val isYouTubeStream = selectedStream.format.equals("YOUTUBE", ignoreCase = true)
                                 if (!isYouTubeStream) {
-                                    if (audioTracks.size > 1) {
-                                        val activeAudio = audioTracks.firstOrNull { it.isSelected }?.label ?: "Audio"
+                                    if (hasMultipleAudioChoices) {
+                                        val activeAudio = audioTracks.firstOrNull { it.isSelected }?.label
+                                            ?: activeDubLabel.ifBlank { "Audio" }
                                         GlassTopPillButton(
                                             icon = CinedorIcons.VolumeUp,
                                             label = activeAudio.take(10),
@@ -2191,7 +2199,7 @@ internal fun CinedorPlayerControlsOverlay(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 if (!selectedStream.format.equals("YOUTUBE", ignoreCase = true)) {
-                                    if (audioTracks.size > 1) {
+                                    if (hasMultipleAudioChoices) {
                                         Surface(
                                             shape = RoundedCornerShape(6.dp),
                                             color = Color.White.copy(alpha = 0.16f),
@@ -2421,6 +2429,15 @@ internal fun CinedorPlayerControlsOverlay(
             onSelectAudioTrack = { track ->
                 onSelectAudioTrack(track)
                 statusToastText = "Audio: ${track.label}"
+                statusToastTick++
+            },
+            dubOptions = dubOptions,
+            currentDubLabel = activeDubLabel,
+            onSelectDub = { dub ->
+                onSelectDub(dub)
+                settingsDrawerOpen = false
+                interactionTick++
+                statusToastText = "Audio: ${dub.label}"
                 statusToastTick++
             },
             captions = captions,

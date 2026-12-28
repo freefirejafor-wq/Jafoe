@@ -185,7 +185,18 @@ fun DetailPlayerScreen(
     val activeItemKey = state.selectedItem?.id
     // On Android TV, open directly into 100% Fullscreen playback so the video immediately fills the TV;
     // pressing Back exits to the Detail + Episodes + Resources screen with the Fullscreen button auto-focused!
-    var isFullscreen by rememberSaveable(activeItemKey, isTvDevice) { mutableStateOf(isTvDevice) }
+    var isFullscreen by rememberSaveable { mutableStateOf(isTvDevice) }
+    var previousPlayerItemKey by remember { mutableStateOf(activeItemKey) }
+    var preserveFullscreenForDubSwitch by remember { mutableStateOf(false) }
+    LaunchedEffect(activeItemKey) {
+        if (activeItemKey != previousPlayerItemKey) {
+            if (!preserveFullscreenForDubSwitch) {
+                isFullscreen = isTvDevice
+            }
+            preserveFullscreenForDubSwitch = false
+            previousPlayerItemKey = activeItemKey
+        }
+    }
     val tvFullscreenBtnFocusRequester = remember { FocusRequester() }
     LaunchedEffect(isTvDevice, isFullscreen, isMinimized, activeItemKey) {
         if (isTvDevice && !isFullscreen && !isMinimized) {
@@ -844,6 +855,24 @@ fun DetailPlayerScreen(
                     val playerArtwork = (detailForTitle?.item ?: item).posterUrl
                         .ifBlank { (detailForTitle?.item ?: item).backdropUrl }
                     val isSportsStream = (detailForTitle?.item ?: item).source.equals("sports", ignoreCase = true)
+                    val playerDubs = remember(detailForTitle, item) {
+                        val parsed = detailForTitle?.dubs.orEmpty()
+                        if (parsed.isNotEmpty()) {
+                            parsed.map { it.copy(label = CinePulseJsonParser.sanitizeDubLabel(it.label)) }
+                        } else {
+                            listOf(
+                                DubOption(
+                                    subjectId = item.id,
+                                    label = CinePulseJsonParser.inferDubLabel(item.title, item.languageBadge, item.genres),
+                                    detailPath = item.detailPath,
+                                    isCurrent = true
+                                )
+                            )
+                        }
+                    }
+                    val playerCurrentDubLabel = playerDubs.firstOrNull { it.isCurrent }?.label
+                        ?: item.languageBadge.takeIf { it.isNotBlank() }
+                        ?: playerDubs.firstOrNull()?.label.orEmpty()
 
                     CinePulseVideoPlayer(
                         title = playerTitle,
@@ -898,6 +927,15 @@ fun DetailPlayerScreen(
                         isMinimized = isMinimized,
                         preferredAudioLanguage = item.languageBadge.ifBlank {
                             (state.detailState as? UiState.Success)?.data?.dubs?.firstOrNull { it.isCurrent }?.label.orEmpty()
+                        },
+                        dubOptions = playerDubs,
+                        currentDubLabel = playerCurrentDubLabel,
+                        onSelectDub = { dub ->
+                            isPlayingTrailer = false
+                            if (isFullscreen) {
+                                preserveFullscreenForDubSwitch = true
+                            }
+                            onSelectDub(dub)
                         },
                         onEnterPip = onEnterPip,
                         modifier = Modifier.fillMaxSize()

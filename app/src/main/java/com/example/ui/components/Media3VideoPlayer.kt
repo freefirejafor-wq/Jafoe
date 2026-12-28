@@ -124,6 +124,7 @@ import androidx.media3.ui.SubtitleView
 import com.example.R
 import com.example.data.local.BackgroundPlaybackService
 import com.example.data.model.CaptionTrack
+import com.example.data.model.DubOption
 import com.example.data.model.StreamOption
 import com.example.data.remote.BanglaSubtitleEngine
 import com.example.data.remote.CineNovaNetworkEngine
@@ -801,6 +802,9 @@ fun CinePulseVideoPlayer(
     isInPipMode: Boolean = false,
     isMinimized: Boolean = false,
     preferredAudioLanguage: String = "",
+    dubOptions: List<DubOption> = emptyList(),
+    currentDubLabel: String = "",
+    onSelectDub: (DubOption) -> Unit = {},
     onEnterPip: (() -> Unit)? = null,
     allowSkipIntro: Boolean = true,
     modifier: Modifier = Modifier
@@ -2731,6 +2735,9 @@ fun CinePulseVideoPlayer(
                         }
                     }
                 },
+                dubOptions = dubOptions,
+                currentDubLabel = currentDubLabel,
+                onSelectDub = onSelectDub,
                 captions = captions,
                 selectedCaption = effectiveCaption,
                 onBack = onBack,
@@ -2833,6 +2840,9 @@ fun CinePulseVideoPlayer(
                 allowSkipIntro = allowSkipIntro,
                 streams = streams,
                 selectedStream = stream,
+                dubOptions = dubOptions,
+                currentDubLabel = currentDubLabel,
+                onSelectDub = onSelectDub,
                 captions = if (isWebViewMode) captions else emptyList(),
                 selectedCaption = if (isWebViewMode) effectiveCaption else null,
                 onBack = onBack,
