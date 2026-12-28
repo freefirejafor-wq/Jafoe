@@ -1275,8 +1275,15 @@ fun LibraryProfileScreen(
                                             }) {
                                                 Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = PureWhite)
                                             }
-                                            IconButton(onClick = { onRemoveHistory(h.id) }) {
-                                                Icon(CinedorIcons.DeleteOutline, contentDescription = "Remove", tint = TextMuted)
+                                            IconButton(
+                                                onClick = { onRemoveHistory(h.id) },
+                                                modifier = Modifier.testTag("history_remove_${h.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = CinedorIcons.DeleteOutline,
+                                                    contentDescription = "Remove ${h.title} from watch history",
+                                                    tint = TextMuted
+                                                )
                                             }
                                         }
                                     }
