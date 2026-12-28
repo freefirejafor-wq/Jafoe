@@ -86,6 +86,7 @@ import com.example.data.model.MediaItem
 import com.example.data.model.SportsMatch
 import com.example.data.model.canonicalDedupeKey
 import com.example.data.model.currentDeviceDateIso
+import com.example.data.model.canonicalBannerGroupKey
 import com.example.data.model.deduplicateByCanonicalTitle
 import com.example.data.model.extractReleaseYear
 import com.example.data.model.hasExplicitReleaseDate
@@ -274,18 +275,19 @@ private fun computeTvHomeDerived(
     }
 
     val heroBanners = safeSection("heroBanners", emptyList()) {
-        val pinnedKeys = pinnedHeroItems.map { it.canonicalDedupeKey() }.toSet()
+        // One banner per series: all seasons and language dubs stay inside its detail page.
+        val pinnedKeys = pinnedHeroItems.map { it.canonicalBannerGroupKey() }.toSet()
         val mbBanners = successFeed?.banners.orEmpty()
             .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) && !MainstreamRegionFilter.isForeignOrNicheSpam(it) }
             .filter { it.backdropUrl.isNotBlank() || it.posterUrl.isNotBlank() }
-            .distinctBy { it.canonicalDedupeKey() }
+            .distinctBy { it.canonicalBannerGroupKey() }
         val fallbackPool = (updates24h + heroPool)
             .filter { it.hasResource && !CategoryPurityFilter.isAdultLeak(it) && !MainstreamRegionFilter.isForeignOrNicheSpam(it) }
             .filter { it.backdropUrl.isNotBlank() || it.posterUrl.isNotBlank() }
-            .filterNot { it.canonicalDedupeKey() in pinnedKeys }
-            .distinctBy { it.canonicalDedupeKey() }
+            .filterNot { it.canonicalBannerGroupKey() in pinnedKeys }
+            .distinctBy { it.canonicalBannerGroupKey() }
         (pinnedHeroItems + mbBanners + fallbackPool)
-            .distinctBy { it.canonicalDedupeKey() }
+            .distinctBy { it.canonicalBannerGroupKey() }
             .take(10)
             .ifEmpty {
                 allFeedItems

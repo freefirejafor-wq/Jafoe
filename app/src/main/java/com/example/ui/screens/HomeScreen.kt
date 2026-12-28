@@ -91,6 +91,7 @@ import com.example.data.model.MediaCategoryType
 import com.example.data.model.MediaItem
 import com.example.data.model.SportsMatch
 import com.example.data.model.canonicalDedupeKey
+import com.example.data.model.canonicalBannerGroupKey
 import com.example.data.model.deduplicateByCanonicalTitle
 import com.example.data.model.hasExplicitReleaseDate
 import com.example.data.model.isReleasedWithinDays
@@ -477,7 +478,8 @@ fun HomeScreen(
     // Hero Carousel: keep exact MovieBox Home BD Banner order (skipping promo banners)
     val heroBanners = remember(successFeed?.banners, remoteConfig?.pinnedHeroItems, newReleases2026) {
         val pinned = remoteConfig?.pinnedHeroItems.orEmpty()
-        val pinnedKeys = pinned.map { it.canonicalDedupeKey() }.toSet()
+        // Group season variants of a series under one banner; seasons/dubs are chosen on the detail page.
+        val pinnedKeys = pinned.map { it.canonicalBannerGroupKey() }.toSet()
         val feedBanners = successFeed?.banners.orEmpty()
             .filterNot { item ->
                 val tl = item.title.lowercase()
@@ -493,9 +495,11 @@ fun HomeScreen(
         val orderedFeed = mbFeedBanners + otherFeedBanners
         val baseCandidates = (orderedFeed + newReleases2026)
             .filterNot { MainstreamRegionFilter.isForeignOrNicheSpam(it) }
-            .filterNot { it.canonicalDedupeKey() in pinnedKeys }
+            .filterNot { it.canonicalBannerGroupKey() in pinnedKeys }
             .deduplicateByCanonicalTitle()
-        (pinned + baseCandidates).deduplicateByCanonicalTitle().take(12)
+        (pinned + baseCandidates)
+            .distinctBy { it.canonicalBannerGroupKey() }
+            .take(12)
     }
     val effectiveSectionOrder = remember(remoteConfig?.homeLayoutOrder, remoteConfig?.hiddenHomeSections) {
         val configured = remoteConfig?.homeLayoutOrder.orEmpty()
