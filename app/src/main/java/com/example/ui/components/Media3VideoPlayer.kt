@@ -625,28 +625,25 @@ private suspend fun loadExternalSubtitleCues(
         val trimmed = captionUrl.trim()
         if (trimmed.isBlank()) return@withContext emptyList()
         val rawText = runCatching {
-            val bytes = when {
+            when {
                 trimmed.startsWith("file://", ignoreCase = true) -> {
                     val path = Uri.parse(trimmed).path ?: return@runCatching ""
-                    File(path).takeIf { it.exists() }?.readBytes() ?: ByteArray(0)
+                    val bytes = File(path).takeIf { it.exists() }?.readBytes() ?: ByteArray(0)
+                    if (bytes.isEmpty()) "" else BanglaSubtitleEngine.decodeSubtitleBytes(bytes, trimmed)
                 }
                 trimmed.startsWith("content://", ignoreCase = true) -> {
-                    context.contentResolver.openInputStream(Uri.parse(trimmed))?.use { it.readBytes() } ?: ByteArray(0)
+                    val bytes = context.contentResolver.openInputStream(Uri.parse(trimmed))?.use { it.readBytes() } ?: ByteArray(0)
+                    if (bytes.isEmpty()) "" else BanglaSubtitleEngine.decodeSubtitleBytes(bytes, trimmed)
                 }
                 trimmed.startsWith("http", ignoreCase = true) -> {
-                    val rb = Request.Builder()
-                        .url(trimmed)
-                        .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
-                    if (referer.isNotBlank()) rb.header("Referer", referer)
-                    val req = rb.get().build()
-                    sharedMediaOkHttpClient.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) resp.body?.bytes() ?: ByteArray(0) else ByteArray(0)
-                    }
+                    BanglaSubtitleEngine.fetchSubtitleText(
+                        url = trimmed,
+                        context = context,
+                        referer = referer
+                    )
                 }
-                else -> ByteArray(0)
+                else -> ""
             }
-            if (bytes.isEmpty()) return@runCatching ""
-            BanglaSubtitleEngine.decodeSubtitleBytes(bytes, trimmed)
         }.getOrDefault("")
         if (rawText.isBlank()) return@withContext emptyList()
         runCatching {
@@ -740,17 +737,20 @@ private fun buildConfiguredMediaItem(
 private fun applyCaptionTrackSelection(
     player: ExoPlayer,
     caption: CaptionTrack?,
-    streamDialogueTranslateEnabled: Boolean
+    streamDialogueTranslateEnabled: Boolean,
+    externalSubsLoaded: Boolean = false
 ) {
     val builder = player.trackSelectionParameters.buildUpon()
         .clearOverridesOfType(C.TRACK_TYPE_TEXT)
     when {
-        caption != null && caption.url.isNotBlank() -> {
+        caption != null && caption.url.isNotBlank() && externalSubsLoaded -> {
             // External subtitles are rendered by Compose (externalSubCues) — disable ExoPlayer's
-            // embedded text track so MKV/MP4 English captions NEVER overlap with Bangla subtitles!
+            // embedded text track once external cues are actually loaded so captions never overlap!
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
         }
         caption != null -> {
+            // Embedded caption track, OR external caption still loading/failed — keep ExoPlayer's
+            // embedded text track available as a graceful fallback instead of showing nothing.
             builder
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 .setPreferredTextLanguage(caption.language.ifBlank { "bn" })
@@ -1342,7 +1342,7 @@ fun CinePulseVideoPlayer(
                         } else {
                             setSeekParameters(SeekParameters.PREVIOUS_SYNC)
                         }
-                        runCatching { applyCaptionTrackSelection(this, effectiveCaption, streamDialogueTranslateEnabled) }
+                        runCatching { applyCaptionTrackSelection(this, effectiveCaption, streamDialogueTranslateEnabled, externalSubsLoaded = false) }
                         setMediaItem(buildConfiguredMediaItem(activeProfile, stream, effectiveCaption))
                         val seekTarget = preservedPositionMs
                         if (seekTarget > 0L) {
@@ -1490,9 +1490,10 @@ fun CinePulseVideoPlayer(
             externalSubCues = emptyList()
         } else {
             val loaded = loadExternalSubtitleCues(context, capUrl, referer = stream.headers["Referer"].orEmpty())
-            if (loaded.isNotEmpty() || externalSubCues.isEmpty()) {
-                externalSubCues = loaded
+            if (loaded.isEmpty()) {
+                Log.w("CinePulsePlayer", "External subtitle returned 0 cues: $capUrl")
             }
+            externalSubCues = loaded
         }
     }
 
@@ -1567,9 +1568,10 @@ fun CinePulseVideoPlayer(
         }
     }
 
-    LaunchedEffect(exoPlayer, streamDialogueTranslateEnabled, effectiveCaption?.id) {
+    val externalSubsLoaded = externalSubCues.isNotEmpty()
+    LaunchedEffect(exoPlayer, streamDialogueTranslateEnabled, effectiveCaption?.id, externalSubsLoaded) {
         val player = exoPlayer ?: return@LaunchedEffect
-        runCatching { applyCaptionTrackSelection(player, effectiveCaption, streamDialogueTranslateEnabled) }
+        runCatching { applyCaptionTrackSelection(player, effectiveCaption, streamDialogueTranslateEnabled, externalSubsLoaded) }
         if (!liveCueOverlayActive) {
             liveStreamCueRaw = ""
             liveStreamCueBangla = ""
@@ -2435,7 +2437,7 @@ fun CinePulseVideoPlayer(
             } else {
                 baseSubBottomPad
             }
-            val hasExternalSubOverlay = externalSubCues.isNotEmpty() || (effectiveCaption != null && effectiveCaption.url.isNotBlank())
+            val hasExternalSubOverlay = externalSubCues.isNotEmpty()
             val hideBuiltInSubtitleView = liveCueOverlayActive || hasExternalSubOverlay
             val subConfigKey = remember(banglaCaptionStyle, subBottomPad, activeSubtitleScale, hideBuiltInSubtitleView) {
                 listOf(banglaCaptionStyle, subBottomPad, activeSubtitleScale, hideBuiltInSubtitleView)

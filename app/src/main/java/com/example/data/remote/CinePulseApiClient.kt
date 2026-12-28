@@ -3028,35 +3028,118 @@ class CinePulseApiClient(
                 findCrossSourceCaptionsByTitle(item.title, isMovie, season, episode)
             }.getOrDefault(emptyList())
         }
-        if (working.isEmpty()) {
-            return BanglaSubtitleResult(
-                captions = emptyList(),
-                banglaTrack = null,
-                translatedSuccess = false,
-                errorMessage = "No subtitle source found for this title"
-            )
+
+        val dir = cacheDir
+        suspend fun translate(candidates: List<CaptionTrack>): BanglaSubtitleResult {
+            if (candidates.isEmpty()) {
+                return BanglaSubtitleResult(
+                    captions = emptyList(),
+                    banglaTrack = null,
+                    translatedSuccess = false,
+                    errorMessage = "No subtitle source found for this title"
+                )
+            }
+            if (dir == null) {
+                return BanglaSubtitleResult(
+                    captions = candidates,
+                    banglaTrack = BanglaSubtitleEngine.pickPreferredBanglaTrack(candidates),
+                    translatedSuccess = false
+                )
+            }
+            return runCatching {
+                BanglaSubtitleEngine.ensureBanglaSubtitleDetailed(
+                    cacheDir = dir,
+                    captions = candidates,
+                    mediaTitle = item.title,
+                    season = season,
+                    episode = episode
+                )
+            }.getOrElse { err ->
+                BanglaSubtitleResult(
+                    captions = candidates,
+                    banglaTrack = null,
+                    translatedSuccess = false,
+                    errorMessage = err.localizedMessage
+                )
+            }
         }
-        val dir = cacheDir ?: return BanglaSubtitleResult(
-            captions = working,
-            banglaTrack = BanglaSubtitleEngine.pickPreferredBanglaTrack(working),
-            translatedSuccess = false
-        )
-        return runCatching {
-            BanglaSubtitleEngine.ensureBanglaSubtitleDetailed(
-                cacheDir = dir,
-                captions = working,
-                mediaTitle = item.title,
-                season = season,
-                episode = episode
+
+        var workingResult = translate(working)
+        val invalidUrls = LinkedHashSet<String>()
+        workingResult.failedSourceUrl?.takeIf { it.isNotBlank() }?.let { invalidUrls.add(it) }
+
+        // MovieBox frequently serves 34-byte placeholder caption files ("1\n00:00:09,360 --> 00:00:10,560\n\n")
+        // for episodes, or no caption at all. When the upstream track is broken/empty, automatically fall
+        // back to real OpenSubtitles/Stremio tracks (including human Bangla when available) and translate.
+        if (workingResult.banglaTrack == null) {
+            val cleanTitle = MovieBoxDirectClient.cleanDubBaseTitle(item.title)
+                .ifBlank { MovieBoxDirectClient.cleanSearchTitle(item.title) }
+            val onlineCaps = if (cleanTitle.length >= 2) {
+                withTimeoutOrNull(6500L) {
+                    runCatching {
+                        BanglaSubtitleEngine.fetchOnlineSubtitles(
+                            title = cleanTitle,
+                            year = item.year,
+                            isMovie = isMovie,
+                            season = season,
+                            episode = episode
+                        )
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+            } else {
+                emptyList()
+            }
+            val sourceBroken = workingResult.failedSourceUrl != null ||
+                workingResult.errorMessage?.contains("empty subtitle", ignoreCase = true) == true ||
+                workingResult.errorMessage?.contains("Could not download subtitle", ignoreCase = true) == true
+            val fallbackCaps = if (onlineCaps.isNotEmpty()) {
+                onlineCaps
+            } else if (sourceBroken && item.title.isNotBlank()) {
+                runCatching {
+                    findCrossSourceCaptionsByTitle(item.title, isMovie, season, episode)
+                }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            val remainingWorking = working.filterNot { it.url in invalidUrls }
+            val mergedCandidates = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(
+                (fallbackCaps + remainingWorking).distinctBy { it.url.trim() }
             )
-        }.getOrElse { err ->
-            BanglaSubtitleResult(
-                captions = working,
-                banglaTrack = null,
-                translatedSuccess = false,
-                errorMessage = err.localizedMessage
-            )
+            if (mergedCandidates.isNotEmpty() &&
+                mergedCandidates.map { it.url } != working.map { it.url }
+            ) {
+                val retryResult = translate(mergedCandidates)
+                retryResult.failedSourceUrl?.takeIf { it.isNotBlank() }?.let { invalidUrls.add(it) }
+                workingResult = when {
+                    retryResult.banglaTrack != null -> {
+                        val retryUrls = retryResult.captions.map { it.url }.toSet()
+                        retryResult.copy(
+                            captions = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(
+                                (retryResult.captions + remainingWorking.filterNot { it.url in retryUrls }).distinctBy { it.url.trim() }
+                            ),
+                            invalidUrls = invalidUrls.toSet()
+                        )
+                    }
+                    sourceBroken -> retryResult.copy(
+                        captions = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(
+                            (fallbackCaps + remainingWorking).distinctBy { it.url.trim() }
+                        ),
+                        invalidUrls = invalidUrls.toSet()
+                    )
+                    else -> workingResult.copy(
+                        captions = BanglaSubtitleEngine.orderCaptionsWithBengaliFirst(
+                            (fallbackCaps + working).distinctBy { it.url.trim() }
+                        ),
+                        invalidUrls = invalidUrls.toSet()
+                    )
+                }
+            } else {
+                workingResult = workingResult.copy(invalidUrls = invalidUrls.toSet())
+            }
+        } else {
+            workingResult = workingResult.copy(invalidUrls = invalidUrls.toSet())
         }
+        return workingResult
     }
 
     suspend fun getRelated(subjectId: String, safeMode: Boolean): List<MediaItem> {

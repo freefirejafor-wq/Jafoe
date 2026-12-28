@@ -34,7 +34,11 @@ data class BanglaSubtitleResult(
     val translatedSuccess: Boolean,
     val translatedCueCount: Int = 0,
     val totalCueCount: Int = 0,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    /** URLs of subtitle tracks that returned empty/unparseable files (e.g. MovieBox 34-byte stub SRT). */
+    val invalidUrls: Set<String> = emptySet(),
+    /** The source track URL that failed download/parse during this attempt, if any. */
+    val failedSourceUrl: String? = null
 )
 
 enum class SubtitleTargetLanguage(
@@ -74,6 +78,19 @@ object BanglaSubtitleEngine {
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    // Plain system-DNS client used as fallback when custom DoH DNS or TLS pinning/HTTP1 fails on some networks.
+    private val fallbackClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
             .build()
     }
 
@@ -276,7 +293,8 @@ object BanglaSubtitleEngine {
                 captions = ordered,
                 banglaTrack = null,
                 translatedSuccess = false,
-                errorMessage = "Could not download subtitle file"
+                errorMessage = "Could not download subtitle file",
+                failedSourceUrl = sourceTrack.url
             )
         }
 
@@ -286,7 +304,8 @@ object BanglaSubtitleEngine {
                 captions = ordered,
                 banglaTrack = null,
                 translatedSuccess = false,
-                errorMessage = "Unsupported or empty subtitle format"
+                errorMessage = "Unsupported or empty subtitle format",
+                failedSourceUrl = sourceTrack.url
             )
         }
 
@@ -763,7 +782,11 @@ object BanglaSubtitleEngine {
         return out.toByteArray()
     }
 
-    private fun downloadText(url: String, context: android.content.Context? = null): String {
+    internal fun downloadText(
+        url: String,
+        context: android.content.Context? = null,
+        referer: String = ""
+    ): String {
         if (url.startsWith("file://", ignoreCase = true)) {
             val path = Uri.parse(url).path ?: return ""
             val file = File(path)
@@ -780,21 +803,72 @@ object BanglaSubtitleEngine {
                 }.orEmpty()
             }.getOrDefault("")
         }
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
+        if (!url.startsWith("http", ignoreCase = true)) return ""
+
         val lowerUrl = url.lowercase()
-        if ("hakunaymatata" in lowerUrl || "aoneroom" in lowerUrl || "moviebox" in lowerUrl) {
-            reqBuilder.header("Referer", MovieBoxDirectClient.DEFAULT_REFERER)
+        val isMovieBoxHost = "hakunaymatata" in lowerUrl || "aoneroom" in lowerUrl ||
+            "moviebox" in lowerUrl || "inmoviebox" in lowerUrl
+        val candidateReferers = LinkedHashSet<String>().apply {
+            if (referer.isNotBlank() && !isBlockedCdnReferer(referer)) add(referer)
+            if (isMovieBoxHost) add(MovieBoxDirectClient.DEFAULT_REFERER)
+            add("")
         }
-        client.newCall(reqBuilder.build()).execute().use { res ->
-            if (!res.isSuccessful) {
-                Log.w(TAG, "Subtitle download failed HTTP ${res.code} for $url")
-                return ""
+
+        fun attempt(http: OkHttpClient, ref: String, useVideoHeaders: Boolean): Pair<ByteArray, Int> {
+            val rb = Request.Builder()
+                .url(url)
+                .header("User-Agent", MovieBoxDirectClient.CHROME_USER_AGENT)
+                .header("Accept", "*/*")
+                .header("Accept-Language", "en-US,en;q=0.9")
+            if (ref.isNotBlank()) rb.header("Referer", ref)
+            if (useVideoHeaders && isMovieBoxHost) {
+                if (http === fallbackClient) {
+                    // Plain client: do not add Range/Accept-Encoding overrides that confuse some subtitle CDNs.
+                }
             }
-            val bytes = res.body?.byteStream()?.use { readCappedBytes(it) } ?: return ""
-            return decodeSubtitleBytes(bytes, url)
+            http.newCall(rb.build()).execute().use { res ->
+                if (!res.isSuccessful) {
+                    Log.w(TAG, "Subtitle download failed HTTP ${res.code} for $url (ref=${ref.ifBlank { "none" }})")
+                    return ByteArray(0) to res.code
+                }
+                val bytes = res.body?.byteStream()?.use { readCappedBytes(it) } ?: ByteArray(0)
+                return bytes to res.code
+            }
         }
+
+        var lastCode = 0
+        val clients = listOf(client, fallbackClient)
+        for (http in clients) {
+            for (ref in candidateReferers) {
+                val (bytes, code) = runCatching { attempt(http, ref, useVideoHeaders = false) }
+                    .getOrElse { err ->
+                        Log.w(TAG, "Subtitle download error for $url (${err.javaClass.simpleName}: ${err.message})")
+                        ByteArray(0) to 0
+                    }
+                lastCode = code
+                if (bytes.isNotEmpty()) {
+                    val decoded = decodeSubtitleBytes(bytes, url)
+                    if (decoded.isNotBlank()) return decoded
+                }
+            }
+        }
+        Log.w(TAG, "Subtitle download returned empty body for $url (lastHttp=$lastCode)")
+        return ""
+    }
+
+    private fun isBlockedCdnReferer(ref: String): Boolean =
+        ref.contains("fmoviesunblocked", ignoreCase = true) ||
+            ref.contains("aoneroom.com", ignoreCase = true) ||
+            ref.contains("moviebox.ph", ignoreCase = true) ||
+            ref.contains("movie-box.co", ignoreCase = true)
+
+    /** Public IO wrapper for loading external subtitle text with robust headers + DNS fallback. */
+    suspend fun fetchSubtitleText(
+        url: String,
+        context: android.content.Context? = null,
+        referer: String = ""
+    ): String = withContext(Dispatchers.IO) {
+        downloadText(url, context, referer)
     }
 
     private val imdbLookupCache = ConcurrentHashMap<String, String>()
