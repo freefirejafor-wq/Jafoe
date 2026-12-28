@@ -267,10 +267,12 @@ internal fun CinedorPlayerControlsOverlay(
     onControlsVisibilityChanged: (Boolean) -> Unit = {},
     subtitleScale: Float = 1.0f,
     subtitleColorKey: String = "WHITE",
-    subtitlePillBg: Boolean = true,
+    subtitlePillBg: Boolean = false,
+    subtitleFontKey: String = SubtitleStyleOptions.defaultFontKey,
     onSelectSubtitleScale: (Float) -> Unit = {},
     onSelectSubtitleColor: (String) -> Unit = {},
     onToggleSubtitleBg: (Boolean) -> Unit = {},
+    onSelectSubtitleFont: (String) -> Unit = {},
     subtitleOffsetMs: Long = 0L,
     onAdjustSubtitleOffset: (Long) -> Unit = {},
     backgroundAudioEnabled: Boolean = false,
@@ -2474,6 +2476,7 @@ internal fun CinedorPlayerControlsOverlay(
             subtitleScale = subtitleScale,
             subtitleColorKey = subtitleColorKey,
             subtitlePillBg = subtitlePillBg,
+            subtitleFontKey = subtitleFontKey,
             onSelectSubtitleScale = { nextScale ->
                 val clamped = nextScale.coerceIn(0.50f, 3.00f)
                 onSelectSubtitleScale(clamped)
@@ -2487,7 +2490,12 @@ internal fun CinedorPlayerControlsOverlay(
             },
             onToggleSubtitleBg = { nextBg ->
                 onToggleSubtitleBg(nextBg)
-                statusToastText = if (nextBg) "Subtitle Box: Dark" else "Subtitle Box: Clear"
+                statusToastText = if (nextBg) "Subtitle Box: On" else "Subtitle Box: Off"
+                statusToastTick++
+            },
+            onSelectSubtitleFont = { nextFont ->
+                onSelectSubtitleFont(nextFont)
+                statusToastText = "Subtitle Font: ${SubtitleStyleOptions.fontForKey(nextFont).label}"
                 statusToastTick++
             },
             subtitleOffsetMs = subtitleOffsetMs,

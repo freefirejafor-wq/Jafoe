@@ -856,12 +856,23 @@ fun CinePulseVideoPlayer(
             latestOnUpdateSubtitleScale(pending)
         }
     }
-    var subtitleColorKey by remember { mutableStateOf("WHITE") }
-    var subtitlePillBg by remember { mutableStateOf(true) }
-    var subtitleOffsetMs by remember(stream.url) { mutableStateOf(0L) }
     val playerPrefs = remember(context) {
         context.applicationContext.getSharedPreferences("cinepulse_player_prefs", Context.MODE_PRIVATE)
     }
+    var subtitleColorKey by remember {
+        mutableStateOf(playerPrefs.getString("subtitle_color_key", "WHITE") ?: "WHITE")
+    }
+    // Subtitle black box is OFF (clear text) by default; user can enable it manually from Subtitle settings.
+    var subtitlePillBg by remember {
+        mutableStateOf(playerPrefs.getBoolean("subtitle_pill_bg", false))
+    }
+    var subtitleFontKey by remember {
+        mutableStateOf(
+            playerPrefs.getString("subtitle_font_key", SubtitleStyleOptions.defaultFontKey)
+                ?: SubtitleStyleOptions.defaultFontKey
+        )
+    }
+    var subtitleOffsetMs by remember(stream.url) { mutableStateOf(0L) }
     var backgroundAudioEnabled by remember(isTvDevice) {
         val defaultBg = !isTvDevice
         val saved = if (playerPrefs.contains("background_audio_enabled")) {
@@ -2398,20 +2409,17 @@ fun CinePulseVideoPlayer(
                 VideoResizeOption.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
             }
             val zoomScale = resizeOption.scaleFactor
-            val banglaCaptionStyle = remember(subtitleColorKey, subtitlePillBg) {
-                val fgColor = when (subtitleColorKey) {
-                    "GOLD" -> 0xFFFFD54F.toInt()
-                    "CYAN" -> 0xFF4DD0E1.toInt()
-                    else -> android.graphics.Color.WHITE
-                }
+            val banglaCaptionStyle = remember(subtitleColorKey, subtitlePillBg, subtitleFontKey, context) {
+                val fgColor = SubtitleStyleOptions.argbForKey(subtitleColorKey)
                 val bgColor = if (subtitlePillBg) 0xE0090C12.toInt() else android.graphics.Color.TRANSPARENT
+                val captionTypeface = SubtitleStyleOptions.typefaceForKey(context, subtitleFontKey)
                 CaptionStyleCompat(
                     fgColor,
                     bgColor,
                     android.graphics.Color.TRANSPARENT,
                     CaptionStyleCompat.EDGE_TYPE_OUTLINE,
                     android.graphics.Color.BLACK,
-                    Typeface.DEFAULT_BOLD
+                    captionTypeface
                 )
             }
             val baseSubBottomPad = when {
@@ -2803,9 +2811,20 @@ fun CinePulseVideoPlayer(
                 subtitleScale = activeSubtitleScale,
                 subtitleColorKey = subtitleColorKey,
                 subtitlePillBg = subtitlePillBg,
+                subtitleFontKey = subtitleFontKey,
                 onSelectSubtitleScale = { activeSubtitleScale = it.coerceIn(0.50f, 3.00f) },
-                onSelectSubtitleColor = { subtitleColorKey = it },
-                onToggleSubtitleBg = { subtitlePillBg = it },
+                onSelectSubtitleColor = { nextColor ->
+                    subtitleColorKey = nextColor
+                    playerPrefs.edit().putString("subtitle_color_key", nextColor).apply()
+                },
+                onToggleSubtitleBg = { nextBg ->
+                    subtitlePillBg = nextBg
+                    playerPrefs.edit().putBoolean("subtitle_pill_bg", nextBg).apply()
+                },
+                onSelectSubtitleFont = { nextFont ->
+                    subtitleFontKey = nextFont
+                    playerPrefs.edit().putString("subtitle_font_key", nextFont).apply()
+                },
                 subtitleOffsetMs = subtitleOffsetMs,
                 onAdjustSubtitleOffset = { deltaMs ->
                     subtitleOffsetMs = if (deltaMs == 0L) 0L else (subtitleOffsetMs + deltaMs).coerceIn(-15_000L, 15_000L)
@@ -2946,9 +2965,20 @@ fun CinePulseVideoPlayer(
                 subtitleScale = activeSubtitleScale,
                 subtitleColorKey = subtitleColorKey,
                 subtitlePillBg = subtitlePillBg,
+                subtitleFontKey = subtitleFontKey,
                 onSelectSubtitleScale = { activeSubtitleScale = it.coerceIn(0.50f, 3.00f) },
-                onSelectSubtitleColor = { subtitleColorKey = it },
-                onToggleSubtitleBg = { subtitlePillBg = it },
+                onSelectSubtitleColor = { nextColor ->
+                    subtitleColorKey = nextColor
+                    playerPrefs.edit().putString("subtitle_color_key", nextColor).apply()
+                },
+                onToggleSubtitleBg = { nextBg ->
+                    subtitlePillBg = nextBg
+                    playerPrefs.edit().putBoolean("subtitle_pill_bg", nextBg).apply()
+                },
+                onSelectSubtitleFont = { nextFont ->
+                    subtitleFontKey = nextFont
+                    playerPrefs.edit().putString("subtitle_font_key", nextFont).apply()
+                },
                 subtitleOffsetMs = subtitleOffsetMs,
                 onAdjustSubtitleOffset = { deltaMs ->
                     subtitleOffsetMs = if (deltaMs == 0L) 0L else (subtitleOffsetMs + deltaMs).coerceIn(-15_000L, 15_000L)
@@ -3035,11 +3065,8 @@ fun CinePulseVideoPlayer(
                 findActiveCueText(externalSubCues, (currentPositionMs + subtitleOffsetMs).coerceAtLeast(0L))
             }
             if (!hidePlayerChrome && playbackError == null && activeExternalSubText.isNotBlank()) {
-                val subTextColor = when (subtitleColorKey) {
-                    "GOLD" -> Color(0xFFFFD54F)
-                    "CYAN" -> Color(0xFF4DD0E1)
-                    else -> PureWhite
-                }
+                val subTextColor = SubtitleStyleOptions.composeColorForKey(subtitleColorKey)
+                val subTextFontFamily = SubtitleStyleOptions.composeFontFamily(subtitleFontKey)
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -3064,7 +3091,8 @@ fun CinePulseVideoPlayer(
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontSize = (11.5f * activeSubtitleScale).sp,
                             lineHeight = (15.0f * activeSubtitleScale).sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = subTextFontFamily
                         ),
                         color = subTextColor,
                         textAlign = TextAlign.Center
@@ -3076,6 +3104,9 @@ fun CinePulseVideoPlayer(
                     sourceText = liveStreamCueRaw,
                     isFullscreen = isFullscreen,
                     subtitleScale = activeSubtitleScale,
+                    textColor = SubtitleStyleOptions.composeColorForKey(subtitleColorKey),
+                    fontFamily = SubtitleStyleOptions.composeFontFamily(subtitleFontKey),
+                    showBackground = subtitlePillBg,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(

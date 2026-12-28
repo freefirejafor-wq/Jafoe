@@ -27,8 +27,11 @@ import com.example.data.model.extractReleaseYear
 import com.example.data.model.isUnreleasedOrUpcoming
 import com.example.data.model.releaseDateSortKey
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -219,6 +222,20 @@ class CinePulseApiClient(
         return mbSecs + otherSecs
     }
 
+    /**
+     * Runs a potentially blocking OkHttp-backed fetch on a detached IO scope and abandons it after
+     * [timeoutMs]. Non-cooperative blocking calls can never hold the caller past the deadline.
+     */
+    private suspend fun <T> fetchWithHardDeadline(timeoutMs: Long, block: suspend () -> T): T? {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        return try {
+            val deferred = scope.async { runCatching { block() }.getOrNull() }
+            withTimeoutOrNull(timeoutMs) { deferred.await() }
+        } finally {
+            scope.cancel()
+        }
+    }
+
     suspend fun getHome(
         source: ContentSource,
         language: ContentLanguage,
@@ -234,208 +251,240 @@ class CinePulseApiClient(
         }
 
         val feed: HomeFeed = if (source == ContentSource.MOVIEBOX) {
-            movieBoxDirect.getHome(language.code, homeSafeMode)
+            fetchWithHardDeadline(4_500L) { movieBoxDirect.getHome(language.code, homeSafeMode) }
+                ?.takeIf { it.banners.isNotEmpty() || it.sections.isNotEmpty() || it.trendingItems.isNotEmpty() }
+                ?: fetchWithHardDeadline(2_000L) { getFastInitialHome(ContentSource.ALL, homeSafeMode) }
+                ?: throw CinePulseApiException(
+                    message = "Unable to reach CineNova servers right now. Please tap Retry.",
+                    httpCode = 502
+                )
         } else if (source == ContentSource.HDHUB4U) {
-            hdHub4uDirect.getHome(homeSafeMode)
+            fetchWithHardDeadline(3_500L) { hdHub4uDirect.getHome(homeSafeMode) }
+                ?.takeIf { it.banners.isNotEmpty() || it.sections.isNotEmpty() || it.trendingItems.isNotEmpty() }
+                ?: fetchWithHardDeadline(2_000L) { getFastInitialHome(ContentSource.ALL, homeSafeMode) }
+                ?: throw CinePulseApiException(
+                    message = "Unable to reach CineNova servers right now. Please tap Retry.",
+                    httpCode = 502
+                )
         } else if (source == ContentSource.MYFLIXBD) {
-            myFlixBdDirect.getHome(homeSafeMode)
+            fetchWithHardDeadline(3_500L) { myFlixBdDirect.getHome(homeSafeMode) }
+                ?.takeIf { it.banners.isNotEmpty() || it.sections.isNotEmpty() || it.trendingItems.isNotEmpty() }
+                ?: fetchWithHardDeadline(2_000L) { getFastInitialHome(ContentSource.ALL, homeSafeMode) }
+                ?: throw CinePulseApiException(
+                    message = "Unable to reach CineNova servers right now. Please tap Retry.",
+                    httpCode = 502
+                )
         } else {
-            // Query Direct MovieBox + Direct MovieLinkBD + Direct HDHub4u 4K + Direct MyFlixBD in parallel
-            val workerDeferred = async<HomeFeed?> { null }
-            val directMlbdDeferred = async {
-                runCatching {
-                    movieLinkBdDirect.getHome(homeSafeMode)
-                }.onFailure { err ->
-                    Log.w(TAG, "Direct MovieLinkBD getHome failed: ${err.message}")
-                }.getOrNull()
-            }
-            val directHdHubDeferred = async {
-                if (source == ContentSource.MOVIELINKBD) null
-                else runCatching {
-                    hdHub4uDirect.getHome(homeSafeMode)
-                }.onFailure { err ->
-                    Log.w(TAG, "Direct HDHub4u getHome failed: ${err.message}")
-                }.getOrNull()
-            }
-            val directMyFlixDeferred = async {
-                if (source == ContentSource.MOVIELINKBD) null
-                else runCatching {
-                    myFlixBdDirect.getHome(homeSafeMode)
-                }.onFailure { err ->
-                    Log.w(TAG, "Direct MyFlixBD getHome failed: ${err.message}")
-                }.getOrNull()
-            }
-            val workerMlbdDeferred = async<HomeFeed?> { null }
-            val directDeferred = async {
-                if (source == ContentSource.MOVIELINKBD) {
-                    null
-                } else {
+            // Use a detached supervisor scope so slow blocking OkHttp calls that lose the race can
+            // NEVER keep getHome() / the Home spinner alive after the deadline (TV cold-start fix).
+            val fetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            try {
+                // Query Direct MovieBox + Direct MovieLinkBD + Direct HDHub4u 4K + Direct MyFlixBD in parallel
+                val workerDeferred = fetchScope.async<HomeFeed?> { null }
+                val directMlbdDeferred = fetchScope.async {
                     runCatching {
-                        movieBoxDirect.getHome(language.code, homeSafeMode)
+                        movieLinkBdDirect.getHome(homeSafeMode)
                     }.onFailure { err ->
-                        Log.w(TAG, "Direct MovieBox getHome failed: ${err.message}")
+                        Log.w(TAG, "Direct MovieLinkBD getHome failed: ${err.message}")
                     }.getOrNull()
                 }
-            }
-            val upcomingDeferred = async { runCatching { getUpcoming(source, homeSafeMode, language.code) }.getOrDefault(emptyList()) }
-            val trendingDeferred = async { runCatching { getTrending(source, homeSafeMode, language.code) }.getOrDefault(emptyList()) }
-
-            // Give MovieBox Direct primary priority without freezing Home on slow Wi-Fi:
-            // If MovieBox doesn't reply within 2.2s, immediately render ready MyFlixBD/HDHub4u/MovieLinkBD shelves
-            // while enrichHomeFeedWithMovieBox() merges MovieBox smoothly in the background.
-            val directTimeoutMs = if (source == ContentSource.ALL) 2_200L else 5_500L
-            val directFeed = withTimeoutOrNull(directTimeoutMs) { directDeferred.await() }
-            val hasFastPrimary = directFeed != null && (directFeed.sections.isNotEmpty() || directFeed.banners.isNotEmpty())
-            val sharedGraceMs = if (hasFastPrimary) 400L else 900L
-            val mergeDeadlineAt = System.currentTimeMillis() + sharedGraceMs
-            fun remainingMs(minMs: Long = 100L): Long =
-                (mergeDeadlineAt - System.currentTimeMillis()).coerceAtLeast(minMs)
-
-            val workerFeed = withTimeoutOrNull(remainingMs(if (hasFastPrimary) 180L else 2400L)) { workerDeferred.await() }
-            val directMlbdFeed = withTimeoutOrNull(remainingMs(if (source == ContentSource.MOVIELINKBD) 4500L else 420L)) {
-                directMlbdDeferred.await()
-            }
-            val directHdHubFeed = withTimeoutOrNull(remainingMs(450L)) { directHdHubDeferred.await() }
-            val directMyFlixFeed = withTimeoutOrNull(remainingMs(450L)) { directMyFlixDeferred.await() }
-            val workerMlbdFeed = if (directMlbdFeed != null && (directMlbdFeed.sections.isNotEmpty() || directMlbdFeed.banners.isNotEmpty())) {
-                null
-            } else {
-                withTimeoutOrNull(remainingMs(180L)) { workerMlbdDeferred.await() }
-            }
-
-            val mlbdFeed = when {
-                directMlbdFeed != null && (directMlbdFeed.sections.isNotEmpty() || directMlbdFeed.banners.isNotEmpty()) -> directMlbdFeed
-                workerMlbdFeed != null && (workerMlbdFeed.sections.isNotEmpty() || workerMlbdFeed.banners.isNotEmpty()) -> workerMlbdFeed
-                else -> null
-            }
-
-            val primary = when {
-                source == ContentSource.MOVIELINKBD && mlbdFeed != null -> mlbdFeed
-                workerFeed != null && (workerFeed.sections.isNotEmpty() || workerFeed.banners.isNotEmpty()) -> workerFeed
-                directFeed != null && (directFeed.sections.isNotEmpty() || directFeed.banners.isNotEmpty()) -> directFeed
-                mlbdFeed != null && (mlbdFeed.sections.isNotEmpty() || mlbdFeed.banners.isNotEmpty()) -> mlbdFeed
-                directHdHubFeed != null && (directHdHubFeed.sections.isNotEmpty() || directHdHubFeed.banners.isNotEmpty()) -> directHdHubFeed
-                directMyFlixFeed != null && (directMyFlixFeed.sections.isNotEmpty() || directMyFlixFeed.banners.isNotEmpty()) -> directMyFlixFeed
-                else -> null
-            }
-
-            if (primary != null) {
-                val mergeBothSites = source == ContentSource.ALL
-                val mlbdBanners = mlbdFeed?.banners.orEmpty().map { it.copy(source = "movielinkbd") }
-                val mlbdSections = normalizeMlbdSections(mlbdFeed)
-                val hdHubBanners = directHdHubFeed?.banners.orEmpty()
-                val hdHubSections = directHdHubFeed?.sections.orEmpty()
-                val myFlixBanners = directMyFlixFeed?.banners.orEmpty()
-                val myFlixSections = directMyFlixFeed?.sections.orEmpty()
-
-                val mergedBanners = if (mergeBothSites) {
-                    val directMbBanners = directFeed?.banners.orEmpty()
-                        .filterNot { it.source.equals("movielinkbd", ignoreCase = true) || it.source.equals("hdhub4u", ignoreCase = true) }
-                    val primaryMbBanners = primary.banners
-                        .filterNot { it.source.equals("movielinkbd", ignoreCase = true) || it.source.equals("hdhub4u", ignoreCase = true) }
-                    val primaryMlbdBanners = primary.banners.filter { it.source.equals("movielinkbd", ignoreCase = true) }
-                    // Preserve exact MovieBox BD Banner order first, then fill any remaining slots from MovieLinkBD/HDHub4u
-                    val orderedMb = (directMbBanners + primaryMbBanners).deduplicateByCanonicalTitle()
-                    if (orderedMb.size >= 6) {
-                        orderedMb.take(12)
+                val directHdHubDeferred = fetchScope.async {
+                    if (source == ContentSource.MOVIELINKBD) null
+                    else runCatching {
+                        hdHub4uDirect.getHome(homeSafeMode)
+                    }.onFailure { err ->
+                        Log.w(TAG, "Direct HDHub4u getHome failed: ${err.message}")
+                    }.getOrNull()
+                }
+                val directMyFlixDeferred = fetchScope.async {
+                    if (source == ContentSource.MOVIELINKBD) null
+                    else runCatching {
+                        myFlixBdDirect.getHome(homeSafeMode)
+                    }.onFailure { err ->
+                        Log.w(TAG, "Direct MyFlixBD getHome failed: ${err.message}")
+                    }.getOrNull()
+                }
+                val workerMlbdDeferred = fetchScope.async<HomeFeed?> { null }
+                val directDeferred = fetchScope.async {
+                    if (source == ContentSource.MOVIELINKBD) {
+                        null
                     } else {
-                        (orderedMb + primaryMlbdBanners + mlbdBanners + hdHubBanners + myFlixBanners)
-                            .deduplicateByCanonicalTitle()
-                            .take(12)
+                        runCatching {
+                            movieBoxDirect.getHome(language.code, homeSafeMode)
+                        }.onFailure { err ->
+                            Log.w(TAG, "Direct MovieBox getHome failed: ${err.message}")
+                        }.getOrNull()
                     }
-                } else {
-                    primary.banners.distinctBy { "${it.source.lowercase()}:${it.id}" }.take(12)
+                }
+                val upcomingDeferred = fetchScope.async {
+                    runCatching { getUpcoming(source, homeSafeMode, language.code) }.getOrDefault(emptyList())
+                }
+                val trendingDeferred = fetchScope.async {
+                    runCatching { getTrending(source, homeSafeMode, language.code) }.getOrDefault(emptyList())
                 }
 
-                val mergedTrending = if (mergeBothSites) {
-                    val fetchedTrending = withTimeoutOrNull(remainingMs(450L)) { trendingDeferred.await() }.orEmpty()
-                    val combinedRaw = (fetchedTrending + primary.trendingItems + directFeed?.trendingItems.orEmpty() +
-                        mlbdFeed?.trendingItems.orEmpty() + directHdHubFeed?.trendingItems.orEmpty() +
-                        directMyFlixFeed?.trendingItems.orEmpty())
-                        .ifEmpty { runCatching { getRanking(ContentSource.MOVIEBOX, homeSafeMode, language.code) }.getOrDefault(emptyList()) }
-                    val mbTrending = combinedRaw.filter { it.source.equals("moviebox", ignoreCase = true) }
-                    val mlbdTrending = combinedRaw.filter { it.source.equals("movielinkbd", ignoreCase = true) }
-                    val hdHubTrending = combinedRaw.filter { it.source.equals("hdhub4u", ignoreCase = true) }
-                    val myFlixTrending = combinedRaw.filter { it.source.equals("myflixbd", ignoreCase = true) }
-                    (mbTrending + interleaveMultiSite(mlbdTrending, hdHubTrending, myFlixTrending))
-                        .deduplicateByCanonicalTitle()
+                // Give MovieBox Direct primary priority without freezing Home on slow Wi-Fi:
+                // If MovieBox doesn't reply within 1.8s, immediately render ready MyFlixBD/HDHub4u/MovieLinkBD shelves
+                // while enrichHomeFeedWithMovieBox() merges MovieBox smoothly in the background.
+                val directTimeoutMs = if (source == ContentSource.ALL) 1_800L else 4_500L
+                val directFeed = withTimeoutOrNull(directTimeoutMs) { directDeferred.await() }
+                val hasFastPrimary = directFeed != null && (directFeed.sections.isNotEmpty() || directFeed.banners.isNotEmpty())
+                val sharedGraceMs = if (hasFastPrimary) 400L else 900L
+                val mergeDeadlineAt = System.currentTimeMillis() + sharedGraceMs
+                fun remainingMs(minMs: Long = 100L): Long =
+                    (mergeDeadlineAt - System.currentTimeMillis()).coerceAtLeast(minMs)
+
+                val workerFeed = withTimeoutOrNull(remainingMs(if (hasFastPrimary) 180L else 2_000L)) { workerDeferred.await() }
+                val directMlbdFeed = withTimeoutOrNull(remainingMs(if (source == ContentSource.MOVIELINKBD) 3_800L else 380L)) {
+                    directMlbdDeferred.await()
+                }
+                val directHdHubFeed = withTimeoutOrNull(remainingMs(380L)) { directHdHubDeferred.await() }
+                val directMyFlixFeed = withTimeoutOrNull(remainingMs(380L)) { directMyFlixDeferred.await() }
+                val workerMlbdFeed = if (directMlbdFeed != null && (directMlbdFeed.sections.isNotEmpty() || directMlbdFeed.banners.isNotEmpty())) {
+                    null
                 } else {
-                    primary.trendingItems.ifEmpty { withTimeoutOrNull(remainingMs(450L)) { trendingDeferred.await() }.orEmpty() }
+                    withTimeoutOrNull(remainingMs(180L)) { workerMlbdDeferred.await() }
                 }
 
-                val cleanedSections = if (mergeBothSites) {
-                    // Prefer live direct MovieBox section order first so Home matches MovieBox Home exactly
-                    val orderedMbSource = directFeed?.sections.orEmpty() + primary.sections
-                    interleaveHomeSections(
-                        rawSections = orderedMbSource + mlbdSections + myFlixSections + hdHubSections,
-                        hasTrending = mergedTrending.isNotEmpty()
-                    )
-                } else {
-                    primary.sections
-                        .map { sec -> sec.copy(items = sec.items.distinctBy { it.title.lowercase().trim() }) }
-                        .filter { it.items.size >= 3 }
+                val mlbdFeed = when {
+                    directMlbdFeed != null && (directMlbdFeed.sections.isNotEmpty() || directMlbdFeed.banners.isNotEmpty()) -> directMlbdFeed
+                    workerMlbdFeed != null && (workerMlbdFeed.sections.isNotEmpty() || workerMlbdFeed.banners.isNotEmpty()) -> workerMlbdFeed
+                    else -> null
                 }
 
-                val mergedUpcoming = if (mergeBothSites) {
-                    val fetchedUpcoming = withTimeoutOrNull(remainingMs(120L)) { upcomingDeferred.await() }.orEmpty()
-                    val combinedUpcoming = primary.upcomingItems +
-                        directFeed?.upcomingItems.orEmpty() +
-                        mlbdFeed?.upcomingItems.orEmpty() +
-                        fetchedUpcoming
-                    interleaveDualSite(
-                        combinedUpcoming.filterNot { it.source.equals("movielinkbd", ignoreCase = true) },
-                        combinedUpcoming.filter { it.source.equals("movielinkbd", ignoreCase = true) }
-                    )
-                } else {
-                    primary.upcomingItems
-                        .ifEmpty { if (source != ContentSource.MOVIELINKBD) directFeed?.upcomingItems.orEmpty() else mlbdFeed?.upcomingItems.orEmpty() }
-                        .ifEmpty { withTimeoutOrNull(remainingMs(200L)) { upcomingDeferred.await() }.orEmpty() }
+                val primary = when {
+                    source == ContentSource.MOVIELINKBD && mlbdFeed != null -> mlbdFeed
+                    workerFeed != null && (workerFeed.sections.isNotEmpty() || workerFeed.banners.isNotEmpty()) -> workerFeed
+                    directFeed != null && (directFeed.sections.isNotEmpty() || directFeed.banners.isNotEmpty()) -> directFeed
+                    mlbdFeed != null && (mlbdFeed.sections.isNotEmpty() || mlbdFeed.banners.isNotEmpty()) -> mlbdFeed
+                    directHdHubFeed != null && (directHdHubFeed.sections.isNotEmpty() || directHdHubFeed.banners.isNotEmpty()) -> directHdHubFeed
+                    directMyFlixFeed != null && (directMyFlixFeed.sections.isNotEmpty() || directMyFlixFeed.banners.isNotEmpty()) -> directMyFlixFeed
+                    else -> null
                 }
 
-                // YouTube Natok & Music live in their own tabs — never inject them into the main Home shelves.
-                val finalSections = cleanedSections.filterNot {
-                    it.id == "yt_bangla_natok" || it.id == "yt_music_songs" ||
-                        it.categoryPath == "youtube_natok" || it.categoryPath == "youtube_music"
-                }
+                if (primary != null) {
+                    val mergeBothSites = source == ContentSource.ALL
+                    val mlbdBanners = mlbdFeed?.banners.orEmpty().map { it.copy(source = "movielinkbd") }
+                    val mlbdSections = normalizeMlbdSections(mlbdFeed)
+                    val hdHubBanners = directHdHubFeed?.banners.orEmpty()
+                    val hdHubSections = directHdHubFeed?.sections.orEmpty()
+                    val myFlixBanners = directMyFlixFeed?.banners.orEmpty()
+                    val myFlixSections = directMyFlixFeed?.sections.orEmpty()
 
-                fun List<MediaItem>.stripHomeAdult(): List<MediaItem> =
-                    filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
-                        .deduplicateByCanonicalTitle()
-
-                primary.copy(
-                    banners = mergedBanners.stripHomeAdult(),
-                    sections = finalSections.map { sec -> sec.copy(items = sec.items.stripHomeAdult()) }
-                        .filter { it.items.isNotEmpty() },
-                    sportsMatches = emptyList(),
-                    upcomingItems = mergedUpcoming.stripHomeAdult(),
-                    trendingItems = mergedTrending.stripHomeAdult()
-                )
-            } else {
-                // Final emergency fallback: build feed directly from trending / updates24h
-                val fallbackTrending = trendingDeferred.await().ifEmpty {
-                    runCatching { getUpdates24h(source, homeSafeMode) }.getOrDefault(emptyList())
-                }.filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
-                if (fallbackTrending.isNotEmpty()) {
-                    HomeFeed(
-                        banners = fallbackTrending.take(6),
-                        trendingItems = fallbackTrending,
-                        sportsMatches = emptyList(),
-                        upcomingItems = upcomingDeferred.await()
-                            .filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
-                    )
-                } else {
-                    throw CinePulseApiException(
-                        message = if (source == ContentSource.MOVIELINKBD) {
-                            "Unable to reach Server 2 right now. Please tap Retry or switch server."
+                    val mergedBanners = if (mergeBothSites) {
+                        val directMbBanners = directFeed?.banners.orEmpty()
+                            .filterNot { it.source.equals("movielinkbd", ignoreCase = true) || it.source.equals("hdhub4u", ignoreCase = true) }
+                        val primaryMbBanners = primary.banners
+                            .filterNot { it.source.equals("movielinkbd", ignoreCase = true) || it.source.equals("hdhub4u", ignoreCase = true) }
+                        val primaryMlbdBanners = primary.banners.filter { it.source.equals("movielinkbd", ignoreCase = true) }
+                        // Preserve exact MovieBox BD Banner order first, then fill any remaining slots from MovieLinkBD/HDHub4u
+                        val orderedMb = (directMbBanners + primaryMbBanners).deduplicateByCanonicalTitle()
+                        if (orderedMb.size >= 6) {
+                            orderedMb.take(12)
                         } else {
-                            "Unable to reach CineNova servers right now. Please tap Retry."
-                        },
-                        httpCode = 502
+                            (orderedMb + primaryMlbdBanners + mlbdBanners + hdHubBanners + myFlixBanners)
+                                .deduplicateByCanonicalTitle()
+                                .take(12)
+                        }
+                    } else {
+                        primary.banners.distinctBy { "${it.source.lowercase()}:${it.id}" }.take(12)
+                    }
+
+                    val mergedTrending = if (mergeBothSites) {
+                        val fetchedTrending = withTimeoutOrNull(remainingMs(420L)) { trendingDeferred.await() }.orEmpty()
+                        val combinedRaw = (fetchedTrending + primary.trendingItems + directFeed?.trendingItems.orEmpty() +
+                            mlbdFeed?.trendingItems.orEmpty() + directHdHubFeed?.trendingItems.orEmpty() +
+                            directMyFlixFeed?.trendingItems.orEmpty())
+                            .ifEmpty { runCatching { getRanking(ContentSource.MOVIEBOX, homeSafeMode, language.code) }.getOrDefault(emptyList()) }
+                        val mbTrending = combinedRaw.filter { it.source.equals("moviebox", ignoreCase = true) }
+                        val mlbdTrending = combinedRaw.filter { it.source.equals("movielinkbd", ignoreCase = true) }
+                        val hdHubTrending = combinedRaw.filter { it.source.equals("hdhub4u", ignoreCase = true) }
+                        val myFlixTrending = combinedRaw.filter { it.source.equals("myflixbd", ignoreCase = true) }
+                        (mbTrending + interleaveMultiSite(mlbdTrending, hdHubTrending, myFlixTrending))
+                            .deduplicateByCanonicalTitle()
+                    } else {
+                        primary.trendingItems.ifEmpty { withTimeoutOrNull(remainingMs(420L)) { trendingDeferred.await() }.orEmpty() }
+                    }
+
+                    val cleanedSections = if (mergeBothSites) {
+                        // Prefer live direct MovieBox section order first so Home matches MovieBox Home exactly
+                        val orderedMbSource = directFeed?.sections.orEmpty() + primary.sections
+                        interleaveHomeSections(
+                            rawSections = orderedMbSource + mlbdSections + myFlixSections + hdHubSections,
+                            hasTrending = mergedTrending.isNotEmpty()
+                        )
+                    } else {
+                        primary.sections
+                            .map { sec -> sec.copy(items = sec.items.distinctBy { it.title.lowercase().trim() }) }
+                            .filter { it.items.size >= 3 }
+                    }
+
+                    val mergedUpcoming = if (mergeBothSites) {
+                        val fetchedUpcoming = withTimeoutOrNull(remainingMs(120L)) { upcomingDeferred.await() }.orEmpty()
+                        val combinedUpcoming = primary.upcomingItems +
+                            directFeed?.upcomingItems.orEmpty() +
+                            mlbdFeed?.upcomingItems.orEmpty() +
+                            fetchedUpcoming
+                        interleaveDualSite(
+                            combinedUpcoming.filterNot { it.source.equals("movielinkbd", ignoreCase = true) },
+                            combinedUpcoming.filter { it.source.equals("movielinkbd", ignoreCase = true) }
+                        )
+                    } else {
+                        primary.upcomingItems
+                            .ifEmpty { if (source != ContentSource.MOVIELINKBD) directFeed?.upcomingItems.orEmpty() else mlbdFeed?.upcomingItems.orEmpty() }
+                            .ifEmpty { withTimeoutOrNull(remainingMs(200L)) { upcomingDeferred.await() }.orEmpty() }
+                    }
+
+                    // YouTube Natok & Music live in their own tabs — never inject them into the main Home shelves.
+                    val finalSections = cleanedSections.filterNot {
+                        it.id == "yt_bangla_natok" || it.id == "yt_music_songs" ||
+                            it.categoryPath == "youtube_natok" || it.categoryPath == "youtube_music"
+                    }
+
+                    fun List<MediaItem>.stripHomeAdult(): List<MediaItem> =
+                        filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+                            .deduplicateByCanonicalTitle()
+
+                    primary.copy(
+                        banners = mergedBanners.stripHomeAdult(),
+                        sections = finalSections.map { sec -> sec.copy(items = sec.items.stripHomeAdult()) }
+                            .filter { it.items.isNotEmpty() },
+                        sportsMatches = emptyList(),
+                        upcomingItems = mergedUpcoming.stripHomeAdult(),
+                        trendingItems = mergedTrending.stripHomeAdult()
                     )
+                } else {
+                    // Final emergency fallback: build feed directly from trending / updates24h within a hard deadline.
+                    val updatesDeferred = fetchScope.async {
+                        runCatching { getUpdates24h(source, homeSafeMode) }.getOrDefault(emptyList())
+                    }
+                    val fallbackTrending = withTimeoutOrNull(1_200L) { trendingDeferred.await() }.orEmpty()
+                        .ifEmpty { withTimeoutOrNull(1_600L) { updatesDeferred.await() }.orEmpty() }
+                        .filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+                    if (fallbackTrending.isNotEmpty()) {
+                        val fallbackUpcoming = withTimeoutOrNull(400L) { upcomingDeferred.await() }.orEmpty()
+                            .filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
+                        HomeFeed(
+                            banners = fallbackTrending.take(6),
+                            trendingItems = fallbackTrending,
+                            sportsMatches = emptyList(),
+                            upcomingItems = fallbackUpcoming
+                        )
+                    } else {
+                        throw CinePulseApiException(
+                            message = if (source == ContentSource.MOVIELINKBD) {
+                                "Unable to reach Server 2 right now. Please tap Retry or switch server."
+                            } else {
+                                "Unable to reach CineNova servers right now. Please tap Retry."
+                            },
+                            httpCode = 502
+                        )
+                    }
                 }
+            } finally {
+                fetchScope.cancel()
             }
         }
-
         val hasMovieBoxContent = feed.sections.any { sec ->
             sec.items.any { it.source.equals("moviebox", ignoreCase = true) }
         } || feed.banners.any { it.source.equals("moviebox", ignoreCase = true) }
@@ -459,19 +508,17 @@ class CinePulseApiClient(
         safeMode: Boolean
     ): HomeFeed? = withContext(Dispatchers.Default) {
         if (source == ContentSource.MOVIEBOX || source == ContentSource.MOVIELINKBD) return@withContext null
-        supervisorScope {
-            val hdDef = async {
-                withTimeoutOrNull(1_800L) {
-                    runCatching { hdHub4uDirect.getHome(true) }.getOrNull()
-                }
+        val fastScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val hdDef = fastScope.async {
+                runCatching { hdHub4uDirect.getHome(true) }.getOrNull()
             }
-            val mfDef = async {
-                withTimeoutOrNull(1_800L) {
-                    runCatching { myFlixBdDirect.getHome(true) }.getOrNull()
-                }
+            val mfDef = fastScope.async {
+                runCatching { myFlixBdDirect.getHome(true) }.getOrNull()
             }
-            val hd = hdDef.await()
-            val mf = mfDef.await()
+            val deadlineAt = System.currentTimeMillis() + 1_600L
+            val hd = withTimeoutOrNull((deadlineAt - System.currentTimeMillis()).coerceAtLeast(100L)) { hdDef.await() }
+            val mf = withTimeoutOrNull((deadlineAt - System.currentTimeMillis()).coerceAtLeast(100L)) { mfDef.await() }
             val banners = ((mf?.banners.orEmpty()) + (hd?.banners.orEmpty()))
                 .filterNot { CategoryPurityFilter.isAdultLeak(it) || MainstreamRegionFilter.isForeignOrNicheSpam(it) }
                 .deduplicateByCanonicalTitle()
@@ -499,6 +546,8 @@ class CinePulseApiClient(
                     trendingItems = trending
                 )
             }
+        } finally {
+            fastScope.cancel()
         }
     }
 

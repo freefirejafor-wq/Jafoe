@@ -584,10 +584,12 @@ internal fun SmartPlayerSettingsDrawer(
     onTranslateMovieToBangla: () -> Unit = {},
     subtitleScale: Float = 1.0f,
     subtitleColorKey: String = "WHITE",
-    subtitlePillBg: Boolean = true,
+    subtitlePillBg: Boolean = false,
+    subtitleFontKey: String = SubtitleStyleOptions.defaultFontKey,
     onSelectSubtitleScale: (Float) -> Unit = {},
     onSelectSubtitleColor: (String) -> Unit = {},
     onToggleSubtitleBg: (Boolean) -> Unit = {},
+    onSelectSubtitleFont: (String) -> Unit = {},
     subtitleOffsetMs: Long = 0L,
     onAdjustSubtitleOffset: (Long) -> Unit = {},
     backgroundAudioEnabled: Boolean = false,
@@ -1228,11 +1230,13 @@ internal fun SmartPlayerSettingsDrawer(
                         // Subtitle Pro Appearance (Free Size 50%–300% • Color • Background)
                         val clampedScale = subtitleScale.coerceIn(0.50f, 3.00f)
                         val sizePercent = kotlin.math.round(clampedScale * 100f).toInt()
-                        val colorChoices = remember { listOf("WHITE" to "White", "GOLD" to "Yellow", "CYAN" to "Cyan") }
+                        val colorChoices = remember {
+                            SubtitleStyleOptions.colors.map { it.key to it.label }
+                        }
                         SettingsSectionHeader(
                             icon = CinedorIcons.Tune,
                             title = "Subtitle Size",
-                            badge = "$sizePercent% • ${if (subtitlePillBg) "Dark Box" else "Clear"}"
+                            badge = "$sizePercent% • ${if (subtitlePillBg) "Box On" else "Clear"}"
                         )
                         if (!isTvDevice) {
                             Slider(
@@ -1286,9 +1290,27 @@ internal fun SmartPlayerSettingsDrawer(
                             }
                             item {
                                 SmartSettingPill(
-                                    text = if (subtitlePillBg) "Box: Dark" else "Box: Clear",
+                                    text = if (subtitlePillBg) "Box: On" else "Box: Off",
                                     selected = subtitlePillBg,
                                     onClick = { onToggleSubtitleBg(!subtitlePillBg) }
+                                )
+                            }
+                        }
+                        val activeSubtitleFont = SubtitleStyleOptions.fontForKey(subtitleFontKey)
+                        SettingsSectionHeader(
+                            icon = CinedorIcons.Tune,
+                            title = "Subtitle Font (বাংলা)",
+                            badge = activeSubtitleFont.label
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            contentPadding = PaddingValues(end = 4.dp)
+                        ) {
+                            items(SubtitleStyleOptions.fonts, key = { "sub_font_${it.key}" }) { fontOption ->
+                                SmartSettingPill(
+                                    text = fontOption.label,
+                                    selected = activeSubtitleFont.key == fontOption.key,
+                                    onClick = { onSelectSubtitleFont(fontOption.key) }
                                 )
                             }
                         }

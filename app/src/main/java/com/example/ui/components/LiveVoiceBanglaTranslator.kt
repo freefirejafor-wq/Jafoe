@@ -33,6 +33,9 @@ fun MovieDialogueBanglaOverlay(
     sourceText: String,
     isFullscreen: Boolean,
     subtitleScale: Float = 1.0f,
+    textColor: Color = Color.White,
+    fontFamily: androidx.compose.ui.text.font.FontFamily? = null,
+    showBackground: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val safeScale = subtitleScale.coerceIn(0.50f, 3.00f)
@@ -51,12 +54,14 @@ fun MovieDialogueBanglaOverlay(
         ) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = Color(0xE6000000),
-                modifier = Modifier.border(
-                    width = 0.75.dp,
-                    color = GlassHairline,
-                    shape = RoundedCornerShape(10.dp)
-                )
+                color = if (showBackground) Color(0xE6000000) else Color.Transparent,
+                modifier = if (showBackground) {
+                    Modifier.border(
+                        width = 0.75.dp,
+                        color = GlassHairline,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                } else Modifier
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -67,9 +72,10 @@ fun MovieDialogueBanglaOverlay(
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = ((if (isFullscreen) 12.5f else 11.0f) * safeScale).sp,
-                            lineHeight = ((if (isFullscreen) 16.0f else 14.5f) * safeScale).sp
+                            lineHeight = ((if (isFullscreen) 16.0f else 14.5f) * safeScale).sp,
+                            fontFamily = fontFamily
                         ),
-                        color = Color.White,
+                        color = textColor,
                         textAlign = TextAlign.Center
                     )
                 }
