@@ -278,6 +278,7 @@ internal fun CinedorPlayerControlsOverlay(
     allowSkipIntro: Boolean = true,
     initialResumeMs: Long = 0L,
     onBrightnessLevelChanged: (Float) -> Unit = {},
+    diagnostics: PlayerDiagnostics = PlayerDiagnostics(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -303,6 +304,7 @@ internal fun CinedorPlayerControlsOverlay(
     var isLocked by remember { mutableStateOf(false) }
     var settingsDrawerOpen by remember { mutableStateOf(false) }
     var settingsDrawerTab by remember { mutableStateOf(SmartPanelTab.ALL) }
+    var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var interactionTick by remember { mutableIntStateOf(0) }
 
     // Seekbar & Gesture Seek state
@@ -1234,6 +1236,63 @@ internal fun CinedorPlayerControlsOverlay(
                     ),
                     color = Color.White,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+        }
+
+        // Stats for Nerds: live technical diagnostics overlay (stays visible when HUD auto-hides)
+        if (showDiagnostics && !isLocked && !settingsDrawerOpen) {
+            val diagBufferSec = diagnostics.bufferMs.coerceAtLeast(0L) / 1000f
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .then(if (isFullscreen) Modifier.displayCutoutPadding() else Modifier)
+                    .padding(
+                        start = if (isFullscreen && isTvDevice) 18.dp else 12.dp,
+                        top = if (isFullscreen) 64.dp else 46.dp
+                    )
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.74f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .testTag("player_diagnostics_overlay"),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = "STATS FOR NERDS",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 9.5.sp,
+                        letterSpacing = 1.sp
+                    ),
+                    color = CinemaGold
+                )
+                val framePrefix = if (diagnostics.frameRate.isNotBlank()) " • ${diagnostics.frameRate}" else ""
+                Text(
+                    text = "Video: ${diagnostics.resolution} • ${diagnostics.videoCodec}$framePrefix",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontFeatureSettings = "tnum"),
+                    color = PureWhite
+                )
+                Text(
+                    text = "Audio: ${diagnostics.audioCodec}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                    color = PureWhite
+                )
+                Text(
+                    text = "Engine: ${diagnostics.transport}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                    color = Color.White.copy(alpha = 0.80f)
+                )
+                val bitratePrefix = if (diagnostics.bitrateKbps > 0) " • ${diagnostics.bitrateKbps} kbps" else ""
+                Text(
+                    text = "Buffer: ${String.format(java.util.Locale.US, "%.1fs", diagBufferSec)}$bitratePrefix",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontFeatureSettings = "tnum"),
+                    color = Color.White.copy(alpha = 0.80f)
+                )
+                Text(
+                    text = "Frames: ${diagnostics.renderedFrames} rendered • ${diagnostics.droppedFrames} dropped • ${diagnostics.playbackSpeed}x",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontFeatureSettings = "tnum"),
+                    color = if (diagnostics.droppedFrames > 30) CinemaRed else Color.White.copy(alpha = 0.80f)
                 )
             }
         }
@@ -2432,6 +2491,14 @@ internal fun CinedorPlayerControlsOverlay(
             onToggleTvTimeMovieInfo = { enabled ->
                 tvTimeMovieInfoEnabled = enabled
                 statusToastText = if (enabled) "Time & Movie Info: ON" else "Time & Movie Info: OFF"
+                statusToastTick++
+            },
+            diagnosticsVisible = showDiagnostics,
+            onToggleDiagnostics = { enabled ->
+                showDiagnostics = enabled
+                settingsDrawerOpen = false
+                interactionTick++
+                statusToastText = if (enabled) "Stats for Nerds: ON" else "Stats for Nerds: OFF"
                 statusToastTick++
             },
             audioBoostLevel = audioBoostLevel,

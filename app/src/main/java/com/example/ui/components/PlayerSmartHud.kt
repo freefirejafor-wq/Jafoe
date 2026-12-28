@@ -115,6 +115,20 @@ internal data class EmbeddedAudioTrack(
     val isSelected: Boolean = false
 )
 
+/** Live technical playback snapshot shown in the "Stats for Nerds" overlay. */
+internal data class PlayerDiagnostics(
+    val resolution: String = "—",
+    val videoCodec: String = "—",
+    val frameRate: String = "",
+    val audioCodec: String = "—",
+    val transport: String = "—",
+    val bufferMs: Long = 0L,
+    val droppedFrames: Int = 0,
+    val renderedFrames: Int = 0,
+    val bitrateKbps: Int = 0,
+    val playbackSpeed: Float = 1f
+)
+
 internal enum class AudioBoostLevel(val label: String, val gainMb: Int) {
     OFF("Off", 0),
     MEDIUM("+50%", 750),
@@ -580,6 +594,8 @@ internal fun SmartPlayerSettingsDrawer(
     onSelectAudioBoost: (AudioBoostLevel) -> Unit = {},
     dolbyAudioProfile: DolbyAudioProfile = DolbyAudioProfile.OFF,
     onSelectDolbyProfile: (DolbyAudioProfile) -> Unit = {},
+    diagnosticsVisible: Boolean = false,
+    onToggleDiagnostics: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1344,6 +1360,25 @@ internal fun SmartPlayerSettingsDrawer(
                                     selected = tvTimeMovieInfoEnabled,
                                     onClick = { onToggleTvTimeMovieInfo(!tvTimeMovieInfoEnabled) },
                                     modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        // 9. Stats for Nerds (live codec / resolution / buffer / dropped frames HUD)
+                        if (showControlsSection) {
+                            SettingsSectionHeader(
+                                icon = CinedorIcons.Tune,
+                                title = "Stats for Nerds",
+                                badge = if (diagnosticsVisible) "ON" else "Off"
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                SmartSettingPill(
+                                    text = if (diagnosticsVisible) "Playback Diagnostics: ON" else "Playback Diagnostics: OFF",
+                                    selected = diagnosticsVisible,
+                                    onClick = { onToggleDiagnostics(!diagnosticsVisible) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("player_toggle_diagnostics")
                                 )
                             }
                         }
