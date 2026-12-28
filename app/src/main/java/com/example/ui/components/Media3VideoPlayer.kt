@@ -956,6 +956,9 @@ fun CinePulseVideoPlayer(
     var embeddedAudioTracks by remember(stream.url, profileIndex, retryNonce) {
         mutableStateOf<List<EmbeddedAudioTrack>>(emptyList())
     }
+    var playerDiagnostics by remember(stream.url, profileIndex, retryNonce) {
+        mutableStateOf(PlayerDiagnostics())
+    }
 
     val speeds = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f) }
     val activeProfile = profiles[profileIndex.coerceIn(0, profiles.lastIndex)]
@@ -1350,6 +1353,97 @@ fun CinePulseVideoPlayer(
                     Log.e(PLAYER_TAG, "Fallback ExoPlayer init failed (${fallbackErr.javaClass.simpleName}): ${fallbackErr.message}")
                 }.getOrNull()
             }
+        }
+    }
+
+    // Stats for Nerds polling: sample live codec / resolution / buffer / decoder frame counters once per second.
+    LaunchedEffect(exoPlayer, activeProfile.url) {
+        val player = exoPlayer
+        if (player == null) {
+            playerDiagnostics = PlayerDiagnostics()
+            return@LaunchedEffect
+        }
+        while (true) {
+            runCatching {
+                val vf = player.videoFormat
+                val af = player.audioFormat
+                val vs = player.videoSize
+                val vc = player.videoDecoderCounters
+                val width = when {
+                    vs.width > 0 -> vs.width
+                    vf != null && vf.width > 0 -> vf.width
+                    else -> 0
+                }
+                val height = when {
+                    vs.height > 0 -> vs.height
+                    vf != null && vf.height > 0 -> vf.height
+                    else -> 0
+                }
+                val resolution = if (width > 0 && height > 0) "${width}×${height}" else "—"
+                fun prettyCodec(codecs: String?, mime: String?, isVideo: Boolean): String {
+                    val raw = codecs.orEmpty().trim()
+                    if (raw.isNotBlank()) {
+                        val main = raw.substringBefore(',').substringBefore('.').uppercase(java.util.Locale.US)
+                        return main.ifBlank { raw.take(16) }
+                    }
+                    val m = mime.orEmpty().lowercase(java.util.Locale.US)
+                    return when {
+                        m.contains("hevc") || m.contains("h265") -> "HEVC"
+                        m.contains("avc") || m.contains("h264") -> "H.264"
+                        m.contains("vp9") -> "VP9"
+                        m.contains("vp8") -> "VP8"
+                        m.contains("av1") -> "AV1"
+                        m.contains("eac3") -> "E-AC3"
+                        m.contains("ac3") -> "AC3"
+                        m.contains("mp4a") || m.contains("aac") -> "AAC"
+                        m.contains("opus") -> "Opus"
+                        m.contains("vorbis") -> "Vorbis"
+                        m.contains("flac") -> "FLAC"
+                        m.contains("dts") -> "DTS"
+                        m.isNotBlank() && isVideo -> m.substringAfter('/').uppercase(java.util.Locale.US)
+                        m.isNotBlank() -> m.substringAfter('/').uppercase(java.util.Locale.US)
+                        else -> "—"
+                    }
+                }
+                fun codecExtras(fmt: androidx.media3.common.Format?, isVideo: Boolean): String {
+                    if (fmt == null) return ""
+                    return if (isVideo) {
+                        if (fmt.frameRate > 0f && fmt.frameRate.isFinite()) {
+                            String.format(java.util.Locale.US, "%.0f fps", fmt.frameRate)
+                        } else ""
+                    } else {
+                        val parts = mutableListOf<String>()
+                        if (fmt.channelCount > 0) parts.add("${fmt.channelCount}ch")
+                        if (fmt.sampleRate > 0) parts.add("${fmt.sampleRate / 1000}kHz")
+                        parts.joinToString(" • ")
+                    }
+                }
+                val vCodec = prettyCodec(vf?.codecs, vf?.sampleMimeType, true)
+                val aCodec = prettyCodec(af?.codecs, af?.sampleMimeType, false)
+                val aExtra = codecExtras(af, false)
+                val vExtra = codecExtras(vf, true)
+                val bestBitrate = listOfNotNull(
+                    vf?.bitrate?.takeIf { it > 0 },
+                    vf?.peakBitrate?.takeIf { it > 0 },
+                    vf?.averageBitrate?.takeIf { it > 0 },
+                    af?.bitrate?.takeIf { it > 0 }
+                ).maxOrNull() ?: 0
+                val bufMs = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
+                val engineLabel = "${activeProfile.engine.name} • ${stream.format.ifBlank { "AUTO" }}${if (stream.quality.isNotBlank()) " • ${stream.quality}" else ""}"
+                playerDiagnostics = PlayerDiagnostics(
+                    resolution = resolution,
+                    videoCodec = if (vExtra.isNotBlank()) "$vCodec • $vExtra" else vCodec,
+                    frameRate = "",
+                    audioCodec = if (aExtra.isNotBlank()) "$aCodec • $aExtra" else aCodec,
+                    transport = engineLabel,
+                    bufferMs = bufMs,
+                    droppedFrames = vc?.droppedBufferCount ?: 0,
+                    renderedFrames = vc?.renderedOutputBufferCount ?: 0,
+                    bitrateKbps = bestBitrate / 1000,
+                    playbackSpeed = player.playbackParameters.speed
+                )
+            }
+            delay(1000L)
         }
     }
 
@@ -2716,6 +2810,7 @@ fun CinePulseVideoPlayer(
                 allowSkipIntro = allowSkipIntro,
                 initialResumeMs = initialPositionMs,
                 onBrightnessLevelChanged = { softwareBrightnessLevel = it },
+                diagnostics = playerDiagnostics,
                 modifier = Modifier.fillMaxSize()
             )
         } else if ((isYouTubeMode || (isWebViewMode && playbackError == null)) && !hidePlayerChrome) {
