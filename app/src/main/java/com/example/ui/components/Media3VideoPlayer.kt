@@ -934,8 +934,9 @@ fun CinePulseVideoPlayer(
     var hasRenderedFirstFrame by remember(stream.url, profileIndex, retryNonce, useTextureViewFallback) { mutableStateOf(false) }
     var blackScreenNotice by remember(stream.url) { mutableStateOf<String?>(null) }
     var isTempBoosted by remember(stream.url) { mutableStateOf(false) }
-    var resizeOption by remember(isTvDevice) {
-        mutableStateOf(if (isTvDevice) VideoResizeOption.ZOOM else VideoResizeOption.FIT)
+    // Always start in Fit (preserve original aspect ratio, no cropping) on both mobile & Android TV.
+    var resizeOption by remember {
+        mutableStateOf(VideoResizeOption.FIT)
     }
     var softwareBrightnessLevel by remember { mutableFloatStateOf(1.0f) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
