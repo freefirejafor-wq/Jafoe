@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -3141,9 +3142,21 @@ private fun ChromiumFallbackVideoView(
                         javaScriptEnabled = true
                         domStorageEnabled = false
                         mediaPlaybackRequiresUserGesture = false
-                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        mixedContentMode = if (streamUrl.startsWith("https://", ignoreCase = true)) {
+                            WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        } else {
+                            WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        }
                         allowFileAccess = false
                         allowContentAccess = false
+                        allowFileAccessFromFileURLs = false
+                        allowUniversalAccessFromFileURLs = false
+                        javaScriptCanOpenWindowsAutomatically = false
+                        setSupportMultipleWindows(false)
+                        setGeolocationEnabled(false)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            safeBrowsingEnabled = true
+                        }
                         userAgentString = MovieBoxDirectClient.CHROME_USER_AGENT
                     }
                     webChromeClient = object : WebChromeClient() {
@@ -3178,12 +3191,19 @@ private fun ChromiumFallbackVideoView(
 
                             @JavascriptInterface
                             fun onProgress(posMs: Long, durMs: Long, bufMs: Long) {
-                                mainHandler.post { latestOnProgress(posMs, durMs, bufMs) }
+                                val safePos = posMs.coerceAtLeast(0L)
+                                val safeDur = durMs.coerceAtLeast(0L)
+                                val safeBuf = bufMs.coerceIn(0L, 24L * 60L * 60L * 1000L)
+                                mainHandler.post { latestOnProgress(safePos, safeDur, safeBuf) }
                             }
 
                             @JavascriptInterface
                             fun onError(detail: String) {
-                                mainHandler.post { latestOnError(detail) }
+                                val safeDetail = detail.take(120)
+                                    .filter { it.isLetterOrDigit() || it == '_' || it == '-' || it == ':' || it == ' ' }
+                                    .trim()
+                                    .ifBlank { "media_error" }
+                                mainHandler.post { latestOnError(safeDetail) }
                             }
                         },
                         "CinedorBridge"
@@ -3489,7 +3509,8 @@ private fun YouTubeEmbedPlayerView(
         object {
             @JavascriptInterface
             fun onReady(durMs: Long) {
-                mainHandler.post { latestOnReady(durMs) }
+                val safeDur = durMs.coerceAtLeast(0L)
+                mainHandler.post { latestOnReady(safeDur) }
             }
 
             @JavascriptInterface
@@ -3499,7 +3520,10 @@ private fun YouTubeEmbedPlayerView(
 
             @JavascriptInterface
             fun onProgress(posMs: Long, durMs: Long, bufMs: Long) {
-                mainHandler.post { latestOnProgress(posMs, durMs, bufMs) }
+                val safePos = posMs.coerceAtLeast(0L)
+                val safeDur = durMs.coerceAtLeast(0L)
+                val safeBuf = bufMs.coerceIn(0L, 24L * 60L * 60L * 1000L)
+                mainHandler.post { latestOnProgress(safePos, safeDur, safeBuf) }
             }
         }
     }
@@ -3550,7 +3574,17 @@ private fun YouTubeEmbedPlayerView(
                         javaScriptEnabled = true
                         domStorageEnabled = true
                         mediaPlaybackRequiresUserGesture = false
-                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        allowFileAccessFromFileURLs = false
+                        allowUniversalAccessFromFileURLs = false
+                        javaScriptCanOpenWindowsAutomatically = false
+                        setSupportMultipleWindows(false)
+                        setGeolocationEnabled(false)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            safeBrowsingEnabled = true
+                        }
                         // Match native Android Chromium engine cleanly (avoids Desktop UA vs Sec-CH-UA mismatch)
                         userAgentString = WebSettings.getDefaultUserAgent(ctx)
                             .replace("; wv)", ")")
@@ -3568,9 +3602,16 @@ private fun YouTubeEmbedPlayerView(
                     }
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                            val target = request?.url ?: return false
-                            val urlStr = target.toString()
-                            if (urlStr.contains("youtube.com/embed/") || urlStr.contains("youtube-nocookie.com/embed/")) {
+                            val target = request?.url ?: return true
+                            val host = target.host?.lowercase(java.util.Locale.US).orEmpty()
+                            val isYoutubeEmbedHost = host == "www.youtube.com" ||
+                                host == "youtube.com" ||
+                                host == "www.youtube-nocookie.com" ||
+                                host == "youtube-nocookie.com"
+                            if (target.scheme.equals("https", ignoreCase = true) &&
+                                isYoutubeEmbedHost &&
+                                target.path.orEmpty().startsWith("/embed/")
+                            ) {
                                 return false
                             }
                             return true

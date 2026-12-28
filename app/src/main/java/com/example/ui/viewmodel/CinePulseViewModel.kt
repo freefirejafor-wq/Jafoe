@@ -2179,7 +2179,11 @@ class CinePulseViewModel(
         // Security: only trust explicit internal directStreamUrl (e.g. sports/offline), never an external
         // cinenova://watch deep-link supplying source="direct" with an arbitrary untrusted URL!
         val effectiveDirectStreamUrl = directStreamUrl.trim()
-        if (effectiveDirectStreamUrl.startsWith("http")) {
+        val directUri = android.net.Uri.parse(effectiveDirectStreamUrl)
+        val isValidDirectHttpUrl = (directUri.scheme.equals("http", ignoreCase = true) ||
+            directUri.scheme.equals("https", ignoreCase = true)) &&
+            !directUri.host.isNullOrBlank()
+        if (isValidDirectHttpUrl) {
             val lower = effectiveDirectStreamUrl.lowercase()
             val detectedFormat = when {
                 lower.contains(".m3u8") || lower.contains("/hls/") -> "HLS"
