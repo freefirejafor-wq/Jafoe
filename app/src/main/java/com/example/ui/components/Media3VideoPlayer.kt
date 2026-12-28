@@ -2465,10 +2465,10 @@ fun CinePulseVideoPlayer(
                 key(useTextureViewFallback) {
                     AndroidView(
                         factory = { ctx ->
-                            val layoutRes = when {
-                                isTvDevice -> R.layout.cinedor_player_view_tv
-                                useTextureViewFallback -> R.layout.cinedor_player_view_texture
-                                else -> R.layout.cinedor_player_view
+                            val layoutRes = if (useTextureViewFallback) {
+                                R.layout.cinedor_player_view_texture
+                            } else {
+                                R.layout.cinedor_player_view
                             }
                             val inflatedPlayerView = runCatching {
                                 LayoutInflater.from(ctx).inflate(layoutRes, null, false) as PlayerView

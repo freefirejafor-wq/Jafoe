@@ -43,7 +43,6 @@
 }
 -keep class androidx.media3.exoplayer.hls.HlsMediaSource$Factory { <init>(...); }
 -keep class androidx.media3.exoplayer.hls.** { *; }
--keep class androidx.media3.exoplayer.dash.DashMediaSource$Factory { <init>(...); }
 -keep class androidx.media3.datasource.okhttp.OkHttpDataSource$Factory { <init>(...); }
 -keep class androidx.media3.extractor.ts.** { *; }
 -keep class androidx.media3.extractor.text.** { *; }
